@@ -15,10 +15,9 @@ import { SaveDecodeProgress } from '../save-session/SaveDecodeProgress';
 import { useSaveInspectionLibrary } from '../../useSaveInspectionLibrary';
 import { useDecodedSaveLibrary } from '../../useDecodedSaveLibrary';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
-import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
+import '../../i18n/register-save-db-i18n';
 import './save-database-explorer.css';
 
-registerSaveDbI18n();
 
 const SaveDatabaseExplorer = lazy(() => import('./SaveDatabaseExplorer'));
 

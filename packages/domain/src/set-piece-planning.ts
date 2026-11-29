@@ -1,6 +1,6 @@
 import type { PlayerExport } from './player-import';
 import { scoreRole, type RoleProfile } from './player-analysis';
-import type { SquadSolution } from './squad-optimizer';
+import { resolveSquadLineup, type SquadSolution } from './squad-optimizer';
 
 const TAKERS = {
   corner: { id: 'corner-taker', title: 'Corner taker', slot: 'SP', demands: { corners: 5, technique: 2, crossing: 2 } },
@@ -29,14 +29,12 @@ type Candidate = { readonly playerId: string; readonly name: string; readonly sc
 
 export function planSetPieceRoles(roster: readonly PlayerExport[], solution: SquadSolution | null,
   routine: SetPieceRoutine, preferences: Readonly<Record<string, string>> = {}) {
-  if (!solution?.complete || solution.lineup.length !== 11 || new Set(solution.lineup.map(slot => slot.playerId)).size !== 11) return null;
-  const players = new Map(roster.map(player => [player.id, player]));
-  if (solution.lineup.some(slot => !players.has(slot.playerId))) return null;
+  const lineup = resolveSquadLineup(roster, solution);
+  if (!lineup) return null;
   const roles = SET_PIECE_ROUTINES[routine].roles.map(role => {
     const candidates: Candidate[] = [];
-    for (const slot of solution.lineup) {
-      if (slot.slot.position === 'GK') continue;
-      const player = players.get(slot.playerId)!;
+    for (const { assignment, player } of lineup) {
+      if (assignment.slot.position === 'GK') continue;
       const fit = scoreRole(player, role);
       if (fit.score === null || fit.coverage !== 1) continue;
       candidates.push({ playerId: player.id, name: player.name, score: fit.score, evidence: fit.evidence });

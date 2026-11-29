@@ -2,10 +2,9 @@ import { memo, useId, useMemo, useRef, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FM2013_EXPERIMENTAL_WRITE_BUILD, type DecodedSaveDatabase, type DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 import { Button, Icon, Status, Surface } from '@managerhub/ui';
-import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
+import '../../i18n/register-save-db-i18n';
 import './save-session.css';
 
-registerSaveDbI18n();
 
 export interface ActiveSaveToolbarProps {
   readonly database: DecodedSaveDatabase | null;

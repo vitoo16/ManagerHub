@@ -8,10 +8,9 @@ import {
   type SaveDraftOverlay
 } from '@managerhub/domain/fm2013-offline';
 import { Button, Icon, Status, Surface } from '@managerhub/ui';
-import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
+import '../../i18n/register-save-db-i18n';
 import './save-database-explorer.css';
 
-registerSaveDbI18n();
 
 type ExplorerTab = 'players' | 'clubs' | 'staff' | 'teams' | 'stadiums' | 'nations' | 'competitions';
 type PlayerSort = 'value' | 'wage' | 'name' | 'age' | 'ca' | 'pa';

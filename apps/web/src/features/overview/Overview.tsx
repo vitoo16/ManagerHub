@@ -5,9 +5,8 @@ import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
 import { Button, Icon, SectionHeading, Status, Surface } from '@managerhub/ui';
 import ContinueWorkspace from './ContinueWorkspace';
 import type { OpenPlayerDataset } from '../../usePlayerLibrary';
-import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
+import '../../i18n/register-save-db-i18n';
 
-registerSaveDbI18n();
 
 const WORKFLOWS: readonly { title: string; detail: string; destination: WorkspaceKey }[] = [
   { title: 'Load a .fm save offline', detail: 'Decode FM2013 players, clubs, finances, contracts and staff directly from one .fm file with zero CSV export.', destination: 'saves' },

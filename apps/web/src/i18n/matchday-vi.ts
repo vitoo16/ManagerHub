@@ -1,0 +1,21 @@
+export default {
+  'Matchday sections': 'Các mục chuẩn bị trận đấu',
+  'Matchday contingency': 'Phương án dự phòng trận đấu',
+  'Mark up to three starters unavailable as a hypothetical pre-match scenario. Fitness, registration and live substitutions are not verified. Plan A/B and the save are unchanged.': 'Đánh dấu tối đa ba cầu thủ đá chính vắng mặt trong kịch bản trước trận giả định. Chưa xác minh thể lực, đăng ký và thay người trực tiếp. Phương án A/B và save không thay đổi.',
+  'Matchday selection': 'Lựa chọn trước trận', 'Unavailable': 'Vắng mặt', 'Plan C': 'Phương án C',
+  'Mark {{name}} unavailable': 'Đánh dấu {{name}} vắng mặt', 'Contingency strategy': 'Chiến lược dự phòng',
+  'Preserve remaining positions': 'Giữ các vị trí còn lại', 'Reorganize eligible players': 'Sắp xếp lại cầu thủ đủ điều kiện',
+  'Clear absences': 'Bỏ đánh dấu vắng mặt', 'Contingency substitutes': 'Cầu thủ bổ sung dự phòng',
+  'Pinned unavailable starters are released in Plan C only.': 'Chỉ bỏ khóa cầu thủ vắng mặt trong phương án C.',
+  'Role-fit estimates are not match outcome predictions.': 'Ước tính độ hợp vai trò không dự báo kết quả trận đấu.',
+  'Leadership planning': 'Lập kế hoạch thủ lĩnh',
+  'Starter candidates are ordered by observed Leadership, then Teamwork. This is not native captaincy, hierarchy, morale or a personality assessment.': 'Xếp ứng viên đá chính theo Lãnh đạo đã quan sát, sau đó là Phối hợp đồng đội. Không phải đội trưởng, thứ bậc, tinh thần trong game hay đánh giá tính cách.',
+  'Proposed captain': 'Đội trưởng đề xuất', 'Proposed vice captain': 'Đội phó đề xuất', 'Reset recommendations': 'Đặt lại đề xuất',
+  'Missing leadership inputs': 'Thiếu chỉ số lãnh đạo', 'Leadership candidates': 'Ứng viên thủ lĩnh',
+  'Proposed role': 'Vai trò đề xuất', 'Captain': 'Đội trưởng', 'Vice captain': 'Đội phó',
+  'Opposition dossier': 'Hồ sơ đối thủ',
+  'Select one club in an active FM2013 save to explore an opponent roster.': 'Chọn một CLB trong save FM2013 đang mở để xem đội hình đối thủ.',
+  'Explore visible players in the same save. The selected formation is a hypothetical opponent XI, not observed opponent tactics or match events.': 'Khảo sát cầu thủ hiển thị trong cùng save. Sơ đồ đã chọn là đội hình đối thủ giả định, không phải chiến thuật hoặc sự kiện trận đấu quan sát được.',
+  'Choose club': 'Chọn CLB', 'Find opponent club': 'Tìm CLB đối thủ', 'Opponent club': 'CLB đối thủ', 'No matching opponent clubs.': 'Không có CLB đối thủ phù hợp.',
+  'Select one club to prepare a matchday plan.': 'Chọn một CLB để lập kế hoạch trận đấu.'
+} as const;

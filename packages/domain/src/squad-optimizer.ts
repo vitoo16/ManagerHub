@@ -102,6 +102,32 @@ export interface SquadSolution {
   readonly model: 'role-fit-heuristic-v1';
 }
 
+/** Resolve a complete, source-bound XI without silently replacing missing or duplicate identities. */
+export function resolveSquadLineup(roster: readonly PlayerExport[], solution: SquadSolution | null) {
+  if (!solution?.complete) return null;
+  const slots = FORMATIONS[solution.formation];
+  if (solution.lineup.length !== slots.length) return null;
+  const assignments = new Map(solution.lineup.map(item => [item.slot.id, item]));
+  const rosterById = new Map<string, PlayerExport>();
+  const duplicateIds = new Set<string>();
+  for (const player of roster) {
+    if (rosterById.has(player.id)) duplicateIds.add(player.id);
+    else rosterById.set(player.id, player);
+  }
+  const used = new Set<string>();
+  const resolved: { assignment: SlotAssignment; player: PlayerExport }[] = [];
+  for (const slot of slots) {
+    const assignment = assignments.get(slot.id);
+    if (!assignment || assignment.slot.roleId !== slot.roleId || assignment.slot.position !== slot.position ||
+        used.has(assignment.playerId) || duplicateIds.has(assignment.playerId)) return null;
+    const player = rosterById.get(assignment.playerId);
+    if (!player) return null;
+    used.add(player.id);
+    resolved.push({ assignment, player });
+  }
+  return resolved;
+}
+
 /** Parse only explicitly declared, visible export positions. No inferred positional familiarity. */
 export function declaredPositions(raw: string | null): ReadonlySet<LineupPosition> {
   const positions = new Set<LineupPosition>();

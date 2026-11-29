@@ -9,9 +9,8 @@ import { ReportPagination, reportPage } from './ReportPagination';
 import { DevelopmentScenarioLibrary } from './DevelopmentScenarioLibrary';
 import { DevelopmentPriorityPreview } from './DevelopmentPriorityPreview';
 import { downloadContent } from '../download-content';
-import { registerWorkbenchI18n } from '../i18n/register-workbench-i18n';
+import '../i18n/register-workbench-i18n';
 
-registerWorkbenchI18n();
 
 const emptyScenario = (): DevelopmentScenario => ({ target: DEFAULT_ROLE_TARGET, benchmark: 16, overrides: {}, locked: [] });
 type Props = { readonly player: PlayerExport; readonly edition: string | null; readonly build: string | null; readonly sourceId: string; readonly visibility: AbilityVisibility };
