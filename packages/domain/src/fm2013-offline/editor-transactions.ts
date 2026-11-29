@@ -213,17 +213,27 @@ export function validatePlayerDraftPatch(patch: PlayerDraftPatch, base?: Decoded
   }
 }
 
+export const STAFF_DRAFT_NUMBER_RANGES = {
+  staffCa: [1, 200], staffPa: [1, 200], homeReputation: [1, 10_000],
+  currentReputation: [1, 10_000], worldReputation: [1, 10_000],
+  weeklyWageGbp: [0, 10_000_000]
+} as const;
+export type StaffDraftNumberKey = keyof typeof STAFF_DRAFT_NUMBER_RANGES;
+
+export function readStaffDraftNumber(staff: DecodedSaveStaff, key: StaffDraftNumberKey): number | null {
+  if (key === 'staffPa' && staff.staffPa < 1) return null;
+  return staff[key];
+}
+
 export function validateStaffDraftPatch(patch: StaffDraftPatch, base?: DecodedSaveStaff): void {
-  if (patch.staffCa !== undefined) assertSafeInt('staffCa', patch.staffCa, 1, 200);
-  if (patch.staffPa !== undefined) assertSafeInt('staffPa', patch.staffPa, 1, 200);
-  if (patch.homeReputation !== undefined) assertSafeInt('homeReputation', patch.homeReputation, 1, 10_000);
-  if (patch.currentReputation !== undefined) assertSafeInt('currentReputation', patch.currentReputation, 1, 10_000);
-  if (patch.worldReputation !== undefined) assertSafeInt('worldReputation', patch.worldReputation, 1, 10_000);
-  if (patch.weeklyWageGbp !== undefined) {
-    if (base && base.weeklyWageGbp === null) {
-      throw new FM2013DecodeError('INVALID_FILE', 'Staff member has no active club contract wage to edit.');
+  for (const key of Object.keys(STAFF_DRAFT_NUMBER_RANGES) as StaffDraftNumberKey[]) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    if (base && readStaffDraftNumber(base, key) == null) {
+      throw new FM2013DecodeError('INVALID_FILE', `Field "${key}" is not available on this staff record.`);
     }
-    assertSafeInt('weeklyWageGbp', patch.weeklyWageGbp, 0, 10_000_000);
+    const [min, max] = STAFF_DRAFT_NUMBER_RANGES[key];
+    assertSafeInt(key, value, min, max);
   }
   if (patch.contractExpiresAt !== undefined) {
     if (base && base.contractExpiresAt === null) {
@@ -364,25 +374,16 @@ function normalizePlayerPatch(base: DecodedSavePlayer, merged: PlayerDraftPatch)
 }
 
 function normalizeStaffPatch(base: DecodedSaveStaff, merged: StaffDraftPatch): StaffDraftPatch | null {
-  assertKnownPatchKeys(merged, [
-    'staffCa', 'staffPa', 'homeReputation', 'currentReputation', 'worldReputation',
-    'weeklyWageGbp', 'contractExpiresAt', 'attributes'
-  ], 'staff');
+  assertKnownPatchKeys(merged, [...Object.keys(STAFF_DRAFT_NUMBER_RANGES), 'contractExpiresAt', 'attributes'], 'staff');
   assertKnownNestedPatch(merged.attributes, base.attributes, 'staff.attributes');
   validateStaffDraftPatch(merged, base);
   const out: Record<string, unknown> = {};
-  const scalarPairs: ReadonlyArray<readonly [keyof StaffDraftPatch, unknown]> = [
-    ['staffCa', base.staffCa],
-    ['staffPa', base.staffPa],
-    ['homeReputation', base.homeReputation],
-    ['currentReputation', base.currentReputation],
-    ['worldReputation', base.worldReputation],
-    ['weeklyWageGbp', base.weeklyWageGbp],
-    ['contractExpiresAt', base.contractExpiresAt]
-  ];
-  for (const [k, baseVal] of scalarPairs) {
-    const nextVal = merged[k];
-    if (nextVal !== undefined && nextVal !== baseVal) out[k] = nextVal;
+  for (const key of Object.keys(STAFF_DRAFT_NUMBER_RANGES) as StaffDraftNumberKey[]) {
+    const value = merged[key];
+    if (value !== undefined && value !== readStaffDraftNumber(base, key)) out[key] = value;
+  }
+  if (merged.contractExpiresAt !== undefined && merged.contractExpiresAt !== base.contractExpiresAt) {
+    out.contractExpiresAt = merged.contractExpiresAt;
   }
   if (merged.attributes && base.attributes) {
     const sub: Record<string, number> = {};

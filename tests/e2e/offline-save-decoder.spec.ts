@@ -1022,3 +1022,40 @@ test('Player Lab Development hides RCA and budget diagnostics in Realism and on 
   await toolbar.getByRole('button', { name: 'Realism mode' }).click();
   await expectRestricted();
 });
+
+test('staff profile, contract and coaching estimate share one reversible draft', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'staff-editor.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await toolbar.getByRole('button', { name: 'Editor mode' }).click();
+  const explorer = page.locator('.save-db-explorer');
+  await explorer.getByRole('tab', { name: /Staff & Managers/ }).click();
+  const row = explorer.locator('tbody tr', { hasText: 'Carlos Mendez' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const modal = page.getByRole('dialog');
+  const tabs = modal.getByRole('tablist', { name: 'Staff editor sections' });
+  await modal.getByLabel('Home reputation').fill('8000');
+  await tabs.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Carlos Mendez');
+  await tabs.getByRole('tab', { name: 'Active Contract' }).click();
+  await modal.getByLabel('Contract expiry').fill('2019-06-30');
+  await tabs.getByRole('tab', { name: 'Coaching star estimates' }).click();
+  await expect(modal).toContainText('Numeric parity has not been independently verified.');
+  await tabs.getByRole('tab', { name: 'Coaching attributes' }).click();
+  await expect(modal.getByLabel('Coaching Attacking')).toBeVisible();
+  await tabs.getByRole('tab', { name: 'Mental & specialist attributes' }).click();
+  await expect(modal.getByLabel('Physiotherapy')).toBeVisible();
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
+  await toolbar.getByRole('button', { name: 'Redo edit' }).click();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await tabs.getByRole('tab', { name: 'Active Contract' }).click();
+  await expect(modal.getByLabel('Contract expiry')).toHaveValue('2019-06-30');
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Realism mode' }).click();
+  await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+});

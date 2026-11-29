@@ -1,22 +1,22 @@
 import type { DecodedStaffAttributes } from '@managerhub/domain/fm2013-offline';
 
-export const STAFF_ATTR_KEYS: readonly { readonly key: keyof DecodedStaffAttributes; readonly label: string }[] = [
-  { key: 'attacking', label: 'Coaching Attacking' },
-  { key: 'defending', label: 'Coaching Defending' },
-  { key: 'fitness', label: 'Coaching Fitness' },
-  { key: 'goalkeepers', label: 'Coaching Goalkeepers' },
-  { key: 'mental', label: 'Coaching Mental' },
-  { key: 'technical', label: 'Coaching Technical' },
-  { key: 'tactical', label: 'Coaching Tactical' },
-  { key: 'player', label: 'Coaching Outfield' },
-  { key: 'manManagement', label: 'Man Management' },
-  { key: 'workingWithYoungsters', label: 'Working With Youngsters' },
-  { key: 'judgingPlayerAbility', label: 'Judging Player Ability' },
-  { key: 'judgingPlayerPotential', label: 'Judging Player Potential' },
-  { key: 'tacticalKnowledge', label: 'Tactical Knowledge' },
-  { key: 'motivating', label: 'Motivating' },
-  { key: 'levelOfDiscipline', label: 'Level of Discipline' },
-  { key: 'determination', label: 'Determination' },
-  { key: 'adaptability', label: 'Adaptability' },
-  { key: 'physiotherapy', label: 'Physiotherapy' }
+export const STAFF_ATTR_KEYS: readonly { readonly key: keyof DecodedStaffAttributes; readonly label: string; readonly group: 'coaching' | 'specialist' }[] = [
+  { key: 'attacking', label: 'Coaching Attacking', group: 'coaching' },
+  { key: 'defending', label: 'Coaching Defending', group: 'coaching' },
+  { key: 'fitness', label: 'Coaching Fitness', group: 'coaching' },
+  { key: 'goalkeepers', label: 'Coaching Goalkeepers', group: 'coaching' },
+  { key: 'mental', label: 'Coaching Mental', group: 'coaching' },
+  { key: 'technical', label: 'Coaching Technical', group: 'coaching' },
+  { key: 'tactical', label: 'Coaching Tactical', group: 'coaching' },
+  { key: 'player', label: 'Coaching Outfield', group: 'coaching' },
+  { key: 'manManagement', label: 'Man Management', group: 'specialist' },
+  { key: 'workingWithYoungsters', label: 'Working With Youngsters', group: 'specialist' },
+  { key: 'judgingPlayerAbility', label: 'Judging Player Ability', group: 'specialist' },
+  { key: 'judgingPlayerPotential', label: 'Judging Player Potential', group: 'specialist' },
+  { key: 'tacticalKnowledge', label: 'Tactical Knowledge', group: 'specialist' },
+  { key: 'motivating', label: 'Motivating', group: 'specialist' },
+  { key: 'levelOfDiscipline', label: 'Level of Discipline', group: 'specialist' },
+  { key: 'determination', label: 'Determination', group: 'specialist' },
+  { key: 'adaptability', label: 'Adaptability', group: 'specialist' },
+  { key: 'physiotherapy', label: 'Physiotherapy', group: 'specialist' }
 ];
