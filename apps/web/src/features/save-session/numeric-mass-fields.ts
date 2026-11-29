@@ -4,6 +4,7 @@ import type { DecodedSavePlayer, DecodedSaveStaff, DecodedSaveClub,
 import { HIDDEN_KEYS, PERSONALITY_KEYS, POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from './staff-attribute-fields';
 import type { NumericMassField } from './numeric-mass-edit';
+import { STAFF_SCALAR_FIELDS } from './staff-scalar-fields';
 import { PLAYER_SCALAR_FIELDS } from './player-scalar-fields';
 
 type PlayerField = NumericMassField<DecodedSavePlayer, PlayerDraftPatch>;
@@ -30,12 +31,7 @@ export const PLAYER_MASS_FIELDS: readonly PlayerField[] = [
 ];
 
 export const STAFF_MASS_FIELDS: readonly StaffField[] = [
-  staffField('staffCa', 'Staff CA', 'Ability', s => s.staffCa, value => ({ staffCa: value })),
-  staffField('staffPa', 'Staff PA', 'Ability', s => s.staffPa, value => ({ staffPa: value })),
-  staffField('homeReputation', 'Home reputation', 'Ability', s => s.homeReputation, value => ({ homeReputation: value })),
-  staffField('currentReputation', 'Current reputation', 'Ability', s => s.currentReputation, value => ({ currentReputation: value })),
-  staffField('worldReputation', 'World reputation', 'Ability', s => s.worldReputation, value => ({ worldReputation: value })),
-  staffField('weeklyWageGbp', 'Weekly wage (£)', 'Active Contract', s => s.weeklyWageGbp, value => ({ weeklyWageGbp: value })),
+  ...STAFF_SCALAR_FIELDS,
   ...STAFF_ATTR_KEYS.map(({ key, label }) => staffField('attribute.' + key, label, 'Attributes',
     s => s.attributes?.[key], value => ({ attributes: { [key]: value } })))
 ];

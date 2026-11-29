@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SectionTabs } from '@managerhub/ui';
 
-export type EditorSection = 'general' | 'profile' | 'contract' | 'personality' | 'attributes' | 'hidden' | 'positions' | 'presets' | 'facilities' | 'development';
+export type EditorSection = 'general' | 'profile' | 'contract' | 'personality' | 'attributes' | 'hidden' | 'positions' | 'presets' | 'facilities' | 'development' | 'coaching' | 'specialist' | 'ratings' | 'related';
 
 interface Props {
   readonly label: string;
