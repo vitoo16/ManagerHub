@@ -35,3 +35,5 @@ export * from './live-session';
 export * from './historical-live-snapshot';
 export * from './historical-observation-comparison';
 export * from './fm2013-offline';
+
+export * from './set-piece-planning';

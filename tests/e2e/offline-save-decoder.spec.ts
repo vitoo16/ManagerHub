@@ -507,6 +507,10 @@ test('browser cache stores immutable source rather than dirty editor projection 
   await expect(toolbar).toBeVisible();
   await toolbar.getByRole('group', { name: 'Global display mode' }).getByRole('button', { name: 'Editor mode' }).click();
   await expect(row).toHaveText(originalText, { useInnerText: true });
+  await tabs.getByRole('tab', { name: 'Set pieces' }).click();
+  await expect(page.getByRole('heading', { name: 'Set piece planning' })).toBeVisible();
+  await page.getByLabel('Set piece routine').selectOption('corner-defend');
+  await expect(page.getByLabel('Choose specialist · Aerial marker')).toBeVisible();
   await expect(toolbar).not.toContainText('unsaved edits');
 });
 
@@ -1124,7 +1128,8 @@ test('club planning uses the active save for runway and single-transfer scenario
   });
   const toolbar = page.getByRole('region', { name: 'Active save session' });
   await expect(toolbar).toBeVisible({ timeout: 20_000 });
-  await page.goto('/#/squad');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: /Squad Planner/ }).click();
   const tabs = page.getByRole('tablist', { name: 'Squad planner sections' });
   await tabs.getByRole('tab', { name: 'Club planning' }).click();
   await expect(page.getByRole('table', { name: 'Contract runway' })).toBeVisible();
@@ -1142,5 +1147,9 @@ test('club planning uses the active save for runway and single-transfer scenario
   await expect(result).not.toContainText(/Actual CA|Actual PA/);
   await planning.getByRole('tab', { name: 'Youth pipeline' }).click();
   await expect(page.getByLabel('Maximum age')).toBeVisible();
+  await tabs.getByRole('tab', { name: 'Set pieces' }).click();
+  await expect(page.getByRole('heading', { name: 'Set piece planning' })).toBeVisible();
+  await page.getByLabel('Set piece routine').selectOption('corner-defend');
+  await expect(page.getByLabel('Choose specialist · Aerial marker')).toBeVisible();
   await expect(toolbar).not.toContainText('unsaved edits');
 });
