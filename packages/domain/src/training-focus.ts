@@ -1,10 +1,13 @@
+import { isBoundedInteger } from './local-record-validation';
 import { ROLE_PROFILES, roleDevelopmentPriority, scoreRole } from './player-analysis';
 import type { AttributeKey, PlayerExport } from './player-import';
 import { resolveSquadLineup, type SquadSolution } from './squad-optimizer';
 
+export function isTrainingBenchmark(value: unknown): value is number { return isBoundedInteger(value, 1, 20); }
+
 /** Priorities reflect the visible current XI and manager-selected reference only. */
 export function buildTrainingFocus(roster: readonly PlayerExport[], solution: SquadSolution | null, benchmark: number) {
-  if (!Number.isInteger(benchmark) || benchmark < 1 || benchmark > 20) return null;
+  if (!isTrainingBenchmark(benchmark)) return null;
   const lineup = resolveSquadLineup(roster, solution);
   if (!lineup) return null;
   const roles = new Map(ROLE_PROFILES.map(role => [role.id, role]));

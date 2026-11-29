@@ -1,3 +1,4 @@
+import { hasExactKeys as exact, isPlainRecord as isObject, isIsoTimestamp } from './local-record-validation';
 import type { PlayerDataset } from './player-import';
 import { FORMATIONS, type FormationId } from './squad-optimizer';
 import { squadDatasetSha256 } from './squad-plan-library';
@@ -46,15 +47,6 @@ export function positionTacticalSlot(
     ...scenario,
     placements: { ...scenario.placements, [phase]: { ...scenario.placements[phase], [slotId]: point } }
   };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-
-function exact(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return isObject(value) && Reflect.ownKeys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
 function canonicalScenario(value: unknown, formation: FormationId): TacticalScenario {
@@ -110,7 +102,7 @@ export async function makeSavedTacticalScenarios(
   dataset: PlayerDataset, scenarios: TacticalScenarios, plans: SquadPlans,
   savedAt = new Date().toISOString()
 ): Promise<SavedTacticalScenarios> {
-  if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) throw new Error('invalid_saved_time');
+  if (!isIsoTimestamp(savedAt)) throw new Error('invalid_saved_time');
   const saved: SavedTacticalScenarios = {
     schema: TACTICAL_SCHEMA,
     datasetSha256: await squadDatasetSha256(dataset),

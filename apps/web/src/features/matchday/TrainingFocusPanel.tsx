@@ -1,10 +1,12 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ATTRIBUTE_LABELS, buildTrainingFocus, type PlayerExport, type SquadSolution } from '@managerhub/domain';
 import { Button } from '@managerhub/ui';
 
-export function TrainingFocusPanel({ roster, solution, onOpenPlayer }: {
-  readonly roster: readonly PlayerExport[]; readonly solution: SquadSolution | null; readonly onOpenPlayer?: (uid: number) => void;
+export function TrainingFocusPanel({ roster, solution, onOpenPlayer, binding }: {
+  readonly binding: GetFootballWorkbenchBinding; readonly roster: readonly PlayerExport[]; readonly solution: SquadSolution | null; readonly onOpenPlayer?: (uid: number) => void;
 }) {
   const { t } = useTranslation();
   const [benchmark, setBenchmark] = useState(15);
@@ -17,6 +19,8 @@ export function TrainingFocusPanel({ roster, solution, onOpenPlayer }: {
     <label className="editor-field"><span>{t('Training reference attribute')}</span><select value={benchmark} onChange={event => setBenchmark(Number(event.target.value))}>
       {Array.from({ length: 20 }, (_, i) => i + 1).map(value => <option key={value}>{value}</option>)}
     </select></label>
+    <SavedWorkbenchControls binding={binding} kind="training" value={benchmark} onRestore={setBenchmark}
+      describe={value => t('Training reference attribute') + ': ' + value}/>
     <div className="editor-diff-wrap"><table className="compare-table" aria-label={t('Team training priorities')}>
       <thead><tr><th scope="col">{t('Attribute')}</th><th scope="col">{t('Weighted gap total')}</th><th scope="col">{t('Players below reference')}</th><th scope="col">{t('Observed')}</th><th scope="col">{t('Missing')}</th></tr></thead>
       <tbody>{teamPriorities.map(row => <tr key={row.key}>

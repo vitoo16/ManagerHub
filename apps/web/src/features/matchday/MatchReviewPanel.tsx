@@ -1,3 +1,6 @@
+import { MatchReviewSummary } from './MatchReviewSummary';
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildMatchReview, createMatchReviewCsv, matchReviewFilename, type MatchReviewInput, type PlayerDataset, type SquadPlanConfig, type SquadPlanKey, type SquadSolution } from '@managerhub/domain';
@@ -10,8 +13,8 @@ const NUMBERS = [
 ] as const;
 const NOTES = [['intention', 'Intended approach'], ['observation', 'Observed match notes'], ['nextAdjustment', 'Next adjustment']] as const;
 
-export function MatchReviewPanel({ dataset, plan, active, solution }: {
-  readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly active: SquadPlanKey; readonly solution: SquadSolution | null;
+export function MatchReviewPanel({ dataset, plan, active, solution, binding }: {
+  readonly binding: GetFootballWorkbenchBinding; readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly active: SquadPlanKey; readonly solution: SquadSolution | null;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<MatchReviewInput>(() => ({ opponent: '', matchDate: '', goalsFor: null, goalsAgainst: null,
@@ -37,6 +40,9 @@ export function MatchReviewPanel({ dataset, plan, active, solution }: {
       try { downloadContent(createMatchReviewCsv(report), 'text/csv;charset=utf-8', matchReviewFilename(dataset.fileName)); setError(false); }
       catch { setError(true); }
     }}>{t('Export match review as CSV')}</Button>
+    <SavedWorkbenchControls binding={binding} kind="review" value={draft} canSave={report !== null}
+      onRestore={setDraft} describe={value => value.matchDate + ' · ' + value.opponent}
+      renderSummary={records => <MatchReviewSummary records={records}/>}/>
     {error && <p role="alert">{t('Could not create this report. Your squad plans are unchanged.')}</p>}
   </div>;
 }

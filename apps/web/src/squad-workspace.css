@@ -110,6 +110,9 @@
 .squad-plan-library__intro strong{display:flex;align-items:center;gap:8px;font-size:13px}
 .squad-plan-library__intro p{margin:6px 0 0;font-size:11px;line-height:1.55;color:var(--text-sub)}
 .squad-plan-library__actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
+.saved-workbench-choice{flex:1 1 100%;min-width:0}
+.saved-workbench-choice select{width:100%;min-width:0;text-overflow:ellipsis}
+.saved-workbench-summary{flex-basis:100%;min-width:0}
 .squad-plan-library__notice{flex-basis:100%;margin:0;color:var(--text-sub);font-size:12px;line-height:1.5}
 @media(max-width:600px){
   .squad-plan-library{padding:14px}

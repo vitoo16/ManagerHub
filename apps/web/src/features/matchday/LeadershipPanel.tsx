@@ -1,9 +1,11 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildLeadershipCandidates, type PlayerExport, type SquadSolution } from '@managerhub/domain';
 import { Button } from '@managerhub/ui';
 
-export function LeadershipPanel({ roster, solution }: { readonly roster: readonly PlayerExport[]; readonly solution: SquadSolution | null }) {
+export function LeadershipPanel({ roster, solution, binding }: { readonly roster: readonly PlayerExport[]; readonly solution: SquadSolution | null; readonly binding: GetFootballWorkbenchBinding }) {
   const { t } = useTranslation();
   const report = useMemo(() => buildLeadershipCandidates(roster, solution), [roster, solution]);
   const [captain, setCaptain] = useState('');
@@ -26,6 +28,8 @@ export function LeadershipPanel({ roster, solution }: { readonly roster: readonl
       </select></label>
     </div>
     <Button type="button" disabled={!captain && !vice} onClick={() => { setCaptain(''); setVice(''); }}>{t('Reset recommendations')}</Button>
+    <SavedWorkbenchControls binding={binding} kind="leadership" value={{ captainId: currentCaptain, viceId: currentVice }}
+      canSave={report.candidates.length > 0} onRestore={value => { setCaptain(value.captainId); setVice(value.viceId); }}/>
     <p>{t('Missing leadership inputs')}: {report.missing}</p>
     <div className="editor-diff-wrap"><table className="compare-table" aria-label={t('Leadership candidates')}>
       <thead><tr><th scope="col">{t('Name')}</th><th scope="col">{t('Position')}</th><th scope="col">{t('Age')}</th><th scope="col">{t('Leadership')}</th><th scope="col">{t('Teamwork')}</th><th scope="col">{t('Proposed role')}</th></tr></thead>
