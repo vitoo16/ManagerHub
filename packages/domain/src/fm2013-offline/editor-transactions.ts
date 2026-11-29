@@ -155,6 +155,7 @@ export const PLAYER_DRAFT_NUMBER_RANGES = {
 export type PlayerDraftNumberKey = keyof typeof PLAYER_DRAFT_NUMBER_RANGES;
 
 export function readPlayerDraftNumber(player: DecodedSavePlayer, key: PlayerDraftNumberKey): number | null {
+  if (key === 'potentialAbility' && player.potentialAbility < 1) return null;
   if (key === 'weeklyWageGbp') return player.contract?.weeklyWageGbp ?? null;
   if (key === 'squadNumber') return player.contract ? player.squadNumber : null;
   return player[key];
@@ -882,9 +883,10 @@ export function buildPlayerPresetPatch(
         ? { actualCa: player.potentialAbility } : {};
     }
     case 'wonderkid_pa_200':
+      if (player.potentialAbility < 1) return {};
       return {
-        potentialAbility: 200,
-        actualCa: Math.max(player.actualCa, 155),
+        ...(player.potentialAbility < 200 ? { potentialAbility: 200 } : {}),
+        ...(player.actualCa < 155 ? { actualCa: 155 } : {}),
         attributes: { determination: 20, naturalFitness: 19, workRate: 18 },
         ...(player.personality ? { personality: { ambition: 20, professionalism: 20 } } : {})
       };

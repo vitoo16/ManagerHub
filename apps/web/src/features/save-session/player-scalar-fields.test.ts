@@ -67,6 +67,9 @@ describe('player draft fields', () => {
   it('generates valid presets without inventing morale, PA, goalkeeper ratings or dates', () => {
     const unknownPa = { ...player, potentialAbility: -9, morale: null, positions: { ...player.positions, GK: 0 } };
     expect(buildPlayerPresetPatch(unknownPa, 'match_ca_to_pa')).toEqual({});
+    expect(buildPlayerPresetPatch(unknownPa, 'wonderkid_pa_200')).toEqual({});
+    expect(PLAYER_SCALAR_FIELDS.find(field => field.id === 'potentialAbility')?.read(unknownPa)).toBeNull();
+    expect(() => validatePlayerDraftPatch({ potentialAbility: 200 }, unknownPa)).toThrow('not available');
     expect(buildPlayerPresetPatch(unknownPa, 'inspire_morale')).not.toHaveProperty('morale');
     const positions = buildPlayerPresetPatch(unknownPa, 'natural_all_positions');
     expect(positions.positions).not.toHaveProperty('GK');

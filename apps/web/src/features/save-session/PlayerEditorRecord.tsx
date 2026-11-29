@@ -35,14 +35,16 @@ interface Props {
 export function PlayerEditorRecord({ player, source, draft, applyPlayerField, applyPlayerPreset }: Props) {
   const { t } = useTranslation();
   const scalarFields = (section: EditorSection) => PLAYER_SCALAR_FIELDS.filter(field => field.section === section).map(field => (
-    <EditorNumberField key={field.id} label={t(field.label) + field.suffix} min={field.min} max={field.max}
-      step={field.step} value={field.read(player)} onChange={value => applyPlayerField(`Edit ${field.label}`, field.patch(value))}/>
+    <EditorNumberField key={field.id} label={t(field.id === 'actualCa' && draft?.actualCa !== undefined ? 'Draft CA' :
+      field.id === 'potentialAbility' && draft?.potentialAbility !== undefined ? 'Draft PA' : field.label) + field.suffix} min={field.min} max={field.max}
+      step={field.step} commitOnBlur value={field.read(player)} onChange={value => applyPlayerField(`Edit ${field.label}`, field.patch(value))}/>
   ));
   return <EditorRecordSections label="Player editor sections" items={PLAYER_SECTIONS}>
     {section => <>
       {section === 'general' && <div className="editor-section">
         <h3>{t('Ability & Reputation')}</h3>
         <div className="editor-field-grid">{scalarFields('general')}</div>
+        {player.potentialAbility < 1 && <p className="editor-notice">{t('Stored PA code')}: {player.potentialAbility}</p>}
         <AbilityBudgetFields visibility="editor" editor edition={source.edition} build={source.build} ca={player.actualCa} pa={player.potentialAbility}
           playerContext={player}/>
       </div>}
@@ -125,8 +127,8 @@ export function PlayerEditorRecord({ player, source, draft, applyPlayerField, ap
       {section === 'presets' && <div className="editor-presets">
         <strong>{t('Quick presets')}:</strong>
         <Button type="button" onClick={() => applyPlayerPreset('inspire_morale', 'Inspire Player')}>{t('Inspire morale')}</Button>
-        <Button type="button" onClick={() => applyPlayerPreset('match_ca_to_pa', 'Match CA to PA')}>{t('Match CA to PA')}</Button>
-        <Button type="button" onClick={() => applyPlayerPreset('wonderkid_pa_200', 'Wonderkid PA 200')}>{t('Wonderkid (PA 200)')}</Button>
+        <Button type="button" disabled={player.potentialAbility < 1} onClick={() => applyPlayerPreset('match_ca_to_pa', 'Match CA to PA')}>{t('Match CA to PA')}</Button>
+        <Button type="button" disabled={player.potentialAbility < 1} onClick={() => applyPlayerPreset('wonderkid_pa_200', 'Wonderkid PA 200')}>{t('Wonderkid (PA 200)')}</Button>
         <Button type="button" onClick={() => applyPlayerPreset('perfect_model_professional', 'Model Professional')}>{t('Model Professional')}</Button>
         <Button type="button" onClick={() => applyPlayerPreset('natural_all_positions', 'All Positions 20')}>{t('All positions 20')}</Button>
         {player.contract?.expiresAt && <Button type="button" onClick={() => applyPlayerPreset('extend_contract_5y', 'Extend Contract +5y')}>{t('Extend contract +5y')}</Button>}

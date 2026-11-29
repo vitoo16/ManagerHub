@@ -199,6 +199,7 @@ export default {
   "Profile": "Hồ sơ",
   "Birth date": "Ngày sinh",
   "Joined date": "Ngày gia nhập",
+  "Stored PA code": "Mã PA lưu trong save",
   "Physical condition": "Thể trạng",
   "Height (cm)": "Chiều cao (cm)",
   "Weight (kg)": "Cân nặng (kg)",
