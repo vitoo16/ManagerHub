@@ -1,0 +1,9 @@
+# Club continuity and strategy (MH-19, MH-21, MH-23)
+
+A selected active-save club and a feasible current plan are required. Use the same formation/attributes and authoritative current game date; model 1, 3 or 5 calendar years. Contract ending on or before the horizon, missing expiry, loan-in retention uncertainty, missing date of birth, an explicit age ceiling and optional per-player wage ceiling constrain the roster. Unknown wage is excluded only when a wage ceiling is set; displayed totals require all wages. Existing exclusions remain, and pins are kept only while eligible. The canonical optimizer recomputes a unique XI for the entire retained roster; the canonical comparison supplies like-for-like role-fit change. A separate manager-entered average fit goal is evaluated, not treated as a native board directive.
+
+The succession map links each current slot to its review reasons and the hypothesized continuity assignment. Contributions are current observed visible attributes held constant, not player growth or market/payroll forecasts. Incomplete evidence is explicit; no future availability, board expectations, new signings or human behavior asserted. Source save and A/B plans unchanged.
+
+DRY: one strict calendar utility now also supports the contract runway, and a single plan-lineup resolver covers both matchday and succession. A shared visited-tab hook preserves user inputs while mounting only visited panels; keys prevent source/club/lineup cross-contamination. Transfer fit delta now uses the existing comparison rule. No new dependencies or global store.
+
+Regression tests cover leap-year policy, expiry boundary, age/wage constraints, unknown fields, loan retention, unique-XI replacement, explicit pins/exclusions, totals, infeasibility and invalid input. Playwright registration extends the existing shared-save matchday journey. Browser/Windows acceptance remains pending.

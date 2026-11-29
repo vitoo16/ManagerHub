@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
+import { useVisitedTabs } from '../useVisitedTabs';
 import { useTranslation } from 'react-i18next';
 import { SectionTabs, Surface } from '@managerhub/ui';
 import type { PlayerDataset, SquadPlanConfig, SquadSolution } from '@managerhub/domain';
@@ -19,12 +20,7 @@ export default function MatchdayWorkspace({ dataset, plan, solution, database }:
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const [section, setSection] = useState<Section>('contingency');
-  const [visited, setVisited] = useState<ReadonlySet<Section>>(() => new Set(['contingency']));
-  const changeSection = (next: Section) => {
-    setSection(next);
-    setVisited(previous => previous.has(next) ? previous : new Set([...previous, next]));
-  };
+  const { section, visited, changeSection } = useVisitedTabs<Section>('contingency');
   if (dataset.source === 'decoded_save' && dataset.clubFilterUid == null) return <Surface><p role="status">{t('Select one club to prepare a matchday plan.')}</p></Surface>;
   return <Surface className="editor-section">
     <h3>{t('Matchday Manager')}</h3>
