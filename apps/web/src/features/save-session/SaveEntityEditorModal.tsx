@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   buildClubSquadPresetOverlay,
@@ -18,6 +18,9 @@ import {
   type StadiumDraftPatch,
   type StaffDraftPatch
 } from '@managerhub/domain/fm2013-offline';
+import { ATTRIBUTE_LABELS, type AttributeKey } from '@managerhub/domain';
+import { HIDDEN_KEYS, PERSONALITY_KEYS } from '../player-attribute-fields';
+import { PLAYER_SCALAR_FIELDS } from './player-scalar-fields';
 import { Button, Icon, Status } from '@managerhub/ui';
 import { AdvancedMassEdit } from './AdvancedMassEdit';
 import { ReportPagination, reportPage } from '../ReportPagination';
@@ -32,6 +35,16 @@ import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
 import './save-session.css';
 
 registerSaveDbI18n();
+
+function playerDraftFieldLabel(field: string): string {
+  const [group, key] = field.split('.');
+  if (group === 'attributes') return ATTRIBUTE_LABELS[key as AttributeKey] ?? field;
+  if (group === 'hiddenPlaying') return HIDDEN_KEYS.find(item => item.key === key)?.label ?? field;
+  if (group === 'personality') return PERSONALITY_KEYS.find(item => item.key === key)?.label ?? field;
+  if (group === 'positions') return key ?? field;
+  if (field === 'contractExpiresAt') return 'Contract expiry';
+  return PLAYER_SCALAR_FIELDS.find(item => item.id === field)?.label ?? field;
+}
 
 export type { EditorModalTarget } from './editor-records';
 
@@ -84,6 +97,9 @@ function SaveEntityEditorModal({
   const { t } = useTranslation();
   const exeInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLHeadingElement>(null);
+  const presetTrigger = useRef<HTMLElement | null>(null);
+  const previewHeadingId = useId();
   useDialogFocus(dialogRef, !embedded, '.editor-record-tab__select[aria-pressed="true"]');
   const browsing = initialTarget.kind === 'browse' || isRecordTarget(initialTarget);
   const target = browsing ? recordState?.active ?? initialTarget : initialTarget;
@@ -126,6 +142,13 @@ function SaveEntityEditorModal({
     [baseDatabase, overlay, target.kind]
   );
   const preview = presetPreview?.base === overlay && presetPreview.target === target ? presetPreview : null;
+  useEffect(() => {
+    if (preview) previewRef.current?.focus();
+  }, [preview]);
+  const dismissPreset = () => {
+    setPresetPreview(null);
+    presetTrigger.current?.focus();
+  };
   const diffEntries = preview?.changes ?? saveAsEntries;
 
   const diffRange = reportPage(diffEntries.length, diffPage, 50);
@@ -135,10 +158,17 @@ function SaveEntityEditorModal({
     onCommitOverlay(label, cur => buildMassEditPlayersOverlay(cur, [player.uid], patch));
   };
 
+  const showPresetPreview = (next: SaveDraftOverlay, label: string) => {
+    const changes = summarizeDraftChanges(workingDatabase, next).filter(change => change.before !== change.after);
+    setDiffPage(0);
+    presetTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPresetPreview({ target, base: overlay, next, label, changes });
+  };
+
   const applyPlayerPreset = (preset: PlayerPresetKind, label: string) => {
     if (!player) return;
     const patch = buildPlayerPresetPatch(player, preset, workingDatabase.source.gameDate);
-    applyPlayerField(label, patch);
+    showPresetPreview(buildMassEditPlayersOverlay(overlay, [player.uid], patch), label);
   };
 
   const applyStaffField = (label: string, patch: StaffDraftPatch) => {
@@ -152,10 +182,7 @@ function SaveEntityEditorModal({
   };
 
   const applyClubPreset = (targetClubUid: number, preset: ClubSquadPresetKind, label: string) => {
-    const next = buildClubSquadPresetOverlay(baseDatabase, overlay, targetClubUid, preset);
-    const changes = summarizeDraftChanges(workingDatabase, next).filter(change => change.before !== change.after);
-    setDiffPage(0);
-    setPresetPreview({ target, base: overlay, next, label, changes });
+    showPresetPreview(buildClubSquadPresetOverlay(baseDatabase, overlay, targetClubUid, preset), label);
   };
 
   const applyStadiumField = (label: string, patch: StadiumDraftPatch) => {
@@ -191,7 +218,7 @@ function SaveEntityEditorModal({
     <div
       className={embedded ? "editor-workspace-shell" : "editor-modal-backdrop"}
       role="presentation"
-      onMouseDown={event => {
+      onClick={event => {
         if (!embedded && event.target === event.currentTarget) onClose();
       }}
     >
@@ -301,8 +328,8 @@ function SaveEntityEditorModal({
         )}
 
         {(target.kind === 'save_as' || preview) && (
-          <div className="editor-section">
-            <h3>{t(preview ? 'Preset change preview' : 'Pending field changes')} ({diffEntries.length})</h3>
+          <div className="editor-section" role={preview ? "region" : undefined} aria-labelledby={preview ? previewHeadingId : undefined}>
+            <h3 ref={previewRef} id={previewHeadingId} tabIndex={preview ? -1 : undefined}>{t(preview ? 'Preset change preview' : 'Pending field changes')} ({diffEntries.length})</h3>
             {diffEntries.length === 0 ? (
               <p className="save-db-mode-note">{t(preview ? 'No values would change.' : 'No draft changes yet.')}</p>
             ) : (
@@ -320,9 +347,9 @@ function SaveEntityEditorModal({
                   <tbody>
                     {diffEntries.slice(diffRange.start, diffRange.end).map((item, idx) => (
                       <tr key={`${item.entityKind}-${item.uid}-${item.field}-${idx}`}>
-                        <td>{item.entityKind}</td>
+                        <td>{item.entityKind === 'player' ? t('Player') : item.entityKind}</td>
                         <td><strong>{item.entityName}</strong></td>
-                        <td className="mono">{item.field}</td>
+                        <td>{item.entityKind === 'player' ? t(playerDraftFieldLabel(item.field)) : item.field}</td>
                         <td className="save-db-num">{String(item.before ?? '—')}</td>
                         <td className="save-db-num"><strong>{String(item.after)}</strong></td>
                       </tr>
@@ -333,10 +360,10 @@ function SaveEntityEditorModal({
             )}
             <ReportPagination label={t('Pending field changes')} range={diffRange} onChange={setDiffPage}/>
             {preview && <div className="save-db-actions">
-              <Button type="button" variant="quiet" onClick={() => setPresetPreview(null)}>{t('Cancel')}</Button>
+              <Button type="button" variant="quiet" onClick={dismissPreset}>{t('Cancel')}</Button>
               <Button type="button" variant="primary" disabled={diffEntries.length === 0} onClick={() => {
                 onCommitOverlay(preview.label, current => current === preview.base ? preview.next : current);
-                setPresetPreview(null);
+                dismissPreset();
               }}>{t('Apply preset to draft')}</Button>
             </div>}
           </div>

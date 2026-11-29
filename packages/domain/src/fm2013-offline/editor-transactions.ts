@@ -144,37 +144,49 @@ function assertValidIsoDate(name: string, value: string): void {
   }
 }
 
+export const PLAYER_DRAFT_NUMBER_RANGES = {
+  actualCa: [1, 200], potentialAbility: [1, 200],
+  homeReputation: [1, 10_000], currentReputation: [1, 10_000], worldReputation: [1, 10_000],
+  morale: [1, 20], marketValueGbp: [0, 1_500_000_000], heightCm: [130, 225], weightKg: [45, 135],
+  leftFoot: [1, 20], rightFoot: [1, 20], intCaps: [0, 250], intGoals: [0, 250],
+  weeklyWageGbp: [0, 10_000_000], squadNumber: [1, 99]
+} as const;
+
+export type PlayerDraftNumberKey = keyof typeof PLAYER_DRAFT_NUMBER_RANGES;
+
+export function readPlayerDraftNumber(player: DecodedSavePlayer, key: PlayerDraftNumberKey): number | null {
+  if (key === 'potentialAbility' && player.potentialAbility < 1) return null;
+  if (key === 'weeklyWageGbp') return player.contract?.weeklyWageGbp ?? null;
+  if (key === 'squadNumber') return player.contract ? player.squadNumber : null;
+  return player[key];
+}
+
 export function validatePlayerDraftPatch(patch: PlayerDraftPatch, base?: DecodedSavePlayer): void {
-  if (patch.actualCa !== undefined) assertSafeInt('actualCa', patch.actualCa, 1, 200);
-  if (patch.potentialAbility !== undefined) assertSafeInt('potentialAbility', patch.potentialAbility, 1, 200);
-  if (patch.homeReputation !== undefined) assertSafeInt('homeReputation', patch.homeReputation, 1, 10_000);
-  if (patch.currentReputation !== undefined) assertSafeInt('currentReputation', patch.currentReputation, 1, 10_000);
-  if (patch.worldReputation !== undefined) assertSafeInt('worldReputation', patch.worldReputation, 1, 10_000);
-  if (patch.morale !== undefined) assertSafeInt('morale', patch.morale, 1, 20);
-  if (patch.marketValueGbp !== undefined) assertSafeInt('marketValueGbp', patch.marketValueGbp, 0, 1_500_000_000);
-  if (patch.heightCm !== undefined) assertSafeInt('heightCm', patch.heightCm, 130, 225);
-  if (patch.weightKg !== undefined) assertSafeInt('weightKg', patch.weightKg, 45, 135);
-  if (patch.leftFoot !== undefined) assertSafeInt('leftFoot', patch.leftFoot, 1, 20);
-  if (patch.rightFoot !== undefined) assertSafeInt('rightFoot', patch.rightFoot, 1, 20);
-  if (patch.intCaps !== undefined) assertSafeInt('intCaps', patch.intCaps, 0, 250);
-  if (patch.intGoals !== undefined) assertSafeInt('intGoals', patch.intGoals, 0, 250);
-  if (patch.weeklyWageGbp !== undefined) {
-    if (base && !base.contract) {
+  if (base && !base.contract) {
+    if (patch.weeklyWageGbp !== undefined) {
       throw new FM2013DecodeError('INVALID_FILE', 'Cannot edit weekly wage for a free-agent player without an active contract.');
     }
-    assertSafeInt('weeklyWageGbp', patch.weeklyWageGbp, 0, 10_000_000);
-  }
-  if (patch.contractExpiresAt !== undefined) {
-    if (base && !base.contract) {
+    if (patch.contractExpiresAt !== undefined) {
       throw new FM2013DecodeError('INVALID_FILE', 'Cannot edit contract expiry for a free-agent player without an active contract.');
     }
-    assertValidIsoDate('contractExpiresAt', patch.contractExpiresAt);
-  }
-  if (patch.squadNumber !== undefined) {
-    if (base && !base.contract) {
+    if (patch.squadNumber !== undefined) {
       throw new FM2013DecodeError('INVALID_FILE', 'Cannot edit squad number for a free-agent player without an active contract.');
     }
-    assertSafeInt('squadNumber', patch.squadNumber, 1, 99);
+  }
+  for (const key of Object.keys(PLAYER_DRAFT_NUMBER_RANGES) as PlayerDraftNumberKey[]) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    if (base && readPlayerDraftNumber(base, key) == null) {
+      throw new FM2013DecodeError('INVALID_FILE', `Field "${key}" is not available on this player.`);
+    }
+    const [min, max] = PLAYER_DRAFT_NUMBER_RANGES[key];
+    assertSafeInt(key, value, min, max);
+  }
+  if (patch.contractExpiresAt !== undefined) {
+    if (base && base.contract?.expiresAt == null) {
+      throw new FM2013DecodeError('INVALID_FILE', 'Player has no known contract expiry date to edit.');
+    }
+    assertValidIsoDate('contractExpiresAt', patch.contractExpiresAt);
   }
   if (patch.positions) {
     for (const [k, v] of Object.entries(patch.positions)) {
@@ -280,9 +292,7 @@ function assertKnownNestedPatch(value: unknown, base: object | null | undefined,
 
 function normalizePlayerPatch(base: DecodedSavePlayer, merged: PlayerDraftPatch): PlayerDraftPatch | null {
   assertKnownPatchKeys(merged, [
-    'actualCa', 'potentialAbility', 'homeReputation', 'currentReputation', 'worldReputation',
-    'morale', 'marketValueGbp', 'heightCm', 'weightKg', 'leftFoot', 'rightFoot',
-    'intCaps', 'intGoals', 'weeklyWageGbp', 'contractExpiresAt', 'squadNumber',
+    ...Object.keys(PLAYER_DRAFT_NUMBER_RANGES), 'contractExpiresAt',
     'positions', 'attributes', 'hiddenPlaying', 'personality'
   ], 'player');
   assertKnownNestedPatch(merged.positions, base.positions, 'player.positions');
@@ -295,27 +305,12 @@ function normalizePlayerPatch(base: DecodedSavePlayer, merged: PlayerDraftPatch)
   }
   validatePlayerDraftPatch(merged, base);
   const out: Record<string, unknown> = {};
-  const scalarPairs: ReadonlyArray<readonly [keyof PlayerDraftPatch, unknown]> = [
-    ['actualCa', base.actualCa],
-    ['potentialAbility', base.potentialAbility],
-    ['homeReputation', base.homeReputation],
-    ['currentReputation', base.currentReputation],
-    ['worldReputation', base.worldReputation],
-    ['morale', base.morale],
-    ['marketValueGbp', base.marketValueGbp],
-    ['heightCm', base.heightCm],
-    ['weightKg', base.weightKg],
-    ['leftFoot', base.leftFoot],
-    ['rightFoot', base.rightFoot],
-    ['intCaps', base.intCaps],
-    ['intGoals', base.intGoals],
-    ['weeklyWageGbp', base.contract?.weeklyWageGbp ?? null],
-    ['contractExpiresAt', base.contract?.expiresAt ?? null],
-    ['squadNumber', base.squadNumber]
-  ];
-  for (const [k, baseVal] of scalarPairs) {
-    const nextVal = merged[k];
-    if (nextVal !== undefined && nextVal !== baseVal) out[k] = nextVal;
+  for (const key of Object.keys(PLAYER_DRAFT_NUMBER_RANGES) as PlayerDraftNumberKey[]) {
+    const next = merged[key];
+    if (next !== undefined && next !== readPlayerDraftNumber(base, key)) out[key] = next;
+  }
+  if (merged.contractExpiresAt !== undefined && merged.contractExpiresAt !== base.contract?.expiresAt) {
+    out.contractExpiresAt = merged.contractExpiresAt;
   }
 
   if (merged.positions) {
@@ -880,17 +875,18 @@ export function buildPlayerPresetPatch(
   switch (preset) {
     case 'inspire_morale':
       return {
-        morale: 20,
+        ...(player.morale == null ? {} : { morale: 20 }),
         hiddenPlaying: { consistency: 20, importantMatches: 20, injuryProneness: 1 }
       };
     case 'match_ca_to_pa': {
-      const targetCa = Math.max(1, Math.min(200, player.potentialAbility > 0 ? player.potentialAbility : player.actualCa));
-      return { actualCa: targetCa };
+      return player.potentialAbility >= 1 && player.potentialAbility <= 200
+        ? { actualCa: player.potentialAbility } : {};
     }
     case 'wonderkid_pa_200':
+      if (player.potentialAbility < 1) return {};
       return {
-        potentialAbility: 200,
-        actualCa: Math.max(player.actualCa, 155),
+        ...(player.potentialAbility < 200 ? { potentialAbility: 200 } : {}),
+        ...(player.actualCa < 155 ? { actualCa: 155 } : {}),
         attributes: { determination: 20, naturalFitness: 19, workRate: 18 },
         ...(player.personality ? { personality: { ambition: 20, professionalism: 20 } } : {})
       };
@@ -916,7 +912,7 @@ export function buildPlayerPresetPatch(
     case 'natural_all_positions':
       return {
         positions: {
-          GK: player.positions.GK >= 15 ? 20 : player.positions.GK,
+          ...(player.positions.GK >= 15 ? { GK: 20 } : {}),
           SW: 20, DL: 20, DC: 20, DR: 20, DM: 20,
           ML: 20, MC: 20, MR: 20, AML: 20, AMC: 20, AMR: 20,
           ST: 20, WBL: 20, WBR: 20
@@ -926,10 +922,14 @@ export function buildPlayerPresetPatch(
         hiddenPlaying: { versatility: 20 }
       };
     case 'extend_contract_5y': {
-      if (!player.contract) return {};
-      const baseYear = gameDateIso ? Number(gameDateIso.slice(0, 4)) : 2013;
-      const safeYear = Number.isFinite(baseYear) && baseYear >= 1990 && baseYear <= 2150 ? baseYear + 5 : 2018;
-      return { contractExpiresAt: `${safeYear}-06-30` };
+      const expiry = player.contract?.expiresAt;
+      if (!expiry || !isoToSiDate(expiry)) return {};
+      const anchor = gameDateIso && isoToSiDate(gameDateIso) && gameDateIso > expiry ? gameDateIso : expiry;
+      const year = Number(anchor.slice(0, 4)) + 5;
+      const monthDay = anchor.slice(4);
+      let next = `${year}${monthDay}`;
+      if (monthDay === '-02-29' && !isoToSiDate(next)) next = `${year}-02-28`;
+      return isoToSiDate(next) ? { contractExpiresAt: next } : {};
     }
   }
 }
@@ -975,18 +975,17 @@ export function buildClubSquadPresetOverlay(
     if (player.clubUid !== clubUid) continue;
     let delta: PlayerDraftPatch = {};
     if (preset === 'inspire_team') {
-      delta = { morale: 20 };
+      delta = player.morale == null ? {} : { morale: 20 };
     } else if (preset === 'heal_fitness_morale_team') {
       delta = {
-        morale: 20,
+        ...(player.morale == null ? {} : { morale: 20 }),
         attributes: { stamina: Math.max(player.attributes.stamina, 18), naturalFitness: Math.max(player.attributes.naturalFitness, 18) },
         hiddenPlaying: { injuryProneness: 1 }
       };
     } else if (preset === 'match_squad_ca_pa') {
-      const targetCa = Math.max(1, Math.min(200, player.potentialAbility > 0 ? player.potentialAbility : player.actualCa));
-      delta = { actualCa: targetCa };
+      delta = buildPlayerPresetPatch(player, 'match_ca_to_pa');
     }
-    nextPlayers[player.uid] = mergePlayerPatch(nextPlayers[player.uid], delta);
+    if (Object.keys(delta).length > 0) nextPlayers[player.uid] = mergePlayerPatch(nextPlayers[player.uid], delta);
   }
 
   return {

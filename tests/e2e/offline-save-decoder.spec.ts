@@ -418,11 +418,13 @@ test('P0 unified SaveSession (S01-S08): non-remounting continuity, decoupled clu
   await expect(modal.getByLabel('Professionalism', { exact: true })).toBeVisible();
   await sectionTabs.getByRole('tab', { name: 'Hidden Playing Traits (1–20)' }).click();
   await expect(modal.getByLabel('Consistency', { exact: true })).toBeVisible();
-  await sectionTabs.getByRole('tab', { name: 'Ability, Reputation & Bio' }).click();
-  await expect(modal.getByLabel('Actual CA (1–200)')).toHaveValue('191');
-  await expect(modal.getByLabel('Actual PA (1–200)')).toHaveValue('198');
+  await sectionTabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
+  await expect(modal.getByLabel('Draft CA (1–200)')).toHaveValue('191');
+  await expect(modal.getByLabel('Draft PA (1–200)')).toHaveValue('198');
   await modal.getByRole('tab', { name: 'Quick presets' }).click();
   await modal.getByRole('button', { name: 'Inspire morale' }).click();
+  await expect(modal.getByRole('button', { name: 'Apply preset to draft' })).toBeEnabled();
+  await modal.getByRole('button', { name: 'Apply preset to draft' }).click();
   await modal.getByRole('button', { name: 'Done' }).click();
   await expect(modal).toHaveCount(0);
 
@@ -700,7 +702,7 @@ test('editor record navigation shares a single draft across player and club reco
   await expect(clubTab).toBeFocused();
   await dialog.getByLabel('Balance (£)').fill('120000000');
   await playerTab.click();
-  await expect(dialog.getByLabel('Actual CA (1–200)')).toHaveValue('191');
+  await expect(dialog.getByLabel('Draft CA (1–200)')).toHaveValue('191');
   await dialog.getByLabel('Find record by name or UID').fill('#9001');
   await dialog.getByRole('group', { name: 'Matching records' }).getByRole('button', { name: /Northbridge Athletic/ }).click();
   await expect(records.locator('button[aria-pressed]')).toHaveCount(2);
@@ -740,7 +742,7 @@ test('Classic Editor shares Quick Edit records and draft state across workspaces
   await dialog.getByRole('button', { name: 'Open in Classic Editor' }).click();
   await expect(dialog).toHaveCount(0);
   const editor = page.locator('.editor-workspace-body');
-  await expect(editor.getByLabel('Actual CA (1–200)')).toHaveValue('191');
+  await expect(editor.getByLabel('Draft CA (1–200)')).toHaveValue('191');
   await editor.getByLabel('Record type').selectOption('club');
   await editor.getByLabel('Find record by name or UID').fill('Northbridge');
   await editor.getByRole('group', { name: 'Matching records' }).getByRole('button', { name: /Northbridge Athletic/ }).click();
@@ -752,7 +754,7 @@ test('Classic Editor shares Quick Edit records and draft state across workspaces
   await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: 'Classic Editor' }).click();
   await expect(editor.getByLabel('Balance (£)')).toHaveValue('120000000');
   await editor.getByRole('group', { name: 'Open records' }).locator('button[aria-pressed]').filter({ hasText: 'Owen Shaw' }).click();
-  await expect(editor.getByLabel('Actual CA (1–200)')).toHaveValue('191');
+  await expect(editor.getByLabel('Draft CA (1–200)')).toHaveValue('191');
   await toolbar.getByRole('button', { name: 'Realism mode' }).click();
   await expect(editor).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Enable Editor mode' })).toBeVisible();
@@ -790,7 +792,7 @@ test('mass edit requires explicit fields and confirmation and leaves PA and mora
   await expect(toolbar.getByRole('button', { name: 'Undo last edit' })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Done' }).click();
   await row.getByRole('button', { name: 'Edit' }).click();
-  await expect(dialog.getByLabel('Actual CA (1–200)')).toHaveValue('190');
+  await expect(dialog.getByLabel('Draft CA (1–200)')).toHaveValue('190');
   await expect(dialog.getByLabel('Actual PA (1–200)')).toHaveValue(beforePa);
   await expect(dialog.getByLabel('Morale (1–20)')).toHaveValue(beforeMorale);
 });
@@ -839,6 +841,80 @@ test('advanced club mass edit previews exact targets and skips unchanged or unav
 });
 
 
+test('player profile drafts and preset previews preserve unrelated ability fields', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'player-profile.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await toolbar.getByRole('button', { name: 'Editor mode' }).click();
+  const row = page.locator('.save-db-explorer tbody tr', { hasText: 'Owen Shaw' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const modal = page.getByRole('dialog');
+  const tabs = modal.getByRole('tablist', { name: 'Player editor sections' });
+  const ca = await modal.getByLabel('Actual CA (1–200)').inputValue();
+  const pa = await modal.getByLabel('Actual PA (1–200)').inputValue();
+  await modal.getByLabel('Home reputation').fill('7000');
+  await tabs.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Owen Shaw');
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Not decoded');
+  const height = modal.getByLabel('Height (cm)');
+  const weight = modal.getByLabel('Weight (kg)');
+  await height.fill('');
+  await height.pressSequentially('200');
+  await height.press('Enter');
+  await expect(height).toBeFocused();
+  await expect(height).toHaveValue('200');
+  await weight.fill('');
+  await weight.pressSequentially('100');
+  await weight.press('Enter');
+  await expect(weight).toHaveValue('100');
+  await tabs.getByRole('tab', { name: 'Quick presets' }).click();
+  const matchPreset = modal.getByRole('button', { name: 'Match CA to PA' });
+  await matchPreset.focus();
+  await matchPreset.press('Enter');
+  const previewHeading = modal.getByRole('heading', { name: 'Preset change preview (1)' });
+  await expect(previewHeading).toBeFocused();
+  await expect(modal.getByRole('cell', { name: 'Actual CA', exact: true })).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(matchPreset).toBeFocused();
+  await tabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
+  await expect(modal.getByLabel('Actual CA (1–200)')).toHaveValue(ca);
+  await expect(modal.getByLabel('Actual PA (1–200)')).toHaveValue(pa);
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
+  await toolbar.getByRole('button', { name: 'Redo edit' }).click();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await tabs.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.getByLabel('Height (cm)')).toHaveValue('200');
+  await expect(modal.getByLabel('Weight (kg)')).toHaveValue('100');
+  await tabs.getByRole('tab', { name: 'Quick presets' }).click();
+  await matchPreset.click();
+  await modal.getByRole('button', { name: 'Apply preset to draft' }).click();
+  await expect(matchPreset).toBeFocused();
+  await tabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
+  await expect(modal.getByLabel('Draft CA (1–200)')).toHaveValue(pa);
+  await expect(modal.getByLabel('Actual PA (1–200)')).toHaveValue(pa);
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await expect(modal.getByLabel('Actual CA (1–200)')).toHaveValue(ca);
+  await modal.getByLabel('Home reputation').fill('7100');
+  await page.locator('.editor-modal-backdrop').click({ position: { x: 2, y: 2 } });
+  await expect(modal).toHaveCount(0);
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await expect(modal.getByLabel('Home reputation')).toHaveValue('7100');
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await page.locator('.language-switch button[lang="vi"]').click();
+  await row.getByRole('button', { name: 'Chỉnh sửa' }).click();
+  await modal.getByRole('tab', { name: 'Mẫu nhanh' }).click();
+  await modal.getByRole('button', { name: 'Hưng phấn tinh thần' }).click();
+  await expect(modal.getByRole('cell', { name: 'Trận cầu lớn', exact: true })).toBeVisible();
+});
+
+
 test('compact RCA remains unavailable and manual editor development cannot create a save transaction', async ({ page }) => {
   const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
   await page.goto('/#/saves');
@@ -867,7 +943,7 @@ test('compact RCA remains unavailable and manual editor development cannot creat
   await finishing.fill(String(Math.min(20, Number(before) + 1)));
   await expect(panel.locator('.insight-line').filter({ hasText: 'Advisory RCA before / after' })).toBeVisible();
   await expect(toolbar.getByRole('button', { name: 'Undo last edit' })).toBeDisabled();
-  await tabs.getByRole('tab', { name: 'Ability, Reputation & Bio' }).click();
+  await tabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
   await expect(dialog.getByLabel('Actual CA (1–200)')).toHaveValue(ca);
   await expect(dialog.getByLabel('Actual PA (1–200)')).toHaveValue(pa);
   await dialog.getByRole('button', { name: 'Done' }).click();

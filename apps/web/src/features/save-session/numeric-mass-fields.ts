@@ -4,6 +4,7 @@ import type { DecodedSavePlayer, DecodedSaveStaff, DecodedSaveClub,
 import { HIDDEN_KEYS, PERSONALITY_KEYS, POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from './staff-attribute-fields';
 import type { NumericMassField } from './numeric-mass-edit';
+import { PLAYER_SCALAR_FIELDS } from './player-scalar-fields';
 
 type PlayerField = NumericMassField<DecodedSavePlayer, PlayerDraftPatch>;
 type StaffField = NumericMassField<DecodedSaveStaff, StaffDraftPatch>;
@@ -17,16 +18,7 @@ const clubField = (id: string, label: string, group: string, read: ClubField['re
   ({ id, label, group, read, patch });
 
 export const PLAYER_MASS_FIELDS: readonly PlayerField[] = [
-  playerField('actualCa', 'Actual CA', 'Ability', p => p.actualCa, value => ({ actualCa: value })),
-  playerField('potentialAbility', 'Actual PA', 'Ability', p => p.potentialAbility, value => ({ potentialAbility: value })),
-  playerField('morale', 'Morale', 'Ability', p => p.morale, value => ({ morale: value })),
-  playerField('homeReputation', 'Home reputation', 'Ability', p => p.homeReputation, value => ({ homeReputation: value })),
-  playerField('currentReputation', 'Current reputation', 'Ability', p => p.currentReputation, value => ({ currentReputation: value })),
-  playerField('worldReputation', 'World reputation', 'Ability', p => p.worldReputation, value => ({ worldReputation: value })),
-  playerField('marketValueGbp', 'Market value (£)', 'Active Contract', p => p.marketValueGbp, value => ({ marketValueGbp: value })),
-  playerField('weeklyWageGbp', 'Weekly wage (£)', 'Active Contract', p => p.contract?.weeklyWageGbp, value => ({ weeklyWageGbp: value })),
-  playerField('leftFoot', 'Left foot', 'Positions & Feet', p => p.leftFoot, value => ({ leftFoot: value })),
-  playerField('rightFoot', 'Right foot', 'Positions & Feet', p => p.rightFoot, value => ({ rightFoot: value })),
+  ...PLAYER_SCALAR_FIELDS.filter(field => field.massEditable),
   ...Object.entries(ATTRIBUTE_GROUPS).flatMap(([group, keys]) => keys.filter(key => key !== 'punching').map(key =>
     playerField('attribute.' + key, ATTRIBUTE_LABELS[key], group, p => p.attributes[key], value => ({ attributes: { [key]: value } })))),
   ...HIDDEN_KEYS.map(({ key, label }) => playerField('hidden.' + key, label, 'Hidden Playing Traits (1–20)',
