@@ -171,7 +171,7 @@ function SquadWorkspaceView({
           {section === 'briefing' && <StaffBriefing dataset={dataset} plan={plan} active={active} solution={solution}
             scenario={tacticalScenarios[active]} database={isDecodedSource ? activeDecodedSave : null} onNavigate={changeSection}/>}
           {visited.has('matchday') && <div hidden={section !== 'matchday'}>
-            <MatchdayWorkspace key={lineupContextKey} dataset={dataset} plan={plan} solution={solution} database={isDecodedSource ? activeDecodedSave : null}/>
+            <MatchdayWorkspace key={lineupContextKey} dataset={dataset} plan={plan} active={active} solution={solution} database={isDecodedSource ? activeDecodedSave : null} onOpenPlayer={onOpenPlayer}/>
           </div>}
           {visited.has('set-pieces') && <div hidden={section !== 'set-pieces'}><SetPiecePlanner key={lineupContextKey} roster={dataset.players} solution={solution}/></div>}
           {visited.has('planning') && <div hidden={section !== 'planning'}><ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}

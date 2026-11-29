@@ -17,6 +17,20 @@ describe('ManagerHub internationalization',()=>{
     }
     expect(Object.values(vi).every(x=>x.trim().length>0)).toBe(true);
   });
+  it('loads feature copy without overwriting core attribute labels', async () => {
+    const previous = i18n.language;
+    try {
+      await import('./register-save-db-i18n');
+      await import('./register-workbench-i18n');
+      await i18n.changeLanguage('vi');
+      expect(i18n.t('Balance')).toBe('Thăng bằng');
+      expect(i18n.t('Cash balance')).toBe('Số dư');
+      expect(i18n.t('High line with low pressing')).not.toBe('High line with low pressing');
+      expect(i18n.t('Save decoding progress')).toBe('Tiến độ giải mã save');
+      await i18n.changeLanguage('en');
+      expect(i18n.t('High line with low pressing')).toBe('High line with low pressing');
+    } finally { await i18n.changeLanguage(previous); }
+  });
   it('changes live translations without changing source data or metrics',async()=>{
     const previous=i18n.language;
     try{

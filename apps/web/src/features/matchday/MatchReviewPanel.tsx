@@ -1,0 +1,42 @@
+import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { buildMatchReview, createMatchReviewCsv, matchReviewFilename, type MatchReviewInput, type PlayerDataset, type SquadPlanConfig, type SquadPlanKey, type SquadSolution } from '@managerhub/domain';
+import { Button } from '@managerhub/ui';
+import { downloadContent } from '../../download-content';
+
+const NUMBERS = [
+  ['goalsFor', 'Goals for', 99], ['goalsAgainst', 'Goals against', 99],
+  ['shotsFor', 'Shots for', 999], ['shotsAgainst', 'Shots against', 999], ['possession', 'Possession (%)', 100]
+] as const;
+const NOTES = [['intention', 'Intended approach'], ['observation', 'Observed match notes'], ['nextAdjustment', 'Next adjustment']] as const;
+
+export function MatchReviewPanel({ dataset, plan, active, solution }: {
+  readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly active: SquadPlanKey; readonly solution: SquadSolution | null;
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<MatchReviewInput>(() => ({ opponent: '', matchDate: '', goalsFor: null, goalsAgainst: null,
+    shotsFor: null, shotsAgainst: null, possession: null, intention: '', observation: '', nextAdjustment: '' }));
+  const [error, setError] = useState(false);
+  const report = useMemo(() => buildMatchReview(dataset, plan, active, solution, draft), [dataset, plan, active, solution, draft]);
+  if (!solution?.complete) return <p role="status">{t('A complete starting eleven is required.')}</p>;
+  return <div className="editor-section">
+    <h3>{t('Post-match review')}</h3>
+    <p className="module-disclaimer">{t('Record your own match observations against the currently selected draft XI. Blank metrics remain unknown. Actual lineup, event data, xG and PPDA are not decoded; these notes are not verified match data.')}</p>
+    <p>{t('Plan')} {active} · {plan.formation} · {t('Assigned starting eleven')}</p>
+    <div className="editor-field-grid">
+      <label className="editor-field"><span>{t('Opponent name')}</span><input value={draft.opponent} maxLength={120} onChange={event => setDraft(previous => ({ ...previous, opponent: event.target.value }))}/></label>
+      <label className="editor-field"><span>{t('Observed match date')}</span><input type="date" value={draft.matchDate} onChange={event => setDraft(previous => ({ ...previous, matchDate: event.target.value }))}/></label>
+      {NUMBERS.map(([key, label, max]) => <label key={key} className="editor-field"><span>{t(label)}</span>
+        <input type="number" min={0} max={max} step={1} value={draft[key] ?? ''} placeholder="—" onChange={event => setDraft(previous => ({ ...previous, [key]: event.target.value === '' ? null : Number(event.target.value) }))}/></label>)}
+    </div>
+    {NOTES.map(([key, label]) => <label className="editor-field" key={key}><span>{t(label)}</span><textarea rows={3} maxLength={2000}
+      value={draft[key]} onChange={event => setDraft(previous => ({ ...previous, [key]: event.target.value }))}/></label>)}
+    {!report && <p role="status">{t('Enter an opponent, valid match date and at least one observation. Complete both score fields if recording a score.')}</p>}
+    <Button type="button" disabled={!report} onClick={() => {
+      if (!report) return;
+      try { downloadContent(createMatchReviewCsv(report), 'text/csv;charset=utf-8', matchReviewFilename(dataset.fileName)); setError(false); }
+      catch { setError(true); }
+    }}>{t('Export match review as CSV')}</Button>
+    {error && <p role="alert">{t('Could not create this report. Your squad plans are unchanged.')}</p>}
+  </div>;
+}

@@ -42,3 +42,6 @@ export * from './club-continuity';
 
 export * from './tactical-advisor';
 export * from './staff-briefing';
+
+export * from './training-focus';
+export * from './match-review';

@@ -4,7 +4,7 @@ import { FEATURES, FEATURE_GROUPS } from '@managerhub/domain';
 import { Icon, Status, Surface } from '@managerhub/ui';
 
 // Keep this product-directory indicator aligned with the acceptance ledger.
-const IN_DEVELOPMENT = new Set(['MH-01', 'MH-02', 'MH-03', 'MH-04', 'MH-05', 'MH-06', 'MH-07', 'MH-08', 'MH-09', 'MH-10', 'MH-11', 'MH-12', 'MH-13', 'MH-14', 'MH-16', 'MH-17', 'MH-19', 'MH-20', 'MH-21', 'MH-22', 'MH-23', 'MH-24', 'MH-25', 'MH-26', 'MH-27']);
+const IN_DEVELOPMENT = new Set(['MH-01', 'MH-02', 'MH-03', 'MH-04', 'MH-05', 'MH-06', 'MH-07', 'MH-08', 'MH-09', 'MH-10', 'MH-11', 'MH-12', 'MH-13', 'MH-14', 'MH-15', 'MH-16', 'MH-17', 'MH-18', 'MH-19', 'MH-20', 'MH-21', 'MH-22', 'MH-23', 'MH-24', 'MH-25', 'MH-26', 'MH-27']);
 
 function Systems() {
   const { t } = useTranslation();
