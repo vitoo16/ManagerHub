@@ -4,6 +4,7 @@ import type { DecodedSavePlayer, DecodedSaveStaff, DecodedSaveClub,
 import { HIDDEN_KEYS, PERSONALITY_KEYS, POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from './staff-attribute-fields';
 import type { NumericMassField } from './numeric-mass-edit';
+import { CLUB_SCALAR_FIELDS } from './club-scalar-fields';
 import { STAFF_SCALAR_FIELDS } from './staff-scalar-fields';
 import { PLAYER_SCALAR_FIELDS } from './player-scalar-fields';
 
@@ -15,9 +16,6 @@ const playerField = (id: string, label: string, group: string, read: PlayerField
   ({ id, label, group, read, patch });
 const staffField = (id: string, label: string, group: string, read: StaffField['read'], patch: StaffField['patch']): StaffField =>
   ({ id, label, group, read, patch });
-const clubField = (id: string, label: string, group: string, read: ClubField['read'], patch: ClubField['patch']): ClubField =>
-  ({ id, label, group, read, patch });
-
 export const PLAYER_MASS_FIELDS: readonly PlayerField[] = [
   ...PLAYER_SCALAR_FIELDS.filter(field => field.massEditable),
   ...Object.entries(ATTRIBUTE_GROUPS).flatMap(([group, keys]) => keys.filter(key => key !== 'punching').map(key =>
@@ -36,13 +34,4 @@ export const STAFF_MASS_FIELDS: readonly StaffField[] = [
     s => s.attributes?.[key], value => ({ attributes: { [key]: value } })))
 ];
 
-export const CLUB_MASS_FIELDS: readonly ClubField[] = [
-  clubField('balanceGbp', 'Balance (£)', 'Finances', c => c.financeType === 'none' ? null : c.balanceGbp, value => ({ balanceGbp: value })),
-  clubField('transferBudgetGbp', 'Transfer budget (£)', 'Finances', c => c.financeType === 'full' ? c.transferBudgetGbp : null, value => ({ transferBudgetGbp: value })),
-  clubField('transferBudgetSeasonGbp', 'Season transfer budget (£)', 'Finances', c => c.financeType === 'full' ? c.transferBudgetSeasonGbp : null, value => ({ transferBudgetSeasonGbp: value })),
-  clubField('weeklyWageBudgetGbp', 'Wage budget (£)', 'Finances', c => c.financeType === 'full' ? c.weeklyWageBudgetGbp : null, value => ({ weeklyWageBudgetGbp: value })),
-  clubField('trainingFacilities', 'Training facilities', 'Facilities', c => c.trainingFacilities, value => ({ trainingFacilities: value })),
-  clubField('youthFacilities', 'Youth facilities', 'Facilities', c => c.youthFacilities, value => ({ youthFacilities: value })),
-  clubField('youthCoaching', 'Youth coaching', 'Facilities', c => c.youthCoaching, value => ({ youthCoaching: value })),
-  clubField('youthRecruitment', 'Youth recruitment', 'Facilities', c => c.youthRecruitment, value => ({ youthRecruitment: value }))
-];
+export const CLUB_MASS_FIELDS: readonly ClubField[] = CLUB_SCALAR_FIELDS;
