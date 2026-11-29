@@ -5,7 +5,11 @@ import vi from '../apps/web/src/i18n/vi';
 import historicalVi from '../apps/web/src/i18n/historical-vi';
 import saveDbVi from '../apps/web/src/i18n/save-db-vi';
 
-const vietnamese = { ...vi, ...historicalVi, ...saveDbVi };
+import workbenchVi from '../apps/web/src/i18n/workbench-vi';
+import clubPlanningVi from '../apps/web/src/i18n/club-planning-vi';
+import setPieceVi from '../apps/web/src/i18n/set-piece-vi';
+
+const vietnamese = { ...vi, ...historicalVi, ...saveDbVi, ...workbenchVi, ...clubPlanningVi, ...setPieceVi };
 
 type KeyUse = { key: string; file: string; line: number };
 type DynamicKeyUse = { file: string; line: number };

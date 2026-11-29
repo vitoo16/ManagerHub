@@ -22,6 +22,7 @@ import './squad-workspace.css';
 registerSaveDbI18n();
 registerWorkbenchI18n();
 
+const SetPiecePlanner = lazy(() => import('./features/squad-planner/components/SetPiecePlanner'));
 const ClubPlanningPanel = lazy(() => import('./features/club-planning/ClubPlanningPanel'));
 const TacticalLab = lazy(() => import('./features/squad-planner/components/TacticalLab'));
 const PinEditor = lazy(() => import('./features/squad-planner/components/PinEditor'));
@@ -34,7 +35,8 @@ const SQUAD_SECTIONS = [
   { id: 'tactics', label: 'Tactical Lab' },
   { id: 'compare', label: 'Plan comparison' },
   { id: 'coverage', label: 'Position coverage and blockers' },
-  { id: 'planning', label: 'Club planning' }
+  { id: 'planning', label: 'Club planning' },
+  { id: 'set-pieces', label: 'Set pieces' }
 ] as const;
 type SquadSection = typeof SQUAD_SECTIONS[number]['id'];
 
@@ -167,6 +169,8 @@ function SquadWorkspaceView({
           </div>}
           {section === 'compare' && solutions && <ScenarioComparison left={solutions.A} right={solutions.B}/>}
           {section === 'coverage' && <PositionCoverageTable solution={solution}/>}
+          {section === 'set-pieces' && <SetPiecePlanner key={dataset.fileName + ':' + dataset.importedAt + ':' + active + ':' + plan.formation + ':' + solution?.lineup.map(slot => slot.playerId).join(',')}
+            roster={dataset.players} solution={solution}/>}
           {section === 'planning' && <ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}
             database={activeDecodedSave} clubUid={clubFilterUid} roster={dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}
         </Suspense>
