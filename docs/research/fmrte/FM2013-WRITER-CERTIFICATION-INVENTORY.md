@@ -48,7 +48,7 @@ The historical one-player CA experiment recorded on the local research branch at
 
 Read-only inspection on Windows checked six local inputs, five unique by SHA-256. They were all AFE v4. Three unique inputs reported `13.3.3`, one reported `13.3`, and one had no summary version. None declared `13.3.3f359652`. The current writer rejected the authentic career save at its build gate before signing, and both the in-memory bytes and original file digest matched afterwards.
 
-The general experimental copy writer requires the exact build in the save metadata. The local workflow below admits one individually reviewed source through independent evidence of the producing executable. The current real-game roundtrip evidence covers a single CA increase. A decrease and a two-player mixed batch also passed on the same source in memory. Independent in-game readback for those cases, in-game recovery testing and broader compatibility remain open.
+The general experimental copy writer requires the exact build in the save metadata. The local workflow below admits one individually reviewed source through independent evidence of the producing executable. Real-game roundtrips cover a single CA increase, a single CA decrease and a two-player mixed batch on the enrolled source. FM2013 also opened a restored copy with the same SHA-256 as that source. Broader field and build compatibility remain open.
 
 ## Local CA certification workflow
 
@@ -85,3 +85,17 @@ The Windows publication test forces a separate publisher process to exit after t
 File-backed inspection of FMRTE 13.3.3.62 identified build-local method `0x0600103c` (`Player.ExportToXML`). It appends XML values in this order, matching the adjacent elements in the retained exports: `PA`, `CA`, `Price`, `Height`. The respective getter calls occur at IL offsets `0x0452`, `0x048b`, `0x04c4` and `0x04fd`. The `Price` slot calls `Player.get_AskValue` (`0x06000fea`). That path delegates to a calculation that uses `Player.get_Value` as an input and also accesses player reputation, team reputation, contract or transfer state and clause values. `Player.get_Value` (`0x06000fe8`) is separately implemented and reads a value through the player's memory address.
 
 The retained real exports show XML asking value changing from 104,753,773 to 105,363,110 in the historical CA experiment, while the stored market-value field and FMRTE grid Value were stable. The XML field is an asking-value output. The precise input contribution to that historical change and its currency semantics were not established. No XML asking-value field is exposed as a native writer target.
+
+## Authenticated CA decrease and mixed-batch game roundtrips
+
+Both approved local copies were written on commit `d61f17997e671c457305c651d6b00ef30c0bad01`. The initial outputs differed from the source by one CA byte in the decrease case and two in the mixed batch. In each case, 64 HMAC bytes changed and the remaining 773 archive members were byte-identical. A fresh decode preserved every unrelated player, staff, club and stadium record. All preexisting Phase D source hashes matched.
+
+On build `13.3.3f359652`, FM2013 opened the byte-identical recovery copy at 10:00 on 17 July 2012. For each edited output, the test accepted the three managers' default season expectations, advanced from 10:00 to 12:00 and saved to a separate file. After the game fully exited, one new process reopened each resaved file at 12:00, with FMRTE 13.3.3.62 reattached for each readback.
+
+| Scenario | Original CA | CA before simulation | CA after resave and restart | PA across reads |
+| --- | ---: | ---: | ---: | ---: |
+| Single decrease | 180 | 179 | 179 | 180 |
+| Mixed batch, increase | 158 | 159 | 159 | 172 |
+| Mixed batch, decrease | 175 | 174 | 174 | 178 |
+
+FMRTE grid Value and the decoded stored market value for the three players agreed with their respective baselines across the observed stages. The other case's selected players served as controls in each resaved file. Both game-resaved files passed HMAC-SHA512 verification, and all three CA, PA and stored value records matched the expectations for their case. These results cover the tested CA scenarios on one Windows build and source. Wider field and source coverage remains pending.
