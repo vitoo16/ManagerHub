@@ -10,6 +10,7 @@ export * from './staff-training';
 export * from './ability-budget';
 export * from './player-development';
 export * from './development-report';
+export * from './club-planning';
 export * from './development-scenario-library';
 export { getEditionRoles, getRoleDutyProfile, FM2013_ROLE_POSITIONS, FM2013_ROLE_REFERENCES, type EditionRole, type RoleDuty, type RolePosition } from './football-role-registry';
 export * from './player-library';

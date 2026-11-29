@@ -1115,3 +1115,32 @@ test('stadium editor preserves identity and source provenance while editing capa
   await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
   await toolbar.getByRole('button', { name: 'Redo edit' }).click();
 });
+
+test('club planning uses the active save for runway and single-transfer scenarios without draft edits', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'club-planning.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await page.goto('/#/squad');
+  const tabs = page.getByRole('tablist', { name: 'Squad planner sections' });
+  await tabs.getByRole('tab', { name: 'Club planning' }).click();
+  await expect(page.getByRole('table', { name: 'Contract runway' })).toBeVisible();
+  const planning = page.getByRole('tablist', { name: 'Club planning sections' });
+  await planning.getByRole('tab', { name: 'Transfer what-if' }).click();
+  await page.getByLabel('Find transfer player').fill('Mateo Silva');
+  await page.getByLabel('Player', { exact: true }).selectOption('20001');
+  await page.getByLabel('Upfront cost (£)').fill('1000000');
+  await page.getByLabel('New weekly club wage (£)').fill('20000');
+  await page.getByRole('button', { name: 'Evaluate transfer scenario' }).click();
+  const result = page.getByRole('region', { name: 'Transfer scenario result' });
+  await expect(result).toBeVisible();
+  await expect(result).toContainText('12 → 13');
+  await expect(result.getByRole('table', { name: 'Hypothetical starting eleven' })).toBeVisible();
+  await expect(result).not.toContainText(/Actual CA|Actual PA/);
+  await planning.getByRole('tab', { name: 'Youth pipeline' }).click();
+  await expect(page.getByLabel('Maximum age')).toBeVisible();
+  await expect(toolbar).not.toContainText('unsaved edits');
+});
