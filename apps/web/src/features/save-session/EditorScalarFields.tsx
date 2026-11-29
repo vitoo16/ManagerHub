@@ -2,12 +2,12 @@ import { useTranslation } from 'react-i18next';
 import { EditorNumberField } from './EditorNumberField';
 import type { NumericMassField } from './numeric-mass-edit';
 
-export interface ScalarEditorField<RecordType, Patch> extends NumericMassField<RecordType, Patch> {
+export type ScalarEditorField<RecordType, Patch> = NumericMassField<RecordType, Patch> & {
   readonly min: number;
   readonly max: number;
   readonly step?: number;
   readonly suffix?: string;
-}
+};
 
 interface Props<RecordType, Patch> {
   readonly record: RecordType;
