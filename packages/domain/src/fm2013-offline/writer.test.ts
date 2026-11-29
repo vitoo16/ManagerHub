@@ -343,10 +343,11 @@ describe('FM2013 P0 integrity, mode-independent persistence, transactions, and l
   it('requires a reviewed digest, a changed CA and the exact executable for certification', async () => {
     const bytes = await buildSyntheticFm2013Save({ gameVersion: '13.3.3' });
     const original = bytes.slice();
+    const target = { uid: 10011, before: 168, after: 169 };
     const options = {
       reviewedSourceSha256: 'a'.repeat(64),
       outputFileName: 'certification-copy.fm',
-      target: { uid: 10011, before: 168, after: 169 }
+      targets: [target]
     };
     const fakeExecutable = new Uint8Array(16);
 
@@ -355,8 +356,14 @@ describe('FM2013 P0 integrity, mode-independent persistence, transactions, and l
       ...options, reviewedSourceSha256: 'unknown'
     })).rejects.toThrow('exact source digest');
     await expect(writeFm2013CaCertificationCopy(bytes, fakeExecutable, {
-      ...options, target: { ...options.target, after: 168 }
-    })).rejects.toThrow('one valid CA change');
+      ...options, targets: [{ ...target, after: 168 }]
+    })).rejects.toThrow('valid CA changes');
+    await expect(writeFm2013CaCertificationCopy(bytes, fakeExecutable, {
+      ...options, targets: [...options.targets, { ...target, after: 170 }]
+    })).rejects.toThrow('distinct player UIDs');
+    await expect(writeFm2013CaCertificationCopy(bytes, fakeExecutable, {
+      ...options, targets: []
+    })).rejects.toThrow('one to four CA changes');
     await expect(writeFm2013CaCertificationCopy(bytes, fakeExecutable, options))
       .rejects.toThrow('verified FM2013 executable');
     expect(bytes).toEqual(original);
@@ -418,7 +425,7 @@ describe('FM2013 P0 integrity, mode-independent persistence, transactions, and l
     expect(new DataView(derived.buffer).getUint16(8, true)).toBe(0x20);
   });
 
-  it('preserves PA, marketValueGbp (Price), and all unrelated raw member bytes across controlled CA increase & decrease cases (P0)', async () => {
+  it('preserves PA, stored marketValueGbp, and all unrelated raw member bytes across controlled CA increase & decrease cases (P0)', async () => {
     const saveBytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe', gameVersion: '13.3.3f359652' });
     const baseDb = await decodeFm2013Save(saveBytes, {
       fileName: 'ca-controlled.fm',
@@ -466,7 +473,7 @@ describe('FM2013 P0 integrity, mode-independent persistence, transactions, and l
     expect(totalPayloadDiffBytes).toBeGreaterThan(0);
     expect(totalPayloadDiffBytes).toBeLessThanOrEqual(4);
 
-    // Re-decode and verify PA invariance, marketValueGbp (Price) invariance, and untouched player identity
+    // Re-decode and verify PA invariance, stored marketValueGbp invariance, and untouched player identity
     const afterDb = await decodeFm2013Save(written.bytes, {
       fileName: 'ca-controlled-edited.fm',
       signingKey: SYNTHETIC_TEST_HMAC_KEY

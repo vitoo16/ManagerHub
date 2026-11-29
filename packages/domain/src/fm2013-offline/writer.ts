@@ -406,21 +406,27 @@ interface CaCertificationTarget {
 interface CaCertificationCopyOptions {
   readonly reviewedSourceSha256: string;
   readonly outputFileName: string;
-  readonly target: CaCertificationTarget;
+  readonly targets: readonly CaCertificationTarget[];
 }
 
 /** Research caller supplies a digest already bound to independently observed Save As evidence. */
 export async function writeFm2013CaCertificationCopy(
   source: Uint8Array,
   executable: Uint8Array,
-  { reviewedSourceSha256, outputFileName, target }: CaCertificationCopyOptions
+  { reviewedSourceSha256, outputFileName, targets }: CaCertificationCopyOptions
 ): Promise<WrittenFm2013SaveResult> {
-  if (!/^[a-f0-9]{64}$/u.test(reviewedSourceSha256) ||
-      !Number.isSafeInteger(target.uid) || target.uid < 1 ||
-      !Number.isInteger(target.before) || target.before < 1 || target.before > 200 ||
-      !Number.isInteger(target.after) || target.after < 1 || target.after > 200 ||
-      target.before === target.after) {
-    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'An exact source digest and one valid CA change are required.');
+  if (!/^[a-f0-9]{64}$/u.test(reviewedSourceSha256) || targets.length < 1 || targets.length > 4) {
+    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'An exact source digest and one to four CA changes are required.');
+  }
+  const changes = targets.map(target => ({ ...target }));
+  const seen = new Set<number>();
+  for (const { uid, before, after } of changes) {
+    if (!Number.isSafeInteger(uid) || uid < 1 || seen.has(uid) ||
+        !Number.isInteger(before) || before < 1 || before > 200 ||
+        !Number.isInteger(after) || after < 1 || after > 200 || before === after) {
+      throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Certification requires distinct player UIDs and valid CA changes.');
+    }
+    seen.add(uid);
   }
   if (await computeSha256Hex(executable) !== fm2013Profile.binarySha256 ||
       fm2013Profile.build !== FM2013_EXPERIMENTAL_WRITE_BUILD) {
@@ -430,8 +436,8 @@ export async function writeFm2013CaCertificationCopy(
   try {
     return await writeOfflineCopy(source, {
       ...EMPTY_SAVE_DRAFT_OVERLAY,
-      players: { [target.uid]: { actualCa: target.after } }
-    }, { signingKey, outputFileName, expectedOriginalSha256: reviewedSourceSha256 }, target);
+      players: Object.fromEntries(changes.map(({ uid, after }) => [uid, { actualCa: after }]))
+    }, { signingKey, outputFileName, expectedOriginalSha256: reviewedSourceSha256 }, changes);
   } finally {
     signingKey.fill(0);
   }
@@ -441,7 +447,7 @@ async function writeOfflineCopy(
   source: BinarySliceSource,
   overlay: SaveDraftOverlay,
   options: WritePatchedFm2013SaveOptions,
-  certification?: CaCertificationTarget
+  certification?: readonly CaCertificationTarget[]
 ): Promise<WrittenFm2013SaveResult> {
   if (!(options.signingKey instanceof Uint8Array) || options.signingKey.byteLength !== 32) {
     throw new FM2013DecodeError(
@@ -508,7 +514,7 @@ async function writeOfflineCopy(
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Source changed during write preparation.');
   }
   if (certification && (baseDb.source.gameDbVersion !== 0x774 ||
-      baseDb.players.find(player => player.uid === certification.uid)?.actualCa !== certification.before)) {
+      certification.some(({ uid, before }) => baseDb.players.find(player => player.uid === uid)?.actualCa !== before))) {
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Certification layout or reviewed baseline CA does not match.');
   }
   const normalized = normalizeOverlayAgainstDatabase(baseDb, overlay);
@@ -545,12 +551,16 @@ async function writeOfflineCopy(
   }
 
   if (certification) {
-    const caOffset = parsed.editableOffsets.playersByUid.get(certification.uid)?.actualCaOffset;
-    const outsideCaUnchanged = caOffset !== undefined &&
-      gameDbBytes.subarray(0, caOffset).every((value, index) => value === patchedGameDb[index]) &&
-      gameDbBytes.subarray(caOffset + 2).every((value, index) => value === patchedGameDb[caOffset + 2 + index]);
-    if (!outsideCaUnchanged) {
-      throw new FM2013DecodeError('CORRUPT_DATABASE', 'Certification patch changed bytes outside the selected CA field.');
+    const playerOffsets = parsed.editableOffsets.playersByUid;
+    const offsets = certification.map(({ uid }) => playerOffsets.get(uid)?.actualCaOffset ?? -1)
+      .sort((a, b) => a - b);
+    let cursor = 0;
+    for (const offset of [...offsets, gameDbBytes.byteLength]) {
+      if (offset < cursor ||
+          !gameDbBytes.subarray(cursor, offset).every((value, index) => value === patchedGameDb[cursor + index])) {
+        throw new FM2013DecodeError('CORRUPT_DATABASE', 'Certification patch changed bytes outside the selected CA fields.');
+      }
+      cursor = offset + 2;
     }
   }
 
