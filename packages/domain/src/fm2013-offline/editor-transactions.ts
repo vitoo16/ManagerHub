@@ -251,30 +251,31 @@ export function validateStaffDraftPatch(patch: StaffDraftPatch, base?: DecodedSa
   }
 }
 
+export const CLUB_DRAFT_NUMBER_RANGES = {
+  balanceGbp: [-1_000_000_000, 1_500_000_000], transferBudgetGbp: [0, 1_500_000_000],
+  transferBudgetSeasonGbp: [0, 1_500_000_000], weeklyWageBudgetGbp: [0, 50_000_000],
+  trainingFacilities: [1, 20], youthFacilities: [1, 20], youthCoaching: [1, 20],
+  youthRecruitment: [1, 20], yearFounded: [1800, 2100]
+} as const;
+export type ClubDraftNumberKey = keyof typeof CLUB_DRAFT_NUMBER_RANGES;
+
+export function readClubDraftNumber(club: DecodedSaveClub, key: ClubDraftNumberKey): number | null {
+  if (key === 'balanceGbp' && club.financeType === 'none') return null;
+  if ((key === 'transferBudgetGbp' || key === 'transferBudgetSeasonGbp' || key === 'weeklyWageBudgetGbp') &&
+      club.financeType !== 'full') return null;
+  return club[key];
+}
+
 export function validateClubDraftPatch(patch: ClubDraftPatch, base?: DecodedSaveClub): void {
-  if (patch.balanceGbp !== undefined) {
-    if (base && base.financeType === 'none') {
-      throw new FM2013DecodeError('INVALID_FILE', 'Club has no finance record in this save.');
+  for (const key of Object.keys(CLUB_DRAFT_NUMBER_RANGES) as ClubDraftNumberKey[]) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    if (base && readClubDraftNumber(base, key) == null) {
+      throw new FM2013DecodeError('INVALID_FILE', `Field "${key}" is not available on this club.`);
     }
-    assertSafeInt('balanceGbp', patch.balanceGbp, -1_000_000_000, 1_500_000_000);
+    const [min, max] = CLUB_DRAFT_NUMBER_RANGES[key];
+    assertSafeInt(key, value, min, max);
   }
-  if (
-    patch.transferBudgetGbp !== undefined ||
-    patch.transferBudgetSeasonGbp !== undefined ||
-    patch.weeklyWageBudgetGbp !== undefined
-  ) {
-    if (base && base.financeType !== 'full') {
-      throw new FM2013DecodeError('INVALID_FILE', 'Transfer and wage budgets require a full club finance record.');
-    }
-    if (patch.transferBudgetGbp !== undefined) assertSafeInt('transferBudgetGbp', patch.transferBudgetGbp, 0, 1_500_000_000);
-    if (patch.transferBudgetSeasonGbp !== undefined) assertSafeInt('transferBudgetSeasonGbp', patch.transferBudgetSeasonGbp, 0, 1_500_000_000);
-    if (patch.weeklyWageBudgetGbp !== undefined) assertSafeInt('weeklyWageBudgetGbp', patch.weeklyWageBudgetGbp, 0, 50_000_000);
-  }
-  if (patch.trainingFacilities !== undefined) assertSafeInt('trainingFacilities', patch.trainingFacilities, 1, 20);
-  if (patch.youthFacilities !== undefined) assertSafeInt('youthFacilities', patch.youthFacilities, 1, 20);
-  if (patch.youthCoaching !== undefined) assertSafeInt('youthCoaching', patch.youthCoaching, 1, 20);
-  if (patch.youthRecruitment !== undefined) assertSafeInt('youthRecruitment', patch.youthRecruitment, 1, 20);
-  if (patch.yearFounded !== undefined) assertSafeInt('yearFounded', patch.yearFounded, 1800, 2100);
 }
 
 export function validateStadiumDraftPatch(patch: StadiumDraftPatch): void {
@@ -398,26 +399,12 @@ function normalizeStaffPatch(base: DecodedSaveStaff, merged: StaffDraftPatch): S
 }
 
 function normalizeClubPatch(base: DecodedSaveClub, merged: ClubDraftPatch): ClubDraftPatch | null {
-  assertKnownPatchKeys(merged, [
-    'balanceGbp', 'transferBudgetGbp', 'transferBudgetSeasonGbp', 'weeklyWageBudgetGbp',
-    'trainingFacilities', 'youthFacilities', 'youthCoaching', 'youthRecruitment', 'yearFounded'
-  ], 'club');
+  assertKnownPatchKeys(merged, Object.keys(CLUB_DRAFT_NUMBER_RANGES), 'club');
   validateClubDraftPatch(merged, base);
   const out: Record<string, unknown> = {};
-  const pairs: ReadonlyArray<readonly [keyof ClubDraftPatch, unknown]> = [
-    ['balanceGbp', base.balanceGbp],
-    ['transferBudgetGbp', base.transferBudgetGbp],
-    ['transferBudgetSeasonGbp', base.transferBudgetSeasonGbp],
-    ['weeklyWageBudgetGbp', base.weeklyWageBudgetGbp],
-    ['trainingFacilities', base.trainingFacilities],
-    ['youthFacilities', base.youthFacilities],
-    ['youthCoaching', base.youthCoaching],
-    ['youthRecruitment', base.youthRecruitment],
-    ['yearFounded', base.yearFounded]
-  ];
-  for (const [k, baseVal] of pairs) {
-    const nextVal = merged[k];
-    if (nextVal !== undefined && nextVal !== baseVal) out[k] = nextVal;
+  for (const key of Object.keys(CLUB_DRAFT_NUMBER_RANGES) as ClubDraftNumberKey[]) {
+    const value = merged[key];
+    if (value !== undefined && value !== readClubDraftNumber(base, key)) out[key] = value;
   }
   return Object.keys(out).length > 0 ? (out as ClubDraftPatch) : null;
 }
@@ -948,20 +935,18 @@ export function buildClubSquadPresetOverlay(
   }
 
   if (preset === 'boost_finances_facilities') {
-    const clubPatch: ClubDraftPatch = {
-      trainingFacilities: 20,
-      youthFacilities: 20,
-      youthCoaching: 20,
-      youthRecruitment: 20,
-      ...(club.financeType !== 'none' ? { balanceGbp: Math.max(club.balanceGbp ?? 0, 250_000_000) } : {}),
-      ...(club.financeType === 'full'
-        ? {
-            transferBudgetGbp: Math.max(club.transferBudgetGbp ?? 0, 150_000_000),
-            transferBudgetSeasonGbp: Math.max(club.transferBudgetSeasonGbp ?? 0, 150_000_000),
-            weeklyWageBudgetGbp: Math.max(club.weeklyWageBudgetGbp ?? 0, 3_500_000)
-          }
-        : {})
-    };
+    const targets = {
+      trainingFacilities: 20, youthFacilities: 20, youthCoaching: 20, youthRecruitment: 20,
+      balanceGbp: 250_000_000, transferBudgetGbp: 150_000_000,
+      transferBudgetSeasonGbp: 150_000_000, weeklyWageBudgetGbp: 3_500_000
+    } satisfies Partial<Record<ClubDraftNumberKey, number>>;
+    const clubPatch: ClubDraftPatch = Object.fromEntries(
+      (Object.keys(targets) as (keyof typeof targets)[]).flatMap(key => {
+        const before = readClubDraftNumber(club, key);
+        return before !== null && before < targets[key] ? [[key, targets[key]]] : [];
+      })
+    );
+    if (Object.keys(clubPatch).length === 0) return currentOverlay;
     return {
       ...currentOverlay,
       clubs: {

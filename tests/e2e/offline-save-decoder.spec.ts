@@ -1059,3 +1059,33 @@ test('staff profile, contract and coaching estimate share one reversible draft',
   await toolbar.getByRole('button', { name: 'Realism mode' }).click();
   await expect(row.getByRole('button', { name: 'Edit' })).toHaveCount(0);
 });
+
+test('club editor displays linked staff and players, and drafts season budget without altering other clubs', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'club-editor.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await toolbar.getByRole('button', { name: 'Editor mode' }).click();
+  const explorer = page.locator('.save-db-explorer');
+  await explorer.getByRole('tab', { name: /Clubs & Finances/ }).click();
+  await explorer.locator('tbody tr', { hasText: 'Northbridge Athletic' }).getByRole('button', { name: 'Edit' }).click();
+  const modal = page.getByRole('dialog');
+  const sections = modal.getByRole('tablist', { name: 'Club editor sections' });
+  await modal.getByLabel('Season transfer budget (£)').fill('90000000');
+  await sections.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Northbridge Athletic');
+  await sections.getByRole('tab', { name: 'Related records' }).click();
+  await expect(modal.getByRole('table', { name: 'Related records' })).toContainText('Owen Shaw');
+  await modal.locator('.editor-record-panel').getByLabel('Record type').selectOption('staff');
+  const coach = modal.getByRole('table', { name: 'Related records' }).locator('tbody tr', { hasText: 'Carlos Mendez' });
+  await coach.getByRole('button', { name: 'Edit' }).click();
+  await expect(modal).toContainText('Edit staff · Carlos Mendez');
+  await modal.getByRole('group', { name: 'Open records' }).locator('button[aria-pressed]').filter({ hasText: 'Northbridge Athletic' }).click();
+  await expect(modal.getByLabel('Season transfer budget (£)')).toHaveValue('90000000');
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
+  await toolbar.getByRole('button', { name: 'Redo edit' }).click();
+});

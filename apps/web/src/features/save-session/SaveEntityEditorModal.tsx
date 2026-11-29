@@ -262,7 +262,7 @@ function SaveEntityEditorModal({
 
         {target.kind === 'staff' && staffMember && <StaffEditorRecord key={staffMember.uid} staffMember={staffMember} applyStaffField={applyStaffField}/>}
 
-        {target.kind === 'club' && club && <ClubEditorRecord key={club.uid} club={club} applyClubField={applyClubField} applyClubPreset={applyClubPreset}/>}
+        {target.kind === 'club' && club && <ClubEditorRecord key={club.uid} club={club} database={workingDatabase} recordState={recordState} onOpenRecord={onOpenRecord} applyClubField={applyClubField} applyClubPreset={applyClubPreset}/>}
 
         {target.kind === 'stadium' && stadium && <StadiumEditorRecord key={stadium.uid} stadium={stadium} applyStadiumField={applyStadiumField}/>}
 
