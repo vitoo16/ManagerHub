@@ -106,3 +106,35 @@ export function evaluateDevelopmentScenario(
     changes: rows.filter(row => row.change !== null && row.change > 0).length
   };
 }
+
+
+export const MAX_DEVELOPMENT_POINTS = 40;
+
+/** Allocate explicit hypothetical attribute increments, not CA points or predicted training. */
+export function planDevelopmentPriorities(
+  player: Parameters<typeof evaluateDevelopmentScenario>[0],
+  edition: string | null,
+  build: string | null,
+  scenario: DevelopmentScenario,
+  points: number
+) {
+  if (!Number.isInteger(points) || points < 1 || points > MAX_DEVELOPMENT_POINTS) return null;
+  const baseline = evaluateDevelopmentScenario(player, edition, build, scenario, 'realism');
+  if (!baseline || baseline.rejected.length > 0) return null;
+  const rows = baseline.rows.filter(row => !row.locked && row.proposed !== null).map(row => ({
+    key: row.key, before: row.proposed!, after: row.proposed!, weight: row.weight
+  }));
+  let used = 0;
+  while (used < points) {
+    const next = rows.filter(row => row.after < scenario.benchmark).sort((a, b) =>
+      (scenario.benchmark - b.after) * b.weight - (scenario.benchmark - a.after) * a.weight ||
+      a.key.localeCompare(b.key, 'en'))[0];
+    if (!next) break;
+    next.after++;
+    used++;
+  }
+  const changes = rows.filter(row => row.before !== row.after).map(({ key, before, after }) => ({ key, before, after }));
+  const overrides = { ...scenario.overrides };
+  for (const change of changes) overrides[change.key] = change.after;
+  return { scenario: { ...scenario, overrides }, changes, used, unused: points - used };
+}

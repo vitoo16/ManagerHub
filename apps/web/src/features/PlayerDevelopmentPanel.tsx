@@ -1,12 +1,17 @@
 import { memo, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ATTRIBUTE_LABELS, evaluateDevelopmentScenario, getEditionRoles, type AttributeKey,
+import { ATTRIBUTE_LABELS, createDevelopmentReportCsv, evaluateDevelopmentScenario, getEditionRoles, type AttributeKey,
   type AbilityVisibility, type DevelopmentScenario, type PlayerExport } from '@managerhub/domain';
 import { AttributeInput, AttributeValue, Button, Surface } from '@managerhub/ui';
 import { DEFAULT_ROLE_TARGET, ROLE_DUTY_LABELS, RoleTargetSelector } from './RoleTargetSelector';
 import { AbilityBudgetFields, RcaModelDisclosure } from './AbilityBudgetFields';
 import { ReportPagination, reportPage } from './ReportPagination';
 import { DevelopmentScenarioLibrary } from './DevelopmentScenarioLibrary';
+import { DevelopmentPriorityPreview } from './DevelopmentPriorityPreview';
+import { downloadContent } from '../download-content';
+import { registerWorkbenchI18n } from '../i18n/register-workbench-i18n';
+
+registerWorkbenchI18n();
 
 const emptyScenario = (): DevelopmentScenario => ({ target: DEFAULT_ROLE_TARGET, benchmark: 16, overrides: {}, locked: [] });
 type Props = { readonly player: PlayerExport; readonly edition: string | null; readonly build: string | null; readonly sourceId: string; readonly visibility: AbilityVisibility };
@@ -70,6 +75,8 @@ function DevelopmentWorkbench({ player, edition, build, sourceId, visibility }: 
       </div>
       <p className="module-disclaimer">{t('Priority is role importance × remaining gap to your reference level. Edit observed values explicitly or lock them; missing values remain unknown. Changing role resets that scenario’s attribute assumptions.')}</p>
       {result && <>
+        <DevelopmentPriorityPreview key={active + JSON.stringify(scenario)} player={player} edition={edition} build={build}
+          scenario={scenario} onApply={next => { update(next); setPage(0); }}/>
         <div className="insight-line"><span>{t('Position familiarity')}</span><strong>{result.familiarity == null ? '—' : result.familiarity + '/20'}</strong></div>
         <div className="insight-line"><span>{t('Role fit before / after')}</span><strong>{score(result.before.score)} → {score(result.after.score)}</strong></div>
         {visibility === 'editor' && result.rcaBefore && <RcaModelDisclosure report={result.rcaBefore} target/>}
@@ -100,6 +107,11 @@ function DevelopmentWorkbench({ player, edition, build, sourceId, visibility }: 
         <ReportPagination label={t('Development attributes page')} range={range} onChange={setPage}/>
       </>}
       <h3>{t('Compare development paths')}</h3>
+      <div className="save-db-actions">
+        <Button type="button" disabled={!results.A || !results.B || !!results.A.rejected.length || !!results.B.rejected.length}
+          onClick={() => downloadContent(createDevelopmentReportCsv(player, sourceId, edition, build, scenarios, visibility),
+            'text/csv;charset=utf-8', 'managerhub-development-report.csv')}>{t('Export development report')}</Button>
+      </div>
       <table className="compare-table" aria-label={t('Development scenario comparison')}>
         <thead><tr><th scope="col">{t('Scenario')}</th><th scope="col">{t('Target role')}</th><th scope="col">{t('Role fit before / after')}</th>{visibility === 'editor' && <th scope="col">{t('Advisory RCA Δ')}</th>}<th scope="col">{t('Changed attributes')}</th></tr></thead>
         <tbody>{(['A','B'] as const).map(id => {

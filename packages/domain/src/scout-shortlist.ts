@@ -1,3 +1,4 @@
+import { csvCell } from './csv';
 import { analyzeRoles } from './player-analysis';
 import type { PlayerDataset } from './player-import';
 import { squadDatasetSha256 } from './squad-plan-library';
@@ -91,12 +92,7 @@ export async function restoreSavedScoutShortlist(
   };
 }
 
-function csvCell(value: string | number): string {
-  let text = String(value);
-  // eslint-disable-next-line no-control-regex
-  if (/^[\u0000-\u0020]*[=+@-]/u.test(text)) text = "'" + text;
-  return '"' + text.replaceAll('"', '""') + '"';
-}
+
 
 /** Data is derived only from the imported roster; unknown role-fit stays blank. */
 export function createScoutShortlistCsv(dataset: PlayerDataset, playerIds: readonly string[]): string {

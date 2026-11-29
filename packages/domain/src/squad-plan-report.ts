@@ -1,3 +1,4 @@
+import { csvCell } from './csv';
 import { FORMATIONS } from './squad-optimizer';
 import type { SquadSolution } from './squad-optimizer';
 import type { PlayerDataset } from './player-import';
@@ -12,13 +13,7 @@ const columns = [
 const explanation = 'User-exported provisional attributes; role-fit heuristic only. Not CA/PA or predicted match performance.';
 const roles = new Map(ROLE_PROFILES.map(role => [role.id, role.title] as const));
 
-function csvCell(value: string | number): string {
-  let text = String(value);
-  // Excel/Sheets can evaluate leading spreadsheet formulas in user-controlled names.
-  // eslint-disable-next-line no-control-regex
-  if (/^[\u0000-\u0020]*[=+@-]/u.test(text)) text = "'" + text;
-  return '"' + text.replaceAll('"', '""') + '"';
-}
+
 
 function isSupportedSquadReportSource(dataset: PlayerDataset): boolean {
   if (dataset.source === 'game_export') {
