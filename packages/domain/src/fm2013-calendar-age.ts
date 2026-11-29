@@ -23,3 +23,16 @@ export function calculateCalendarAge(bornIso: string, asOfIso: string): Calendar
   const beforeAnniversary = current[1] < born[1] || (current[1] === born[1] && current[2] < born[2]);
   return Object.freeze({ status: 'calculated', value: current[0] - born[0] - Number(beforeAnniversary), modelVersion: CALENDAR_AGE_MODEL_VERSION });
 }
+
+/** Strict UTC calendar-day value shared by contract and continuity calculations. */
+export function calendarDateStamp(iso: string | null): number | null {
+  const parts = iso ? calendarParts(iso) : null;
+  return parts ? Date.UTC(parts[0], parts[1] - 1, parts[2]) : null;
+}
+
+/** Calendar anniversary, with Feb 29 carried to March 1 in common years. */
+export function calendarAnniversary(iso: string, years: number): string | null {
+  const parts = calendarParts(iso);
+  if (!parts || !Number.isInteger(years) || years < 0 || parts[0] + years >= 3000) return null;
+  return new Date(Date.UTC(parts[0] + years, parts[1] - 1, parts[2])).toISOString().slice(0, 10);
+}

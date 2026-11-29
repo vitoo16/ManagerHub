@@ -1,5 +1,6 @@
-import { lazy, memo, Suspense, useId, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { lazy, memo, Suspense, useId, useMemo, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useVisitedTabs } from './features/useVisitedTabs';
 import type { OpenPlayerDataset } from './usePlayerLibrary';
 import { FORMATIONS, type PlayerDataset, type SquadPlanKey, type SquadPlans, type TacticalScenarios } from '@managerhub/domain';
 import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
@@ -74,14 +75,7 @@ function SquadWorkspaceView({
   const { t } = useTranslation();
   const clubSelectId = useId();
   const sectionId = useId();
-  const [section, setSection] = useState<SquadSection>('lineup');
-  const [tacticsVisited, setTacticsVisited] = useState(false);
-  const [matchdayVisited, setMatchdayVisited] = useState(false);
-  const changeSection = (next: SquadSection) => {
-    setSection(next);
-    if (next === 'tactics') setTacticsVisited(true);
-    if (next === 'matchday') setMatchdayVisited(true);
-  };
+  const { section, visited, changeSection } = useVisitedTabs<SquadSection>('lineup');
   const {
     plan, solution, solutions, unknownPositions,
     changeFormation, onPin, onExclude, reset, onCopyPlanAtoB
@@ -166,19 +160,18 @@ function SquadWorkspaceView({
               onPin={onPin} onExclude={onExclude} onClear={reset}/>
           </>}
           {/* Keep the visited tactical editor mounted to preserve its local adjustment history. */}
-          {tacticsVisited && <div hidden={section !== 'tactics'}>
+          {visited.has('tactics') && <div hidden={section !== 'tactics'}>
             <TacticalLab dataset={dataset} plans={plans} active={active} solution={solution}
               scenarios={tacticalScenarios} setScenarios={setTacticalScenarios}/>
           </div>}
           {section === 'compare' && solutions && <ScenarioComparison left={solutions.A} right={solutions.B}/>}
           {section === 'coverage' && <PositionCoverageTable solution={solution}/>}
-          {matchdayVisited && <div hidden={section !== 'matchday'}>
+          {visited.has('matchday') && <div hidden={section !== 'matchday'}>
             <MatchdayWorkspace key={lineupContextKey} dataset={dataset} plan={plan} solution={solution} database={isDecodedSource ? activeDecodedSave : null}/>
           </div>}
-          {section === 'set-pieces' && <SetPiecePlanner key={lineupContextKey}
-            roster={dataset.players} solution={solution}/>}
-          {section === 'planning' && <ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}
-            database={activeDecodedSave} clubUid={clubFilterUid} roster={dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}
+          {visited.has('set-pieces') && <div hidden={section !== 'set-pieces'}><SetPiecePlanner key={lineupContextKey} roster={dataset.players} solution={solution}/></div>}
+          {visited.has('planning') && <div hidden={section !== 'planning'}><ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}
+            database={isDecodedSource ? activeDecodedSave : null} clubUid={clubFilterUid} dataset={dataset} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer}/></div>}
         </Suspense>
       </div>
 

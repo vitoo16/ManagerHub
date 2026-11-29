@@ -1,6 +1,6 @@
 import type { PlayerExport } from './player-import';
 import { optimizeSquad, resolveSquadLineup, type SquadSolution } from './squad-optimizer';
-import { compareSquadScenarios, type SquadPlanConfig } from './squad-scenarios';
+import { compareSquadScenarios, resolvePlanLineup, type SquadPlanConfig } from './squad-scenarios';
 
 export const MAX_MATCHDAY_ABSENCES = 3;
 export type ContingencyStrategy = 'preserve-slots' | 'reorganize';
@@ -8,19 +8,15 @@ export type ContingencyStrategy = 'preserve-slots' | 'reorganize';
 /** Manual absence hypotheses, not automatic injury or match fitness inference. */
 export function buildMatchdayContingency(roster: readonly PlayerExport[], plan: SquadPlanConfig,
   baseline: SquadSolution | null, absentIds: readonly string[], strategy: ContingencyStrategy) {
-  const lineup = resolveSquadLineup(roster, baseline);
+  const lineup = resolvePlanLineup(roster, plan, baseline);
   const absent = new Set(absentIds);
-  if (!baseline || !lineup || baseline.formation !== plan.formation || absent.size === 0 ||
+  if (!baseline || !lineup || absent.size === 0 ||
       absent.size !== absentIds.length || absent.size > MAX_MATCHDAY_ABSENCES ||
       [...absent].some(id => !lineup.some(entry => entry.player.id === id)) ||
       (strategy !== 'preserve-slots' && strategy !== 'reorganize')) return null;
-  const baselineExclusions = new Set(plan.excludedPlayerIds);
-  const excluded = new Set([...baselineExclusions, ...absent]);
+  const excluded = new Set([...plan.excludedPlayerIds, ...absent]);
   // Keep unaffected manual instructions in both modes. In the direct replacement
   // mode also hold every unaffected starting slot while matching the replacements.
-  const bySlot = new Map(lineup.map(({ assignment, player }) => [assignment.slot.id, player.id]));
-  if (lineup.some(({ player }) => baselineExclusions.has(player.id)) ||
-      Object.entries(plan.lockedSlots).some(([slotId, playerId]) => bySlot.get(slotId) !== playerId)) return null;
   const locks = strategy === 'preserve-slots'
     ? lineup.map(({ assignment, player }) => [assignment.slot.id, player.id] as const)
     : Object.entries(plan.lockedSlots);

@@ -1185,5 +1185,16 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await expect(page.getByRole('list', { name: 'Assigned starting eleven' })).toBeVisible();
   await tabs.getByRole('tab', { name: 'Matchday Manager' }).click();
   await expect(absence).toBeChecked();
+  await tabs.getByRole('tab', { name: 'Club planning' }).click();
+  const clubTabs = page.getByRole('tablist', { name: 'Club planning sections' });
+  await clubTabs.getByRole('tab', { name: 'Succession and club strategy' }).click();
+  await expect(page.getByRole('table', { name: 'Succession map' })).toBeVisible();
+  const horizon = page.getByLabel('Planning horizon (years)');
+  await horizon.selectOption('5');
+  await clubTabs.getByRole('tab', { name: 'Contract runway & finances' }).click();
+  await clubTabs.getByRole('tab', { name: 'Succession and club strategy' }).click();
+  await expect(horizon).toHaveValue('5');
+  await tabs.getByRole('tab', { name: 'Matchday Manager' }).click();
+  await expect(absence).toBeChecked();
   await expect(toolbar).not.toContainText('unsaved edits');
 });

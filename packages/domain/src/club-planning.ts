@@ -2,6 +2,8 @@ import type { DecodedSaveClub, DecodedSavePlayer } from './fm2013-offline/types'
 import { FORMATIONS, declaredPositions, optimizeSquad, type FormationId } from './squad-optimizer';
 import type { PlayerExport } from './player-import';
 import { ROLE_PROFILES, scoreRole } from './player-analysis';
+import { calendarDateStamp } from './fm2013-calendar-age';
+import { compareSquadScenarios } from './squad-scenarios';
 
 const DAY_MS = 86_400_000;
 const amount = (value: number | null | undefined): number | null =>
@@ -9,16 +11,10 @@ const amount = (value: number | null | undefined): number | null =>
 const signedAmount = (value: number | null | undefined): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
 
-function dayStamp(iso: string | null): number | null {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/u.test(iso)) return null;
-  const stamp = Date.parse(iso + 'T00:00:00Z');
-  return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === iso ? stamp : null;
-}
-
 export function buildClubContractRunway(players: readonly DecodedSavePlayer[], clubUid: number, gameDate: string | null) {
-  const now = dayStamp(gameDate);
+  const now = calendarDateStamp(gameDate);
   const rows = players.filter(player => player.clubUid === clubUid).map(player => {
-    const expiry = dayStamp(player.contract?.expiresAt ?? null);
+    const expiry = calendarDateStamp(player.contract?.expiresAt ?? null);
     return {
       uid: player.uid, name: player.displayName, age: player.calendarAge, position: player.positionSummary,
       wage: amount(player.contract?.weeklyWageGbp), expiry: player.contract?.expiresAt ?? null,
@@ -96,8 +92,7 @@ export function compareTransferLineup(
   const after = next === roster ? before : optimizeSquad(next, formation);
   return {
     before, after, rosterBefore: roster.length, rosterAfter: next.length,
-    fitDelta: before.complete && after.complete && before.averageRoleScore !== null && after.averageRoleScore !== null
-      ? after.averageRoleScore - before.averageRoleScore : null
+    fitDelta: compareSquadScenarios(before, after).roleFitDelta
   };
 }
 

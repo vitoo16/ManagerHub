@@ -1,4 +1,5 @@
-import type { SquadConstraints, SquadSolution, FormationId } from './squad-optimizer';
+import { resolveSquadLineup, type SquadConstraints, type SquadSolution, type FormationId } from './squad-optimizer';
+import type { PlayerExport } from './player-import';
 
 export type SquadPlanKey = 'A' | 'B';
 
@@ -18,6 +19,17 @@ export function createDefaultSquadPlans(): SquadPlans {
   return {A:create(),B:create()};
 }
 
+
+/** Resolve an XI against both its roster and the explicit plan that produced it. */
+export function resolvePlanLineup(roster: readonly PlayerExport[], plan: SquadPlanConfig, solution: SquadSolution | null) {
+  const lineup = resolveSquadLineup(roster, solution);
+  if (!lineup || solution?.formation !== plan.formation) return null;
+  const excluded = new Set(plan.excludedPlayerIds);
+  const bySlot = new Map(lineup.map(({ assignment, player }) => [assignment.slot.id, player.id]));
+  if (lineup.some(({ player }) => excluded.has(player.id)) ||
+      Object.entries(plan.lockedSlots).some(([slotId, playerId]) => bySlot.get(slotId) !== playerId)) return null;
+  return lineup;
+}
 
 export interface SquadScenarioComparison {
   readonly comparable: boolean;
