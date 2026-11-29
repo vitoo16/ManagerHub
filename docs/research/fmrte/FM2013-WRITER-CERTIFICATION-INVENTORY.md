@@ -99,3 +99,29 @@ On build `13.3.3f359652`, FM2013 opened the byte-identical recovery copy at 10:0
 | Mixed batch, decrease | 175 | 174 | 174 | 178 |
 
 FMRTE grid Value and the decoded stored market value for the three players agreed with their respective baselines across the observed stages. The other case's selected players served as controls in each resaved file. Both game-resaved files passed HMAC-SHA512 verification, and all three CA, PA and stored value records matched the expectations for their case. These results cover the tested CA scenarios on one Windows build and source. Wider field and source coverage remains pending.
+
+## Remaining Phase D acceptance — consolidated scope (2026-11-29)
+
+Reuse the completed evidence above; do not modify or reopen the previously enrolled career merely to replay it. This is a reduced manual verification plan, not a certification result, a change to writer permissions, a reduction of CI coverage, or a change to the 27-module product scope.
+
+| Work | Decision | Required evidence |
+| --- | --- | --- |
+| Single CA increase, decrease and two-player mixed edits on the enrolled career | Complete for the observed source; do not repeat | Existing independent FMRTE readback, game restart/reopen, authenticated copy, unchanged original and unrelated data |
+| Backup recovery on the enrolled career | Complete for the observed source; do not repeat manually | Existing byte-identical restoration and successful game opening |
+| Rejection, interrupted publication, verification failure and competing destination | Keep automated regression coverage; no additional manual destructive exercise | Existing tests remain mandatory in final CI |
+| Independent-source CA validation | One consolidated case on a distinct career, not a resave, backup, renamed file or copy of the enrolled career | One mixed CA increase/decrease batch on independently enrolled AFE v4 layout `0x774`, exact producing executable `13.3.3f359652`, incoming HMAC, source SHA-256 and private receipt/trace binding |
+| PA, attributes, contracts and other entity fields | Not a prerequisite for a **CA-only** acceptance decision | Individually verify each field/offset and applicable record variant before enabling it. Untested fields stay preview/draft-only. |
+| Other editions, builds, formats, structural edits and live-memory writes | Out of scope for this CA candidate | Separate compatibility and safety evidence; do not extrapolate from the CA case |
+
+### One remaining CA batch
+
+1. Select one independent career created/saved by the exact target executable. Confirm its distinct lineage and content, layout, source authentication and enrollment against its own provenance receipt/trace; existing evidence for another career cannot authorize this one. No raw save, trace, executable, or private player identifiers belong in Git.
+2. Preview a single mixed batch with distinct players, including at least one CA increase and one decrease. Prefer four suitable players if readily available, exercising the CLI's current four-target cap without another game cycle; otherwise two suffice for the mixed-case replication and the actual tested batch limit must be stated. Select valid non-boundary targets, preferably at different clubs, with no implicit PA or other field edits. Confirm the exact preview digest and a fresh destination once.
+3. Reuse the existing copy/backup publication safety path. Verify a distinct backup with matching SHA-256, immutable source, incoming/output HMAC, exact selected CA changes, unchanged PA/stored market value and unrelated records/bytes before game simulation. Any mismatch stops publication/acceptance. Reopen a recovery copy manually only if recovery behavior changes or the backup verification fails.
+4. Open the new copy in FM2013, independently read all edited players with FMRTE, advance once, resave separately, fully exit and reopen once, and independently read the same targets and controls again. Verify the resave HMAC and retained CA/PA/value observations; do not confuse derived FMRTE XML asking value with stored market value. Record one consolidated Markdown receipt with the actual results and limitations.
+
+### Non-CA rollout and release boundary
+
+The CA certification entry point currently accepts only CA; do not pass PA, attributes or contracts through it. After CA-only acceptance, implement and validate explicitly admitted non-CA fields in bounded batches: PA first; then attributes/positions/traits and applicable contract fields; then staff, club and stadium fields. Group disjoint records and compatible field changes in shared output/game cycles, but compare every included field individually and preserve field-specific validation, optional record/offset checks, unrelated-byte invariance, consent, backup, and independent readback. Do not infer support for a whole field group from one representative offset. No requirement to manually test every possible numeric value when automated boundary and negative cases cover the relevant contract.
+
+Keep production Save As preview-only until review and the actual independent-career CA evidence meet the exact-build safety gates and the production consent/backup/copy path is implemented and verified for the admitted scope. A later CA-only release must limit enabled fields, build, source compatibility and batch capacity to the accepted evidence; unsupported writes remain disabled. Preserve the existing field inventory and automatic regression/CI stages. Run one Windows Release CI on the final clean implementation candidate, not after every manual scenario; the earlier receipt belongs to its recorded commit. Do not mark PR #123 accepted or merge on this documentation change alone.
