@@ -19,7 +19,7 @@ export function MatchdayContingency({ roster, plan, solution }: {
     <h3>{t('Matchday contingency')}</h3>
     <p className="module-disclaimer">{t('Mark up to three starters unavailable as a hypothetical pre-match scenario. Fitness, registration and live substitutions are not verified. Plan A/B and the save are unchanged.')}</p>
     <div className="editor-diff-wrap"><table className="compare-table" aria-label={t('Matchday selection')}>
-      <thead><tr><th scope="col">{t('Position')}</th><th scope="col">{t('Starting eleven')}</th><th scope="col">{t('Unavailable')}</th><th scope="col">{t('Plan C')}</th></tr></thead>
+      <thead><tr><th scope="col">{t('Position')}</th><th scope="col">{t('Starting eleven')}</th><th scope="col">{t('Absent')}</th><th scope="col">{t('Plan C')}</th></tr></thead>
       <tbody>{solution.lineup.map(entry => {
         const checked = absent.includes(entry.playerId);
         const next = bySlot.get(entry.slot.id);

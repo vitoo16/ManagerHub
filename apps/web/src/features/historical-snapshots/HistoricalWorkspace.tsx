@@ -1,6 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { i18n } from '../../i18n';
+import { registerTranslationBundle } from '../../i18n';
 import historicalVi from '../../i18n/historical-vi';
 import {
   type HistoricalSnapshotMode, type HistoricalSnapshotRecord
@@ -18,7 +18,7 @@ import { fieldText, formatBytes, formatDate } from './historical-format';
 import { ReportPagination, reportPage } from '../ReportPagination';
 import './historical-workspace.css';
 
-i18n.addResourceBundle('vi', 'translation', historicalVi, true, true);
+registerTranslationBundle(historicalVi);
 
 const PAGE_SIZE = 40;
 const SNAPSHOT_SECTIONS = [{ id: 'players', label: 'Player records' }, { id: 'coverage', label: 'Capture evidence' }, { id: 'compare', label: 'Compare historical observations' }] as const;

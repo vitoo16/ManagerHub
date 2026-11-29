@@ -2,21 +2,23 @@ import { useId } from 'react';
 import { useVisitedTabs } from '../useVisitedTabs';
 import { useTranslation } from 'react-i18next';
 import { SectionTabs, Surface } from '@managerhub/ui';
-import type { PlayerDataset, SquadPlanConfig, SquadSolution } from '@managerhub/domain';
+import type { PlayerDataset, SquadPlanConfig, SquadPlanKey, SquadSolution } from '@managerhub/domain';
 import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
 import { registerTranslationBundle } from '../../i18n';
 import matchdayVi from '../../i18n/matchday-vi';
 import { MatchdayContingency } from './MatchdayContingency';
 import { LeadershipPanel } from './LeadershipPanel';
 import { OppositionDossier } from './OppositionDossier';
+import { TrainingFocusPanel } from './TrainingFocusPanel';
+import { MatchReviewPanel } from './MatchReviewPanel';
 import '../save-session/save-session.css';
 
 registerTranslationBundle(matchdayVi);
-const sections = [{ id: 'contingency', label: 'Plan C' }, { id: 'leadership', label: 'Leadership planning' }, { id: 'opposition', label: 'Opposition dossier' }] as const;
+const sections = [{ id: 'contingency', label: 'Plan C' }, { id: 'leadership', label: 'Leadership planning' }, { id: 'opposition', label: 'Opposition dossier' }, { id: 'training', label: 'Training focus' }, { id: 'review', label: 'Post-match review' }] as const;
 type Section = typeof sections[number]['id'];
 
-export default function MatchdayWorkspace({ dataset, plan, solution, database }: {
-  readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly solution: SquadSolution | null; readonly database: DecodedSaveDatabase | null;
+export default function MatchdayWorkspace({ dataset, plan, active, solution, database, onOpenPlayer }: {
+  readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly active: SquadPlanKey; readonly solution: SquadSolution | null; readonly database: DecodedSaveDatabase | null; readonly onOpenPlayer?: (uid: number) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
@@ -29,6 +31,8 @@ export default function MatchdayWorkspace({ dataset, plan, solution, database }:
       <div hidden={section !== 'contingency'}><MatchdayContingency roster={dataset.players} plan={plan} solution={solution}/></div>
       {visited.has('leadership') && <div hidden={section !== 'leadership'}><LeadershipPanel roster={dataset.players} solution={solution}/></div>}
       {visited.has('opposition') && <div hidden={section !== 'opposition'}><OppositionDossier database={database} clubUid={dataset.clubFilterUid ?? null} formation={plan.formation}/></div>}
+      {visited.has('training') && <div hidden={section !== 'training'}><TrainingFocusPanel roster={dataset.players} solution={solution} onOpenPlayer={onOpenPlayer}/></div>}
+      {visited.has('review') && <div hidden={section !== 'review'}><MatchReviewPanel dataset={dataset} plan={plan} active={active} solution={solution}/></div>}
     </div>
   </Surface>;
 }

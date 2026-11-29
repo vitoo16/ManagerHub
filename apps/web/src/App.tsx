@@ -19,12 +19,10 @@ import { canOpenEditorRecord, closeEditorRecord, createRecordState, openEditorRe
 import { Button, Icon, Status, Surface } from '@managerhub/ui';
 import { useReducedMotion } from '@managerhub/motion/reduced';
 import { readableSaveInspectionError } from './i18n/save-inspection-copy';
-import './i18n/register-save-db-i18n';
 import { SaveDecodeProgress } from './features/save-session/SaveDecodeProgress';
 import { useDialogFocus } from './useDialogFocus';
 import type { OpenPlayerDataset } from './usePlayerLibrary';
 import './app.css';
-
 
 const Overview = lazy(() => import('./features/overview/Overview'));
 const SaveInspector = lazy(() => import('./features/save-library/SaveInspector'));

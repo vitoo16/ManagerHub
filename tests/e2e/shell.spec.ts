@@ -810,8 +810,8 @@ test('Tactical diagnostics allow explicit correction and undo without changing P
   await expect(diagnostics.getByRole('button', { name: 'Undo last tactical adjustment' })).toHaveCount(0);
   await lab.getByRole('tab', { name: 'Tactical advisor' }).click();
   const advisor = lab.getByRole('region', { name: 'Tactical advisor' });
-  await expect(advisor.getByText('Cautions before / after')).toBeVisible();
-  await advisor.getByRole('button', { name: 'Apply suggested adjustment' }).first().click();
+  await expect(advisor.getByText('Cautions before / after').first()).toBeVisible();
+  await advisor.getByRole('button', { name: 'Apply suggested adjustment to High line with low pressing', exact: true }).click();
   await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('balanced');
   await advisor.getByRole('button', { name: 'Undo last tactical adjustment' }).click();
   await lab.getByRole('tab', { name: 'Tactical diagnostics', exact: true }).click();

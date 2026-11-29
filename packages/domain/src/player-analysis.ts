@@ -31,6 +31,10 @@ export function scoreRole<T extends Pick<PlayerExport,'attributes'>>(player:T,ro
   const score=coverage>=0.65 && seen>0 ? Math.round((sum/seen)*100):null;
   return {id:role.id,title:role.title,slot:role.slot,score,coverage,evidence,missing};
 }
+/** Attribute development priority relative to a manager's explicit target. */
+export function roleDevelopmentPriority(value: number, benchmark: number, weight: number): number {
+  return Math.max(0, benchmark - value) * weight;
+}
 export function analyzeRoles(player:PlayerExport):ScoredRole[] {
   return ROLE_PROFILES.map(profile=>scoreRole(player,profile))
     .sort((a,b)=>(b.score??-1)-(a.score??-1)||b.coverage-a.coverage);

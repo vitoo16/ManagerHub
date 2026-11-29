@@ -224,8 +224,8 @@
 }
 
 .editor-field input,
-.editor-field select {
-  height: 34px;
+.editor-field select,
+.editor-field textarea {
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -234,6 +234,9 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+
+.editor-field input, .editor-field select { height: 34px; }
+.editor-field textarea { min-height: 34px; padding: 8px 9px; resize: vertical; font: inherit; }
 
 .editor-modal__foot {
   display: flex;

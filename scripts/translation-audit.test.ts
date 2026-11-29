@@ -13,7 +13,8 @@ import matchdayVi from '../apps/web/src/i18n/matchday-vi';
 
 import briefingVi from '../apps/web/src/i18n/staff-briefing-vi';
 
-const vietnamese = { ...vi, ...historicalVi, ...saveDbVi, ...workbenchVi, ...clubPlanningVi, ...setPieceVi, ...matchdayVi, ...briefingVi };
+const bundles = [vi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
+const vietnamese = Object.assign({}, ...bundles);
 
 type KeyUse = { key: string; file: string; line: number };
 type DynamicKeyUse = { file: string; line: number };
@@ -128,6 +129,11 @@ function auditRawJsxText(file: string, source: string): RawTextUse[] {
   }
   return raw;
 }
+
+it('uses one canonical Vietnamese translation per key across feature bundles', () => {
+  const keys = bundles.flatMap(bundle => Object.keys(bundle));
+  expect(keys.filter((key, index) => keys.indexOf(key) !== index)).toEqual([]);
+});
 
 describe('UI translation key coverage', () => {
   it('has Vietnamese copy for every literal key used by app components', () => {

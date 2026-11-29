@@ -1,6 +1,6 @@
 import type { AttributeKey, PlayerExport } from './player-import';
 import { getRoleDutyProfile, type RoleDuty, type RolePosition } from './football-role-registry';
-import { scoreRole } from './player-analysis';
+import { roleDevelopmentPriority, scoreRole } from './player-analysis';
 import { inspectAbilityBudget, type AbilityVisibility } from './ability-budget';
 import { evaluatePlayerRca, getAttributeRcaWeight } from './rca-engine';
 
@@ -75,8 +75,8 @@ export function evaluateDevelopmentScenario(
       weight,
       rcaWeight,
       gap,
-      priority: gap === null ? null : gap * weight,
-      initialPriority: value === null ? null : Math.max(0, scenario.benchmark - value) * weight,
+      priority: target === null ? null : roleDevelopmentPriority(target, scenario.benchmark, weight),
+      initialPriority: value === null ? null : roleDevelopmentPriority(value, scenario.benchmark, weight),
       locked: locks.has(key)
     };
   }).sort((a, b) => (b.initialPriority ?? -1) - (a.initialPriority ?? -1) || a.key.localeCompare(b.key, 'en'));
@@ -127,7 +127,7 @@ export function planDevelopmentPriorities(
   let used = 0;
   while (used < points) {
     const next = rows.filter(row => row.after < scenario.benchmark).sort((a, b) =>
-      (scenario.benchmark - b.after) * b.weight - (scenario.benchmark - a.after) * a.weight ||
+      roleDevelopmentPriority(b.after, scenario.benchmark, b.weight) - roleDevelopmentPriority(a.after, scenario.benchmark, a.weight) ||
       a.key.localeCompare(b.key, 'en'))[0];
     if (!next) break;
     next.after++;

@@ -27,7 +27,9 @@ export function TacticalAdvisorPanel({ scenario, solution, busy, canUndo, undoAd
           <div><dt>{t('Resolved cautions')}</dt><dd>{item.resolved.map(entry => t(entry.title) + (entry.players.length ? ` (${entry.players.join(', ')})` : '')).join(' · ') || '—'}</dd></div>
           <div><dt>{t('New cautions')}</dt><dd>{item.introduced.map(entry => t(entry.title) + (entry.players.length ? ` (${entry.players.join(', ')})` : '')).join(' · ') || '—'}</dd></div>
         </dl>
-        <Button variant="quiet" disabled={busy || !item.targetResolved} onClick={() => item.adjustment.kind === 'shape'
+        <Button variant="quiet" disabled={busy || !item.targetResolved}
+          aria-label={item.warning.players.length ? t('Apply suggested adjustment to {{finding}} for {{players}}', { finding: t(item.warning.title), players: item.warning.players.join(', ') }) : t('Apply suggested adjustment to {{finding}}', { finding: t(item.warning.title) })}
+          onClick={() => item.adjustment.kind === 'shape'
           ? applyAdjustment(item.adjustment.id) : applyRoleAdjustment(item.adjustment.finding)}>{t('Apply suggested adjustment')}</Button>
       </li>)}
     </ul>}

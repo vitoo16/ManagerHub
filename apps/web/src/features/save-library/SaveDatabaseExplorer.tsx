@@ -464,7 +464,7 @@ function SaveDatabaseExplorerView({
                 onChange={event => setClubSort(event.currentTarget.value as ClubSort)}
               >
                 <option value="players">{t('Player count')}</option>
-                <option value="balance">{t('Balance')}</option>
+                <option value="balance">{t('Cash balance')}</option>
                 <option value="transfer">{t('Transfer budget')}</option>
                 <option value="name">{t('Name')}</option>
               </select>
@@ -553,7 +553,7 @@ function SaveDatabaseExplorerView({
                   <th scope="col">{t('Nation')}</th>
                   <th scope="col">{t('Player count')}</th>
                   <th scope="col">{t('Staff count')}</th>
-                  <th scope="col">{t('Balance')}</th>
+                  <th scope="col">{t('Cash balance')}</th>
                   <th scope="col">{t('Transfer budget')}</th>
                   <th scope="col">{t('Wage budget')}</th>
                   <th scope="col">{t('Facilities')}</th>
