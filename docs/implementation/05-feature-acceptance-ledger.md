@@ -64,11 +64,11 @@
 | MH-13 | Transfer/Contracts | 5 | Finance/contract fields | Transfer and wage scenarios, renewal/loan/sell alternatives | **In progress:** selected-club contract runway and explicit purchase/sale/renewal/loan/keep scenarios; unknown terms and budgets remain unknown. |
 | MH-14 | Youth Development | 5 | MH-04/11 | Development path, loan/retraining/succession linked to team | **In progress:** observed-age youth pipeline, eligible role fit and incumbent comparison; development path and minutes not predicted. |
 | MH-15 | Training/Performance Centre | 5 | Match+fitness data | Workload/rotation and availability, no false medical prediction | Not implemented |
-| MH-16 | Opposition Intelligence | 6 | Match data/tactics | Opponent dossier based on observed data and unknown handling | Not implemented |
-| MH-17 | Matchday Manager | 6 | Squad/tactics | Plans A/B/C, subs, availability and contingency linked to scenario | Not implemented |
+| MH-16 | Opposition Intelligence | 6 | Match data/tactics | Opponent dossier based on observed data and unknown handling | **In progress:** selected-club opponent dossier from the same save, visible attributes, hypothetical XI and coverage diagnostics; no observed opposition tactics, match events or outcome predictions. |
+| MH-17 | Matchday Manager | 6 | Squad/tactics | Plans A/B/C, subs, availability and contingency linked to scenario | **In progress:** active Plan A/B, temporary Plan C with 1–3 manual starter absences, direct replacement or reorganization, unaffected pins and exclusions, whole-XI solve and like-for-like comparison. Fitness, registration and in-game changes not verified. |
 | MH-18 | Post-Match Analysis | 6 | Event coverage | Plan-vs-actual report, source-backed metrics, no invented xG maps | Not implemented |
 | MH-19 | Club DNA/Philosophy | 6 (schema in 4) | Tactics, board | Preferences/constraints affect scenario and plans | Not implemented |
-| MH-20 | Dressing Room/Leadership | 6 | Players, club | Captain/hierarchy context, modeled reactions clearly labeled | Not implemented |
+| MH-20 | Dressing Room/Leadership | 6 | Players, club | Captain/hierarchy context, modeled reactions clearly labeled | **In progress:** visible Leadership and Teamwork evidence, starter candidate ordering, distinct captain/vice proposals; no claims about native hierarchy, morale, relationships or human reactions. |
 | MH-21 | Boardroom/Strategy | 6 | MH-19/22 | Goal tradeoffs, club objectives and progress scenarios | Not implemented |
 | MH-22 | Football Finance | 5–6 | Contract + club | Wage/cash/cost forecasts with units and uncertainty | **In progress:** source-labelled cash/budget/wages, flat wage horizons and marginal transaction scenarios. Revenue and board allocation remain unmodeled. |
 | MH-23 | Dynasty/Succession | 6 | MH-11/13/14 | 1/3/5-year continuity, successor and cost scenarios | Not implemented |

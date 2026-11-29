@@ -12,10 +12,9 @@ import PlayerListPanel from './features/player-lab/components/PlayerListPanel';
 import SavedPlayerLibraryPanel from './features/player-lab/components/SavedPlayerLibraryPanel';
 import ScoutShortlistPanel from './features/player-lab/components/ScoutShortlistPanel';
 import { usePlayerImport } from './features/player-lab/hooks/usePlayerImport';
-import { registerSaveDbI18n } from './i18n/register-save-db-i18n';
+import './i18n/register-save-db-i18n';
 import './player-workspace.css';
 
-registerSaveDbI18n();
 
 type Props = {
   dataset: PlayerDataset | null;

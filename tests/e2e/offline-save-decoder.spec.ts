@@ -1153,3 +1153,37 @@ test('club planning uses the active save for runway and single-transfer scenario
   await expect(page.getByLabel('Choose specialist · Aerial marker')).toBeVisible();
   await expect(toolbar).not.toContainText('unsaved edits');
 });
+
+
+test('matchday plans use the shared club roster without modifying the A/B lineup or save', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'matchday.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: /Squad Planner/ }).click();
+  const tabs = page.getByRole('tablist', { name: 'Squad planner sections' });
+  await tabs.getByRole('tab', { name: 'Matchday Manager' }).click();
+  const selection = page.getByRole('table', { name: 'Matchday selection' });
+  await expect(selection).toBeVisible();
+  const absence = selection.getByRole('checkbox').first();
+  await absence.check();
+  const sections = page.getByRole('tablist', { name: 'Matchday sections' });
+  await sections.getByRole('tab', { name: 'Leadership planning' }).click();
+  await expect(page.getByRole('table', { name: 'Leadership candidates' })).toBeVisible();
+  expect(await page.getByLabel('Proposed captain', { exact: true }).inputValue()).not.toBe(await page.getByLabel('Proposed vice captain', { exact: true }).inputValue());
+  await sections.getByRole('tab', { name: 'Opposition dossier' }).click();
+  await page.getByLabel('Find opponent club').fill('Harbor');
+  await page.getByLabel('Opponent club', { exact: true }).selectOption({ label: 'Harbor City FC' });
+  await expect(page.getByText('Position coverage and blockers', { exact: true })).toBeVisible();
+  await sections.getByRole('tab', { name: 'Plan C' }).click();
+  await expect(absence).toBeChecked();
+  await tabs.getByRole('tab', { name: 'Starting eleven' }).click();
+  await expect(page.getByRole('list', { name: 'Assigned starting eleven' })).toBeVisible();
+  await tabs.getByRole('tab', { name: 'Matchday Manager' }).click();
+  await expect(absence).toBeChecked();
+  await expect(toolbar).not.toContainText('unsaved edits');
+});

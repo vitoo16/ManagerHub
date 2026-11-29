@@ -6,10 +6,9 @@ import { SectionTabs, Surface } from '@managerhub/ui';
 import { ContractRunway } from './ContractRunway';
 import { TransferScenario } from './TransferScenario';
 import { YouthPipeline } from './YouthPipeline';
-import { registerClubPlanningI18n } from '../../i18n/register-club-planning-i18n';
+import '../../i18n/register-club-planning-i18n';
 import '../save-session/save-session.css';
 
-registerClubPlanningI18n();
 
 const SECTIONS = [{ id: 'contracts', label: 'Contract runway & finances' }, { id: 'transfer', label: 'Transfer what-if' }, { id: 'youth', label: 'Youth pipeline' }] as const;
 type Section = typeof SECTIONS[number]['id'];

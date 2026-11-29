@@ -33,6 +33,14 @@ void i18n.use(initReactI18next).init({
   react:{useSuspense:false}
 });
 
+const registeredBundles = new WeakSet<object>();
+export function registerTranslationBundle(vietnamese: Readonly<Record<string, string>>): void {
+  if (registeredBundles.has(vietnamese)) return;
+  i18n.addResourceBundle('vi', 'translation', vietnamese, true, false);
+  i18n.addResourceBundle('en', 'translation', Object.fromEntries(Object.keys(vietnamese).map(key => [key, key])), true, false);
+  registeredBundles.add(vietnamese);
+}
+
 export async function setAppLocale(locale: AppLocale): Promise<void> {
   if (!SUPPORTED.includes(locale)) throw new Error('Unsupported language');
   await i18n.changeLanguage(locale);

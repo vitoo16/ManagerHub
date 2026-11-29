@@ -15,13 +15,12 @@ import SquadEmptyState from './features/squad-planner/components/SquadEmptyState
 import SavedSquadRosterPicker from './features/squad-planner/components/SavedSquadRosterPicker';
 import SquadReportActions from './features/squad-planner/components/SquadReportActions';
 import { useSquadPlannerModel } from './features/squad-planner/hooks/useSquadPlannerModel';
-import { registerWorkbenchI18n } from './i18n/register-workbench-i18n';
-import { registerSaveDbI18n } from './i18n/register-save-db-i18n';
+import './i18n/register-workbench-i18n';
+import './i18n/register-save-db-i18n';
 import './squad-workspace.css';
 
-registerSaveDbI18n();
-registerWorkbenchI18n();
 
+const MatchdayWorkspace = lazy(() => import('./features/matchday/MatchdayWorkspace'));
 const SetPiecePlanner = lazy(() => import('./features/squad-planner/components/SetPiecePlanner'));
 const ClubPlanningPanel = lazy(() => import('./features/club-planning/ClubPlanningPanel'));
 const TacticalLab = lazy(() => import('./features/squad-planner/components/TacticalLab'));
@@ -36,7 +35,8 @@ const SQUAD_SECTIONS = [
   { id: 'compare', label: 'Plan comparison' },
   { id: 'coverage', label: 'Position coverage and blockers' },
   { id: 'planning', label: 'Club planning' },
-  { id: 'set-pieces', label: 'Set pieces' }
+  { id: 'set-pieces', label: 'Set pieces' },
+  { id: 'matchday', label: 'Matchday Manager' }
 ] as const;
 type SquadSection = typeof SQUAD_SECTIONS[number]['id'];
 
@@ -76,9 +76,11 @@ function SquadWorkspaceView({
   const sectionId = useId();
   const [section, setSection] = useState<SquadSection>('lineup');
   const [tacticsVisited, setTacticsVisited] = useState(false);
+  const [matchdayVisited, setMatchdayVisited] = useState(false);
   const changeSection = (next: SquadSection) => {
     setSection(next);
     if (next === 'tactics') setTacticsVisited(true);
+    if (next === 'matchday') setMatchdayVisited(true);
   };
   const {
     plan, solution, solutions, unknownPositions,
@@ -92,6 +94,7 @@ function SquadWorkspaceView({
       .sort((a, b) => b.playerCount - a.playerCount || a.fullName.localeCompare(b.fullName));
   }, [activeDecodedSave]);
 
+  const lineupContextKey = `${dataset?.saveId ?? dataset?.fileName}:${dataset?.importedAt}:${dataset?.clubFilterUid}:${active}:${plan.formation}:${solution?.lineup.map(slot => slot.playerId).join(',')}`;
   const isDecodedSource = dataset?.source === 'decoded_save' && activeDecodedSave !== null;
 
   return <div className="view-flow">
@@ -169,7 +172,10 @@ function SquadWorkspaceView({
           </div>}
           {section === 'compare' && solutions && <ScenarioComparison left={solutions.A} right={solutions.B}/>}
           {section === 'coverage' && <PositionCoverageTable solution={solution}/>}
-          {section === 'set-pieces' && <SetPiecePlanner key={dataset.fileName + ':' + dataset.importedAt + ':' + active + ':' + plan.formation + ':' + solution?.lineup.map(slot => slot.playerId).join(',')}
+          {matchdayVisited && <div hidden={section !== 'matchday'}>
+            <MatchdayWorkspace key={lineupContextKey} dataset={dataset} plan={plan} solution={solution} database={isDecodedSource ? activeDecodedSave : null}/>
+          </div>}
+          {section === 'set-pieces' && <SetPiecePlanner key={lineupContextKey}
             roster={dataset.players} solution={solution}/>}
           {section === 'planning' && <ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}
             database={activeDecodedSave} clubUid={clubFilterUid} roster={dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}

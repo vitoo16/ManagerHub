@@ -2,10 +2,9 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ATTRIBUTE_LABELS, planSetPieceRoles, SET_PIECE_ROUTINES, type PlayerExport, type SetPieceRoutine, type SquadSolution } from '@managerhub/domain';
 import { Button, Surface } from '@managerhub/ui';
-import { registerSetPieceI18n } from '../../../i18n/register-set-piece-i18n';
+import '../../../i18n/register-set-piece-i18n';
 import '../../save-session/save-session.css';
 
-registerSetPieceI18n();
 
 export default function SetPiecePlanner({ roster, solution }: {
   readonly roster: readonly PlayerExport[];
