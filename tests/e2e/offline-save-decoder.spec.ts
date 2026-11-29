@@ -1089,3 +1089,29 @@ test('club editor displays linked staff and players, and drafts season budget wi
   await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
   await toolbar.getByRole('button', { name: 'Redo edit' }).click();
 });
+
+test('stadium editor preserves identity and source provenance while editing capacity', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'stadium-editor.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await toolbar.getByRole('button', { name: 'Editor mode' }).click();
+  const explorer = page.locator('.save-db-explorer');
+  await explorer.getByRole('tab', { name: /Stadiums/ }).click();
+  await explorer.locator('tbody tr').first().getByRole('button', { name: 'Edit' }).click();
+  const modal = page.getByRole('dialog');
+  const sections = modal.getByRole('tablist', { name: 'Stadium editor sections' });
+  await modal.getByLabel('Capacity', { exact: true }).fill('100000');
+  await sections.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Name source');
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Owner');
+  await sections.getByRole('tab', { name: 'Stadium Capacities' }).click();
+  await expect(modal.getByLabel('Capacity', { exact: true })).toHaveValue('100000');
+  await expect(modal.getByLabel('Seating', { exact: true })).toHaveAttribute('max', '100000');
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
+  await toolbar.getByRole('button', { name: 'Redo edit' }).click();
+});

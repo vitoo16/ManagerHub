@@ -9,6 +9,7 @@ import {
   buildPlayerPresetPatch,
   FM2013_EXPERIMENTAL_WRITE_BUILD,
   summarizeDraftChanges,
+  type DraftChangeEntry,
   type ClubDraftPatch,
   type ClubSquadPresetKind,
   type DecodedSaveDatabase,
@@ -21,6 +22,9 @@ import {
 import { ATTRIBUTE_LABELS, type AttributeKey } from '@managerhub/domain';
 import { HIDDEN_KEYS, PERSONALITY_KEYS } from '../player-attribute-fields';
 import { PLAYER_SCALAR_FIELDS } from './player-scalar-fields';
+import { STAFF_SCALAR_FIELDS } from './staff-scalar-fields';
+import { STAFF_ATTR_KEYS } from './staff-attribute-fields';
+import { CLUB_SCALAR_FIELDS } from './club-scalar-fields';
 import { Button, Icon, Status } from '@managerhub/ui';
 import { AdvancedMassEdit } from './AdvancedMassEdit';
 import { ReportPagination, reportPage } from '../ReportPagination';
@@ -28,7 +32,7 @@ import { useDialogFocus } from '../../useDialogFocus';
 import { PlayerEditorRecord } from './PlayerEditorRecord';
 import { StaffEditorRecord } from './StaffEditorRecord';
 import { ClubEditorRecord } from './ClubEditorRecord';
-import { StadiumEditorRecord } from './StadiumEditorRecord';
+import { StadiumEditorRecord, STADIUM_FIELDS } from './StadiumEditorRecord';
 import { EditorRecordNavigator } from './EditorRecordNavigator';
 import { isRecordTarget, type EditorViewTarget, type EditorRecordState, type EditorRecordTarget } from './editor-records';
 import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
@@ -36,13 +40,19 @@ import './save-session.css';
 
 registerSaveDbI18n();
 
-function playerDraftFieldLabel(field: string): string {
+function draftFieldLabel({ entityKind, field }: DraftChangeEntry): string {
+  if (field === 'contractExpiresAt') return 'Contract expiry';
+  if (entityKind === 'staff') {
+    if (field.startsWith('attributes.')) return STAFF_ATTR_KEYS.find(item => item.key === field.split('.')[1])?.label ?? field;
+    return STAFF_SCALAR_FIELDS.find(item => item.id === field)?.label ?? field;
+  }
+  if (entityKind === 'club') return CLUB_SCALAR_FIELDS.find(item => item.id === field)?.label ?? field;
+  if (entityKind === 'stadium') return STADIUM_FIELDS.find(item => item.id === field)?.label ?? field;
   const [group, key] = field.split('.');
   if (group === 'attributes') return ATTRIBUTE_LABELS[key as AttributeKey] ?? field;
   if (group === 'hiddenPlaying') return HIDDEN_KEYS.find(item => item.key === key)?.label ?? field;
   if (group === 'personality') return PERSONALITY_KEYS.find(item => item.key === key)?.label ?? field;
   if (group === 'positions') return key ?? field;
-  if (field === 'contractExpiresAt') return 'Contract expiry';
   return PLAYER_SCALAR_FIELDS.find(item => item.id === field)?.label ?? field;
 }
 
@@ -347,9 +357,9 @@ function SaveEntityEditorModal({
                   <tbody>
                     {diffEntries.slice(diffRange.start, diffRange.end).map((item, idx) => (
                       <tr key={`${item.entityKind}-${item.uid}-${item.field}-${idx}`}>
-                        <td>{item.entityKind === 'player' ? t('Player') : item.entityKind}</td>
+                        <td>{t(({ player: 'Player', staff: 'Staff', club: 'Club', stadium: 'Stadium' } as const)[item.entityKind])}</td>
                         <td><strong>{item.entityName}</strong></td>
-                        <td>{item.entityKind === 'player' ? t(playerDraftFieldLabel(item.field)) : item.field}</td>
+                        <td>{t(draftFieldLabel(item))}</td>
                         <td className="save-db-num">{String(item.before ?? '—')}</td>
                         <td className="save-db-num"><strong>{String(item.after)}</strong></td>
                       </tr>

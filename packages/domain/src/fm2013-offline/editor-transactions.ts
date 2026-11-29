@@ -278,10 +278,18 @@ export function validateClubDraftPatch(patch: ClubDraftPatch, base?: DecodedSave
   }
 }
 
+export const STADIUM_DRAFT_NUMBER_RANGES = {
+  capacity: [100, 500_000], seatingCapacity: [0, 500_000], expansionCapacity: [0, 500_000]
+} as const;
+export type StadiumDraftNumberKey = keyof typeof STADIUM_DRAFT_NUMBER_RANGES;
+
 export function validateStadiumDraftPatch(patch: StadiumDraftPatch): void {
-  if (patch.capacity !== undefined) assertSafeInt('capacity', patch.capacity, 100, 500_000);
-  if (patch.seatingCapacity !== undefined) assertSafeInt('seatingCapacity', patch.seatingCapacity, 0, 500_000);
-  if (patch.expansionCapacity !== undefined) assertSafeInt('expansionCapacity', patch.expansionCapacity, 0, 500_000);
+  for (const key of Object.keys(STADIUM_DRAFT_NUMBER_RANGES) as StadiumDraftNumberKey[]) {
+    const value = patch[key];
+    if (value === undefined) continue;
+    const [min, max] = STADIUM_DRAFT_NUMBER_RANGES[key];
+    assertSafeInt(key, value, min, max);
+  }
 }
 
 function assertKnownPatchKeys(value: unknown, allowed: readonly string[], label: string): void {
@@ -410,7 +418,7 @@ function normalizeClubPatch(base: DecodedSaveClub, merged: ClubDraftPatch): Club
 }
 
 function normalizeStadiumPatch(base: DecodedSaveStadium, merged: StadiumDraftPatch): StadiumDraftPatch | null {
-  assertKnownPatchKeys(merged, ['capacity', 'seatingCapacity', 'expansionCapacity'], 'stadium');
+  assertKnownPatchKeys(merged, Object.keys(STADIUM_DRAFT_NUMBER_RANGES), 'stadium');
   validateStadiumDraftPatch(merged);
   if ((merged.capacity !== undefined || merged.seatingCapacity !== undefined) &&
       (merged.seatingCapacity ?? base.seatingCapacity) > (merged.capacity ?? base.capacity)) {
