@@ -8,6 +8,7 @@ import {
   scoutShortlistFilename, scoutShortlistStorageKey
 } from '@managerhub/domain';
 import { Button, Icon, SectionTabs, Surface } from '@managerhub/ui';
+import { downloadContent } from '../../../download-content';
 const ScoutRoleComparison = lazy(() => import('./ScoutRoleComparison'));
 const ScoutClubScenario = lazy(() => import('./ScoutClubScenario'));
 
@@ -121,24 +122,11 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
   const exportCsv = useCallback(() => {
     if (!candidateIds.length) return;
     setNotice(null);
-    let url: string | null = null;
     try {
-      const csv = createScoutShortlistCsv(dataset, candidateIds);
-      url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = scoutShortlistFilename(dataset.fileName);
-      anchor.hidden = true;
-      document.body.append(anchor);
-      try { anchor.click(); } finally { anchor.remove(); }
+      downloadContent(createScoutShortlistCsv(dataset, candidateIds), 'text/csv;charset=utf-8', scoutShortlistFilename(dataset.fileName));
       setNotice('Shortlist CSV prepared. Scores are provisional role-fit heuristics, not CA/PA or transfer values.');
     } catch {
       setNotice('Could not export shortlist. Current selections are unchanged.');
-    } finally {
-      if (url !== null) {
-        const pendingUrl = url;
-        window.setTimeout(() => URL.revokeObjectURL(pendingUrl), 30_000);
-      }
     }
   }, [dataset, candidateIds]);
 

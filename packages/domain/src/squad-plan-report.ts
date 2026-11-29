@@ -1,4 +1,4 @@
-import { csvCell } from './csv';
+import { encodeCsv, rosterReportFilename } from './csv';
 import { FORMATIONS } from './squad-optimizer';
 import type { SquadSolution } from './squad-optimizer';
 import type { PlayerDataset } from './player-import';
@@ -51,13 +51,10 @@ export function createSquadPlansCsv(
       ]);
     }
   }
-  return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return encodeCsv(rows);
 }
 
 /** Avoid user-supplied paths and confusing extensions in the local download name. */
 export function squadReportFilename(fileName: string): string {
-  const base = fileName.replace(/\.[^.]+$/u, '')
-    .replace(/[^a-zA-Z0-9_-]+/gu, '-')
-    .replace(/^-+|-+$/gu, '').slice(0, 48) || 'roster';
-  return 'ManagerHub-' + base + '-plans.csv';
+  return rosterReportFilename(fileName, 'plans');
 }

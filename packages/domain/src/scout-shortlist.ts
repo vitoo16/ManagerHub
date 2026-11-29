@@ -1,4 +1,4 @@
-import { csvCell } from './csv';
+import { encodeCsv, rosterReportFilename } from './csv';
 import { analyzeRoles } from './player-analysis';
 import type { PlayerDataset } from './player-import';
 import { squadDatasetSha256 } from './squad-plan-library';
@@ -120,11 +120,9 @@ export function createScoutShortlistCsv(dataset: PlayerDataset, playerIds: reado
       interpretation
     ]);
   }
-  return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  return encodeCsv(rows);
 }
 
 export function scoutShortlistFilename(fileName: string): string {
-  const base = fileName.replace(/\.[^.]+$/u, '')
-    .replace(/[^a-zA-Z0-9_-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 48) || 'roster';
-  return 'ManagerHub-' + base + '-shortlist.csv';
+  return rosterReportFilename(fileName, 'shortlist');
 }

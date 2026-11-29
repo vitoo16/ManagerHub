@@ -10,3 +10,10 @@ export function csvCell(value: string | number | null | undefined): string {
 export function encodeCsv(rows: readonly (readonly (string | number | null | undefined)[])[]): string {
   return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
+
+/** Shared path-safe base for local roster report downloads. */
+export function rosterReportFilename(fileName: string, suffix: string): string {
+  const base = fileName.replace(/\.[^.]+$/u, '').replace(/[^a-zA-Z0-9_-]+/gu, '-')
+    .replace(/^-+|-+$/gu, '').slice(0, 48) || 'roster';
+  return 'ManagerHub-' + base + '-' + suffix + '.csv';
+}

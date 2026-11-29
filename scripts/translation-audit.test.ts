@@ -11,7 +11,9 @@ import setPieceVi from '../apps/web/src/i18n/set-piece-vi';
 
 import matchdayVi from '../apps/web/src/i18n/matchday-vi';
 
-const vietnamese = { ...vi, ...historicalVi, ...saveDbVi, ...workbenchVi, ...clubPlanningVi, ...setPieceVi, ...matchdayVi };
+import briefingVi from '../apps/web/src/i18n/staff-briefing-vi';
+
+const vietnamese = { ...vi, ...historicalVi, ...saveDbVi, ...workbenchVi, ...clubPlanningVi, ...setPieceVi, ...matchdayVi, ...briefingVi };
 
 type KeyUse = { key: string; file: string; line: number };
 type DynamicKeyUse = { file: string; line: number };

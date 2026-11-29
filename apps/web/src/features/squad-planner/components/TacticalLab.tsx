@@ -11,6 +11,7 @@ import {
 } from '@managerhub/domain';
 import { Button, SectionTabs, Surface } from '@managerhub/ui';
 import { TacticalRoleReport, TacticalShapeReport } from './TacticalAnalysisPanels';
+import { TacticalAdvisorPanel } from './TacticalAdvisorPanel';
 
 type Props = {
   dataset: PlayerDataset;
@@ -21,7 +22,7 @@ type Props = {
   setScenarios: Dispatch<SetStateAction<TacticalScenarios>>;
 };
 
-const ANALYSIS_SECTIONS = [{ id: 'shape', label: 'Tactical diagnostics' }, { id: 'roles', label: 'Role partnerships' }] as const;
+const ANALYSIS_SECTIONS = [{ id: 'shape', label: 'Tactical diagnostics' }, { id: 'roles', label: 'Role partnerships' }, { id: 'advisor', label: 'Tactical advisor' }] as const;
 type AnalysisSection = typeof ANALYSIS_SECTIONS[number]['id'];
 
 const PHASES: readonly TacticalPhase[] = ['possession', 'defending'];
@@ -278,6 +279,8 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
         items={ANALYSIS_SECTIONS.map(item => ({ ...item, label: t(item.label) }))}
         active={analysis} onChange={setAnalysis}/>
       <div role="tabpanel" id={analysisId + '-panel'} aria-labelledby={analysisId + '-tab-' + analysis}>
+        {analysis === 'advisor' && <TacticalAdvisorPanel scenario={scenario} solution={solution} busy={busy}
+          canUndo={lastAdjustment?.after === scenario} undoAdjustment={undoAdjustment} applyAdjustment={applyAdjustment} applyRoleAdjustment={applyRoleAdjustment}/>}
         {report && <TacticalShapeReport report={report} busy={busy}
           canUndo={lastAdjustment?.kind === 'shape' && lastAdjustment.after === scenario}
           undoAdjustment={undoAdjustment} applyAdjustment={applyAdjustment}/>}

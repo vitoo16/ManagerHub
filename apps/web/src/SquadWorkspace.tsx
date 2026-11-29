@@ -21,6 +21,7 @@ import './i18n/register-save-db-i18n';
 import './squad-workspace.css';
 
 
+const StaffBriefing = lazy(() => import('./features/squad-planner/components/StaffBriefing'));
 const MatchdayWorkspace = lazy(() => import('./features/matchday/MatchdayWorkspace'));
 const SetPiecePlanner = lazy(() => import('./features/squad-planner/components/SetPiecePlanner'));
 const ClubPlanningPanel = lazy(() => import('./features/club-planning/ClubPlanningPanel'));
@@ -37,7 +38,8 @@ const SQUAD_SECTIONS = [
   { id: 'coverage', label: 'Position coverage and blockers' },
   { id: 'planning', label: 'Club planning' },
   { id: 'set-pieces', label: 'Set pieces' },
-  { id: 'matchday', label: 'Matchday Manager' }
+  { id: 'matchday', label: 'Matchday Manager' },
+  { id: 'briefing', label: 'Staff briefing' }
 ] as const;
 type SquadSection = typeof SQUAD_SECTIONS[number]['id'];
 
@@ -166,6 +168,8 @@ function SquadWorkspaceView({
           </div>}
           {section === 'compare' && solutions && <ScenarioComparison left={solutions.A} right={solutions.B}/>}
           {section === 'coverage' && <PositionCoverageTable solution={solution}/>}
+          {section === 'briefing' && <StaffBriefing dataset={dataset} plan={plan} active={active} solution={solution}
+            scenario={tacticalScenarios[active]} database={isDecodedSource ? activeDecodedSave : null} onNavigate={changeSection}/>}
           {visited.has('matchday') && <div hidden={section !== 'matchday'}>
             <MatchdayWorkspace key={lineupContextKey} dataset={dataset} plan={plan} solution={solution} database={isDecodedSource ? activeDecodedSave : null}/>
           </div>}

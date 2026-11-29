@@ -1,4 +1,4 @@
-import { csvCell as cell } from './csv';
+import { encodeCsv, rosterReportFilename } from './csv';
 import { FORMATIONS, type SquadSolution } from './squad-optimizer';
 import { diagnoseTacticalScenario } from './tactical-diagnostics';
 import { tacticalPosition, type TacticalScenario } from './tactical-scenarios';
@@ -45,11 +45,9 @@ export function createTacticalScenarioCsv(
     add('Diagnostic', '', '', '', 'No risks detected by this rule set; other risks are not assessed.',
       'deterministic tactical geometry rule');
   }
-  return '\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+  return encodeCsv(rows);
 }
 
 export function tacticalReportFilename(fileName: string, plan: SquadPlanKey): string {
-  const base = fileName.replace(/\.[^.]+$/u, '').replace(/[^a-zA-Z0-9_-]+/gu, '-')
-    .replace(/^-+|-+$/gu, '').slice(0, 48) || 'roster';
-  return 'ManagerHub-' + base + '-tactical-' + plan + '.csv';
+  return rosterReportFilename(fileName, 'tactical-' + plan);
 }

@@ -1,4 +1,4 @@
-import { FORMATIONS, type SquadSolution } from './squad-optimizer';
+import { FORMATIONS, hasCompleteSquadLineup, type SquadSolution } from './squad-optimizer';
 import { positionTacticalSlot, tacticalPosition, type TacticalScenario } from './tactical-scenarios';
 
 export const TACTICAL_DIAGNOSTIC_VERSION = 'managerhub.tactical-diagnostics.v1' as const;
@@ -65,12 +65,7 @@ export function diagnoseTacticalScenario(
   scenario: TacticalScenario, solution: SquadSolution | null
 ): TacticalDiagnosticReport {
   const slots = FORMATIONS[scenario.formation];
-  const ids = new Set(slots.map(slot => slot.id));
-  const complete = solution?.complete === true && solution.formation === scenario.formation &&
-    solution.lineup.length === slots.length &&
-    new Set(solution.lineup.map(item => item.slot.id)).size === slots.length &&
-    new Set(solution.lineup.map(item => item.playerId)).size === slots.length &&
-    solution.lineup.every(item => ids.has(item.slot.id));
+  const complete = hasCompleteSquadLineup(solution, scenario.formation);
 
   if (!complete) return {
     model: TACTICAL_DIAGNOSTIC_VERSION,
