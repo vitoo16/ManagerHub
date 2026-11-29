@@ -102,11 +102,22 @@ export interface SquadSolution {
   readonly model: 'role-fit-heuristic-v1';
 }
 
+/** Canonical structural XI gate used by geometry, role and roster-based analyses. */
+export function hasCompleteSquadLineup(solution: SquadSolution | null, formation: FormationId): solution is SquadSolution {
+  if (!solution?.complete || solution.formation !== formation) return false;
+  const slots = FORMATIONS[formation];
+  if (solution.lineup.length !== slots.length || new Set(solution.lineup.map(item => item.playerId)).size !== slots.length) return false;
+  const assignments = new Map(solution.lineup.map(item => [item.slot.id, item]));
+  return slots.every(slot => {
+    const assignment = assignments.get(slot.id);
+    return assignment?.slot.roleId === slot.roleId && assignment.slot.position === slot.position;
+  });
+}
+
 /** Resolve a complete, source-bound XI without silently replacing missing or duplicate identities. */
 export function resolveSquadLineup(roster: readonly PlayerExport[], solution: SquadSolution | null) {
-  if (!solution?.complete) return null;
+  if (!solution || !hasCompleteSquadLineup(solution, solution.formation)) return null;
   const slots = FORMATIONS[solution.formation];
-  if (solution.lineup.length !== slots.length) return null;
   const assignments = new Map(solution.lineup.map(item => [item.slot.id, item]));
   const rosterById = new Map<string, PlayerExport>();
   const duplicateIds = new Set<string>();
@@ -114,15 +125,12 @@ export function resolveSquadLineup(roster: readonly PlayerExport[], solution: Sq
     if (rosterById.has(player.id)) duplicateIds.add(player.id);
     else rosterById.set(player.id, player);
   }
-  const used = new Set<string>();
   const resolved: { assignment: SlotAssignment; player: PlayerExport }[] = [];
   for (const slot of slots) {
     const assignment = assignments.get(slot.id);
-    if (!assignment || assignment.slot.roleId !== slot.roleId || assignment.slot.position !== slot.position ||
-        used.has(assignment.playerId) || duplicateIds.has(assignment.playerId)) return null;
+    if (!assignment || duplicateIds.has(assignment.playerId)) return null;
     const player = rosterById.get(assignment.playerId);
     if (!player) return null;
-    used.add(player.id);
     resolved.push({ assignment, player });
   }
   return resolved;

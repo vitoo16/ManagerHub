@@ -39,3 +39,6 @@ export * from './fm2013-offline';
 export * from './set-piece-planning';
 export * from './matchday';
 export * from './club-continuity';
+
+export * from './tactical-advisor';
+export * from './staff-briefing';

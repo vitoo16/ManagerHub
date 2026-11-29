@@ -808,6 +808,13 @@ test('Tactical diagnostics allow explicit correction and undo without changing P
   await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');
   await expect(diagnostics.getByText('High line with low pressing')).toBeVisible();
   await expect(diagnostics.getByRole('button', { name: 'Undo last tactical adjustment' })).toHaveCount(0);
+  await lab.getByRole('tab', { name: 'Tactical advisor' }).click();
+  const advisor = lab.getByRole('region', { name: 'Tactical advisor' });
+  await expect(advisor.getByText('Cautions before / after')).toBeVisible();
+  await advisor.getByRole('button', { name: 'Apply suggested adjustment' }).first().click();
+  await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('balanced');
+  await advisor.getByRole('button', { name: 'Undo last tactical adjustment' }).click();
+  await lab.getByRole('tab', { name: 'Tactical diagnostics', exact: true }).click();
   await page.getByRole('button', { name: 'Plan B', exact: true }).click();
   await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('balanced');
   await expect(diagnostics.getByText('No shape risks detected by these rules')).toBeVisible();

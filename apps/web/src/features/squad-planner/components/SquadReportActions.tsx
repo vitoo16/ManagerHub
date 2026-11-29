@@ -5,6 +5,7 @@ import {
   type PlayerDataset, type SquadPlanKey, type SquadSolution
 } from '@managerhub/domain';
 import { Button, Icon } from '@managerhub/ui';
+import { downloadContent } from '../../../download-content';
 
 interface Props {
   readonly dataset: PlayerDataset;
@@ -17,24 +18,10 @@ function SquadReportActions({ dataset, solutions }: Props) {
   const [error, setError] = useState(false);
   const exportCsv = useCallback(() => {
     setError(false);
-    let url: string | null = null;
     try {
-      const contents = createSquadPlansCsv(dataset, solutions);
-      const file = new Blob([contents], { type: 'text/csv;charset=utf-8' });
-      url = URL.createObjectURL(file);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = squadReportFilename(dataset.fileName);
-      anchor.hidden = true;
-      document.body.append(anchor);
-      try { anchor.click(); } finally { anchor.remove(); }
+      downloadContent(createSquadPlansCsv(dataset, solutions), 'text/csv;charset=utf-8', squadReportFilename(dataset.fileName));
     } catch {
       setError(true);
-    } finally {
-      if (url !== null) {
-        const cleanupUrl = url;
-        window.setTimeout(() => URL.revokeObjectURL(cleanupUrl), 30_000);
-      }
     }
   }, [dataset, solutions]);
 

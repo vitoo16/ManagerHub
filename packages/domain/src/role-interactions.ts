@@ -1,4 +1,4 @@
-import { FORMATIONS, type SquadSolution } from './squad-optimizer';
+import { FORMATIONS, hasCompleteSquadLineup, type SquadSolution } from './squad-optimizer';
 import { positionTacticalSlot, tacticalPosition, type TacticalScenario } from './tactical-scenarios';
 
 /**
@@ -42,13 +42,7 @@ export function analyzeRoleInteractions(
   scenario: TacticalScenario, solution: SquadSolution | null
 ): RoleInteractionReport {
   const slots = FORMATIONS[scenario.formation];
-  const validIds = new Set(slots.map(slot => slot.id));
-  const complete = solution?.complete === true && solution.formation === scenario.formation &&
-    solution.lineup.length === 11 &&
-    new Set(solution.lineup.map(item => item.playerId)).size === 11 &&
-    new Set(solution.lineup.map(item => item.slot.id)).size === 11 &&
-    solution.lineup.every(item => validIds.has(item.slot.id) &&
-      slots.some(slot => slot.id === item.slot.id && slot.roleId === item.slot.roleId && slot.position === item.slot.position));
+  const complete = hasCompleteSquadLineup(solution, scenario.formation);
   const output: RoleInteractionFinding[] = [];
   if (!complete || !solution) {
     output.push({

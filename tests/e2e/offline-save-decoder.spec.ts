@@ -1196,5 +1196,11 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await expect(horizon).toHaveValue('5');
   await tabs.getByRole('tab', { name: 'Matchday Manager' }).click();
   await expect(absence).toBeChecked();
+  await tabs.getByRole('tab', { name: 'Staff briefing' }).click();
+  await expect(page.getByRole('region', { name: 'Assistant Manager' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Sporting Director' })).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export staff briefing as CSV' }).click();
+  expect((await download).suggestedFilename()).toMatch(/staff-briefing\.csv$/);
   await expect(toolbar).not.toContainText('unsaved edits');
 });
