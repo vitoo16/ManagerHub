@@ -35,10 +35,12 @@ import { ClubEditorRecord } from './ClubEditorRecord';
 import { StadiumEditorRecord, STADIUM_FIELDS } from './StadiumEditorRecord';
 import { EditorRecordNavigator } from './EditorRecordNavigator';
 import { isRecordTarget, type EditorViewTarget, type EditorRecordState, type EditorRecordTarget } from './editor-records';
+import { registerWorkbenchI18n } from '../../i18n/register-workbench-i18n';
 import { registerSaveDbI18n } from '../../i18n/register-save-db-i18n';
 import './save-session.css';
 
 registerSaveDbI18n();
+registerWorkbenchI18n();
 
 function draftFieldLabel({ entityKind, field }: DraftChangeEntry): string {
   if (field === 'contractExpiresAt') return 'Contract expiry';

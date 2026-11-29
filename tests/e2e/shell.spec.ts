@@ -1780,6 +1780,15 @@ test('manual development A/B preserves observed attributes, locks, and independe
   await panel.getByRole('checkbox', { name: 'Lock Finishing' }).check();
   await expect(finishing).toHaveValue('15');
   await expect(finishing).toBeDisabled();
+  await panel.getByLabel('Hypothetical attribute points').fill('5');
+  await panel.getByRole('button', { name: 'Preview priorities' }).click();
+  await expect(panel.getByRole('table', { name: 'Priority preview' })).toBeVisible();
+  await expect(panel.getByRole('table', { name: 'Priority preview' })).not.toContainText('Finishing');
+  await panel.getByRole('button', { name: 'Apply to scenario' }).click();
+  await expect(finishing).toHaveValue('15');
+  const reportDownload = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Export development report' }).click();
+  expect((await reportDownload).suggestedFilename()).toBe('managerhub-development-report.csv');
   // Export-only development has no editor visibility; absence rather than a placeholder
   // is now the contract for native ability and RCA diagnostics.
   await expect(panel.locator('.ability-budget, .rca-provenance')).toHaveCount(0);

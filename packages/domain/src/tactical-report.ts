@@ -1,3 +1,4 @@
+import { csvCell as cell } from './csv';
 import { FORMATIONS, type SquadSolution } from './squad-optimizer';
 import { diagnoseTacticalScenario } from './tactical-diagnostics';
 import { tacticalPosition, type TacticalScenario } from './tactical-scenarios';
@@ -10,13 +11,7 @@ const columns = [
 ] as const;
 const disclaimer = 'Manager-authored scenario, not native FM2013 tactics, CA/PA or predicted match outcomes.';
 
-function cell(value: string | number): string {
-  let text = String(value);
-  // Prevent spreadsheet formula evaluation in imported player names and labels.
-  // eslint-disable-next-line no-control-regex
-  if (/^[\u0000-\u0020]*[=+@-]/u.test(text)) text = "'" + text;
-  return '"' + text.replaceAll('"', '""') + '"';
-}
+
 
 export function createTacticalScenarioCsv(
   plan: SquadPlanKey, scenario: TacticalScenario, solution: SquadSolution | null
