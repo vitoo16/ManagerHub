@@ -418,11 +418,13 @@ test('P0 unified SaveSession (S01-S08): non-remounting continuity, decoupled clu
   await expect(modal.getByLabel('Professionalism', { exact: true })).toBeVisible();
   await sectionTabs.getByRole('tab', { name: 'Hidden Playing Traits (1–20)' }).click();
   await expect(modal.getByLabel('Consistency', { exact: true })).toBeVisible();
-  await sectionTabs.getByRole('tab', { name: 'Ability, Reputation & Bio' }).click();
+  await sectionTabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
   await expect(modal.getByLabel('Actual CA (1–200)')).toHaveValue('191');
   await expect(modal.getByLabel('Actual PA (1–200)')).toHaveValue('198');
   await modal.getByRole('tab', { name: 'Quick presets' }).click();
   await modal.getByRole('button', { name: 'Inspire morale' }).click();
+  await expect(modal.getByRole('button', { name: 'Apply preset to draft' })).toBeEnabled();
+  await modal.getByRole('button', { name: 'Apply preset to draft' }).click();
   await modal.getByRole('button', { name: 'Done' }).click();
   await expect(modal).toHaveCount(0);
 
@@ -839,6 +841,44 @@ test('advanced club mass edit previews exact targets and skips unchanged or unav
 });
 
 
+test('player profile drafts and preset previews preserve unrelated ability fields', async ({ page }) => {
+  const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
+  await page.goto('/#/saves');
+  await page.locator('.file-drop input[type="file"]').setInputFiles({
+    name: 'player-profile.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes)
+  });
+  const toolbar = page.getByRole('region', { name: 'Active save session' });
+  await expect(toolbar).toBeVisible({ timeout: 20_000 });
+  await toolbar.getByRole('button', { name: 'Editor mode' }).click();
+  const row = page.locator('.save-db-explorer tbody tr', { hasText: 'Owen Shaw' });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const modal = page.getByRole('dialog');
+  const tabs = modal.getByRole('tablist', { name: 'Player editor sections' });
+  const ca = await modal.getByLabel('Actual CA (1–200)').inputValue();
+  const pa = await modal.getByLabel('Actual PA (1–200)').inputValue();
+  await modal.getByLabel('Home reputation').fill('7000');
+  await tabs.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Owen Shaw');
+  await expect(modal.locator('.editor-profile-grid')).toContainText('Not decoded');
+  await modal.getByLabel('Height (cm)').fill('200');
+  await modal.getByLabel('Weight (kg)').fill('100');
+  await tabs.getByRole('tab', { name: 'Quick presets' }).click();
+  await modal.getByRole('button', { name: 'Match CA to PA' }).click();
+  await expect(modal.getByRole('heading', { name: 'Preset change preview (1)' })).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await tabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
+  await expect(modal.getByLabel('Actual CA (1–200)')).toHaveValue(ca);
+  await expect(modal.getByLabel('Actual PA (1–200)')).toHaveValue(pa);
+  await modal.getByRole('button', { name: 'Done' }).click();
+  await toolbar.getByRole('button', { name: 'Undo last edit' }).click();
+  await toolbar.getByRole('button', { name: 'Redo edit' }).click();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await tabs.getByRole('tab', { name: 'Profile' }).click();
+  await expect(modal.getByLabel('Height (cm)')).toHaveValue('200');
+  await expect(modal.getByLabel('Weight (kg)')).toHaveValue('100');
+});
+
+
 test('compact RCA remains unavailable and manual editor development cannot create a save transaction', async ({ page }) => {
   const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
   await page.goto('/#/saves');
@@ -867,7 +907,7 @@ test('compact RCA remains unavailable and manual editor development cannot creat
   await finishing.fill(String(Math.min(20, Number(before) + 1)));
   await expect(panel.locator('.insight-line').filter({ hasText: 'Advisory RCA before / after' })).toBeVisible();
   await expect(toolbar.getByRole('button', { name: 'Undo last edit' })).toBeDisabled();
-  await tabs.getByRole('tab', { name: 'Ability, Reputation & Bio' }).click();
+  await tabs.getByRole('tab', { name: 'Ability & Reputation' }).click();
   await expect(dialog.getByLabel('Actual CA (1–200)')).toHaveValue(ca);
   await expect(dialog.getByLabel('Actual PA (1–200)')).toHaveValue(pa);
   await dialog.getByRole('button', { name: 'Done' }).click();

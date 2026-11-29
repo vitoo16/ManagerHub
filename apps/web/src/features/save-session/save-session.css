@@ -193,6 +193,16 @@
   gap: 10px;
 }
 
+.editor-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
+
+.editor-profile-grid dt { font-size: 11px; color: var(--text-sub); }
+.editor-profile-grid dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+
 .editor-field-grid--compact {
   grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
   gap: 8px;

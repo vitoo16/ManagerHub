@@ -135,10 +135,16 @@ function SaveEntityEditorModal({
     onCommitOverlay(label, cur => buildMassEditPlayersOverlay(cur, [player.uid], patch));
   };
 
+  const showPresetPreview = (next: SaveDraftOverlay, label: string) => {
+    const changes = summarizeDraftChanges(workingDatabase, next).filter(change => change.before !== change.after);
+    setDiffPage(0);
+    setPresetPreview({ target, base: overlay, next, label, changes });
+  };
+
   const applyPlayerPreset = (preset: PlayerPresetKind, label: string) => {
     if (!player) return;
     const patch = buildPlayerPresetPatch(player, preset, workingDatabase.source.gameDate);
-    applyPlayerField(label, patch);
+    showPresetPreview(buildMassEditPlayersOverlay(overlay, [player.uid], patch), label);
   };
 
   const applyStaffField = (label: string, patch: StaffDraftPatch) => {
@@ -152,10 +158,7 @@ function SaveEntityEditorModal({
   };
 
   const applyClubPreset = (targetClubUid: number, preset: ClubSquadPresetKind, label: string) => {
-    const next = buildClubSquadPresetOverlay(baseDatabase, overlay, targetClubUid, preset);
-    const changes = summarizeDraftChanges(workingDatabase, next).filter(change => change.before !== change.after);
-    setDiffPage(0);
-    setPresetPreview({ target, base: overlay, next, label, changes });
+    showPresetPreview(buildClubSquadPresetOverlay(baseDatabase, overlay, targetClubUid, preset), label);
   };
 
   const applyStadiumField = (label: string, patch: StadiumDraftPatch) => {

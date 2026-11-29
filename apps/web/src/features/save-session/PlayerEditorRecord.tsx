@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { projectSavePlayer, type DecodedSaveDatabase, type PlayerDraftPatch, type PlayerPresetKind } from '@managerhub/domain/fm2013-offline';
 import { EditorNumberField } from './EditorNumberField';
+import { PLAYER_SCALAR_FIELDS } from './player-scalar-fields';
 import { AttributePropertyGroup, Button } from '@managerhub/ui';
 import { clampInt } from './editor-number';
 import { EditorRecordSections, type EditorSection } from './EditorRecordSections';
@@ -12,7 +13,8 @@ import { AbilityBudgetFields } from '../AbilityBudgetFields';
 const PlayerDevelopmentPanel = lazy(() => import('../PlayerDevelopmentPanel'));
 
 const PLAYER_SECTIONS = [
-  { id: 'general', label: 'Ability, Reputation & Bio' },
+  { id: 'general', label: 'Ability & Reputation' },
+  { id: 'profile', label: 'Profile' },
   { id: 'contract', label: 'Active Contract' },
   { id: 'attributes', label: 'Attributes' },
   { id: 'hidden', label: 'Hidden Playing Traits (1–20)' },
@@ -32,30 +34,31 @@ interface Props {
 
 export function PlayerEditorRecord({ player, source, draft, applyPlayerField, applyPlayerPreset }: Props) {
   const { t } = useTranslation();
+  const scalarFields = (section: EditorSection) => PLAYER_SCALAR_FIELDS.filter(field => field.section === section).map(field => (
+    <EditorNumberField key={field.id} label={t(field.label) + field.suffix} min={field.min} max={field.max}
+      step={field.step} value={field.read(player)} onChange={value => applyPlayerField(`Edit ${field.label}`, field.patch(value))}/>
+  ));
   return <EditorRecordSections label="Player editor sections" items={PLAYER_SECTIONS}>
     {section => <>
       {section === 'general' && <div className="editor-section">
-        <h3>{t('Ability, Reputation & Bio')}</h3>
-        <div className="editor-field-grid">
-          <EditorNumberField label={t('Actual CA') + ' (1–200)'} min={1} max={200}
-            value={player.actualCa} onChange={value => applyPlayerField('Edit Actual CA', { actualCa: value })}/>
-          <EditorNumberField label={t('Actual PA') + ' (1–200)'} min={1} max={200}
-            value={player.potentialAbility} onChange={value => applyPlayerField('Edit Actual PA', { potentialAbility: value })}/>
-          <EditorNumberField label={t('Morale') + ' (1–20)'} min={1} max={20}
-            value={player.morale} onChange={value => applyPlayerField('Edit Morale', { morale: value })}/>
-          <EditorNumberField label={t('Market value') + ' (£)'} min={0} max={1_500_000_000} step={50_000}
-            value={player.marketValueGbp} onChange={value => applyPlayerField('Edit Market Value', { marketValueGbp: value })}/>
-          <EditorNumberField label={t('Current reputation')} min={1} max={10_000}
-            value={player.currentReputation} onChange={value => applyPlayerField('Edit Current Reputation', { currentReputation: value })}/>
-          <EditorNumberField label={t('World reputation')} min={1} max={10_000}
-            value={player.worldReputation} onChange={value => applyPlayerField('Edit World Reputation', { worldReputation: value })}/>
-          <EditorNumberField label={t('International caps')} min={0} max={250}
-            value={player.intCaps} onChange={value => applyPlayerField('Edit Caps', { intCaps: value })}/>
-          <EditorNumberField label={t('International goals')} min={0} max={250}
-            value={player.intGoals} onChange={value => applyPlayerField('Edit Int Goals', { intGoals: value })}/>
-        </div>
+        <h3>{t('Ability & Reputation')}</h3>
+        <div className="editor-field-grid">{scalarFields('general')}</div>
         <AbilityBudgetFields visibility="editor" editor edition={source.edition} build={source.build} ca={player.actualCa} pa={player.potentialAbility}
           playerContext={player}/>
+      </div>}
+      {section === 'profile' && <div className="editor-section">
+        <h3>{t('Profile')}</h3>
+        <dl className="editor-profile-grid">
+          <div><dt>{t('UID')}</dt><dd>{player.uid}</dd></div>
+          <div><dt>{t('Name')}</dt><dd>{player.fullName || player.displayName}</dd></div>
+          <div><dt>{t('Birth date')}</dt><dd>{player.birthDate ?? '—'}</dd></div>
+          <div><dt>{t('Age')}</dt><dd>{player.calendarAge ?? '—'}</dd></div>
+          <div><dt>{t('Nation')}</dt><dd>{player.primaryNationName ?? '—'}</dd></div>
+          <div><dt>{t('Club')}</dt><dd>{player.clubName ?? '—'}</dd></div>
+          {player.isLoanedIn && <div><dt>{t('On loan from')}</dt><dd>{player.parentClubName ?? '—'}</dd></div>}
+          <div><dt>{t('Physical condition')}</dt><dd>{t('Not decoded')}</dd></div>
+        </dl>
+        <div className="editor-field-grid">{scalarFields('profile')}</div>
       </div>}
       {section === 'development' && <Suspense fallback={<p role="status">{t('Loading…')}</p>}>
         <PlayerDevelopmentPanel visibility="editor" player={projectSavePlayer(player, source, 'editor', draft)} edition={source.edition}
@@ -63,9 +66,12 @@ export function PlayerEditorRecord({ player, source, draft, applyPlayerField, ap
       </Suspense>}
       {section === 'contract' && (player.contract ? <div className="editor-section">
         <h3>{t('Active Contract')}</h3>
+        <dl className="editor-profile-grid">
+          <div><dt>{t('Club')}</dt><dd>{player.contract.clubName ?? '—'}</dd></div>
+          <div><dt>{t('Joined date')}</dt><dd>{player.contract.joinedAt ?? '—'}</dd></div>
+        </dl>
         <div className="editor-field-grid">
-          <EditorNumberField label={t('Weekly wage') + ' (£)'} min={0} max={10_000_000} step={1_000}
-            value={player.contract.weeklyWageGbp} onChange={value => applyPlayerField('Edit Weekly Wage', { weeklyWageGbp: value })}/>
+          {scalarFields('contract')}
           <label className="editor-field">
             <span>{t('Contract expiry')}</span>
             <input type="date" value={player.contract.expiresAt ?? ''}
@@ -77,8 +83,6 @@ export function PlayerEditorRecord({ player, source, draft, applyPlayerField, ap
                 }
               }}/>
           </label>
-          <EditorNumberField label={t('Squad number') + ' (1–99)'} min={1} max={99}
-            value={player.squadNumber} onChange={value => applyPlayerField('Edit Squad Number', { squadNumber: value })}/>
         </div>
       </div> : <p className="editor-notice">{t('No active contract data.')}</p>)}
       {section === 'personality' && (player.personality ? <AttributePropertyGroup
@@ -105,10 +109,7 @@ export function PlayerEditorRecord({ player, source, draft, applyPlayerField, ap
         <div className="editor-section">
           <h3>{t('Preferred feet')} (1–20)</h3>
           <div className="editor-field-grid">
-            <EditorNumberField label={t('Left foot')} min={1} max={20}
-              value={player.leftFoot} onChange={value => applyPlayerField('Edit Left Foot', { leftFoot: value })}/>
-            <EditorNumberField label={t('Right foot')} min={1} max={20}
-              value={player.rightFoot} onChange={value => applyPlayerField('Edit Right Foot', { rightFoot: value })}/>
+            {scalarFields('positions')}
           </div>
         </div>
         <div className="editor-section">
@@ -128,7 +129,7 @@ export function PlayerEditorRecord({ player, source, draft, applyPlayerField, ap
         <Button type="button" onClick={() => applyPlayerPreset('wonderkid_pa_200', 'Wonderkid PA 200')}>{t('Wonderkid (PA 200)')}</Button>
         <Button type="button" onClick={() => applyPlayerPreset('perfect_model_professional', 'Model Professional')}>{t('Model Professional')}</Button>
         <Button type="button" onClick={() => applyPlayerPreset('natural_all_positions', 'All Positions 20')}>{t('All positions 20')}</Button>
-        {player.contract && <Button type="button" onClick={() => applyPlayerPreset('extend_contract_5y', 'Extend Contract +5y')}>{t('Extend contract +5y')}</Button>}
+        {player.contract?.expiresAt && <Button type="button" onClick={() => applyPlayerPreset('extend_contract_5y', 'Extend Contract +5y')}>{t('Extend contract +5y')}</Button>}
       </div>}
     </>}
   </EditorRecordSections>;
