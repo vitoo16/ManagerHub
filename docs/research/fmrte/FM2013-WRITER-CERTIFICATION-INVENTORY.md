@@ -1,6 +1,6 @@
 # FM2013 writer certification inventory
 
-Target executable build `13.3.3f359652`. The experimental writer admits only a verified AFE v4 profile whose save metadata explicitly identifies that build. It also verifies the source fingerprint and incoming HMAC before applying edits. The production app provides Save As preview. Each field below remains **uncertified**.
+Target executable build `13.3.3f359652`. The experimental writer admits only a verified AFE v4 profile whose save metadata explicitly identifies that build and whose database layout is `0x774`. It also verifies the source fingerprint and incoming HMAC before applying edits. The production app provides Save As preview. Each field below remains **uncertified**.
 
 Sources for field admission and serialization are [the draft transaction engine](../../../packages/domain/src/fm2013-offline/editor-transactions.ts), [the experimental writer](../../../packages/domain/src/fm2013-offline/writer.ts) and [the synthetic roundtrip tests](../../../packages/domain/src/fm2013-offline/writer.test.ts).
 
@@ -11,25 +11,25 @@ All rows have decoded-read and draft support when the underlying record or appli
 | Entity | Field keys | Encoding and accepted values | Dependencies | Synthetic write and re-decode |
 | --- | --- | --- | --- | --- |
 | Player | `actualCa`, `potentialAbility` | signed 16-bit LE, 1–200 | Explicit separate fields. CA-only edits keep PA and stored market value unchanged. | Both asserted; CA increase, decrease and unedited controls also asserted. |
-| Player | `homeReputation`, `currentReputation`, `worldReputation` | signed 16-bit LE, 1–10,000 | Existing playing record and field mapping | No per-field positive roundtrip assertion. |
+| Player | `homeReputation`, `currentReputation`, `worldReputation` | signed 16-bit LE, 1–10,000 | Existing playing record and field mapping | Every listed field asserted in the mixed synthetic batch. |
 | Player | `morale` | byte, 1–20 | Existing playing record | Asserted. |
-| Player | `marketValueGbp` | signed 32-bit LE, 0–1,500,000,000 | Existing playing record. The decoded value is the stored market value. FMRTE XML General/Price uses its asking-value calculation. | CA-only invariance asserted on synthetic data and observed in the single-player real-save roundtrip. |
-| Player | `heightCm`, `weightKg` | signed 16-bit LE; height 130–225, weight 45–135 | Existing playing record | No per-field positive roundtrip assertion. |
-| Player | `leftFoot`, `rightFoot` | scaled byte, 1–20 | Existing playing record | No per-field positive roundtrip assertion. |
-| Player | `intCaps`, `intGoals` | byte, 0–250 | Existing corresponding record mapping | No per-field positive roundtrip assertion. |
+| Player | `marketValueGbp` | signed 32-bit LE, 0–1,500,000,000 | Existing playing record. The decoded value is the stored market value. FMRTE XML General/Price uses its asking-value calculation. | Direct synthetic write asserted; CA-only invariance asserted on synthetic data and observed in the real-save roundtrips. |
+| Player | `heightCm`, `weightKg` | signed 16-bit LE; height 130–225, weight 45–135 | Existing playing record | Every listed field asserted in the mixed synthetic batch. |
+| Player | `leftFoot`, `rightFoot` | scaled byte, 1–20 | Existing playing record | Every listed field asserted in the mixed synthetic batch. |
+| Player | `intCaps`, `intGoals` | byte, 0–250 | Existing corresponding record mapping | Every listed field asserted in the mixed synthetic batch. |
 | Player | `weeklyWageGbp`, `contractExpiresAt`, `squadNumber` | signed 32-bit LE, 0–10,000,000 GBP; date; byte, 1–99 | Active contract and matching field offsets | All three asserted. |
-| Player | `positions.*` | byte, 1–20 | Existing playing record; see the position list below | AMC asserted. |
-| Player | `attributes.*` | scaled byte, 1–20 | Existing playing record. `punching` and `tendencyToPunch` share one stored field. Conflicting values are rejected. | Finishing and pace asserted; alias conflict rejected. |
-| Player | `hiddenPlaying.*` | scaled byte, 1–20 | Existing playing record | Consistency asserted. |
-| Player | `personality.*` | byte, 1–20 | Existing PERSON_DATA record | Professionalism asserted. |
+| Player | `positions.*` | byte, 1–20 | Existing playing record; see the position list below | All listed positions asserted in a bounded synthetic field batch. |
+| Player | `attributes.*` | scaled byte, 1–20 | Existing playing record. `punching` and `tendencyToPunch` share one stored field. Conflicting values are rejected. | All visible attributes asserted; shared-alias conflict rejected, both aliases explicitly acknowledged for certification plans. |
+| Player | `hiddenPlaying.*` | scaled byte, 1–20 | Existing playing record | All hidden playing traits asserted. |
+| Player | `personality.*` | byte, 1–20 | Existing PERSON_DATA record | All personality fields asserted. |
 | Staff | `staffCa`, `staffPa` | signed 16-bit LE, 1–200 | Existing non-playing record; separate fields | Both asserted. |
-| Staff | `homeReputation`, `currentReputation`, `worldReputation` | signed 16-bit LE, 1–10,000 | Existing staff field mapping | No per-field positive roundtrip assertion. |
-| Staff | `weeklyWageGbp`, `contractExpiresAt` | signed 32-bit LE, 0–10,000,000 GBP; date | Applicable active contract field and offset | No per-field positive roundtrip assertion. |
-| Staff | `attributes.*` | byte, 1–20; raw or scaled as listed below | Existing NON_PLAYING_DATA record | Tactical knowledge and working with youngsters asserted. |
+| Staff | `homeReputation`, `currentReputation`, `worldReputation` | signed 16-bit LE, 1–10,000 | Existing staff field mapping | Every listed field asserted in the mixed synthetic batch. |
+| Staff | `weeklyWageGbp`, `contractExpiresAt` | signed 32-bit LE, 0–10,000,000 GBP; date | Applicable active contract field and offset | Every listed field asserted in the mixed synthetic batch. |
+| Staff | `attributes.*` | byte, 1–20; raw or scaled as listed below | Existing NON_PLAYING_DATA record | All raw and scaled staff ratings asserted. |
 | Club | `balanceGbp` | signed 32-bit LE, −1,000,000,000–1,500,000,000 | Basic or full finance record and field offset | Asserted. |
-| Club | `transferBudgetGbp`, `transferBudgetSeasonGbp`, `weeklyWageBudgetGbp` | signed 32-bit LE; both transfer budgets 0–1,500,000,000, wage budget 0–50,000,000 | Full finance record and respective offsets | Transfer and weekly wage budgets asserted. Seasonal transfer budget has no positive per-field assertion. |
-| Club | `trainingFacilities`, `youthFacilities`, `youthCoaching`, `youthRecruitment` | byte, 1–20 | Existing club record | Training and youth facilities asserted. |
-| Club | `yearFounded` | unsigned 16-bit LE, 1800–2100 | Existing club record | No positive per-field assertion. |
+| Club | `transferBudgetGbp`, `transferBudgetSeasonGbp`, `weeklyWageBudgetGbp` | signed 32-bit LE; both transfer budgets 0–1,500,000,000, wage budget 0–50,000,000 | Full finance record and respective offsets | All three budgets asserted. |
+| Club | `trainingFacilities`, `youthFacilities`, `youthCoaching`, `youthRecruitment` | byte, 1–20 | Existing club record | All four facilities asserted. |
+| Club | `yearFounded` | unsigned 16-bit LE, 1800–2100 | Existing club record | Asserted in the mixed synthetic batch. |
 | Stadium | `capacity`, `seatingCapacity`, `expansionCapacity` | signed 32-bit LE; capacity 100–500,000, seating and expansion 0–500,000 | Existing stadium. A capacity or seating change must keep seating at or below total capacity. | All three asserted. Invalid seating relation rejected. |
 
 Nested fields:
@@ -122,6 +122,55 @@ Reuse the completed evidence above; do not modify or reopen the previously enrol
 
 ### Non-CA rollout and release boundary
 
-The CA certification entry point currently accepts only CA; do not pass PA, attributes or contracts through it. After CA-only acceptance, implement and validate explicitly admitted non-CA fields in bounded batches: PA first; then attributes/positions/traits and applicable contract fields; then staff, club and stadium fields. Group disjoint records and compatible field changes in shared output/game cycles, but compare every included field individually and preserve field-specific validation, optional record/offset checks, unrelated-byte invariance, consent, backup, and independent readback. Do not infer support for a whole field group from one representative offset. No requirement to manually test every possible numeric value when automated boundary and negative cases cover the relevant contract.
+The CA certification entry point currently accepts only CA; do not pass PA, attributes or contracts through it. After CA-only acceptance, validate explicitly admitted non-CA fields using the bounded local verification candidate below: PA first; then attributes/positions/traits and applicable contract fields; then staff, club and stadium fields. Group disjoint records and compatible field changes in shared output/game cycles, but compare every included field individually and preserve field-specific validation, optional record/offset checks, unrelated-byte invariance, consent, backup, and independent readback. Do not infer support for a whole field group from one representative offset. No requirement to manually test every possible numeric value when automated boundary and negative cases cover the relevant contract.
 
 Keep production Save As preview-only until review and the actual independent-career CA evidence meet the exact-build safety gates and the production consent/backup/copy path is implemented and verified for the admitted scope. A later CA-only release must limit enabled fields, build, source compatibility and batch capacity to the accepted evidence; unsupported writes remain disabled. Preserve the existing field inventory and automatic regression/CI stages. Run one Windows Release CI on the final clean implementation candidate, not after every manual scenario; the earlier receipt belongs to its recorded commit. Do not mark PR #123 accepted or merge on this documentation change alone.
+
+## Field-specific implementation candidate (2026-11-29)
+
+PR #123 extends the existing local certification path to prepare the remaining field batches without enabling native writes in the production browser. The previously reviewed CA-only command remains available, with the same four-target maximum and exact preview confirmation. Both commands use one Windows enrollment, source authentication, backup, staging and exclusive-publication workflow.
+
+### Local field verification command
+
+Create a private plan file (never commit real values). Its schema is exactly `schema: 1`, `sourceSha256` (the enrolled source digest), and `targets`, a list of 1–64 explicitly reviewed scalar edits. Each target has `entityKind` (`player`, `staff`, `club`, `stadium`), `uid`, `field` (the draft field key or e.g. `attributes.finishing`), `before` (independently observed baseline), and `after` (requested value). Values must be different and known; a missing baseline, unsupported field, duplicate target, conflicting dependency, or unexpected normalized change aborts. `attributes.punching` and `attributes.tendencyToPunch` are two names for one physical field and must both be acknowledged with identical intended values when included. Do not derive other values or modify CA/PA implicitly. Example structure (illustrative placeholders, not real source evidence):
+
+```json
+{
+  "schema": 1,
+  "sourceSha256": "REPLACE_WITH_ENROLLED_SOURCE_SHA256",
+  "targets": [
+    { "entityKind": "player", "uid": 12345, "field": "potentialAbility", "before": 170, "after": 171 },
+    { "entityKind": "player", "uid": 12346, "field": "attributes.finishing", "before": 14, "after": 15 }
+  ]
+}
+```
+
+On the authorized Windows machine, run the local command from the repository root:
+
+```powershell
+node scripts/fm2013-field-certification.mjs --source $source --executable $fmExe --receipt $receipt --trace $trace --plan $plan --output $newOutput
+```
+
+Review the exact displayed before/after changes and output/backup paths. Append `--confirm $previewDigest` only after approving this precise plan. The command refuses unreviewed sources, invalid executable fingerprints, unsupported layout, stale baseline, existing destination, or changed staged copy. It returns `certified: false` even on successful publication; game/FMRTE readback is separate. Use the CA-specific command for the remaining CA-only mixed batch. After that, use grouped non-CA plans to minimize game open/advance/resave/restart cycles while preserving individual field evidence.
+
+### Implementation safeguards
+
+- `FixedWidthPatch` stages only explicit little-endian scalar edits in a separate copy, rejects invalid bounds, overlapping/duplicate offsets and writes into the integrity trailer. The shared punching alias is written once. Final raw member verification and all-domain decoded comparisons still run.
+- The writer derives from an owned source snapshot (including mutable in-memory byte inputs). Both the experimental UI and writer require the exact layout as well as the declared build. Coarse summary versions remain rejected by the browser writer; only the enrolled local path can admit the traced `13.3.3` summary. The exact executable hash is checked at preview and write.
+- The local certification plan calls the existing canonical draft validators/normalizer, not a separate set of field rules. An exact normalized diff is required to match every explicitly reviewed before/after target. No new format offsets or writer fields were invented.
+- Production code contains only necessary format and compatibility contracts. The production build did not contain the local certification admission/writer implementation; the production Save As UI remains preview-only. No Auto Match or automatic PA change is enabled.
+
+### Development verification (Linux; not Windows Release)
+
+The worktree started on PR #123 `a22a9f71a2ae47692f977fd0d92b0ab2459a8bf8`, based on accepted `main` `8f1e326b11c04fbf2f77a1f6e597582e6b01e813` (PRs #120–#122 integrated). Reused the installed dependency tree for the identical lockfile. No private save, executable or trace was available or touched.
+
+| Check | Observed result |
+| --- | --- |
+| Lint and format | PASS |
+| TypeScript | PASS after correcting the mutable-input test's Node-only type usage |
+| Vitest | 340/340, across 48 test files; targeted final field suite 8/8 after the test-only correction |
+| Node AFE / FM2013 / CI | 59/59 + 81/81 + 3/3 = 143/143 |
+| Production build | PASS, unchanged budgets; initial 449.0 KiB raw / 139.7 KiB gzip, 234.4 KiB fonts |
+| Playwright | 202 cases registered across desktop/mobile; browser runtime not executed |
+
+Synthetic coverage now includes a 41-field mixed roundtrip across all four entity types (with no implicit CA edit), all listed nested visible/hidden/personality/position/staff ratings in bounded batches, safe byte encoding, overlaps, trailer protection, mutable source snapshot, stale baseline and alias admission, mismatched layouts, exact executable rejection and command selection boundaries. These are implementation/synthetic results only. The real-career evidence recorded above concerns prior commits; it is preserved and does not become a receipt for the new candidate. The independent career, review, game reload for newly admitted fields, production writer consent/backup admission, and exact final Windows Release gate remain outstanding. No acceptance ledger promotion or merge is implied.
