@@ -899,6 +899,7 @@ export default function App() {
                 activeDecodedSave={activeDecodedSave}
                 clubFilterUid={managedClubUid}
                 onClubFilterChange={onManagedClubChange}
+                onOpenPlayer={uid => onOpenPlayerFromSave(uid, managedClubUid)}
               />
             </Suspense>
           </div>

@@ -15,11 +15,14 @@ import SquadEmptyState from './features/squad-planner/components/SquadEmptyState
 import SavedSquadRosterPicker from './features/squad-planner/components/SavedSquadRosterPicker';
 import SquadReportActions from './features/squad-planner/components/SquadReportActions';
 import { useSquadPlannerModel } from './features/squad-planner/hooks/useSquadPlannerModel';
+import { registerWorkbenchI18n } from './i18n/register-workbench-i18n';
 import { registerSaveDbI18n } from './i18n/register-save-db-i18n';
 import './squad-workspace.css';
 
 registerSaveDbI18n();
+registerWorkbenchI18n();
 
+const ClubPlanningPanel = lazy(() => import('./features/club-planning/ClubPlanningPanel'));
 const TacticalLab = lazy(() => import('./features/squad-planner/components/TacticalLab'));
 const PinEditor = lazy(() => import('./features/squad-planner/components/PinEditor'));
 const ScenarioComparison = lazy(() => import('./features/squad-planner/components/ScenarioComparison'));
@@ -30,7 +33,8 @@ const SQUAD_SECTIONS = [
   { id: 'constraints', label: 'Adjust squad' },
   { id: 'tactics', label: 'Tactical Lab' },
   { id: 'compare', label: 'Plan comparison' },
-  { id: 'coverage', label: 'Position coverage and blockers' }
+  { id: 'coverage', label: 'Position coverage and blockers' },
+  { id: 'planning', label: 'Club planning' }
 ] as const;
 type SquadSection = typeof SQUAD_SECTIONS[number]['id'];
 
@@ -47,7 +51,8 @@ function SquadWorkspaceView({
   setTacticalScenarios,
   activeDecodedSave = null,
   clubFilterUid = null,
-  onClubFilterChange
+  onClubFilterChange,
+  onOpenPlayer
 }: {
   dataset: PlayerDataset | null;
   onImport: () => void;
@@ -62,6 +67,7 @@ function SquadWorkspaceView({
   activeDecodedSave?: DecodedSaveDatabase | null;
   clubFilterUid?: number | null;
   onClubFilterChange?: (clubUid: number | null) => void;
+  onOpenPlayer?: (uid: number) => void;
 }) {
   const { t } = useTranslation();
   const clubSelectId = useId();
@@ -161,6 +167,8 @@ function SquadWorkspaceView({
           </div>}
           {section === 'compare' && solutions && <ScenarioComparison left={solutions.A} right={solutions.B}/>}
           {section === 'coverage' && <PositionCoverageTable solution={solution}/>}
+          {section === 'planning' && <ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}
+            database={activeDecodedSave} clubUid={clubFilterUid} roster={dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}
         </Suspense>
       </div>
 

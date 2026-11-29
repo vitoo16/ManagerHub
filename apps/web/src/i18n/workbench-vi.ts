@@ -1,4 +1,5 @@
 export default {
+  "Club planning": "Lập kế hoạch CLB",
   "Prioritize hypothetical growth": "Ưu tiên tăng chỉ số giả định",
   "One point means one attribute increment, not CA or a training prediction. Locked and unknown fields are excluded.": "Một điểm là tăng một đơn vị chỉ số, không phải CA hay dự báo huấn luyện. Bỏ qua chỉ số khóa hoặc chưa biết.",
   "Hypothetical attribute points": "Điểm chỉ số giả định",
