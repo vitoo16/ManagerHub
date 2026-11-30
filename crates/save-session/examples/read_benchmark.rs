@@ -397,6 +397,64 @@ fn main() {
     println!(
         "development_pair_us={development_us:.2} development_source_bytes={dev_source_bytes} development_pair_bytes={dev_bytes} development_allocation_us={allocation_us:.2} development_allocation_bytes={allocation_bytes}"
     );
+    let plans: [managerhub_save_session::SquadPlan; 2] =
+        serde_json::from_value(serde_json::json!([
+            {"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]},
+            {"formation":"4-2-3-1","lockedSlots":{},"excludedPlayerIds":[]}
+        ]))
+        .unwrap();
+    let revision = session
+        .set_context(&revision, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let start = Instant::now();
+    for _ in 0..3 {
+        std::hint::black_box(session.squad(&revision, plans.clone()).unwrap());
+    }
+    let squad_ms = start.elapsed().as_secs_f64() * 1000.0 / 3.0;
+    let squad_bytes = serde_json::to_vec(&session.squad(&revision, plans.clone()).unwrap())
+        .unwrap()
+        .len();
+    let start = Instant::now();
+    for _ in 0..3 {
+        std::hint::black_box(
+            session
+                .squad_candidates(
+                    &revision,
+                    managerhub_save_session::Formation::FourThreeThree,
+                    Some("gk".into()),
+                    String::new(),
+                )
+                .unwrap(),
+        );
+    }
+    let candidates_ms = start.elapsed().as_secs_f64() * 1000.0 / 3.0;
+    let candidates_bytes = serde_json::to_vec(
+        &session
+            .squad_candidates(
+                &revision,
+                managerhub_save_session::Formation::FourThreeThree,
+                Some("gk".into()),
+                String::new(),
+            )
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
+    let revision = session
+        .set_context(&revision, ReadMode::Realism, Some(club_uid))
+        .unwrap()
+        .id
+        .clone();
+    let start = Instant::now();
+    for _ in 0..3 {
+        std::hint::black_box(session.squad(&revision, plans.clone()).unwrap());
+    }
+    let club_squad_ms = start.elapsed().as_secs_f64() * 1000.0 / 3.0;
+    println!(
+        "squad_pair_ms={squad_ms:.2} squad_pair_bytes={squad_bytes} squad_candidates_ms={candidates_ms:.2} squad_candidates_bytes={candidates_bytes} club_squad_pair_ms={club_squad_ms:.2}"
+    );
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

@@ -558,3 +558,37 @@ Linux x64 Release, synthetic careers generated outside timing. 1,000 native Edit
 | 150,000 | 160.64 | 132.84 | 4,392 / 5,075 | 63,620 | 215,068 | 1.387 |
 
 Selected-player source 1,738–1,739 bytes (including Editor ability disclosure). 150k core-only RSS 62.13 MiB, HWM 210.03 MiB. No whole-process-tree measurement, WebView2/GPU/helper/startup evidence, independent career validation or writer certification. Remaining D3 recruitment, optimizer, tactical/planning, contracts/finance, matchday/training, historical/storage/report consumers; D4 safe writer, D5 certification and D6 installed release remain pending.
+
+## D3 — Native shared optimizer and Squad Planner (PR #137)
+
+Continuation from `c17c923e93cb81cd223a2b4cc69e0bce6aa2f140` on `feat/rust-desktop-d0-d1`; accepted main remains `8429a92e626ce3ba7711323c9955fe431d8dffab`. Primary MH-11; shared role/player infrastructure MH-06/09 and MH-27 report behavior. No phase or module removed or promoted to Complete.
+
+- `packages/domain/src/squad-formations.json` defines the two existing formations once. `crates/domain/src/squad.rs` implements an exact deterministic bounded Hungarian assignment using the common role-fit measure, source UID ordering, familiarity, minimum observed role coverage (65%), hard slot pins and exclusions, unique-player assignments, blocker counts and position coverage. Native A/B comparison preserves the existing comparable/infeasible/different-formation rules and avoids duplicate optimization when identical plans are requested. The transitional browser optimizer is retained for pre-cutover browser workflows and as a differential oracle; it is not the native production scoring path.
+- `crates/fm-save/src/game_db/person_data.rs`, `crates/save-session/src/squad.rs` and sparse draft lookup project borrowed football facts from the same decoded career. One candidate scan for A/B, compact 11-slot score rows, no expensive full player clones, extra database or retained optimizer cache. The global managed club scopes optimization; session ID/revision/mode bind query and results. Only applied public drafts affect Editor; Realism reads original facts. Neither route changes a draft or writes a save.
+- Tauri manifest and ACL add exactly two read-only commands; `native-squad-contract.ts` checks revision, mode/club context, constraints, bounded candidates, coverage, slot identity, uniqueness and comparison structure. The renderer receives at most two compact XI solutions or 60 candidates per explicit search. Stale responses are ignored. No ability values are sent to these workspaces.
+- `NativeSquadWorkspace` reuses the existing pitch, lineup, summary, A/B comparison, coverage and report components; `useSquadPlanActions` shares scenario mutations with browser mode. Only the active workspace/tab mounts. Native Plan A/B state survives view and mode changes and resets on session or managed-club change. Responsive pitch edges, typography (Be Vietnam Pro), dark/light and VI/EN controls, explicit candidate search, lock/exclude controls and paged exclusions were checked in Chromium screenshots. No screenshots, private career or research dumps committed.
+- Native session plans are in-memory, not newly persisted to disk. Existing browser saved-plan library remains intact and available after closing the native session; native persistence/migration, native file dialogs and remaining plan-library parity are open. CSV uses the existing adapter and validated public solution, not renderer-side native score recomputation. Tactical Lab collective diagnostics, recruitment/contribution preview, rotation/availability/match-aware optimizer rules and other consumers remain subsequent D3 work. No direct writer is enabled.
+
+### Verification (implementation checks, not combined Release CI)
+
+| Command | Result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 34 Rust tests; 798 full XI differential comparisons (219 complete, 579 infeasible), 798 A/B comparison checks, 1,320 slot-candidate comparisons, 238 decoded synthetic career/managed-club XI comparisons. Native actual wire JSON validated by TS contract; draft mode, Undo, stale revision, and immutable source hash verified. |
+| `cargo fmt --all -- --check`; core Clippy all targets with warnings denied | PASS. |
+| `npm run check`, `npm run lint`, `npm run format:check` | PASS 398 Vitest, 140 Node, TS typecheck/build/lint/format. Initial static assets 423.9/450 KiB raw, 130.7/150 KiB gzip-sum. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target (Rust 1.96.0, GNU-host/MSVC resource warnings); not a Windows package or installed runtime test. |
+| Targeted Chromium desktop/mobile Playwright native squad, native session and three legacy Squad Planner cases | PASS 10/10 (native UI using mock IPC, actual Rust wire independently tested). Pin/exclude, unique XI, comparable and different-formation A/B, mode transition, public CSV, existing saved-plan lifecycle, responsive screenshots; scoped Axe WCAG A/AA checks found no violations in both themes. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+| `node scripts/local-ci.mjs --profile release --list` | All existing 16 stages retained; aggregate Release CI deferred until implementation completion. |
+
+### Rust-only resource measurements
+
+Linux x64 Release core benchmark, three iterations per scenario on each synthetic player count, after shared borrowed-player projection; means in ms and actual serialized Rust JSON bytes. CPU is user + system for the full benchmark, including preceding reader/session/domain checks. RSS/HWM are from /proc/self/status at the end. Single run per size, not controlled percentile measurements or IPC roundtrip latency.
+
+| Players | A/B mean ms / bytes | Candidate mean ms / bytes | Managed-club A/B mean ms | RSS KiB | HWM KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 15.19 / 7,796 | 8.03 / 6,700 | 5.87 | 13,224 | 16,280 | 0.672 |
+| 50,000 | 105.46 / 7,820 | 30.24 / 6,762 | 31.19 | 56,880 | 70,344 | 1.460 |
+| 150,000 | 312.44 / 7,865 | 86.81 / 6,823 | 86.33 | 102,232 | 215,072 | 3.166 |
+
+Prior development observation at 150k before eliminating temporary attribute-map allocations: 853.90 ms A/B, 826.47 ms candidate search and 129,352 KiB RSS. Observations were not made in controlled identical-load conditions, so no formal speedup ratio claimed. Final 150k core RSS 99.84 MiB, HWM 210.03 MiB. Entire Windows process tree (Rust, WebView2, GPU and helpers), startup, installed Windows package, SQLite/storage decision and independent real-career acceptance are not established. D4 safe writer, D5 independent exact-build/field certification and consent, D6 release remain open.

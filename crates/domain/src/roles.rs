@@ -45,30 +45,27 @@ pub struct ScoredRole<'a> {
     missing: Vec<&'a str>,
 }
 
-fn score<'a>(
-    id: &'a str,
-    title: &'a str,
-    slot: &'a str,
+#[derive(Debug, Clone, Copy)]
+pub struct RoleFit {
+    pub score: Option<u8>,
+    pub coverage: f64,
+}
+
+fn measure<'a>(
     demands: impl IntoIterator<Item = (&'a str, u8)>,
     value: impl Fn(&str) -> Option<u8>,
-) -> ScoredRole<'a> {
+    mut observe: impl FnMut(&'a str, u8, Option<u8>),
+) -> RoleFit {
     let mut total = 0_u32;
     let mut seen = 0_u32;
     let mut sum = 0.0;
-    let mut evidence = Vec::new();
-    let mut missing = Vec::new();
     for (attribute, weight) in demands {
         total += u32::from(weight);
-        if let Some(v) = value(attribute).filter(|v| (1..=20).contains(v)) {
-            evidence.push(RoleEvidence {
-                attribute,
-                value: v,
-                weight,
-            });
+        let known = value(attribute).filter(|v| (1..=20).contains(v));
+        observe(attribute, weight, known);
+        if let Some(v) = known {
             seen += u32::from(weight);
             sum += (f64::from(v - 1) / 19.0) * f64::from(weight);
-        } else {
-            missing.push(attribute);
         }
     }
     let coverage = if total == 0 {
@@ -78,15 +75,56 @@ fn score<'a>(
     };
     let score =
         (coverage >= 0.65 && seen > 0).then(|| ((sum / f64::from(seen)) * 100.0).round() as u8);
+    RoleFit { score, coverage }
+}
+
+fn score<'a>(
+    id: &'a str,
+    title: &'a str,
+    slot: &'a str,
+    demands: impl IntoIterator<Item = (&'a str, u8)>,
+    value: impl Fn(&str) -> Option<u8>,
+) -> ScoredRole<'a> {
+    let mut evidence = Vec::new();
+    let mut missing = Vec::new();
+    let fit = measure(demands, value, |attribute, weight, known| match known {
+        Some(v) => evidence.push(RoleEvidence {
+            attribute,
+            value: v,
+            weight,
+        }),
+        None => missing.push(attribute),
+    });
     ScoredRole {
         id,
         title,
         slot,
-        score,
-        coverage,
+        score: fit.score,
+        coverage: fit.coverage,
         evidence,
         missing,
     }
+}
+
+/// Same baseline score as detailed role analysis, without allocating evidence arrays.
+pub fn baseline_role_fit(
+    edition: &str,
+    role_id: &str,
+    value: impl Fn(&str) -> Option<u8>,
+) -> Option<RoleFit> {
+    if edition != "FM2013" {
+        return None;
+    }
+    let role = catalogue()
+        .iter()
+        .find(|role| role.baseline && role.id == role_id)?;
+    Some(measure(
+        role.demands
+            .iter()
+            .map(|(key, weight)| (key.as_str(), *weight)),
+        value,
+        |_, _, _| {},
+    ))
 }
 
 /// ManagerHub's existing weighted attribute-fit index, not a native FM ability or match prediction.

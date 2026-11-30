@@ -196,6 +196,19 @@ impl DraftBook {
     pub fn has_work(&self) -> bool {
         !self.overlay.is_empty() || !self.past.is_empty() || !self.future.is_empty()
     }
+    pub fn has_entity(&self, kind: DraftEntity, uid: i32) -> bool {
+        self.overlay
+            .range(
+                DraftKey {
+                    kind,
+                    uid,
+                    field: "",
+                }..,
+            )
+            .next()
+            .is_some_and(|(key, _)| key.kind == kind && key.uid == uid)
+    }
+
     pub fn get(&self, key: DraftKey) -> Option<&DraftValue> {
         self.overlay.get(&key).map(|value| &value.value)
     }

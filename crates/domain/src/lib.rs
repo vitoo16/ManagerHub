@@ -6,3 +6,4 @@ pub mod drafts;
 
 pub mod development;
 pub mod rca;
+pub mod squad;

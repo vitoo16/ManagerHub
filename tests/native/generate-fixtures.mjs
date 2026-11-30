@@ -19,6 +19,7 @@ const { EMPTY_SAVE_DRAFT_OVERLAY, buildPlayerPresetPatch, buildClubSquadPresetOv
   await import('../../packages/domain/src/fm2013-offline/editor-transactions.ts');
 const { default: presets } = await import('../../packages/domain/src/fm2013-draft-presets.json', { with: { type: 'json' } });
 const { abilitySnapshot } = await import('./ability-oracle.mjs');
+const { optimizeSquad, declaredPositions } = await import('../../packages/domain/src/squad-optimizer.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -227,7 +228,14 @@ for (const { file, spec } of cases) {
     }));
   const abilityBudgets = gameDb.players.map(row => ({ uid: row.uid, expected: abilitySnapshot(row, summary?.gameVersion?.trim() || null) }));
   await writeFile(join(directory, file), bytes, { flag: 'wx' });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets,
+  const squadScopes = [null, ...gameDb.clubs.filter(c=>c.playerCount>0).map(c=>c.uid)].map(clubUid=>{
+    const players = gameDb.players.filter(p=>clubUid===null || p.clubUid===clubUid).map(p=>({
+      id:sha(bytes).slice(0,12)+':'+p.uid,name:p.displayName,position:p.positionSummary,attributes:p.attributes
+    }));
+    return {clubUid,total:players.length,unknownPositions:players.filter(p=>declaredPositions(p.position).size===0).length,
+      solutions:['4-3-3','4-2-3-1'].map(formation=>optimizeSquad(players,formation))};
+  });
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

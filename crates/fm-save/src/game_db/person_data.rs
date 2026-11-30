@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 use super::{DatabaseIndex, EntityIdentity};
 
@@ -252,35 +255,35 @@ const STAFF_SCALED: &[(&str, usize)] = &[
     ("tactical", 39),
 ];
 
-fn position_summary(pos: &Ratings) -> String {
-    if pos["GK"] >= 15 {
+pub fn position_summary(pos: impl Fn(&str) -> u8) -> String {
+    if pos("GK") >= 15 {
         return "GK".into();
     }
     let mut parts = Vec::new();
-    if pos["SW"] >= 15 {
+    if pos("SW") >= 15 {
         parts.push("SW".to_owned());
     }
     let group = |prefix: &str, left: &str, center: Option<&str>, right: &str| {
         let mut sides = String::new();
-        if pos[right] >= 15 {
+        if pos(right) >= 15 {
             sides.push('R');
         }
-        if pos[left] >= 15 {
+        if pos(left) >= 15 {
             sides.push('L');
         }
-        if center.is_some_and(|key| pos[key] >= 15) {
+        if center.is_some_and(|key| pos(key) >= 15) {
             sides.push('C');
         }
         (!sides.is_empty()).then(|| format!("{prefix} ({sides})"))
     };
     parts.extend(group("D", "DL", Some("DC"), "DR"));
     parts.extend(group("WB", "WBL", None, "WBR"));
-    if pos["DM"] >= 15 {
+    if pos("DM") >= 15 {
         parts.push("DM".to_owned());
     }
     parts.extend(group("M", "ML", Some("MC"), "MR"));
     parts.extend(group("AM", "AML", Some("AMC"), "AMR"));
-    if pos["ST"] >= 15 {
+    if pos("ST") >= 15 {
         parts.push("ST (C)".to_owned());
     }
     if !parts.is_empty() {
@@ -305,7 +308,7 @@ fn position_summary(pos: &Ratings) -> String {
     ];
     let mut best = ranked[0];
     for candidate in ranked {
-        if pos[candidate.1] > pos[best.1] {
+        if pos(candidate.1) > pos(best.1) {
             best = candidate;
         }
     }
@@ -624,11 +627,9 @@ impl DatabaseIndex {
                     &row.biography,
                     row.contract,
                     PersonListFacts::Player {
-                        position_summary: position_summary(&ratings(
-                            &row.playing,
-                            POSITIONS,
-                            position,
-                        )),
+                        position_summary: position_summary(|key| {
+                            public_position(&row.playing, key).expect("registered position")
+                        }),
                         market_value_gbp: row.body.market_value(),
                         is_loaned_in: row.loaned,
                         parent_club_uid: row.parent_club_uid,
@@ -673,11 +674,51 @@ impl DatabaseIndex {
     }
 }
 
+// A small static field lookup per source schema, never a per-player map.
+fn public_position(playing: &[u8; 69], key: &str) -> Option<u8> {
+    POSITIONS
+        .iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, offset)| position(playing[*offset]))
+}
+
+/// Borrow one indexed public football record without allocating profile maps.
+pub struct PublicFootball<'a> {
+    pub identity: &'a EntityIdentity,
+    pub club_name: Option<&'a str>,
+    playing: &'a [u8; 69],
+}
+
+impl PublicFootball<'_> {
+    pub fn attribute(&self, key: &str) -> Option<u8> {
+        static OFFSETS: OnceLock<BTreeMap<&'static str, usize>> = OnceLock::new();
+        OFFSETS
+            .get_or_init(|| PLAYING.iter().copied().collect())
+            .get(key)
+            .map(|&offset| rating(self.playing[offset]))
+    }
+
+    pub fn position(&self, key: &str) -> Option<u8> {
+        public_position(self.playing, key)
+    }
+}
+
 impl DatabaseIndex {
     pub fn public_player_attributes(&self, uid: i32) -> Option<BTreeMap<&'static str, u8>> {
         self.players
             .get(uid)
             .map(|(_, row)| ratings(&row.playing, PLAYING, rating))
+    }
+
+    pub fn public_football(&self, uid: i32) -> Option<PublicFootball<'_>> {
+        let (identity, row) = self.players.get(uid)?;
+        Some(PublicFootball {
+            identity,
+            club_name: identity
+                .club_uid
+                .and_then(|uid| self.organizations.club_name(uid)),
+            playing: &row.playing,
+        })
     }
 
     pub fn player_detail(&self, uid: i32, mode: ReadMode) -> Option<PlayerDetail> {
@@ -712,7 +753,7 @@ impl DatabaseIndex {
                 .parent_club_uid
                 .and_then(|uid| self.organizations.club_name(uid))
                 .map(str::to_owned),
-            position_summary: position_summary(&positions),
+            position_summary: position_summary(|key| positions[key]),
             positions,
             attributes: ratings(p, PLAYING, rating),
             left_foot: rating(p[39]),

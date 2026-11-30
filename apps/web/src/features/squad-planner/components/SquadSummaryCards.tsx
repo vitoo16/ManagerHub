@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { SquadPlanConfig, SquadSolution } from '@managerhub/domain';
 import { Surface } from '@managerhub/ui';
 
-type Props = { solution: SquadSolution | null; plan: SquadPlanConfig; unknownPositions: number };
+type Props = { solution: SquadSolution | null; plan: SquadPlanConfig; unknownPositions: number|null };
 
 function SquadSummaryCards({ solution, plan, unknownPositions }: Props) {
   const { t } = useTranslation();
@@ -23,7 +23,7 @@ function SquadSummaryCards({ solution, plan, unknownPositions }: Props) {
     <Surface className="squad-summary-card">
       <span>{t("Active constraints")}</span>
       <strong>{lockedCount + excludedCount}</strong>
-      <small>{lockedCount} {t('locked')} · {excludedCount} {t('excluded')} · {unknownPositions} {t('unknown positions')}</small>
+      <small>{lockedCount} {t('locked')} · {excludedCount} {t('excluded')} · {unknownPositions ?? '—'} {t('unknown positions')}</small>
     </Surface>
   </div>;
 }

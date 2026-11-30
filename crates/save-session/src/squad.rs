@@ -1,0 +1,250 @@
+use super::{ActiveSelection, EntityKind, ReadMode, SelectionSession, SessionError};
+use managerhub_domain::squad::{
+    Candidate, Comparison, Formation, MAX_EXCLUSIONS, Optimizer, Plan, Solution, candidate,
+    compare, declared_positions, slots,
+};
+use managerhub_fm_save::{PublicFootball, position_summary};
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSquad {
+    id: String,
+    club_uid: Option<i32>,
+    mode: ReadMode,
+    total: usize,
+    unknown_positions: usize,
+    solutions: [Solution; 2],
+    comparison: Comparison,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RosterChoice {
+    player_id: String,
+    name: String,
+    position: String,
+    score: Option<u8>,
+    coverage: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSquadCandidates {
+    id: String,
+    club_uid: Option<i32>,
+    mode: ReadMode,
+    formation: Formation,
+    slot_id: Option<String>,
+    search: String,
+    records: Vec<RosterChoice>,
+    total: usize,
+}
+
+struct WorkingFootball<'a> {
+    source: PublicFootball<'a>,
+    draft: Option<&'a ActiveSelection>,
+}
+
+impl WorkingFootball<'_> {
+    fn rating(&self, group: &str, key: &str, original: u8) -> u8 {
+        self.draft.map_or(original, |active| {
+            active.working_rating(self.source.identity.uid, group, key, original)
+        })
+    }
+
+    fn attribute(&self, key: &str) -> Option<u8> {
+        self.source
+            .attribute(key)
+            .map(|value| self.rating("attributes", key, value))
+    }
+
+    fn position_summary(&self) -> String {
+        position_summary(|key| {
+            self.rating(
+                "positions",
+                key,
+                self.source.position(key).expect("registered position"),
+            )
+        })
+    }
+}
+
+impl ActiveSelection {
+    fn football(&self, uid: i32) -> Option<WorkingFootball<'_>> {
+        Some(WorkingFootball {
+            source: self.index.public_football(uid)?,
+            draft: self.has_player_draft(uid).then_some(self),
+        })
+    }
+
+    fn squad_club(&self) -> Option<i32> {
+        self.selection
+            .context
+            .managed_club
+            .as_ref()
+            .map(|club| club.uid)
+    }
+
+    fn player_id(&self, uid: i32) -> String {
+        format!("{}:{uid}", &self.selection.source.sha256[..12])
+    }
+}
+
+impl SelectionSession {
+    pub fn squad(&self, id: &str, plans: [Plan; 2]) -> Result<SessionSquad, SessionError> {
+        let active = self.active(id)?;
+        // Limit serialized instructions independently of the size of the career.
+        let valid_id = |id: &str| id.len() <= 32;
+        if plans.iter().any(|p| {
+            p.locked_slots.len() > 11
+                || p.excluded_player_ids.len() > MAX_EXCLUSIONS
+                || p.locked_slots
+                    .iter()
+                    .any(|(slot, id)| slot.len() > 16 || !valid_id(id))
+                || p.excluded_player_ids.iter().any(|id| !valid_id(id))
+        }) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let club_uid = active.squad_club();
+        // One source scan for both plans, no roster DTOs, no retained solver caches.
+        let mut first = Optimizer::new(&plans[0]);
+        let mut second = (plans[0] != plans[1]).then(|| Optimizer::new(&plans[1]));
+        for uid in active
+            .index
+            .edit_candidates(EntityKind::Player, String::new(), club_uid, None)
+        {
+            let football = active.football(uid).ok_or(SessionError::InvalidQuery)?;
+            let player_id = active.player_id(uid);
+            let name = football
+                .source
+                .identity
+                .name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&player_id);
+            let positions = declared_positions(&football.position_summary());
+            first.add(player_id.clone(), name, &positions, |key| {
+                football.attribute(key)
+            });
+            if let Some(solver) = &mut second {
+                solver.add(player_id.clone(), name, &positions, |key| {
+                    football.attribute(key)
+                });
+            }
+        }
+        let total = first.total;
+        let unknown_positions = first.unknown_positions;
+        let first = first.finish();
+        let second = second.map_or_else(|| first.clone(), Optimizer::finish);
+        Ok(SessionSquad {
+            id: id.to_owned(),
+            club_uid,
+            mode: active.selection.context.mode,
+            total,
+            unknown_positions,
+            comparison: compare(&first, &second),
+            solutions: [first, second],
+        })
+    }
+
+    /// A single slot or roster search; at most 60 records returned. No hidden field data
+    /// or unbounded list crosses IPC. Candidates use the same projection and role engine.
+    pub fn squad_candidates(
+        &self,
+        id: &str,
+        formation: Formation,
+        slot_id: Option<String>,
+        search: String,
+    ) -> Result<SessionSquadCandidates, SessionError> {
+        let active = self.active(id)?;
+        if search.len() > 256 {
+            return Err(SessionError::InvalidQuery);
+        }
+        let slot = slot_id
+            .as_deref()
+            .map(|id| {
+                slots(formation)
+                    .iter()
+                    .find(|slot| slot.id == id)
+                    .ok_or(SessionError::InvalidQuery)
+            })
+            .transpose()?;
+        let club_uid = active.squad_club();
+        let term = search.trim().to_lowercase();
+        let mut records = Vec::<RosterChoice>::new();
+        let mut total = 0;
+        for uid in active
+            .index
+            .edit_candidates(EntityKind::Player, String::new(), club_uid, None)
+        {
+            let football = active.football(uid).ok_or(SessionError::InvalidQuery)?;
+            let player_id = active.player_id(uid);
+            let name = football
+                .source
+                .identity
+                .name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&player_id);
+            let position = football.position_summary();
+            if !term.is_empty()
+                && ![
+                    name,
+                    football.source.club_name.unwrap_or(""),
+                    &position,
+                    &player_id,
+                ]
+                .iter()
+                .any(|text| text.to_lowercase().contains(&term))
+            {
+                continue;
+            }
+            let scored: Option<Candidate> = if let Some(slot) = slot {
+                let Some(result) = candidate(
+                    slot,
+                    player_id.clone(),
+                    name,
+                    &declared_positions(&position),
+                    |key| football.attribute(key),
+                ) else {
+                    continue;
+                };
+                Some(result)
+            } else {
+                None
+            };
+            total += 1;
+            let choice = RosterChoice {
+                name: name.to_owned(),
+                player_id,
+                position,
+                score: scored.as_ref().map(|r| r.score),
+                coverage: scored.map(|r| r.coverage),
+            };
+            // Stable bounded sorted list. Never retain the full search result.
+            let at = records.partition_point(|r| {
+                r.score > choice.score
+                    || (r.score == choice.score
+                        && (r.name.as_str(), r.player_id.as_str())
+                            <= (choice.name.as_str(), choice.player_id.as_str()))
+            });
+            if at < 60 {
+                records.insert(at, choice);
+                if records.len() > 60 {
+                    records.pop();
+                }
+            }
+        }
+        Ok(SessionSquadCandidates {
+            id: id.to_owned(),
+            club_uid,
+            mode: active.selection.context.mode,
+            formation,
+            slot_id,
+            search,
+            records,
+            total,
+        })
+    }
+}

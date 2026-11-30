@@ -25,7 +25,9 @@ use layout::{ClubBase, RawPersonBiography};
 use person_data::{
     Biography, PersonJob, PersonNames, PlayerBody, PlayerFacts, StaffBody, StaffFacts,
 };
-pub use person_data::{PersonListRow, PlayerDetail, ReadMode, StaffDetail};
+pub use person_data::{
+    PersonListRow, PlayerDetail, PublicFootball, ReadMode, StaffDetail, position_summary,
+};
 pub use query::{IdentityQuery, IdentitySort, QueryPage};
 use reader::{GameReader, RecordId};
 

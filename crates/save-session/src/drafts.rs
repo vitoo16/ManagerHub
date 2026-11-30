@@ -38,6 +38,23 @@ pub enum DraftAction {
 }
 
 impl ActiveSelection {
+    pub(crate) fn has_player_draft(&self, uid: i32) -> bool {
+        self.selection.context.mode == ReadMode::Editor
+            && self.drafts.has_entity(DraftEntity::Player, uid)
+    }
+    pub(crate) fn working_rating(&self, uid: i32, group: &str, field: &str, original: u8) -> u8 {
+        if self.selection.context.mode == ReadMode::Editor && self.selection.draft_pending {
+            let field = format!("{group}.{field}");
+            if let Some(DraftValue::Number(value)) =
+                DraftKey::resolve(DraftEntity::Player, uid, &field)
+                    .and_then(|key| self.drafts.get(key))
+            {
+                return u8::try_from(*value).unwrap_or(original);
+            }
+        }
+        original
+    }
+
     pub(super) fn update_draft_status(&mut self) {
         self.selection.draft_pending = self.drafts.has_work();
         self.selection.draft =

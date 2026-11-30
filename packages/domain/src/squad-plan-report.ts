@@ -15,7 +15,10 @@ const roles = new Map(ROLE_PROFILES.map(role => [role.id, role.title] as const))
 
 
 
-function isSupportedSquadReportSource(dataset: PlayerDataset): boolean {
+export type SquadReportSource = Pick<PlayerDataset, 'fileName' | 'source' | 'actualCaAvailable' | 'potentialAbilityAvailable' |
+  'saveId' | 'saveEdition' | 'saveBuild' | 'saveMode'>;
+
+function isSupportedSquadReportSource(dataset: SquadReportSource): boolean {
   if (dataset.source === 'game_export') {
     return dataset.actualCaAvailable === false && dataset.potentialAbilityAvailable === false;
   }
@@ -26,7 +29,7 @@ function isSupportedSquadReportSource(dataset: PlayerDataset): boolean {
 }
 
 export function createSquadPlansCsv(
-  dataset: PlayerDataset,
+  dataset: SquadReportSource,
   solutions: Readonly<Record<SquadPlanKey, SquadSolution>>
 ): string {
   if (!isSupportedSquadReportSource(dataset)) throw new Error('Unsupported source');

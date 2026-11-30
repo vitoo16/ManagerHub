@@ -1,3 +1,6 @@
+mod squad;
+pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
+pub use squad::{SessionSquad, SessionSquadCandidates};
 mod ability;
 pub use ability::SessionAbilityBudget;
 mod development;
@@ -349,16 +352,10 @@ impl SelectionSession {
             .public_player_attributes(uid)
             .ok_or(SessionError::InvalidQuery)?;
         let value = |key: &str| {
-            if active.selection.context.mode == ReadMode::Editor && active.selection.draft_pending {
-                let field = format!("attributes.{key}");
-                if let Some(managerhub_domain::drafts::DraftValue::Number(value)) =
-                    managerhub_domain::drafts::DraftKey::resolve(DraftEntity::Player, uid, &field)
-                        .and_then(|key| active.drafts.get(key))
-                {
-                    return u8::try_from(*value).ok();
-                }
-            }
-            attributes.get(key).copied()
+            attributes
+                .get(key)
+                .copied()
+                .map(|original| active.working_rating(uid, "attributes", key, original))
         };
         let roles = match &target {
             Some(target) => {

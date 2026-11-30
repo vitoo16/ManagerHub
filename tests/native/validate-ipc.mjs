@@ -113,3 +113,14 @@ if(selection.context.mode==='realism') {
   assert.throws(()=>parseDevelopmentSource({...value.developmentSource,ability:{}},selection.id,player.identity.uid,'realism'));
   assert.throws(()=>parseDevelopment({...value.development,results:[{...value.development.results[0],editor:{}},value.development.results[1]]},developmentSource,pair,value.developmentRequest));
 }
+
+const { parseNativeSquad, parseNativeSquadCandidates } = await import('../../apps/web/src/features/native-desktop/native-squad-contract.ts');
+const squad = parseNativeSquad(value.squad,selection,value.squadPlans);
+const { compareSquadScenarios } = await import('../../packages/domain/src/squad-scenarios.ts');
+assert.deepEqual(squad.comparison,compareSquadScenarios(squad.solutions.A,squad.solutions.B));
+assert.equal(squad.total,selection.context.managedClub?.playerCount ?? selection.source.database.counts.players);
+assert.throws(()=>parseNativeSquad({...value.squad,id:'99999'},selection,value.squadPlans));
+assert.throws(()=>parseNativeSquad({...value.squad,solutions:[{...value.squad.solutions[0],actualCa:100},value.squad.solutions[1]]},selection,value.squadPlans));
+const candidates = parseNativeSquadCandidates(value.squadCandidates,selection,'4-3-3','gk','');
+assert.equal(candidates.records.length,Math.min(60,candidates.total));
+assert.throws(()=>parseNativeSquadCandidates({...value.squadCandidates,mode:selection.context.mode==='realism'?'editor':'realism'},selection,'4-3-3','gk',''));

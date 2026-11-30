@@ -32,6 +32,7 @@ const SaveInspector = lazy(() => import('./features/save-library/SaveInspector')
 const Systems = lazy(() => import('./features/systems/Systems'));
 const Architecture = lazy(() => import('./features/architecture/Architecture'));
 const PlayerWorkspace = lazy(() => import('./PlayerWorkspace').then(module => ({ default: module.PlayerWorkspace })));
+const NativeSquadWorkspace = lazy(() => import('./features/native-desktop/NativeSquadWorkspace'));
 const SquadWorkspace = lazy(() => import('./SquadWorkspace').then(module => ({ default: module.SquadWorkspace })));
 const HistoricalWorkspace = lazy(() => import('./features/historical-snapshots/HistoricalWorkspace'));
 const WorkspaceAnimator = lazy(() => import('./WorkspaceAnimator'));
@@ -186,6 +187,14 @@ export default function App() {
   const [writeError, setWriteError] = useState<string | null>(null);
   const [selectedPlayerIdForLab, setSelectedPlayerIdForLab] = useState<string | null>(null);
   const [scoutShortlistIds, setScoutShortlistIds] = useState<string[]>([]);
+  const nativeSquadScope = nativeSelection ? nativeSelection.sessionId + ':' + (nativeSelection.context.managedClub?.uid ?? 'all') : null;
+  const [nativeSquadState, setNativeSquadState] = useState(() => ({
+    scope: nativeSquadScope, plans: createDefaultSquadPlans(), active: 'A' as SquadPlanKey
+  }));
+  useEffect(() => {
+    setNativeSquadState(previous => previous.scope === nativeSquadScope ? previous :
+      {scope:nativeSquadScope, plans:createDefaultSquadPlans(), active:'A'});
+  }, [nativeSquadScope]);
   const [squadPlans, setSquadPlans] = useState<SquadPlans>(createDefaultSquadPlans);
   const [tacticalScenarios, setTacticalScenarios] = useState<TacticalScenarios>(defaultTacticalScenarios);
   const [activeSquadPlan, setActiveSquadPlan] = useState<SquadPlanKey>('A');
@@ -882,7 +891,7 @@ export default function App() {
         {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') ? 'workspace' : undefined}>
           {nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') && <div className="page-title">
             <h1>{t(view === 'saves' ? 'Save Library' : view === 'players' ? 'Player Lab' : 'Classic Editor')}</h1>
-            {view === 'players' && <p>{t('Native browsing and attribute-based role analysis are available. Recruitment and development are not yet migrated; close the native session to use the existing browser workflows.')}</p>}
+            {view === 'players' && <p>{t('Native browsing, role analysis and player development are available. Recruitment migration is still in progress.')}</p>}
             {view === 'editor' && <p>{t('Use the shared native browser to stage Editor drafts. Native writing is disabled.')}</p>}
           </div>}
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
@@ -890,7 +899,7 @@ export default function App() {
             legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
             browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'} onBrowse={openSaves}/></Suspense>
         </div>}
-        {nativeSelection && view !== 'saves' && view !== 'editor' && view !== 'players' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
+        {nativeSelection && view !== 'saves' && view !== 'editor' && view !== 'players' && view !== 'squad' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>
@@ -936,7 +945,18 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('squad') && (!nativeSelection || view === 'squad') && (
+        {nativeSelection && view === 'squad' && nativeSquadState.scope === nativeSquadScope &&
+          <div data-animate="workspace">
+            <Suspense fallback={<WorkspaceLoading/>}>
+              <NativeSquadWorkspace key={nativeSquadScope} selected={nativeSelection}
+                plans={nativeSquadState.plans} active={nativeSquadState.active}
+                setPlans={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,plans:typeof change === 'function' ? change(previous.plans) : change})}
+                setActive={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,active:typeof change === 'function' ? change(previous.active) : change})}/>
+            </Suspense>
+          </div>}
+        {visitedViews.has('squad') && !nativeSelection && (
           <div hidden={view !== 'squad'} data-animate={view === 'squad' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <SquadWorkspace

@@ -155,9 +155,24 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
             Some(serde_json::from_value(request.clone()).unwrap()),
         )
         .unwrap();
+    let plans = [
+        json!({"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]}),
+        json!({"formation":"4-2-3-1","lockedSlots":{},"excludedPlayerIds":[]}),
+    ];
+    let squad = session
+        .squad(id, serde_json::from_value(json!(plans)).unwrap())
+        .unwrap();
+    let candidates = session
+        .squad_candidates(
+            id,
+            managerhub_save_session::Formation::FourThreeThree,
+            Some("gk".to_owned()),
+            String::new(),
+        )
+        .unwrap();
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
-        "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
+        "selection": selection, "squad":squad, "squadPlans": {"A":plans[0],"B":plans[1]}, "squadCandidates":candidates, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
         "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews, "ability": ability, "abilityPreview": ability_preview, "developmentSource": development_source, "development": development, "developmentPair":pair, "developmentRequest":request,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
@@ -2246,5 +2261,209 @@ fn native_development_uses_staged_public_inputs_and_never_creates_transactions()
             .ability
             .is_none()
     );
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+fn default_squad_plans() -> [managerhub_save_session::SquadPlan; 2] {
+    serde_json::from_value(json!([
+        {"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]},
+        {"formation":"4-2-3-1","lockedSlots":{},"excludedPlayerIds":[]}
+    ]))
+    .unwrap()
+}
+
+#[test]
+fn native_squads_match_decoded_browser_career_and_club_projections() {
+    let fixtures = fixtures();
+    let mut compared = 0;
+    for fixture in fixtures.manifest["fixtures"].as_array().unwrap() {
+        let path = fixtures.path(fixture["file"].as_str().unwrap());
+        let original = hash(&fs::read(&path).unwrap());
+        let mut session = SelectionSession::default();
+        let mut id = session
+            .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+            .unwrap()
+            .id
+            .clone();
+        for scope in fixture["squadScopes"].as_array().unwrap() {
+            let club = scope["clubUid"].as_i64().map(|v| i32::try_from(v).unwrap());
+            id = session
+                .set_context(&id, ReadMode::Realism, club)
+                .unwrap()
+                .id
+                .clone();
+            let mut actual = json!(session.squad(&id, default_squad_plans()).unwrap());
+            assert_eq!(actual["total"], scope["total"]);
+            assert_eq!(actual["unknownPositions"], scope["unknownPositions"]);
+            assert_eq!(actual["clubUid"], scope["clubUid"]);
+            for (solution, expected) in actual["solutions"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .zip(scope["solutions"].as_array().unwrap())
+            {
+                assert_eq!(
+                    solution["averageRoleScore"].as_f64(),
+                    expected["averageRoleScore"].as_f64()
+                );
+                solution["averageRoleScore"] = expected["averageRoleScore"].clone();
+                for (a, b) in solution["lineup"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .zip(expected["lineup"].as_array().unwrap())
+                {
+                    assert_eq!(a["coverage"].as_f64(), b["coverage"].as_f64());
+                    a["coverage"] = b["coverage"].clone();
+                }
+                assert_eq!(solution, expected, "{} club {:?}", fixture["file"], club);
+                compared += 1;
+            }
+        }
+        assert!(!session.has_pending_drafts());
+        assert_eq!(hash(&fs::read(&path).unwrap()), original);
+    }
+    assert!(compared >= 80);
+    eprintln!("{compared} actual decoded career and managed-club XI comparisons");
+}
+
+#[test]
+fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, Formation};
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&id, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let baseline = json!(session.squad(&id, default_squad_plans()).unwrap());
+    let gk = baseline["solutions"][0]["lineup"][0]["playerId"]
+        .as_str()
+        .unwrap();
+    let uid: i32 = gk.split_once(':').unwrap().1.parse().unwrap();
+    let candidates = json!(
+        session
+            .squad_candidates(
+                &id,
+                Formation::FourThreeThree,
+                Some("gk".into()),
+                String::new()
+            )
+            .unwrap()
+    );
+    assert!(
+        candidates["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["playerId"] == gk)
+    );
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid,
+                    field: "positions.ST".into(),
+                    value: DraftValue::Number(20),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(session.squad(&editor, default_squad_plans()).unwrap())["solutions"],
+        baseline["solutions"]
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.squad(&editor, default_squad_plans()),
+        Err(SessionError::StaleSelection)
+    ));
+    let working = json!(
+        session
+            .squad_candidates(
+                &applied,
+                Formation::FourThreeThree,
+                Some("gk".into()),
+                String::new()
+            )
+            .unwrap()
+    );
+    assert!(
+        !working["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["playerId"] == gk)
+    );
+    let after = json!(session.squad(&applied, default_squad_plans()).unwrap());
+    assert_ne!(after["solutions"], baseline["solutions"]);
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.squad(&realism, default_squad_plans()).unwrap())["solutions"],
+        baseline["solutions"]
+    );
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let undo = session
+        .draft_action(&editor, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.squad(&undo, default_squad_plans()).unwrap())["solutions"],
+        baseline["solutions"]
+    );
+    assert!(matches!(
+        session.squad_candidates(
+            &undo,
+            Formation::FourThreeThree,
+            Some("bad".into()),
+            String::new()
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.squad_candidates(&undo, Formation::FourThreeThree, None, "a".repeat(257)),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut plans = default_squad_plans();
+    plans[0].excluded_player_ids = vec!["x".repeat(33)];
+    assert!(matches!(
+        session.squad(&undo, plans),
+        Err(SessionError::InvalidQuery)
+    ));
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

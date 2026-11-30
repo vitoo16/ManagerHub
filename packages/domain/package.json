@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./save-library": "./src/save-library.ts",
+    "./squad-optimizer": "./src/squad-optimizer.ts",
     "./squad-scenarios": "./src/squad-scenarios.ts",
     "./squad-plan-state": "./src/squad-plan-state.ts",
     "./tactical-scenarios": "./src/tactical-scenarios.ts",

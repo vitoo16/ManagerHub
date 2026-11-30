@@ -1,0 +1,132 @@
+import { expect, test } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
+import { FORMATIONS, declaredPositions, eligibleSlotCandidates, optimizeSquad, type FormationId, type SquadConstraints } from '../../packages/domain/src/squad-optimizer';
+import { compareSquadScenarios } from '../../packages/domain/src/squad-scenarios';
+import type { PlayerExport } from '../../packages/domain/src/player-import';
+
+test('native squad plans share the source, keep A/B separate, search bounded candidates and export', async ({page}, testInfo) => {
+  const sourceId = 'a'.repeat(64);
+  const positions = ['GK','LB','CB','CB','RB','CM','CM','CM','LW','ST','RW','GK','DM','DM','AM (C)'];
+  const roster = positions.map((position,i)=>({
+    id:sourceId.slice(0,12)+':'+(1000+i), name:'Player '+String(i+1).padStart(2,'0'), position,
+    club:'Native City', attributes:Object.fromEntries(Object.keys(ATTRIBUTE_LABELS).map(key=>[key, i<11?16:12]))
+  })) as PlayerExport[];
+  type Plan = SquadConstraints & {formation:FormationId};
+  const calls:string[]=[];
+  await page.exposeFunction('__mhSquadOracle', (command:string,args:{plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string},context:{id:string;mode:string;clubUid:number|null})=>{
+    calls.push(command);
+    const rows=context.clubUid===null || context.clubUid===9001 ? roster : [];
+    if(command==='query_native_squad') {
+      const solutions=args.plans!.map(plan=>optimizeSquad(rows,plan.formation,plan));
+      return {...context,total:rows.length,unknownPositions:rows.filter(p=>declaredPositions(p.position).size===0).length,solutions,
+        comparison:compareSquadScenarios(solutions[0]!,solutions[1]!)};
+    }
+    const slot=FORMATIONS[args.formation!].find(item=>item.id===args.slotId);
+    const search=args.search??'';
+    const records=slot ? eligibleSlotCandidates(rows,slot,search,60).map(row=>({...row,position:rows.find(p=>p.id===row.playerId)!.position}))
+      : rows.filter(row=>[row.name,row.position,row.club].some(text=>text?.toLowerCase().includes(search.toLowerCase()))).slice(0,60)
+        .map(row=>({playerId:row.id,name:row.name,position:row.position,score:null,coverage:null}));
+    return {...context,formation:args.formation,slotId:args.slotId,search,records,total:records.length};
+  });
+  await page.addInitScript(({sourceId,total})=>{
+    const club={uid:9001,name:'Native City',playerCount:total};
+    const source={path:'C:/career.fm',fileName:'career.fm',size:100,sha256:sourceId,compressed:true,memberCount:3,
+      summary:{databaseLabel:'Synthetic',gameVersion:'13.3.3f359652',gameDate:null},managedHumans:[],languageDb:null,writeCapability:false,
+      database:{gameDbVersion:0x774,headerGameDate:null,checksumVerified:false,counts:{players:total,staff:0,humans:0,clubs:1,teams:0,stadiums:0,nations:0,competitions:0,cities:0,awards:0,injuries:0,derbies:0,currencies:0,languages:0,totalPersons:total}}};
+    let revision=1;
+    let selected={id:'1',sessionId:'1',source,draftPending:false,
+      draft:null as null|{changedFields:number;undoCount:number;redoCount:number;historyTruncated:boolean},
+      context:{mode:'realism',managedClub:club as typeof club|null}};
+    Object.defineProperty(window,'isTauri',{value:true});
+    Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
+    Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
+      transformCallback:()=>1,
+      invoke:async(command:string,args:Record<string,unknown>={})=>{
+        if(command==='selected_save')return selected;
+        if(command==='plugin:event|listen')return 1;
+        if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
+        if(args.id!==selected.id)throw 'stale_selection';
+        if(command==='set_native_context'){
+          const mode=args.mode as string;
+          selected={...selected,id:String(++revision),context:{mode,managedClub:args.managedClubUid===null?null:club},
+            draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
+          return selected;
+        }
+        if(command==='query_native_squad'||command==='query_native_squad_candidates'){
+          const query=(window as unknown as {__mhSquadOracle:(command:string,args:object,context:object)=>Promise<unknown>}).__mhSquadOracle;
+          return await query(command,args,{id:selected.id,mode:selected.context.mode,clubUid:selected.context.managedClub?.uid??null});
+        }
+        throw new Error('Unexpected native command '+command);
+      }
+    }});
+    localStorage.setItem('mh-theme','dark');
+    localStorage.setItem('mh-language','en');
+  },{sourceId,total:roster.length});
+  await page.goto('/#/squad');
+  await page.getByRole('button',{name:'EN Switch language to English',exact:true}).click();
+  const workspace=page.locator('.view-flow').filter({has:page.locator('.native-squad-context')});
+  const lineup=workspace.getByRole('list',{name:'Assigned starting eleven'});
+  await expect(lineup.getByRole('listitem')).toHaveCount(11);
+  await expect(workspace.getByRole('img',{name:'Pitch layout with eleven players'})).toBeVisible();
+  await expect(workspace.getByText('Native City',{exact:true})).toBeVisible();
+  await expect(workspace).not.toContainText('Actual CA');
+  await workspace.screenshot({path:testInfo.outputPath('native-lineup-dark.png')});
+
+  await workspace.getByRole('tab',{name:'Adjust squad'}).click();
+  await workspace.getByRole('button',{name:'Search',exact:true}).click();
+  const candidates=workspace.getByRole('region',{name:'Squad candidates'});
+  await expect(candidates.getByText('Player 12',{exact:true})).toBeVisible();
+  await candidates.locator('.native-squad-candidate').filter({hasText:'Player 12'}).getByRole('button',{name:'Lock',exact:true}).click();
+  await expect(workspace.getByRole('button',{name:'Remove lock gk'})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Starting eleven'}).click();
+  await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
+  await workspace.getByRole('button',{name:'Plan B',exact:true}).click();
+  await expect(lineup.getByText('Player 01',{exact:true})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Plan comparison'}).click();
+  await expect(workspace.getByLabel('Comparison of feasible squads')).toBeVisible();
+  await workspace.getByRole('tab',{name:'Starting eleven'}).click();
+  await workspace.getByLabel('Formation',{exact:true}).selectOption('4-2-3-1');
+  await expect(workspace.getByText('Starting eleven ready',{exact:true})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Plan comparison'}).click();
+  await expect(workspace.getByText('Not directly comparable')).toBeVisible();
+  await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
+  await workspace.getByRole('tab',{name:'Adjust squad'}).click();
+  await workspace.getByLabel('Selection task').selectOption('');
+  await workspace.getByRole('button',{name:'Search',exact:true}).click();
+  await candidates.locator('.native-squad-candidate').filter({hasText:'Player 02'}).getByRole('button',{name:'Exclude',exact:true}).click();
+  await expect(workspace.getByText('Exclude players · 1',{exact:true})).toBeVisible();
+  await expect(workspace.getByRole('button',{name:'Remove exclusion · 1001'})).toBeEnabled();
+  await workspace.getByRole('button',{name:'Remove exclusion · 1001'}).click();
+  await expect(workspace.getByText('Exclude players · 0',{exact:true})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Starting eleven'}).click();
+  await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Editor mode',exact:true}).click();
+  await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
+  await workspace.getByRole('tab',{name:'Position coverage and blockers'}).click();
+  await expect(workspace.locator('.squad-coverage-row')).toHaveCount(11);
+  const download=page.waitForEvent('download');
+  await workspace.getByRole('button',{name:'Export both plans as CSV'}).click();
+  const artifact=await download;
+  expect(artifact.suggestedFilename()).toContain('plans.csv');
+  const {readFile}=await import('node:fs/promises');
+  const csv=await readFile((await artifact.path())!,'utf8');
+  expect(csv).toContain('Player 12');
+  expect(csv).toContain('decoded_save (FM2013 13.3.3f359652 · editor)');
+  expect(csv).not.toContain('potentialAbility');
+  expect(calls.filter(command=>command==='query_native_squad').length).toBeGreaterThan(3);
+  expect(calls).toContain('query_native_squad_candidates');
+
+  await workspace.getByRole('tab',{name:'Adjust squad'}).click();
+  await workspace.getByRole('button',{name:'Search',exact:true}).click();
+  await expect(workspace.getByRole('region',{name:'Squad candidates'})).toBeVisible();
+  await workspace.screenshot({path:testInfo.outputPath('native-constraints-dark-en.png')});
+  const dark=await new AxeBuilder({page}).include('.native-squad-constraints').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(dark.violations.map(v=>v.id)).toEqual([]);
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await page.getByRole('button',{name:'VI Switch language to Vietnamese',exact:true}).click();
+  await expect(workspace.getByRole('region',{name:'Ứng viên đội hình'})).toBeVisible();
+  await workspace.screenshot({path:testInfo.outputPath('native-constraints-light-vi.png')});
+  const light=await new AxeBuilder({page}).include('.native-squad-constraints').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(light.violations.map(v=>v.id)).toEqual([]);
+});

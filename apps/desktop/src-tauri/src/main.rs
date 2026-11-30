@@ -225,6 +225,29 @@ async fn query_native_role_fits(
 }
 
 #[tauri::command]
+async fn query_native_squad(
+    id: String,
+    plans: [managerhub_save_session::SquadPlan; 2],
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionSquad, SessionError> {
+    run_query(state.inner(), move |session| session.squad(&id, plans)).await
+}
+
+#[tauri::command]
+async fn query_native_squad_candidates(
+    id: String,
+    formation: managerhub_save_session::Formation,
+    slot_id: Option<String>,
+    search: String,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionSquadCandidates, SessionError> {
+    run_query(state.inner(), move |session| {
+        session.squad_candidates(&id, formation, slot_id, search)
+    })
+    .await
+}
+
+#[tauri::command]
 fn query_native_development_source(
     id: String,
     uid: i32,
@@ -463,6 +486,8 @@ fn main() {
             query_native_people,
             query_native_role_fits,
             query_native_ability_budget,
+            query_native_squad,
+            query_native_squad_candidates,
             query_native_development_source,
             query_native_development,
             query_native_detail,

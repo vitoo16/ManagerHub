@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { DevelopmentRoleTarget, DevelopmentScenario } from '@managerhub/domain';
+import type { DevelopmentRoleTarget, DevelopmentScenario, FormationId, SquadPlans } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
-import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery } from './native-contract';
+import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery, type NativeSourceSelection } from './native-contract';
 import type { BatchRequest, DraftAction, DraftEntity, DraftInput } from './native-draft-contract';
 export type { NativeSourceSelection } from './native-contract';
 
@@ -38,6 +38,14 @@ export const nativeSelection = {
     request: { scenario: DevelopmentScenario; points: number } | null = null) => {
     const { parseDevelopment } = await import('./native-development-contract');
     return parseDevelopment(await invoke<unknown>('query_native_development', { id: source.id, uid: source.uid, scenarios: [pair.A,pair.B], request }), source, pair, request);
+  },
+  squad: async (selected: NativeSourceSelection, plans: SquadPlans) => {
+    const { parseNativeSquad } = await import('./native-squad-contract');
+    return parseNativeSquad(await invoke<unknown>('query_native_squad', { id:selected.id, plans:[plans.A,plans.B] }), selected, plans);
+  },
+  squadCandidates: async (selected: NativeSourceSelection, formation: FormationId, slotId: string | null, search: string) => {
+    const { parseNativeSquadCandidates } = await import('./native-squad-contract');
+    return parseNativeSquadCandidates(await invoke<unknown>('query_native_squad_candidates', { id:selected.id, formation, slotId, search }), selected, formation, slotId, search);
   },
   draftFields: async (id: string, kind: DraftEntity, uid: number) => {
     const { parseDraftFields } = await import('./native-draft-contract');

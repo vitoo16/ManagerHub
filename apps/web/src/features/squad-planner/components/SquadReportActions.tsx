@@ -2,13 +2,13 @@ import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   createSquadPlansCsv, squadReportFilename,
-  type PlayerDataset, type SquadPlanKey, type SquadSolution
+  type SquadReportSource, type SquadPlanKey, type SquadSolution
 } from '@managerhub/domain';
 import { Button, Icon } from '@managerhub/ui';
 import { downloadContent } from '../../../download-content';
 
 interface Props {
-  readonly dataset: PlayerDataset;
+  readonly dataset: SquadReportSource;
   readonly solutions: Readonly<Record<SquadPlanKey, SquadSolution>>;
 }
 

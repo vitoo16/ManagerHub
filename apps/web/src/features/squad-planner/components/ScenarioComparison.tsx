@@ -1,13 +1,13 @@
 import { memo, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { compareSquadScenarios, type SquadSolution } from '@managerhub/domain';
+import { compareSquadScenarios, type SquadScenarioComparison, type SquadSolution } from '@managerhub/domain';
 import { Status, Surface } from '@managerhub/ui';
 
-function ScenarioComparison({left,right}: {left:SquadSolution;right:SquadSolution}){
+function ScenarioComparison({left,right,comparison:provided}: {left:SquadSolution;right:SquadSolution;comparison?:SquadScenarioComparison}){
   const { t } = useTranslation();
-  const comparison=useMemo(()=>compareSquadScenarios(left,right),[left,right]);
+  const comparison=useMemo(()=>provided ?? compareSquadScenarios(left,right),[left,right,provided]);
   return <Surface className="squad-compare-card">
-    <div className="squad-card-heading"><span>{t("Plan comparison")}</span><span>{t("Based on the attributes you imported")}</span></div>
+    <div className="squad-card-heading"><span>{t("Plan comparison")}</span><span>{t(provided ? "Based on the shared native session" : "Based on the attributes you imported")}</span></div>
     <div className="squad-compare-summary">
       <div><small>{t("PLAN A")}</small><strong>{left.complete?left.averageRoleScore:'—'}</strong>
         <span>{left.formation} · {t(left.complete?'Starting eleven ready':'Starting eleven incomplete')}</span></div>
