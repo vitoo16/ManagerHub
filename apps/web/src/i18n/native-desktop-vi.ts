@@ -1,4 +1,10 @@
 export default {
+  "Calculating development scenario…": "Đang tính phương án phát triển…",
+  "Development calculation unavailable.": "Không thể tính phương án phát triển.",
+  "Player profile": "Hồ sơ cầu thủ",
+  "Retry": "Thử lại",
+  "Hypothetical scenario": "Phương án giả định",
+
   'Native ability diagnostics': 'Chẩn đoán năng lực native',
   'Loading native ability diagnostics…': 'Đang tải chẩn đoán năng lực native…',
   'RCA diagnostics reflect the proposed values.': 'Chẩn đoán RCA dựa trên giá trị đề xuất.',

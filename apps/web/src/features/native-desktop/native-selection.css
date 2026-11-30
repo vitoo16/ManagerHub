@@ -22,3 +22,8 @@
 .native-save-selection__profile { display: grid; gap: 8px; max-height: 420px; overflow: auto; }
 .native-save-selection__facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .native-save-selection__facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.native-person-tabs { display: flex; gap: 6px; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.native-development-active { min-width: 0; }
+.native-save-selection__profile:has(.native-development-active) { max-height: none; overflow: visible; }
+.native-development-active .development-panel { padding: 14px; }

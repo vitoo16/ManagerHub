@@ -1,3 +1,5 @@
+@import "../editor-form.css";
+
 /* Global Active-Save Session Toolbar & FMRTE13 Entity Editor Modal */
 .active-save-toolbar {
   margin: 14px auto 0;
@@ -173,20 +175,6 @@
   font-size: 11px;
 }
 
-.editor-section {
-  display: grid;
-  gap: 10px;
-}
-
-.editor-section h3 {
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  color: var(--text-sub);
-  margin: 0;
-}
-
 .editor-field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
@@ -207,36 +195,6 @@
   grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
   gap: 8px;
 }
-
-.editor-field {
-  display: grid;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--text-sub);
-}
-
-.editor-field span,
-.editor-field label {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.editor-field input,
-.editor-field select,
-.editor-field textarea {
-  padding: 0 9px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-up);
-  color: var(--text);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.editor-field input, .editor-field select { height: 34px; }
-.editor-field textarea { min-height: 34px; padding: 8px 9px; resize: vertical; font: inherit; }
 
 .editor-modal__foot {
   display: flex;
@@ -274,8 +232,6 @@
   }
 }
 
-.editor-field input[data-attribute-tier] { color: var(--attribute-color); }
-.editor-field input[data-attribute-tier]:disabled { color: var(--text-sub); }
 
 /* Record workbench: compact shell, no extra save/session state. */
 .editor-modal--records { width: min(1240px, 100%); }

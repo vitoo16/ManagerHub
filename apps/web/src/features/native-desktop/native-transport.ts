@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { DevelopmentRoleTarget } from '@managerhub/domain';
+import type { DevelopmentRoleTarget, DevelopmentScenario } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery } from './native-contract';
@@ -29,6 +29,15 @@ export const nativeSelection = {
   abilityBudget: async (id: string, uid: number, previewToken: string | null = null) => {
     const { parseNativeAbilityBudget } = await import('./native-ability-contract');
     return parseNativeAbilityBudget(await invoke<unknown>('query_native_ability_budget', { id, uid, previewToken }), id, uid, previewToken);
+  },
+  developmentSource: async (id: string, uid: number, mode: DecodedSaveMode) => {
+    const { parseDevelopmentSource } = await import('./native-development-contract');
+    return parseDevelopmentSource(await invoke<unknown>('query_native_development_source', { id, uid }), id, uid, mode);
+  },
+  development: async (source: import('./native-development-contract').NativeDevelopmentSource, pair: import('../development-view-model').DevelopmentPair,
+    request: { scenario: DevelopmentScenario; points: number } | null = null) => {
+    const { parseDevelopment } = await import('./native-development-contract');
+    return parseDevelopment(await invoke<unknown>('query_native_development', { id: source.id, uid: source.uid, scenarios: [pair.A,pair.B], request }), source, pair, request);
   },
   draftFields: async (id: string, kind: DraftEntity, uid: number) => {
     const { parseDraftFields } = await import('./native-draft-contract');

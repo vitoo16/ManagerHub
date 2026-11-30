@@ -1,9 +1,12 @@
 mod ability;
 pub use ability::SessionAbilityBudget;
+mod development;
+pub use development::{AllocationRequest, DevelopmentSource, SessionDevelopment};
 mod batch_drafts;
 pub use batch_drafts::{BatchCounts, BatchPreview, BatchRequest, BatchScope, MassField};
 mod drafts;
 pub use drafts::{DraftAction, DraftFields, DraftPage, DraftPreview};
+pub use managerhub_domain::development::Scenario as DevelopmentScenario;
 use managerhub_domain::drafts::{DraftBook, DraftError, DraftStatus, PreparedDraft};
 pub use managerhub_domain::drafts::{DraftEntity, DraftInput};
 pub use managerhub_domain::roles::RoleTarget;

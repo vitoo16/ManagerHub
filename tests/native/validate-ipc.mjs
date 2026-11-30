@@ -92,3 +92,24 @@ if (selection.context.mode === 'editor') {
   assert.equal(value.ability, null);
   assert.equal(value.abilityPreview, null);
 }
+
+
+const { parseDevelopmentSource, parseDevelopment } = await import('../../apps/web/src/features/native-desktop/native-development-contract.ts');
+const {developmentResult,developmentAllocation} = await import('./development-oracle.mjs');
+const developmentSource = parseDevelopmentSource(value.developmentSource,selection.id,player.identity.uid,selection.context.mode);
+assert.equal(developmentSource.sourceId,selection.source.sha256);
+if (!selection.draftPending || selection.context.mode === 'realism') {
+  assert.deepEqual(developmentSource.attributes,player.attributes);
+  assert.deepEqual(developmentSource.positions,player.positions);
+}
+
+const devPlayer={...developmentSource,actualCa:developmentSource.ability?.ca,potentialAbility:developmentSource.ability?.pa};
+const pair={A:value.developmentPair[0],B:value.developmentPair[1]};
+const dev = parseDevelopment(value.development,developmentSource,pair,value.developmentRequest);
+assert.deepEqual(value.development.results[0],developmentResult(devPlayer,developmentSource.build,pair.A,selection.context.mode));
+assert.deepEqual(dev.allocation,developmentAllocation(devPlayer,developmentSource.build,pair.A,value.developmentRequest.points));
+assert.throws(()=>parseDevelopment({...value.development,writeCapability:true},developmentSource,pair,value.developmentRequest));
+if(selection.context.mode==='realism') {
+  assert.throws(()=>parseDevelopmentSource({...value.developmentSource,ability:{}},selection.id,player.identity.uid,'realism'));
+  assert.throws(()=>parseDevelopment({...value.development,results:[{...value.development.results[0],editor:{}},value.development.results[1]]},developmentSource,pair,value.developmentRequest));
+}

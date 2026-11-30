@@ -673,27 +673,32 @@ pub fn inspect_ability(
         ca_minus_advisory_rca: report.ca_minus_advisory_rca,
         pa_minus_advisory_rca: report.pa_minus_advisory_rca,
         exceeds_potential_ability: report.exceeds_potential_ability,
-        rca_diagnostics: RcaSummary {
-            status: report.status,
-            profile: report.profile.map(|profile| RcaProfileSummary {
-                profile_id: &profile.profile_id,
-                edition: &profile.edition,
-            }),
-            selected_position: report.selected_position,
-            position_selection_basis: report.position_selection_basis,
-            observed_weight_coverage: report.observed_weight_coverage,
-            candidate_scores: report
-                .candidate_scores
-                .first()
-                .map(|candidate| RcaMappingSummary {
-                    is_fallback_mapping: candidate.is_fallback_mapping,
-                })
-                .into_iter()
-                .collect(),
-            foot: report.foot.map(|foot| RcaFootSummary {
-                weaker_foot_rating: foot.weaker_foot_rating,
-                weaker_foot_weight: foot.weaker_foot_weight,
-            }),
-        },
+        rca_diagnostics: summarize_report(report),
+    }
+}
+
+/// Compact disclosure shared by native ability and hypothetical development.
+pub fn summarize_report(report: RcaDiagnosticReport) -> RcaSummary {
+    RcaSummary {
+        status: report.status,
+        profile: report.profile.map(|profile| RcaProfileSummary {
+            profile_id: &profile.profile_id,
+            edition: &profile.edition,
+        }),
+        selected_position: report.selected_position,
+        position_selection_basis: report.position_selection_basis,
+        observed_weight_coverage: report.observed_weight_coverage,
+        candidate_scores: report
+            .candidate_scores
+            .first()
+            .map(|candidate| RcaMappingSummary {
+                is_fallback_mapping: candidate.is_fallback_mapping,
+            })
+            .into_iter()
+            .collect(),
+        foot: report.foot.map(|foot| RcaFootSummary {
+            weaker_foot_rating: foot.weaker_foot_rating,
+            weaker_foot_weight: foot.weaker_foot_weight,
+        }),
     }
 }

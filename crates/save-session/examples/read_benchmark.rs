@@ -337,6 +337,66 @@ fn main() {
     println!(
         "ability_us={ability_us:.2} ability_bytes={ability_bytes} ability_preview_us={ability_preview_us:.2} ability_preview_bytes={ability_preview_bytes}"
     );
+    let scenario: managerhub_save_session::DevelopmentScenario =
+        serde_json::from_value(serde_json::json!({
+            "target":{"roleId":"central-midfielder","position":"MC","duty":"support"},
+            "benchmark":16,"overrides":{},"locked":[]
+        }))
+        .unwrap();
+    let dev_source_bytes = serde_json::to_vec(&session.development_source(&revision, uid).unwrap())
+        .unwrap()
+        .len();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .development(&revision, uid, [scenario.clone(), scenario.clone()], None)
+                .unwrap(),
+        );
+    }
+    let development_us = start.elapsed().as_secs_f64() * 1000.0;
+    let dev_bytes = serde_json::to_vec(
+        &session
+            .development(&revision, uid, [scenario.clone(), scenario.clone()], None)
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .development(
+                    &revision,
+                    uid,
+                    [scenario.clone(), scenario.clone()],
+                    Some(managerhub_save_session::AllocationRequest {
+                        scenario: scenario.clone(),
+                        points: 40,
+                    }),
+                )
+                .unwrap(),
+        );
+    }
+    let allocation_us = start.elapsed().as_secs_f64() * 1000.0;
+    let allocation_bytes = serde_json::to_vec(
+        &session
+            .development(
+                &revision,
+                uid,
+                [scenario.clone(), scenario.clone()],
+                Some(managerhub_save_session::AllocationRequest {
+                    scenario,
+                    points: 40,
+                }),
+            )
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
+    println!(
+        "development_pair_us={development_us:.2} development_source_bytes={dev_source_bytes} development_pair_bytes={dev_bytes} development_allocation_us={allocation_us:.2} development_allocation_bytes={allocation_bytes}"
+    );
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

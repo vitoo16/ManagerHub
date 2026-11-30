@@ -13,6 +13,8 @@
     "allow-query-native-people",
     "allow-query-native-role-fits",
     "allow-query-native-ability-budget",
+    "allow-query-native-development-source",
+    "allow-query-native-development",
     "allow-query-native-detail",
     "allow-query-native-draft-fields",
     "allow-query-native-draft-changes",

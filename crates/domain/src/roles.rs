@@ -121,20 +121,35 @@ pub fn analyze_roles(
 }
 
 /// A concrete role/duty request; no renderer-supplied player attributes.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RoleTarget {
     role_id: String,
-    position: String,
+    pub(crate) position: String,
     duty: String,
 }
 
-/// Score an edition-compatible concrete duty. Overrides retain the baseline requirement order.
-pub fn score_duty(
-    edition: &str,
-    target: &RoleTarget,
-    value: impl Fn(&str) -> Option<u8>,
-) -> Option<ScoredRole<'static>> {
+/// Resolve the canonical role/duty once for both fit and development priorities.
+pub(crate) struct ResolvedDuty {
+    id: &'static str,
+    title: &'static str,
+    position: &'static str,
+    pub demands: Vec<(&'static str, u8)>,
+}
+
+impl ResolvedDuty {
+    pub fn score(&self, value: impl Fn(&str) -> Option<u8>) -> ScoredRole<'static> {
+        score(
+            self.id,
+            self.title,
+            self.position,
+            self.demands.iter().copied(),
+            value,
+        )
+    }
+}
+
+pub(crate) fn resolve_duty(edition: &str, target: &RoleTarget) -> Option<ResolvedDuty> {
     if edition != "FM2013" || target.duty == "automatic" {
         return None;
     }
@@ -170,11 +185,19 @@ pub fn score_duty(
                 .filter(|(key, _)| !role.demands.iter().any(|(k, _)| k == key))
                 .map(|(key, weight)| (key.as_str(), *weight)),
         );
-    Some(score(
-        &role.id,
-        &role.native_title,
+    Some(ResolvedDuty {
+        id: &role.id,
+        title: &role.native_title,
         position,
-        demands,
-        value,
-    ))
+        demands: demands.collect(),
+    })
+}
+
+/// Score an edition-compatible concrete duty. Overrides retain baseline order.
+pub fn score_duty(
+    edition: &str,
+    target: &RoleTarget,
+    value: impl Fn(&str) -> Option<u8>,
+) -> Option<ScoredRole<'static>> {
+    Some(resolve_duty(edition, target)?.score(value))
 }

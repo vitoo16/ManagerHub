@@ -8,6 +8,7 @@ import type { NativeEntityKind } from './native-contract';
 import type { NativeEntityDetail, NativeOrganizationDetail } from './native-entity-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 
+const NativeDevelopmentPanel = lazy(() => import('./NativeDevelopmentPanel'));
 const NativeDraftEditor = lazy(() => import('./NativeDraftEditor'));
 
 type Fact = readonly [label: string, value: ReactNode];
@@ -68,6 +69,7 @@ export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUi
 }) {
   const { t } = useTranslation();
   const [showDraft, setShowDraft] = useState(false);
+  const [development, setDevelopment] = useState(false);
   const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -94,6 +96,13 @@ export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUi
     </div>
     {error && <p role="alert">{t(error)}</p>}
     {!error && !active && <p role="status">{t('Loading native profile…')}</p>}
+    {active?.kind === 'player' && <nav className="native-person-tabs" aria-label={t('Player profile')}>
+      <Button aria-pressed={!development} variant={!development ? 'primary' : 'quiet'} onClick={() => setDevelopment(false)}>{t('Profile')}</Button>
+      <Button aria-pressed={development} variant={development ? 'primary' : 'quiet'} onClick={() => {setShowDraft(false);setDevelopment(true);}}>{t('Development')}</Button>
+    </nav>}
+    {active?.kind === 'player' && development ? <Suspense fallback={<p role="status">{t('Calculating development scenario…')}</p>}>
+      <NativeDevelopmentPanel id={active.id} mode={active.mode} player={active.record}/>
+    </Suspense> : <>
     {active && mode === 'editor' && (active.kind === 'player' || active.kind === 'staff' || active.kind === 'club' || active.kind === 'stadium') && <details onToggle={event => setShowDraft(event.currentTarget.open)}>
       <summary>{t('Native draft editor')}</summary>
       {showDraft && <Suspense fallback={<p role="status">{t('Loading native draft fields…')}</p>}><NativeDraftEditor id={id} kind={active.kind} uid={uid} onApply={onApplyDraft}/></Suspense>}
@@ -102,6 +111,7 @@ export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUi
       <dl className="native-save-selection__facts">
         {organizationFacts(active, t).map(([label, value]) => <FactRow key={label} label={t(label)} value={value}/>)}
       </dl>)}
+    </>}
   </section>;
 }
 

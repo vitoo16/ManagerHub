@@ -225,6 +225,34 @@ async fn query_native_role_fits(
 }
 
 #[tauri::command]
+fn query_native_development_source(
+    id: String,
+    uid: i32,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::DevelopmentSource, SessionError> {
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .development_source(&id, uid)
+}
+
+#[tauri::command]
+fn query_native_development(
+    id: String,
+    uid: i32,
+    scenarios: [managerhub_save_session::DevelopmentScenario; 2],
+    request: Option<managerhub_save_session::AllocationRequest>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionDevelopment, SessionError> {
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .development(&id, uid, scenarios, request)
+}
+
+#[tauri::command]
 fn query_native_ability_budget(
     id: String,
     uid: i32,
@@ -435,6 +463,8 @@ fn main() {
             query_native_people,
             query_native_role_fits,
             query_native_ability_budget,
+            query_native_development_source,
+            query_native_development,
             query_native_detail,
             query_native_draft_fields,
             query_native_draft_changes,

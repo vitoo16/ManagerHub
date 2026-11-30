@@ -3,6 +3,8 @@ import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
 import { analyzeRoles, scoreRole } from '../../packages/domain/src/player-analysis';
 import { getRoleDutyProfile } from '../../packages/domain/src/football-role-registry';
 import { abilitySnapshot } from '../native/ability-oracle.mjs';
+import { developmentResult, developmentAllocation } from '../native/development-oracle.mjs';
+import AxeBuilder from '@axe-core/playwright';
 import { HIDDEN_KEYS, POSITION_KEYS } from '../../apps/web/src/features/player-attribute-fields';
 import { buildSyntheticFm2013Save } from '../../packages/domain/src/fm2013-offline/synthetic';
 
@@ -18,6 +20,10 @@ test('native shell shares mode and managed club, disposes private records and ex
   const sourceBudget = abilitySnapshot(playerInput, '13.3.3f359652');
   const proposedBudget = abilitySnapshot({ ...playerInput, actualCa: 180 }, '13.3.3f359652');
   const hiddenPlaying = Object.fromEntries(HIDDEN_KEYS.map(field => [field.key, 10]));
+  await page.exposeFunction('__mhDevelopmentOracle', (input, scenarios, request, mode) => ({
+    results: scenarios.map(scenario => developmentResult(input, '13.3.3f359652', scenario, mode)),
+    allocation: request ? developmentAllocation(input, '13.3.3f359652', request.scenario, request.points) : null
+  }));
   await page.addInitScript(({ attributes, positions, ranking, dutyScore, sourceBudget, proposedBudget, hiddenPlaying }) => {
     const club = { uid: 9001, rowId: 0, name: 'Native Club', clubUid: null };
     const player = { uid: 1001, rowId: 1, name: 'Native Player', clubUid: club.uid };
@@ -67,6 +73,18 @@ test('native shell shares mode and managed club, disposes private records and ex
           if ((mode !== 'editor' && mode !== 'realism') || (args.managedClubUid !== null && args.managedClubUid !== club.uid)) throw 'invalid_query';
           selected = { ...selected, id: String(++revision), draft: mode === 'editor' ? draftStatus() : null, context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
           return selected;
+        }
+        if (command === 'query_native_development_source' || command === 'query_native_development') {
+          if (args.uid !== player.uid) throw 'invalid_query';
+          const mode = selected.context.mode;
+          const common = {id:selected.id,uid:player.uid,mode};
+          const input = {attributes,positions,leftFoot:10,rightFoot:10,
+            ...(mode==='editor' ? {actualCa:draftValues.player,potentialAbility:160} : {})};
+          if (command === 'query_native_development_source') return {...common,sourceId:source.sha256,build:source.summary.gameVersion,
+            attributes,positions,leftFoot:10,rightFoot:10,
+            ...(mode==='editor' ? {ability:draftValues.player===180?proposedBudget:sourceBudget,draftCa:draftValues.player!==130,draftPa:false} : {})};
+          const oracle = (window as unknown as {__mhDevelopmentOracle:(input:unknown,scenarios:unknown,request:unknown,mode:unknown)=>Promise<object>}).__mhDevelopmentOracle;
+          return {...common,...await oracle(input,args.scenarios,args.request,mode)};
         }
         if (command === 'query_native_ability_budget') {
           if (selected.context.mode !== 'editor' || args.uid !== player.uid) throw 'editor_required';
@@ -245,6 +263,65 @@ test('native shell shares mode and managed club, disposes private records and ex
   await panel.getByLabel('Target duty').selectOption('automatic');
   await expect(panel).toContainText('Automatic duty depends on the tactical strategy.');
   await expect(panel.getByText('Inputs used for this role')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Development', exact: true }).click();
+  const development = panel.locator('.development-panel');
+  await expect(development.locator('.development-metrics')).toContainText('47/100');
+  await expect(development.getByRole('columnheader',{name:'RCA weight'})).toHaveCount(0);
+  await expect(development.getByText('Actual CA',{exact:true})).toHaveCount(0);
+  await development.getByRole('button', {name:'Preview priorities'}).click();
+  await expect(development.getByText('5 points allocated; 0 unused.')).toBeVisible();
+  await development.getByRole('button', {name:'Apply to scenario'}).click();
+  await expect(development.getByRole('button',{name:'Export development report'})).toBeEnabled();
+  await expect(development.getByRole('table',{name:'Development scenario comparison'}).getByRole('row',{name:/^A /})).not.toContainText('47/100 → 47/100');
+  await development.getByRole('button',{name:'Scenario B',exact:true}).click();
+  await expect(development.getByLabel('Proposed Passing')).toHaveValue('10');
+  await development.getByLabel('Lock Passing').check();
+  await expect(development.getByLabel('Proposed Passing')).toBeDisabled();
+  await development.locator('summary').filter({hasText:'Saved development scenarios'}).click();
+  await development.getByLabel('Scenario name').fill('Native plan B');
+  await development.getByRole('button',{name:'Save scenario B'}).click();
+  await expect(development.getByRole('button',{name:'Native plan B'})).toBeVisible();
+  await development.getByRole('button',{name:'Reset scenario'}).click();
+  await expect(development.getByLabel('Lock Passing')).not.toBeChecked();
+  page.once('dialog', dialog=>dialog.accept());
+  await development.getByRole('button',{name:'Restore into scenario B'}).click();
+  await expect(development.getByLabel('Lock Passing')).toBeChecked();
+  const jsonDownload=page.waitForEvent('download');
+  await development.getByRole('button',{name:'Export scenario JSON'}).click();
+  const savedJson=await jsonDownload;
+  expect(savedJson.suggestedFilename()).toBe('managerhub-development-scenario.json');
+  const jsonStream=await savedJson.createReadStream();
+  const jsonChunks:Buffer[]=[];
+  for await (const chunk of jsonStream!) jsonChunks.push(Buffer.from(chunk));
+  const json=JSON.parse(Buffer.concat(jsonChunks).toString('utf8'));
+  expect(json.records[0].scenario.locked).toEqual(['passing']);
+  expect(JSON.stringify(json)).not.toMatch(/actualCa|potentialAbility|hiddenPlaying/);
+
+  await development.locator('summary').filter({hasText:'Saved development scenarios'}).click();
+  const csvDownload=page.waitForEvent('download');
+  await development.getByRole('button',{name:'Export development report'}).click();
+  const csv=await csvDownload;
+  expect(csv.suggestedFilename()).toBe('managerhub-development-report.csv');
+  const csvStream=await csv.createReadStream();
+  const csvChunks:Buffer[]=[];
+  for await (const chunk of csvStream!) csvChunks.push(Buffer.from(chunk));
+  const text=Buffer.concat(csvChunks).toString('utf8');
+  expect(text).toContain('Native Player');
+  expect(text).not.toMatch(/CA value|PA value|Advisory RCA/);
+  const developmentAxe = await new AxeBuilder({page}).include('.development-panel').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(developmentAxe.violations.map(item=>({id:item.id,nodes:item.nodes.map(node=>node.target)}))).toEqual([]);
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+  await page.getByRole('button',{name:'Switch language to Vietnamese'}).click();
+  await expect(development.getByText('Phát triển theo vai trò',{exact:true})).toBeVisible();
+  await expect(development.getByText('Phương án giả định',{exact:true})).toBeVisible();
+  const lightAxe = await new AxeBuilder({page}).include('.development-panel').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(lightAxe.violations.map(item=>({id:item.id,nodes:item.nodes.map(node=>node.target)}))).toEqual([]);
+  await page.getByRole('button',{name:/English|tiếng Anh/i}).click();
+  await page.getByRole('button',{name:'Switch to dark mode'}).click();
+
+  await panel.getByRole('button',{name:'Profile',exact:true}).click();
+  await expect(development).toHaveCount(0);
   await panel.getByRole('button', { name: 'Editor mode', exact: true }).click();
   await panel.getByText('Native draft editor', { exact: true }).click();
   const ability = panel.getByRole('region', { name: 'Native ability diagnostics' });
@@ -263,6 +340,12 @@ test('native shell shares mode and managed club, disposes private records and ex
   await panel.getByText('Native draft editor', { exact: true }).click();
   await expect(ability.getByRole('row', { name: /^Actual CA/ })).toContainText('180');
   await expect(ability.getByRole('columnheader', { name: 'Proposed value' })).toHaveCount(0);
+  await panel.getByText('Native draft editor',{exact:true}).click();
+  await panel.getByRole('button',{name:'Development',exact:true}).click();
+  await expect(development.getByRole('columnheader',{name:'RCA weight'})).toBeVisible();
+  await development.locator('summary').filter({hasText:'Ability & Reputation'}).click();
+  await expect(development.getByText('Draft CA',{exact:true})).toBeVisible();
+  await expect(development.getByText('180',{exact:true})).toBeVisible();
   await panel.getByRole('button', { name: 'Realism mode', exact: true }).click();
   await expect(ability).toHaveCount(0);
   await expect(panel.getByText('180', { exact: true })).toHaveCount(0);

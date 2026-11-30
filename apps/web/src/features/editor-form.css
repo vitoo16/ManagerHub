@@ -1,0 +1,46 @@
+.editor-section {
+  display: grid;
+  gap: 10px;
+}
+
+.editor-section h3 {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--text-sub);
+  margin: 0;
+}
+
+.editor-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-sub);
+}
+
+.editor-field span,
+.editor-field label {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-field input,
+.editor-field select,
+.editor-field textarea {
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-up);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-field input, .editor-field select { height: 34px; }
+.editor-field textarea { min-height: 34px; padding: 8px 9px; resize: vertical; font: inherit; }
+
+.editor-field input[data-attribute-tier] { color: var(--attribute-color); }
+.editor-field input[data-attribute-tier]:disabled { color: var(--text-sub); }

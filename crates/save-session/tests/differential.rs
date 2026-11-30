@@ -143,10 +143,22 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
             .unwrap();
         json!({"token": preview.token, "ca": value, "response": response})
     });
+    let development_source = session.development_source(id, player_uid).unwrap();
+    let scenario = json!({"target":{"roleId":"central-midfielder","position":"MC","duty":"support"},"benchmark":16,"locked":[],"overrides":{}});
+    let request = json!({"scenario":scenario,"points":5});
+    let pair = [scenario.clone(), scenario.clone()];
+    let development = session
+        .development(
+            id,
+            player_uid,
+            serde_json::from_value(json!(pair)).unwrap(),
+            Some(serde_json::from_value(request.clone()).unwrap()),
+        )
+        .unwrap();
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
         "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
-        "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews, "ability": ability, "abilityPreview": ability_preview,
+        "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews, "ability": ability, "abilityPreview": ability_preview, "developmentSource": development_source, "development": development, "developmentPair":pair, "developmentRequest":request,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
             session.query_people(id, EntityKind::Staff, Default::default(), 0, 3).unwrap()
@@ -2107,4 +2119,132 @@ fn native_ability_budget_uses_authoritative_drafts_and_exact_preview() {
         Err(SessionError::EditorRequired)
     ));
     assert_eq!(hash(&fs::read(path).unwrap()), original_hash);
+}
+
+#[test]
+fn native_development_uses_staged_public_inputs_and_never_creates_transactions() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{
+        AllocationRequest, DevelopmentScenario, DraftAction, DraftEntity, DraftInput,
+    };
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let uid = session.page(&id, EntityKind::Player, 0, 1).unwrap().records[0].uid;
+    let scenario:DevelopmentScenario=serde_json::from_value(json!({"target":{"roleId":"central-midfielder","position":"MC","duty":"support"},"benchmark":16,"overrides":{},"locked":[]})).unwrap();
+    let realism = session.development_source(&id, uid).unwrap();
+    assert!(realism.ability.is_none());
+    let payload = session
+        .development(
+            &id,
+            uid,
+            [scenario.clone(), scenario.clone()],
+            Some(AllocationRequest {
+                scenario: scenario.clone(),
+                points: 5,
+            }),
+        )
+        .unwrap();
+    assert!(payload.allocation.is_some());
+    assert!(payload.results.iter().all(|result| result.editor.is_none()));
+    assert!(!session.has_pending_drafts());
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let source = session.development_source(&editor, uid).unwrap();
+    assert_eq!(source.attributes, realism.attributes);
+    assert_eq!(source.positions, realism.positions);
+    let next = if source.attributes["passing"] == 20.0 {
+        19
+    } else {
+        20
+    };
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid,
+                field: "attributes.passing".into(),
+                value: DraftValue::Number(next),
+            }],
+        )
+        .unwrap();
+    // A pending editor preview is not an applied draft.
+    assert_eq!(
+        session.development_source(&editor, uid).unwrap().attributes,
+        source.attributes
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.development_source(&editor, uid),
+        Err(SessionError::StaleSelection)
+    ));
+    let working = session.development_source(&applied, uid).unwrap();
+    assert_eq!(working.attributes["passing"], f64::from(next));
+    let result = session
+        .development(
+            &applied,
+            uid,
+            [scenario.clone(), scenario.clone()],
+            Some(AllocationRequest {
+                scenario: scenario.clone(),
+                points: 40,
+            }),
+        )
+        .unwrap();
+    assert!(result.results[0].editor.is_some());
+    assert_eq!(
+        result.results[0]
+            .rows
+            .iter()
+            .find(|row| row.key == "passing")
+            .unwrap()
+            .current,
+        Some(next as u8)
+    );
+    assert_eq!(
+        session
+            .selected()
+            .unwrap()
+            .draft
+            .as_ref()
+            .unwrap()
+            .changed_fields,
+        1
+    );
+    let undone = session
+        .draft_action(&applied, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        session.development_source(&undone, uid).unwrap().attributes,
+        source.attributes
+    );
+    let realism = session
+        .set_context(&undone, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        session
+            .development_source(&realism, uid)
+            .unwrap()
+            .ability
+            .is_none()
+    );
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

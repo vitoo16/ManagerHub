@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import './player-attribute-table.css';
 import { useTranslation } from 'react-i18next';
 import { FM2013_ROLE_POSITIONS, getEditionRoles, type DevelopmentRoleTarget, type RolePosition, type RoleDuty } from '@managerhub/domain';
 

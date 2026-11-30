@@ -1,4 +1,4 @@
-use super::{DraftEntity, SelectionSession, SessionError};
+use super::{ActiveSelection, DraftEntity, SelectionSession, SessionError};
 use crate::drafts::field_value;
 use managerhub_domain::{
     drafts::{DraftKey, DraftValue, registry},
@@ -59,9 +59,35 @@ impl SelectionSession {
         preview_token: Option<&str>,
     ) -> Result<SessionAbilityBudget, SessionError> {
         let active = self.editor(id)?;
+        let (source, draft, proposed) = active.ability_inputs(uid, preview_token)?;
+        let build = active
+            .selection
+            .source
+            .summary
+            .as_ref()
+            .map(|summary| summary.game_version.trim())
+            .filter(|build| !build.is_empty());
+        let inspect = |input: &RcaPlayerInput| inspect_ability(input, Some("FM2013"), build);
+        Ok(SessionAbilityBudget {
+            id: id.to_owned(),
+            uid,
+            preview_token: preview_token.map(str::to_owned),
+            source: inspect(&source),
+            draft: (draft != source).then(|| inspect(&draft)),
+            proposed: (proposed != draft).then(|| inspect(&proposed)),
+        })
+    }
+}
+
+impl ActiveSelection {
+    pub(crate) fn ability_inputs(
+        &self,
+        uid: i32,
+        preview_token: Option<&str>,
+    ) -> Result<(RcaPlayerInput, RcaPlayerInput, RcaPlayerInput), SessionError> {
         let proposed_fields: BTreeMap<_, _> = if let Some(token) = preview_token {
             let (pending_token, prepared) =
-                active.preview.as_ref().ok_or(SessionError::StalePreview)?;
+                self.preview.as_ref().ok_or(SessionError::StalePreview)?;
             if pending_token.to_string() != token {
                 return Err(SessionError::StalePreview);
             }
@@ -79,7 +105,7 @@ impl SelectionSession {
             BTreeMap::new()
         };
 
-        let record = active
+        let record = self
             .base_record(DraftEntity::Player, uid)
             .ok_or(SessionError::InvalidQuery)?;
         let mut source = RcaPlayerInput::default();
@@ -96,7 +122,7 @@ impl SelectionSession {
             let Some(original) = field_value(&record, key) else {
                 continue;
             };
-            let current = active.drafts.get(key).unwrap_or(&original);
+            let current = self.drafts.get(key).unwrap_or(&original);
             assign(&mut source, field, &original);
             assign(&mut draft, field, current);
             assign(
@@ -105,21 +131,6 @@ impl SelectionSession {
                 proposed_fields.get(&key).copied().unwrap_or(current),
             );
         }
-        let build = active
-            .selection
-            .source
-            .summary
-            .as_ref()
-            .map(|summary| summary.game_version.trim())
-            .filter(|build| !build.is_empty());
-        let inspect = |input: &RcaPlayerInput| inspect_ability(input, Some("FM2013"), build);
-        Ok(SessionAbilityBudget {
-            id: id.to_owned(),
-            uid,
-            preview_token: preview_token.map(str::to_owned),
-            source: inspect(&source),
-            draft: (draft != source).then(|| inspect(&draft)),
-            proposed: (proposed != draft).then(|| inspect(&proposed)),
-        })
+        Ok((source, draft, proposed))
     }
 }
