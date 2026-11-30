@@ -58,7 +58,7 @@ test('native shell shares mode and managed club, disposes private records and ex
           selected = { ...selected, id: String(++revision), draft: mode === 'editor' ? draftStatus() : null, context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
           return selected;
         }
-        if (command === 'query_native_draft_fields' || command === 'query_native_draft_changes' || command === 'preview_native_draft' || command === 'apply_native_draft' || command === 'act_native_draft') {
+        if (command === 'query_native_draft_fields' || command === 'query_native_draft_changes' || command === 'preview_native_draft' || command === 'preview_native_batch_draft' || command === 'apply_native_draft' || command === 'act_native_draft') {
           if (selected.context.mode !== 'editor') throw 'editor_required';
           const field = { kind: 'staff', uid: staff.uid, field: 'staffCa', original: 123 };
           if (command === 'query_native_draft_fields') return { id: selected.id, kind: args.kind, uid: args.uid, fields: [{ ...field, value: draftCa }] };
@@ -67,6 +67,14 @@ test('native shell shares mode and managed club, disposes private records and ex
             const inputs = args.inputs as { value: number }[];
             proposed = inputs[0]!.value;
             return { id: selected.id, token: String(++token), changes: [{ ...field, before: draftCa, after: proposed }] };
+          }
+          if (command === 'preview_native_batch_draft') {
+            const request = args.request as { type: string; kind: string; scope: { all: boolean }; fields: { field: string; value: number }[] };
+            if (request.type !== 'mass' || request.kind !== 'staff' || !request.scope.all || request.fields[0]?.field !== 'staffCa') throw 'invalid_query';
+            proposed = request.fields[0].value;
+            const changed = Number(proposed !== draftCa);
+            return { id: selected.id, counts: { matched: 1, changed, unavailable: 0, unchanged: 1 - changed },
+              preview: changed ? { id: selected.id, token: String(++token), changes: [{ ...field, before: draftCa, after: proposed }] } : null };
           }
           if (command === 'apply_native_draft') { if (args.token !== String(token)) throw 'stale_preview'; draftCa = proposed; undo = true; redo = false; }
           if (command === 'act_native_draft') {
@@ -137,6 +145,19 @@ test('native shell shares mode and managed club, disposes private records and ex
   await panel.getByText('Ability & Reputation', { exact: true }).click();
   await expect(panel.getByText('123', { exact: true })).toBeVisible();
   await expect(panel.getByText('-9', { exact: true })).toBeVisible();
+  await panel.getByText('Native mass edit & presets', { exact: true }).click();
+  await panel.getByRole('tab', { name: 'Staff fields' }).click();
+  await panel.getByLabel('Include all records of this type').check();
+  await panel.getByRole('combobox', { name: 'Draft field', exact: true }).selectOption('staffCa');
+  await panel.getByLabel('Proposed value', { exact: true }).fill('150');
+  await panel.getByRole('button', { name: 'Preview mass edit' }).click();
+  await expect(panel.getByText('1 matched · 1 changes · 0 unavailable · 0 unchanged')).toBeVisible();
+  await panel.getByRole('button', { name: 'Apply native draft' }).click();
+  await expect(panel.getByText('Native draft fields: 1')).toBeVisible();
+  await panel.getByRole('button', { name: 'Discard native drafts' }).click();
+  await panel.getByRole('button', { name: 'Confirm discard' }).click();
+  await expect(panel.getByText('Native draft fields: 0')).toBeVisible();
+  await panel.getByText('Native mass edit & presets', { exact: true }).click();
   await panel.getByText('Native draft editor', { exact: true }).click();
   await panel.getByLabel('Draft field', { exact: true }).selectOption('staffCa');
   await panel.getByLabel('Proposed value', { exact: true }).fill('145');

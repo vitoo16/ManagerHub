@@ -1,3 +1,4 @@
+import { proposePreset } from './draft-presets';
 import draftFields from '../fm2013-draft-fields.json' with { type: 'json' };
 import type { AttributeKey } from '../player-import';
 import { isoToSiDate } from './binary-reader';
@@ -857,71 +858,33 @@ export function summarizeDraftChanges(
 
 // --- FMRTE 13 Presets & Mass Edit Builders ---
 
-export function buildPlayerPresetPatch(
-  player: DecodedSavePlayer,
-  preset: PlayerPresetKind,
-  gameDateIso: string | null = null
-): PlayerDraftPatch {
-  switch (preset) {
-    case 'inspire_morale':
-      return {
-        ...(player.morale == null ? {} : { morale: 20 }),
-        hiddenPlaying: { consistency: 20, importantMatches: 20, injuryProneness: 1 }
-      };
-    case 'match_ca_to_pa': {
-      return player.potentialAbility >= 1 && player.potentialAbility <= 200
-        ? { actualCa: player.potentialAbility } : {};
-    }
-    case 'wonderkid_pa_200':
-      if (player.potentialAbility < 1) return {};
-      return {
-        ...(player.potentialAbility < 200 ? { potentialAbility: 200 } : {}),
-        ...(player.actualCa < 155 ? { actualCa: 155 } : {}),
-        attributes: { determination: 20, naturalFitness: 19, workRate: 18 },
-        ...(player.personality ? { personality: { ambition: 20, professionalism: 20 } } : {})
-      };
-    case 'perfect_model_professional':
-      return {
-        attributes: { determination: 20, leadership: 18, teamwork: 19, workRate: 19 },
-        hiddenPlaying: { consistency: 20, importantMatches: 20, dirtiness: 1, injuryProneness: 1 },
-        ...(player.personality
-          ? {
-              personality: {
-                adaptability: 20,
-                ambition: 20,
-                loyalty: 20,
-                pressure: 20,
-                professionalism: 20,
-                sportsmanship: 20,
-                temperament: 20,
-                controversy: 1
-              }
-            }
-          : {})
-      };
-    case 'natural_all_positions':
-      return {
-        positions: {
-          ...(player.positions.GK >= 15 ? { GK: 20 } : {}),
-          SW: 20, DL: 20, DC: 20, DR: 20, DM: 20,
-          ML: 20, MC: 20, MR: 20, AML: 20, AMC: 20, AMR: 20,
-          ST: 20, WBL: 20, WBR: 20
-        },
-        leftFoot: 20,
-        rightFoot: 20,
-        hiddenPlaying: { versatility: 20 }
-      };
-    case 'extend_contract_5y': {
-      const expiry = player.contract?.expiresAt;
-      if (!expiry || !isoToSiDate(expiry)) return {};
-      const anchor = gameDateIso && isoToSiDate(gameDateIso) && gameDateIso > expiry ? gameDateIso : expiry;
-      const year = Number(anchor.slice(0, 4)) + 5;
-      const monthDay = anchor.slice(4);
-      let next = `${year}${monthDay}`;
-      if (monthDay === '-02-29' && !isoToSiDate(next)) next = `${year}-02-28`;
-      return isoToSiDate(next) ? { contractExpiresAt: next } : {};
-    }
+function readPresetPlayer(player: DecodedSavePlayer, field: string): number | string | null | undefined {
+  if (field === 'contractExpiresAt') return player.contract?.expiresAt;
+  if (Object.hasOwn(PLAYER_DRAFT_NUMBER_RANGES, field)) return readPlayerDraftNumber(player, field as PlayerDraftNumberKey);
+  const [group, key] = field.split('.');
+  if (!key) return undefined;
+  switch (group) {
+    case 'positions': return player.positions[key as keyof DecodedPositionRatings];
+    case 'attributes': return player.attributes[key as AttributeKey];
+    case 'hiddenPlaying': return player.hiddenPlaying[key as keyof DecodedHiddenPlayingAttributes];
+    case 'personality': return player.personality?.[key as keyof DecodedPersonalityAttributes];
   }
+}
+
+function playerPresetPatch(player: DecodedSavePlayer, id: PlayerPresetKind | ClubSquadPresetKind, gameDate: string | null): PlayerDraftPatch {
+  const patch: Record<string, number | string | Record<string, number | string>> = {};
+  for (const [field, value] of proposePreset(id, field => readPresetPlayer(player, field), gameDate)) {
+    const [group, key] = field.split('.');
+    if (key && group) {
+      const nested = patch[group];
+      patch[group] = { ...(typeof nested === 'object' ? nested : {}), [key]: value };
+    } else patch[field] = value;
+  }
+  return patch as PlayerDraftPatch;
+}
+
+export function buildPlayerPresetPatch(player: DecodedSavePlayer, preset: PlayerPresetKind, gameDateIso: string | null = null): PlayerDraftPatch {
+  return playerPresetPatch(player, preset, gameDateIso);
 }
 
 export function buildClubSquadPresetOverlay(
@@ -932,54 +895,19 @@ export function buildClubSquadPresetOverlay(
 ): SaveDraftOverlay {
   const working = applyDraftOverlayToDatabase(baseDb, currentOverlay);
   const club = working.clubs.find(c => c.uid === clubUid);
-  if (!club) {
-    throw new FM2013DecodeError('INVALID_FILE', `Club UID ${clubUid} not found in active save.`);
-  }
-
+  if (!club) throw new FM2013DecodeError('INVALID_FILE', `Club UID ${clubUid} not found in active save.`);
   if (preset === 'boost_finances_facilities') {
-    const targets = {
-      trainingFacilities: 20, youthFacilities: 20, youthCoaching: 20, youthRecruitment: 20,
-      balanceGbp: 250_000_000, transferBudgetGbp: 150_000_000,
-      transferBudgetSeasonGbp: 150_000_000, weeklyWageBudgetGbp: 3_500_000
-    } satisfies Partial<Record<ClubDraftNumberKey, number>>;
-    const clubPatch: ClubDraftPatch = Object.fromEntries(
-      (Object.keys(targets) as (keyof typeof targets)[]).flatMap(key => {
-        const before = readClubDraftNumber(club, key);
-        return before !== null && before < targets[key] ? [[key, targets[key]]] : [];
-      })
-    );
-    if (Object.keys(clubPatch).length === 0) return currentOverlay;
-    return {
-      ...currentOverlay,
-      clubs: {
-        ...currentOverlay.clubs,
-        [clubUid]: { ...currentOverlay.clubs[clubUid], ...clubPatch }
-      }
-    };
+    const clubPatch: ClubDraftPatch = Object.fromEntries(proposePreset(preset, field => readClubDraftNumber(club, field as ClubDraftNumberKey)));
+    if (!Object.keys(clubPatch).length) return currentOverlay;
+    return { ...currentOverlay, clubs: { ...currentOverlay.clubs, [clubUid]: { ...currentOverlay.clubs[clubUid], ...clubPatch } } };
   }
-
   const nextPlayers: Record<number, PlayerDraftPatch> = { ...currentOverlay.players };
   for (const player of working.players) {
     if (player.clubUid !== clubUid) continue;
-    let delta: PlayerDraftPatch = {};
-    if (preset === 'inspire_team') {
-      delta = player.morale == null ? {} : { morale: 20 };
-    } else if (preset === 'heal_fitness_morale_team') {
-      delta = {
-        ...(player.morale == null ? {} : { morale: 20 }),
-        attributes: { stamina: Math.max(player.attributes.stamina, 18), naturalFitness: Math.max(player.attributes.naturalFitness, 18) },
-        hiddenPlaying: { injuryProneness: 1 }
-      };
-    } else if (preset === 'match_squad_ca_pa') {
-      delta = buildPlayerPresetPatch(player, 'match_ca_to_pa');
-    }
-    if (Object.keys(delta).length > 0) nextPlayers[player.uid] = mergePlayerPatch(nextPlayers[player.uid], delta);
+    const delta = playerPresetPatch(player, preset, working.source.gameDate);
+    if (Object.keys(delta).length) nextPlayers[player.uid] = mergePlayerPatch(nextPlayers[player.uid], delta);
   }
-
-  return {
-    ...currentOverlay,
-    players: nextPlayers
-  };
+  return { ...currentOverlay, players: nextPlayers };
 }
 
 export function buildMassEditPlayersOverlay(

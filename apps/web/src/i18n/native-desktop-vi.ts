@@ -1,4 +1,13 @@
 export default {
+  'Native mass edit & presets': 'Chỉnh sửa hàng loạt & mẫu nhanh native',
+  'Native record preset': 'Mẫu nhanh cho hồ sơ native',
+  'Preview preset': 'Xem trước mẫu nhanh',
+  'Preview managed club preset': 'Xem trước mẫu nhanh CLB quản lý',
+  'Search name, UID, club or nation': 'Tìm tên, UID, CLB hoặc quốc gia',
+  'Native bulk changes are limited to 2,048 fields per transaction. Narrow the scope if the limit is reached.': 'Mỗi giao dịch hàng loạt native giới hạn 2.048 trường. Thu hẹp phạm vi nếu đạt giới hạn.',
+  'Preview mass edit': 'Xem trước chỉnh sửa hàng loạt',
+  'Preparing native draft preview…': 'Đang chuẩn bị bản xem trước native…',
+
   'Role scores use staged attributes; positional familiarity is from the source.': 'Điểm vai trò sử dụng thuộc tính bản nháp; mức độ thành thạo vị trí lấy từ nguồn gốc.',
   'Remove': 'Xóa',
   'Preview changes': 'Xem trước thay đổi',

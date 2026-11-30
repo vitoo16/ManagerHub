@@ -457,3 +457,37 @@ Three Linux x64 Release runs at each synthetic career size, prior benchmark work
 | 150,000 | 434.75–648.61 | 19.70–33.55 | 0.13–0.26 | 0.15 | 47.32–56.03 | 7,809 | 63,040–63,100 | 214,848–214,864 | 0.8148–1.2413 |
 
 At 150k, core max RSS 61.62 MiB, HWM 209.83 MiB, including the 1,000 changed fields and history. This does **not** establish Windows/WebView2/GPU/full-tree startup or loaded-memory budget compliance; those measurements, real-career storage/semantic acceptance, remaining domain parity and exact-build/field writer certification remain pending. No private saves, backups, binaries, temporary browser configuration or generated benchmark fixtures are committed.
+
+## D3 — Native Mass Edit and Presets (PR #137)
+
+Implementation slice on preceding candidate `ed0203b47eae8b8f39e785e753574f1c96d140ad`, accepted main `8429a92e626ce3ba7711323c9955fe431d8dffab`, target `feat/rust-desktop-d0-d1`. No gate/feature acceptance promotion.
+
+- **MH-01/03/05/27:** Rust plans quick CA/morale and registry-scoped numeric Player/Staff/Club edits inside the authoritative session. Explicit all-record opt-in or name/UID/club/nation search and/or club filter; quick age filter uses the effective game date and excludes unknown age. Indexed club traversal reuses the existing roster order. Canonical registry excludes alias, date and squad-number bulk assignment. Multi-field quick changes require both source fields; missing fields skip that record, no-ops skip unchanged fields. Actual proposed changes must fit the existing 2,048-field atomic transaction limit; overflow rejects the entire preview, never truncates. The existing 20,000-field overlay/history bounds remain.
+- **MH-03/05/27:** one ten-preset declarative catalogue at `packages/domain/src/fm2013-draft-presets.json` covers six player presets, three squad presets and club finance/facilities. Native Rust interprets rules against staged values, shares record validation and transactional history, guards non-concrete PA and GK familiarity, does not lower raise-only values, skips unavailable data, and validates date extension. Legacy browser Editor uses the same catalogue and preserves its tested behavior during migration; the browser path is not a second native source or production Rust call path. The registry now also supplies bulk eligibility.
+- `crates/save-session/src/batch_drafts.rs`, `crates/domain/src/draft_presets.rs`, `crates/fm-save/src/game_db/{person_data,entity_data}.rs`: one record projection at a time, one bounded pending preview, same Editor-only permission and revision/token lifecycle. Renderer receives counts and up to 2,048 exact changes, not a full database. The common quick CA/morale scan reads just two facts from the same decoded player body; changed fields still pass the canonical preview validator. No new cache, dependency or database. Rust mode projection remains fail-closed.
+- Tauri command/ACL and TypeScript transport validate exact batch response, counts, unique changed entities/fields, allowed target/value and revision. `NativeMassEdit`, `NativeDraftEditor` and shared `NativeDraftPreview` use existing field labels, VI/EN, tabs and pagination (25 preview fields per page); empty/no-op states distinguish changed, unavailable and unchanged. Pending mass/preset preview is consumed through the existing apply command, Undo/Redo and confirmed discard; Realism cannot enter those paths.
+- Profile/roster views still designate source values, while transaction planning and Editor scoring use applicable staged values. Browser features remain available when the native session is closed. Persistent drafts, live draft propagation through all modules, RCA/other diagnostics, optimizer and remaining domain cutover are not complete. No actual writer, backup replacement or native Save As has been certified/enabled. Source files remain unchanged.
+
+### Verification (implementation checks, not combined CI)
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 26 tests (3 draft, 2 role, 5 reader, 16 session). 3,640 preset comparisons across the 40 synthetic career fixtures using the transitional TS Editor's normalized changes; compare exact fields/values, apply, undo, redo, discard and source SHA-256. Mass regression covers explicit scope, exact UID, club and age, unavailable/out-of-range and prohibited field, stale token, no-op, staff/club targets, quick CA/morale values, 10k limit rejection, immutable source and actual Rust batch wire JSON parsed by TS. |
+| `cargo fmt --all -- --check`; strict core Clippy | PASS |
+| `npm run check`, `npm run lint`, `npm run format:check` | PASS 394 Vitest, 140 Node, typecheck, lint, formatting and build; initial assets 423.1/450 KiB raw, 130.5/150 KiB gzip-sum. |
+| Targeted Playwright native shell on desktop/mobile, legacy CA-only mass edit, club mass edit, player preset preview | PASS 5/5 Linux Chromium 131 fallback; native IPC mocked for renderer coverage, separate sessions. Not Windows/WebView2 or FM2013 game validation. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target (Rust 1.96.0/LLVM 19; GNU-host/MSVC resource warnings). Not linked package or installed Windows runtime. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+| `node scripts/local-ci.mjs --profile release --list` | 16 existing stages retained; combined release deferred to implementation completion. |
+
+### Rust-only resource measurements
+
+Linux x64 Release, one observation per size before/after optimizing the quick scan, same generated careers (generation excluded), existing benchmark actions plus all-record CA=100 no-op, all-record CA=200 rejection at 2,049 changed fields, and bounded name-search preview CA=200. RSS/HWM from /proc/self/status at end; shell CPU user+system across entire core benchmark. These are point observations, not controlled p50/p95 or Windows process-tree acceptance.
+
+| Players | CA no-op before ms | CA no-op after ms | Over-limit reject ms | Name search+preview ms / matches | RSS KiB | HWM KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 200.75 | 1.25 | 0.29 | 2.65 / 11 | 6,680 | 15,952 | 0.197 |
+| 50,000 | 1,023.22 | 6.64 | 0.31 | 16.86 / 111 | 22,588 | 70,132 | 0.415 |
+| 150,000 | 3,031.94 | 21.62 | 0.33 | 59.21 / 1,111 | 63,268 | 214,824 | 1.030 |
+
+Core-only 150k RSS 61.79 MiB and HWM 209.79 MiB. Quick no-op avoids the temporary full detail DTO per candidate; generic fields continue to use a bounded single-record source projection. These measurements do not include WebView2, GPU, independent helpers or Windows startup and therefore do not establish the whole-app budget. No real game save, raw dump, benchmark output or temporary browser configuration is committed. Independent real-career storage coverage, whole-tree measurements, remaining D3–D6 gates and exact-build/field writer certification remain pending.

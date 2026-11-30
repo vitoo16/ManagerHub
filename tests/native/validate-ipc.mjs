@@ -57,7 +57,7 @@ for (const response of value.roleFits) {
   if (accepted) throw new Error('Native role contract accepted a widened projection.');
 }
 
-const { parseDraftFields } = await import('../../apps/web/src/features/native-desktop/native-draft-contract.ts');
+const { parseDraftFields, parseBatchPreview } = await import('../../apps/web/src/features/native-desktop/native-draft-contract.ts');
 assert.equal(value.draftFields.length, selection.context.mode === 'editor' ? 4 : 0);
 for (const fields of value.draftFields) {
   assert.deepEqual(parseDraftFields(fields, selection.id, fields.kind, fields.uid), fields);
@@ -69,4 +69,10 @@ for (const fields of value.draftFields) {
     return [{ kind: fields.kind, uid: fields.uid, field, original, value: original }];
   }).sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : 0);
   assert.deepEqual(fields.fields, expected, 'Native field projection differs from source detail oracle.');
+}
+
+assert.equal(value.batchPreviews.length, selection.context.mode === 'editor' ? 4 : 0);
+for (const { request, response } of value.batchPreviews) {
+  assert.deepEqual(parseBatchPreview(response, selection.id, request), response);
+  assert.throws(() => parseBatchPreview({ ...response, counts: { ...response.counts, matched: response.counts.matched + 1 } }, selection.id, request));
 }

@@ -300,6 +300,25 @@ impl OrganizationIndex {
         self.competitions.name_order.take();
     }
 
+    pub(super) fn club_edit_matches(&self, uid: i32, needle: &str) -> bool {
+        let Some((identity, facts)) = self.clubs.get(uid) else {
+            return false;
+        };
+        let nation = facts
+            .nation_uid
+            .and_then(|uid| self.nation_name(uid))
+            .unwrap_or("");
+        format!(
+            "{} {} {} {}",
+            uid,
+            identity.name.as_deref().unwrap_or(""),
+            facts.short_name,
+            nation
+        )
+        .to_lowercase()
+        .contains(needle)
+    }
+
     pub(super) fn nation_name(&self, uid: i32) -> Option<&str> {
         let (identity, facts) = self.nations.get(uid)?;
         first_nonempty(&facts.short_name, identity.name.as_deref().unwrap_or(""))

@@ -1,3 +1,5 @@
+mod batch_drafts;
+pub use batch_drafts::{BatchCounts, BatchPreview, BatchRequest, BatchScope, MassField};
 mod drafts;
 pub use drafts::{DraftAction, DraftFields, DraftPage, DraftPreview};
 use managerhub_domain::drafts::{DraftBook, DraftError, DraftStatus, PreparedDraft};

@@ -510,6 +510,85 @@ enum PersonListFacts {
 }
 
 impl DatabaseIndex {
+    /// Read-only, streaming scope for draft planning. Does not materialize a second roster.
+    pub fn edit_candidates(
+        &self,
+        kind: super::EntityKind,
+        search: String,
+        club_uid: Option<i32>,
+        maximum_age: Option<u16>,
+    ) -> impl Iterator<Item = i32> + '_ {
+        let needle = search.trim().to_lowercase();
+        let rows = self.rows(kind);
+        let order = club_uid.and_then(|uid| match kind {
+            super::EntityKind::Player => Some(self.players.club_order(uid, false)),
+            super::EntityKind::Staff => Some(self.staff.club_order(uid, false)),
+            _ => None,
+        });
+        let len = order.map_or(rows.len(), |indices| indices.len());
+        (0..len).filter_map(move |i| {
+            let identity = &rows[order.map_or(i, |indices| indices[i] as usize)];
+            if club_uid.is_some() && identity.club_uid != club_uid {
+                return None;
+            }
+            if needle.is_empty() && maximum_age.is_none() {
+                return Some(identity.uid);
+            }
+            let biography = match kind {
+                super::EntityKind::Player => &self.players.get(identity.uid)?.1.biography,
+                super::EntityKind::Staff => &self.staff.get(identity.uid)?.1.biography,
+                super::EntityKind::Club => {
+                    return self
+                        .organizations
+                        .club_edit_matches(identity.uid, &needle)
+                        .then_some(identity.uid);
+                }
+                _ => return None,
+            };
+            if let Some(maximum) = maximum_age
+                && age_at(biography.birth_date.iso().as_deref(), self)
+                    .is_none_or(|age| age > maximum)
+            {
+                return None;
+            }
+            if needle.is_empty() {
+                return Some(identity.uid);
+            }
+            let club = identity
+                .club_uid
+                .and_then(|uid| self.organizations.club_name(uid))
+                .unwrap_or("");
+            let nation = biography
+                .nation_uid
+                .and_then(|uid| self.organizations.nation_name(uid))
+                .unwrap_or("");
+            format!(
+                "{} {} {} {}",
+                identity.uid,
+                identity.name.as_deref().unwrap_or(""),
+                club,
+                nation
+            )
+            .to_lowercase()
+            .contains(&needle)
+            .then_some(identity.uid)
+        })
+    }
+
+    /// Minimal editor-only projection for large CA/morale scans, from the same decoded body
+    /// used by player_detail. Never constructs the public or private profile maps.
+    pub fn player_ca_morale(&self, uid: i32, mode: super::ReadMode) -> Option<(i16, u8)> {
+        if mode != super::ReadMode::Editor {
+            return None;
+        }
+        let (_, row) = self.players.get(uid)?;
+        Some((row.body.ability.ca, row.body.morale))
+    }
+
+    pub fn game_date(&self) -> Option<&str> {
+        self.effective_game_date.as_deref()
+    }
+
     pub fn query_people(
         &self,
         kind: super::EntityKind,

@@ -14,7 +14,7 @@
     "intCaps": {"path":"intCaps","range":[0,250]},
     "intGoals": {"path":"intGoals","range":[0,250]},
     "weeklyWageGbp": {"path":"contract.weeklyWageGbp","range":[0,10000000]},
-    "squadNumber": {"path":"contract.squadNumber","range":[1,99]},
+    "squadNumber": {"path":"contract.squadNumber","range":[1,99],"mass":false},
     "contractExpiresAt": {"path":"contract.expiresAt","range":null},
     "positions.GK": {"path":"positions.GK","range":[1,20]},
     "positions.SW": {"path":"positions.SW","range":[1,20]},

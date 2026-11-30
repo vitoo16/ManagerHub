@@ -3,7 +3,7 @@ import type { DevelopmentRoleTarget } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery } from './native-contract';
-import type { DraftAction, DraftEntity, DraftInput } from './native-draft-contract';
+import type { BatchRequest, DraftAction, DraftEntity, DraftInput } from './native-draft-contract';
 export type { NativeSourceSelection } from './native-contract';
 
 export const nativeSelection = {
@@ -37,6 +37,10 @@ export const nativeSelection = {
   previewDraft: async (id: string, inputs: readonly DraftInput[]) => {
     const { parseDraftPreview } = await import('./native-draft-contract');
     return parseDraftPreview(await invoke<unknown>('preview_native_draft', { id, inputs }), id, inputs);
+  },
+  previewBatchDraft: async (id: string, request: BatchRequest) => {
+    const { parseBatchPreview } = await import('./native-draft-contract');
+    return parseBatchPreview(await invoke<unknown>('preview_native_batch_draft', { id, request }), id, request);
   },
   applyDraft: (id: string, token: string) => invoke<unknown>('apply_native_draft', { id, token }).then(parseNativeSelection),
   draftAction: (id: string, action: DraftAction) => invoke<unknown>('act_native_draft', { id, action }).then(parseNativeSelection),

@@ -11,6 +11,7 @@ fn main() {
             "query_native_draft_fields",
             "query_native_draft_changes",
             "preview_native_draft",
+            "preview_native_batch_draft",
             "apply_native_draft",
             "act_native_draft",
             "set_native_context",

@@ -45,7 +45,7 @@ impl ActiveSelection {
     }
 
     // One selected entity DTO only. Reuse the reader's exact wire schema; no full DB serialization.
-    fn base_record(&self, kind: DraftEntity, uid: i32) -> Option<Value> {
+    pub(crate) fn base_record(&self, kind: DraftEntity, uid: i32) -> Option<Value> {
         match kind {
             DraftEntity::Player => {
                 serde_json::to_value(self.index.player_detail(uid, ReadMode::Editor)?).ok()
@@ -59,7 +59,7 @@ impl ActiveSelection {
     }
 }
 
-fn field_value(record: &Value, key: DraftKey) -> Option<DraftValue> {
+pub(crate) fn field_value(record: &Value, key: DraftKey) -> Option<DraftValue> {
     let mut value = record;
     for part in key.spec().path().split('.') {
         value = value.get(part)?;
@@ -82,7 +82,7 @@ impl SelectionSession {
             .is_some_and(|active| active.drafts.has_work())
     }
 
-    fn editor(&self, id: &str) -> Result<&ActiveSelection, SessionError> {
+    pub(crate) fn editor(&self, id: &str) -> Result<&ActiveSelection, SessionError> {
         let active = self.active(id)?;
         if active.selection.context.mode != ReadMode::Editor {
             return Err(SessionError::EditorRequired);

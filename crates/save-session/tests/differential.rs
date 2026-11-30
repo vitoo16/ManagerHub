@@ -51,8 +51,8 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn assert_wire_contract(session: &SelectionSession, fixtures: &Fixtures) {
-    let selection = session.selected().unwrap();
+fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
+    let selection = session.selected().unwrap().clone();
     let id = &selection.id;
     let details: Vec<_> = [
         EntityKind::Player,
@@ -98,10 +98,24 @@ fn assert_wire_contract(session: &SelectionSession, fixtures: &Fixtures) {
     } else {
         Vec::new()
     };
+    let batch_previews = if selection.context.mode == ReadMode::Editor {
+        let club_uid = session.page(id, EntityKind::Club, 0, 1).unwrap().records[0].uid;
+        [
+            json!({"type":"mass","kind":"player","scope":{"all":false,"search":player_uid.to_string(),"clubUid":null,"maximumAge":null},"fields":[{"field":"actualCa","value":199}]}),
+            json!({"type":"preset","kind":"player","uid":player_uid,"preset":"inspire_morale"}),
+            json!({"type":"preset","kind":"club","uid":club_uid,"preset":"match_squad_ca_pa"}),
+            json!({"type":"mass","kind":"player","scope":{"all":false,"search":"__no_matching_entity__","clubUid":null,"maximumAge":null},"fields":[{"field":"actualCa","value":199}]})
+        ].into_iter().map(|request| {
+            let response = session.preview_batch_draft(id, serde_json::from_value(request.clone()).unwrap()).unwrap();
+            json!({"request":request,"response":response})
+        }).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
         "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
-        "roleFits": roles, "draftFields": draft_fields,
+        "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
             session.query_people(id, EntityKind::Staff, Default::default(), 0, 3).unwrap()
@@ -459,7 +473,7 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         session.entity_detail("999", EntityKind::Player, page.records[0].uid),
         Err(SessionError::StaleSelection)
     ));
-    assert_wire_contract(&session, &fixtures);
+    assert_wire_contract(&mut session, &fixtures);
     assert_eq!(
         open_selected_path(&path, &AtomicBool::new(true)).unwrap_err(),
         SessionError::Cancelled
@@ -647,7 +661,35 @@ fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
         )
         .unwrap();
     assert!(serde_json::to_vec(&club).unwrap().len() < 8 * 1024);
-    session.close(&id).unwrap();
+    use managerhub_domain::drafts::DraftError;
+    use managerhub_save_session::{BatchRequest, BatchScope, DraftEntity, MassField};
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let all = |value| BatchRequest::Mass {
+        kind: DraftEntity::Player,
+        scope: BatchScope {
+            all: true,
+            search: String::new(),
+            club_uid: None,
+            maximum_age: None,
+        },
+        fields: vec![MassField {
+            field: "actualCa".into(),
+            value,
+        }],
+    };
+    let noop = session.preview_batch_draft(&editor, all(100)).unwrap();
+    assert_eq!(noop.counts.unchanged, 10_000);
+    assert!(noop.preview.is_none());
+    assert!(matches!(
+        session.preview_batch_draft(&editor, all(200)),
+        Err(SessionError::Draft(DraftError::Limit))
+    ));
+    assert!(!session.has_pending_drafts());
+    session.close(&editor).unwrap();
     assert!(matches!(
         session.entity_detail(&id, EntityKind::Player, 100_000),
         Err(SessionError::StaleSelection)
@@ -761,7 +803,7 @@ fn language_attachments_reconcile_without_reopening_and_invalidate_queries() {
         fs::write(&bad, &bytes[..20]).unwrap();
         assert!(open_language_path(&bad.canonicalize().unwrap(), &cancel).is_err());
         assert_eq!(session.selected().unwrap().id, id);
-        assert_wire_contract(&session, &fixtures);
+        assert_wire_contract(&mut session, &fixtures);
     }
     assert_eq!(
         fs::read(fixtures.directory.path().join("detached.fm")).unwrap(),
@@ -1042,7 +1084,7 @@ fn native_context_owns_mode_club_and_revision_without_redecoding() {
         .unwrap();
     assert_eq!(detail["record"]["private"], oracle["private"]);
     assert_eq!(detail["mode"], "editor");
-    assert_wire_contract(&session, &fixtures);
+    assert_wire_contract(&mut session, &fixtures);
     assert!(matches!(
         session.entity_detail(&initial.id, EntityKind::Player, player_uid),
         Err(SessionError::StaleSelection)
@@ -1109,7 +1151,7 @@ fn native_context_owns_mode_club_and_revision_without_redecoding() {
     )
     .unwrap();
     assert!(current["record"].get("private").is_none());
-    assert_wire_contract(&session, &fixtures);
+    assert_wire_contract(&mut session, &fixtures);
     let next = session
         .select(open_selected_path(&fixtures.path("unresolved-humans.fm"), &cancel).unwrap())
         .unwrap()
@@ -1514,4 +1556,351 @@ fn native_cross_entity_transactions_preserve_missing_fields_and_capacity_invaria
             Err(SessionError::Draft(DraftError::Unavailable))
         ));
     }
+}
+
+#[test]
+fn native_presets_match_browser_oracle_and_preserve_source() {
+    use managerhub_save_session::{BatchRequest, DraftAction};
+    let fixtures = fixtures();
+    let mut cases = 0;
+    for fixture in fixtures.manifest["fixtures"].as_array().unwrap() {
+        let path = fixtures.path(fixture["file"].as_str().unwrap());
+        let mut session = SelectionSession::default();
+        let initial = session
+            .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+            .unwrap()
+            .id
+            .clone();
+        let mut id = session
+            .set_context(&initial, ReadMode::Editor, None)
+            .unwrap()
+            .id
+            .clone();
+        for expected in fixture["batchPresets"].as_array().unwrap() {
+            let request: BatchRequest = serde_json::from_value(json!({
+                "type": "preset", "kind": expected["kind"], "uid": expected["uid"], "preset": expected["preset"]
+            })).unwrap();
+            let batch = session.preview_batch_draft(&id, request).unwrap();
+            assert_eq!(
+                batch.counts.matched,
+                batch.counts.changed + batch.counts.unavailable + batch.counts.unchanged
+            );
+            let mut actual: Vec<Value> = batch
+                .preview
+                .as_ref()
+                .map(|preview| {
+                    preview.changes.iter().map(|change| json!({
+                    "kind":change.key.kind,"uid":change.key.uid,"field":change.key.field,
+                    "before":change.before,"after":change.after
+                })).collect()
+                })
+                .unwrap_or_default();
+            let mut wanted = expected["changes"].as_array().unwrap().clone();
+            let sort = |values: &mut Vec<Value>| {
+                values.sort_by_cached_key(|value| {
+                    (
+                        value["kind"].as_str().unwrap().to_owned(),
+                        value["uid"].as_i64().unwrap(),
+                        value["field"].as_str().unwrap().to_owned(),
+                    )
+                })
+            };
+            sort(&mut actual);
+            sort(&mut wanted);
+            assert_eq!(actual, wanted, "{}: {}", fixture["file"], expected);
+            assert!(!session.has_pending_drafts());
+            if let Some(preview) = batch.preview {
+                id = session.apply_draft(&id, &preview.token).unwrap().id.clone();
+                assert_eq!(
+                    session.draft_changes(&id, 0, 100).unwrap().total,
+                    actual.len()
+                );
+                id = session
+                    .draft_action(&id, DraftAction::Undo)
+                    .unwrap()
+                    .id
+                    .clone();
+                assert_eq!(session.draft_changes(&id, 0, 100).unwrap().total, 0);
+                id = session
+                    .draft_action(&id, DraftAction::Redo)
+                    .unwrap()
+                    .id
+                    .clone();
+                assert_eq!(
+                    session.draft_changes(&id, 0, 100).unwrap().total,
+                    actual.len()
+                );
+                id = session
+                    .draft_action(&id, DraftAction::Discard)
+                    .unwrap()
+                    .id
+                    .clone();
+            }
+            cases += 1;
+        }
+        assert_eq!(
+            hash(&fs::read(&path).unwrap()),
+            fixture["sha256"].as_str().unwrap()
+        );
+    }
+    assert!(cases > 100);
+    eprintln!("Native preset parity cases: {cases}");
+}
+
+#[test]
+fn native_mass_edit_is_scoped_atomic_and_bounded() {
+    use managerhub_domain::drafts::{DraftEntity, DraftError};
+    use managerhub_save_session::{BatchRequest, BatchScope, DraftAction, MassField};
+    let fixtures = fixtures();
+    let path = fixtures.first();
+    let source_hash = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let uid = session
+        .page(&initial, EntityKind::Player, 0, 1)
+        .unwrap()
+        .records[0]
+        .uid;
+    assert!(matches!(
+        session.preview_batch_draft(
+            &initial,
+            BatchRequest::Preset {
+                kind: DraftEntity::Player,
+                uid,
+                preset: "match_ca_to_pa".into()
+            }
+        ),
+        Err(SessionError::EditorRequired)
+    ));
+    let id = session
+        .set_context(&initial, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let scope = BatchScope {
+        all: false,
+        search: uid.to_string(),
+        club_uid: None,
+        maximum_age: None,
+    };
+    let mass = |scope: BatchScope, field: &str, value| BatchRequest::Mass {
+        kind: DraftEntity::Player,
+        scope,
+        fields: vec![MassField {
+            field: field.into(),
+            value,
+        }],
+    };
+    assert!(matches!(
+        session.preview_batch_draft(&initial, mass(scope.clone(), "actualCa", 199)),
+        Err(SessionError::StaleSelection)
+    ));
+    let preview = session
+        .preview_batch_draft(&id, mass(scope.clone(), "actualCa", 199))
+        .unwrap();
+    assert_eq!(preview.counts.matched, 1);
+    assert_eq!(preview.counts.changed, 1);
+    let token = preview.preview.unwrap().token;
+    assert!(!session.has_pending_drafts());
+    assert!(matches!(
+        session.preview_batch_draft(&id, mass(scope.clone(), "squadNumber", 15)),
+        Err(SessionError::Draft(DraftError::InvalidField))
+    ));
+    assert!(matches!(
+        session.apply_draft(&id, &token),
+        Err(SessionError::StalePreview)
+    ));
+    assert!(matches!(
+        session.preview_batch_draft(&id, mass(scope.clone(), "actualCa", 201)),
+        Err(SessionError::Draft(DraftError::InvalidValue))
+    ));
+    let empty = BatchScope {
+        all: false,
+        search: String::new(),
+        club_uid: None,
+        maximum_age: None,
+    };
+    assert!(matches!(
+        session.preview_batch_draft(&id, mass(empty, "actualCa", 190)),
+        Err(SessionError::InvalidQuery)
+    ));
+    let batch = session
+        .preview_batch_draft(&id, mass(scope.clone(), "actualCa", 199))
+        .unwrap();
+    let applied = session
+        .apply_draft(&id, &batch.preview.unwrap().token)
+        .unwrap()
+        .id
+        .clone();
+    let noop = session
+        .preview_batch_draft(&applied, mass(scope, "actualCa", 199))
+        .unwrap();
+    assert_eq!(noop.counts.unchanged, 1);
+    assert!(noop.preview.is_none());
+    let undone = session
+        .draft_action(&applied, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(session.draft_changes(&undone, 0, 100).unwrap().total, 0);
+    let club_uid = session
+        .page(&undone, EntityKind::Club, 0, 1)
+        .unwrap()
+        .records[0]
+        .uid;
+    let club_scope = BatchScope {
+        all: false,
+        search: String::new(),
+        club_uid: Some(club_uid),
+        maximum_age: None,
+    };
+    let batch = session
+        .preview_batch_draft(&undone, mass(club_scope.clone(), "actualCa", 199))
+        .unwrap();
+    let expected = fixtures.manifest["fixtures"][0]["identities"]["player"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["clubUid"] == club_uid)
+        .count();
+    assert_eq!(batch.counts.matched, expected);
+    let age_scope = BatchScope {
+        maximum_age: Some(21),
+        ..club_scope.clone()
+    };
+    let expected = session
+        .query_people(
+            &undone,
+            EntityKind::Player,
+            managerhub_fm_save::IdentityQuery {
+                club_uid: Some(club_uid),
+                ..Default::default()
+            },
+            0,
+            100,
+        )
+        .unwrap();
+    let expected = serde_json::to_value(expected.records).unwrap();
+    let young = expected
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["calendarAge"].as_u64().is_some_and(|age| age <= 21))
+        .count();
+    let quick = session
+        .preview_batch_draft(
+            &undone,
+            BatchRequest::Mass {
+                kind: DraftEntity::Player,
+                scope: age_scope,
+                fields: vec![
+                    MassField {
+                        field: "actualCa".into(),
+                        value: 199,
+                    },
+                    MassField {
+                        field: "morale".into(),
+                        value: 20,
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    assert_eq!(quick.counts.matched, young);
+    if let Some(preview) = quick.preview {
+        assert!(
+            preview
+                .changes
+                .iter()
+                .all(|change| matches!(change.key.field, "actualCa" | "morale"))
+        );
+        assert!(preview.changes.iter().all(|change| {
+            session
+                .draft_fields(&undone, DraftEntity::Player, change.key.uid)
+                .unwrap()
+                .fields
+                .iter()
+                .any(|field| field.key == change.key && field.value == change.before)
+        }));
+    }
+    for (kind, entity, field, value) in [
+        (DraftEntity::Staff, EntityKind::Staff, "staffCa", 199),
+        (
+            DraftEntity::Club,
+            EntityKind::Club,
+            "balanceGbp",
+            250_000_000,
+        ),
+    ] {
+        let target = session.page(&undone, entity, 0, 1).unwrap().records[0].uid;
+        let response = session
+            .preview_batch_draft(
+                &undone,
+                BatchRequest::Mass {
+                    kind,
+                    scope: BatchScope {
+                        all: false,
+                        search: target.to_string(),
+                        club_uid: None,
+                        maximum_age: None,
+                    },
+                    fields: vec![MassField {
+                        field: field.into(),
+                        value,
+                    }],
+                },
+            )
+            .unwrap();
+        assert_eq!(response.counts.matched, 1);
+        assert_eq!(response.counts.changed, 1);
+        let changes = response.preview.unwrap().changes;
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].key.uid, target);
+        assert_eq!(changes[0].key.field, field);
+    }
+    let conflicting = BatchScope {
+        all: true,
+        ..club_scope
+    };
+    assert!(matches!(
+        session.preview_batch_draft(&undone, mass(conflicting, "actualCa", 199)),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(hash(&fs::read(path).unwrap()), source_hash);
+    let boundary = fixtures.path("person-boundaries.fm");
+    let boundary_hash = hash(&fs::read(&boundary).unwrap());
+    session.draft_action(&undone, DraftAction::Discard).unwrap();
+    let id = session
+        .select(open_selected_path(&boundary, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let unknown = session
+        .preview_batch_draft(
+            &id,
+            mass(
+                BatchScope {
+                    all: false,
+                    search: "321001".into(),
+                    club_uid: None,
+                    maximum_age: None,
+                },
+                "potentialAbility",
+                200,
+            ),
+        )
+        .unwrap();
+    assert_eq!(unknown.counts.matched, 1);
+    assert_eq!(unknown.counts.unavailable, 1);
+    assert!(unknown.preview.is_none());
+    assert_eq!(hash(&fs::read(boundary).unwrap()), boundary_hash);
 }

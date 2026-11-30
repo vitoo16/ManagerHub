@@ -16,6 +16,7 @@
     "allow-query-native-draft-fields",
     "allow-query-native-draft-changes",
     "allow-preview-native-draft",
+    "allow-preview-native-batch-draft",
     "allow-apply-native-draft",
     "allow-act-native-draft",
     "allow-set-native-context",

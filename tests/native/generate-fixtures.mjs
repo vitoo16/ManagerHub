@@ -14,6 +14,10 @@ const { SAVE_COMPATIBILITY_PROFILES } = await import('../../packages/domain/src/
 
 const { buildSyntheticFm2013LangDb, parseFm2013LangDb, applyLangDbToSaveDatabase } =
   await import('../../packages/domain/src/fm2013-offline/lang-db.ts');
+const { EMPTY_SAVE_DRAFT_OVERLAY, buildPlayerPresetPatch, buildClubSquadPresetOverlay,
+  normalizeOverlayAgainstDatabase, summarizeDraftChanges } =
+  await import('../../packages/domain/src/fm2013-offline/editor-transactions.ts');
+const { default: presets } = await import('../../packages/domain/src/fm2013-draft-presets.json', { with: { type: 'json' } });
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -209,8 +213,19 @@ for (const { file, spec } of cases) {
       languageCases.push({ file: languageFile, sha256: sha(language), size: language.length, fields });
     }
   }
+  const baseDb = { ...gameDb, source: { gameDate: summary?.gameDate ?? gameDb.headerGameDate } };
+  const batchPresets = Object.entries(presets).flatMap(([preset, spec]) =>
+    (spec.target === 'player' ? gameDb.players : gameDb.clubs).map(row => {
+      const kind = spec.target === 'player' ? 'player' : 'club';
+      const overlay = kind === 'player'
+        ? { ...EMPTY_SAVE_DRAFT_OVERLAY, players: { [row.uid]: buildPlayerPresetPatch(row, preset, baseDb.source.gameDate) } }
+        : buildClubSquadPresetOverlay(baseDb, EMPTY_SAVE_DRAFT_OVERLAY, row.uid, preset);
+      const changes = summarizeDraftChanges(baseDb, normalizeOverlayAgainstDatabase(baseDb, overlay))
+        .map(({ entityKind: kind, uid, field, before, after }) => ({ kind, uid, field, before, after }));
+      return { kind, uid: row.uid, preset, changes };
+    }));
   await writeFile(join(directory, file), bytes, { flag: 'wx' });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans,
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

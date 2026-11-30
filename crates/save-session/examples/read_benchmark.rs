@@ -1,8 +1,8 @@
 use managerhub_domain::drafts::DraftValue;
 use managerhub_fm_save::{IdentityQuery, IdentitySort};
 use managerhub_save_session::{
-    DraftAction, DraftEntity, DraftInput, EntityKind, ReadMode, SelectionSession,
-    open_selected_path,
+    BatchRequest, BatchScope, DraftAction, DraftEntity, DraftInput, EntityKind, MassField,
+    ReadMode, SelectionSession, SessionError, open_selected_path,
 };
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
@@ -252,6 +252,50 @@ fn main() {
     .len();
     println!(
         "draft_preview_fields={draft_preview_fields} draft_preview_ms={draft_preview_ms:.2} draft_apply_ms={draft_apply_ms:.2} draft_undo_redo_ms={draft_undo_redo_ms:.2} mean_draft_fields_us={draft_fields_us:.2} draft_fields_bytes={draft_fields_bytes}"
+    );
+    revision = session
+        .draft_action(&revision, DraftAction::Discard)
+        .unwrap()
+        .id
+        .clone();
+    let mass = |search: &str, all, value| BatchRequest::Mass {
+        kind: DraftEntity::Player,
+        scope: BatchScope {
+            all,
+            search: search.into(),
+            club_uid: None,
+            maximum_age: None,
+        },
+        fields: vec![MassField {
+            field: "actualCa".into(),
+            value,
+        }],
+    };
+    let start = Instant::now();
+    let batch = session
+        .preview_batch_draft(&revision, mass("", true, 100))
+        .expect("All-record no-op");
+    assert_eq!(batch.counts.unchanged, count);
+    assert!(batch.preview.is_none());
+    let batch_noop_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let result = session.preview_batch_draft(&revision, mass("", true, 200));
+    assert!(matches!(
+        result,
+        Err(SessionError::Draft(
+            managerhub_domain::drafts::DraftError::Limit
+        ))
+    ));
+    let batch_limit_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    let batch = session
+        .preview_batch_draft(&revision, mass("Synthetic100 ", false, 200))
+        .unwrap();
+    let batch_search_ms = start.elapsed().as_secs_f64() * 1000.0;
+    assert!(batch.counts.changed > 0);
+    println!(
+        "batch_all_noop_ms={batch_noop_ms:.2} batch_limit_ms={batch_limit_ms:.2} batch_search_ms={batch_search_ms:.2} batch_search_matches={}",
+        batch.counts.matched
     );
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {

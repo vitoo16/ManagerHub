@@ -25,6 +25,7 @@ pub struct FieldSpec {
     path: String,
     range: Option<[i32; 2]>,
     alias: Option<String>,
+    mass: Option<bool>,
 }
 
 type Registry = BTreeMap<DraftEntity, BTreeMap<String, FieldSpec>>;
@@ -49,7 +50,10 @@ impl FieldSpec {
     pub fn canonical(&self) -> bool {
         self.alias.is_none()
     }
-    fn valid(&self, value: &DraftValue) -> bool {
+    pub fn mass_editable(&self) -> bool {
+        self.canonical() && self.range.is_some() && self.mass != Some(false)
+    }
+    pub fn valid(&self, value: &DraftValue) -> bool {
         match (self.range, value) {
             (Some([min, max]), DraftValue::Number(value)) => (min..=max).contains(value),
             (None, DraftValue::Date(value)) => valid_date(value),
@@ -58,7 +62,7 @@ impl FieldSpec {
     }
 }
 
-fn valid_date(value: &str) -> bool {
+pub(crate) fn valid_date(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 10
         || bytes[4] != b'-'

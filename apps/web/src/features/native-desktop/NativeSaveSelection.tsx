@@ -12,6 +12,7 @@ import '../../i18n/register-save-db-i18n';
 import './native-selection.css';
 
 registerTranslationBundle(nativeVi);
+const NativeMassEdit = lazy(() => import('./NativeMassEdit'));
 const NativeDraftChanges = lazy(() => import('./NativeDraftChanges'));
 const NativeIdentityPreview = lazy(() => import('./NativeIdentityPreview'));
 type OperationPhase = 'file' | 'context' | 'connection';
@@ -37,6 +38,7 @@ export default function NativeSaveSelection({
   const [phase, setPhase] = useState<OperationPhase | null>(null);
   const busy = phase !== null;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [showMass, setShowMass] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
@@ -194,6 +196,10 @@ export default function NativeSaveSelection({
         <span role="status">{t('Managed club')}: {selected.context.managedClub ? selected.context.managedClub.name || selected.context.managedClub.uid : t('All clubs')}</span>
         {selected.context.managedClub && <Button variant="quiet" disabled={busy} onClick={() => void changeContext(selected.context.mode, null)}>{t('All clubs')}</Button>}
       </div>
+      {browse && !playersOnly && selected.context.mode === 'editor' && !busy && <details open={showMass} onToggle={event => setShowMass(event.currentTarget.open)}>
+        <summary>{t('Native mass edit & presets')}</summary>
+        {showMass && <Suspense fallback={<p role="status">{t('Loading native draft fields…')}</p>}><NativeMassEdit key={selected.id} id={selected.id} managedClubUid={selected.context.managedClub?.uid ?? null} onApply={applyDraft}/></Suspense>}
+      </details>}
       {selected.draftPending && <p role="status">{t('Discard native drafts before closing or opening another save.')}</p>}
       {selected.draft && !busy && <section aria-label={t('Native draft history')}>
         <div className="native-save-selection__head">

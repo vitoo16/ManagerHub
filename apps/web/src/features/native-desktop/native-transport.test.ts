@@ -72,6 +72,36 @@ describe('native selection IPC boundary', () => {
     await expect(nativeSelection.draftChanges('7', 0, 50)).rejects.toThrow();
   });
 
+  it('validates batch counts and only permits requested fields and preset targets', async () => {
+    const request = { type: 'mass', kind: 'player', scope: { all: true, search: '', clubUid: null, maximumAge: null },
+      fields: [{ field: 'actualCa', value: 150 }] } as const;
+    const change = { kind: 'player', uid: 3, field: 'actualCa', original: 120, before: 120, after: 150 };
+    const response = { id: '7', counts: { matched: 3, changed: 1, unavailable: 1, unchanged: 1 },
+      preview: { id: '7', token: '9', changes: [change] } };
+    vi.mocked(invoke).mockResolvedValueOnce(response);
+    await expect(nativeSelection.previewBatchDraft('7', request)).resolves.toEqual(response);
+    expect(invoke).toHaveBeenCalledWith('preview_native_batch_draft', { id: '7', request });
+    for (const rejected of [
+      { ...response, counts: { ...response.counts, matched: 2 } },
+      { ...response, preview: null },
+      { ...response, preview: { ...response.preview, changes: [change, change] } },
+      { ...response, preview: { ...response.preview, changes: [{ ...change, kind: 'staff' }] } },
+      { ...response, preview: { ...response.preview, changes: [{ ...change, after: 151 }] } },
+      { ...response, preview: { ...response.preview, changes: [{ ...change, field: 'potentialAbility' }] } }
+    ]) {
+      vi.mocked(invoke).mockResolvedValueOnce(rejected);
+      await expect(nativeSelection.previewBatchDraft('7', request)).rejects.toThrow();
+    }
+    const noop = { id: '7', counts: { matched: 3, changed: 0, unavailable: 1, unchanged: 2 }, preview: null };
+    vi.mocked(invoke).mockResolvedValueOnce(noop);
+    await expect(nativeSelection.previewBatchDraft('7', request)).resolves.toEqual(noop);
+    const preset = { type: 'preset', kind: 'club', uid: 9001, preset: 'match_squad_ca_pa' } as const;
+    vi.mocked(invoke).mockResolvedValueOnce(response);
+    await expect(nativeSelection.previewBatchDraft('7', preset)).resolves.toEqual(response);
+    vi.mocked(invoke).mockResolvedValueOnce(response);
+    await expect(nativeSelection.previewBatchDraft('7', { ...preset, preset: 'inspire_team' })).rejects.toThrow();
+  });
+
   it('binds bounded identity responses to the requested selection, entity kind and page', async () => {
     const first = { uid: 5, rowId: 1, name: 'Player', clubUid: null };
     const page = { id: '7', kind: 'player', total: 1, offset: 0, query: DEFAULT_NATIVE_QUERY, records: [first] };

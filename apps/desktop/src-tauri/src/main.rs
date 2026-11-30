@@ -2,10 +2,10 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage, DraftPreview, IdentityQuery,
-    ReadMode, RoleTarget, Selection, SelectionSession, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionPersonPage, SessionRoleFits, open_language_path,
-    open_selected_path,
+    BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage,
+    DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
+    SessionEntityDetail, SessionError, SessionIdentityPage, SessionPersonPage, SessionRoleFits,
+    open_language_path, open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -275,6 +275,18 @@ async fn preview_native_draft(
 }
 
 #[tauri::command]
+async fn preview_native_batch_draft(
+    id: String,
+    request: BatchRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<BatchPreview, SessionError> {
+    run_edit(state.inner(), move |session| {
+        session.preview_batch_draft(&id, request)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn apply_native_draft(
     id: String,
     token: String,
@@ -412,6 +424,7 @@ fn main() {
             query_native_draft_fields,
             query_native_draft_changes,
             preview_native_draft,
+            preview_native_batch_draft,
             apply_native_draft,
             act_native_draft,
             set_native_context,
