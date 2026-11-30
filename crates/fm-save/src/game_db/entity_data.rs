@@ -2,10 +2,10 @@ use super::{
     DatabaseIndex, EntityIdentity, EntityKind, IndexedFacts, NamedRecord, first_nonempty, identity,
     layout::ClubBase, nonempty, reader::RecordId,
 };
-use crate::DecodeError;
+use crate::{DecodeError, LanguageDb};
 use serde::Serialize;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -126,6 +126,8 @@ struct TeamFacts {
 #[derive(Debug, Serialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
 struct StadiumFacts {
+    #[serde(skip)]
+    inline_name: bool,
     capacity: i32,
     seating_capacity: i32,
     expansion_capacity: i32,
@@ -144,6 +146,8 @@ struct NationFacts {
 
 #[derive(Debug, Default)]
 struct CompetitionFacts {
+    inline_name: bool,
+    short_name: Option<String>,
     team_count: usize,
     sample_clubs: Vec<i32>,
 }
@@ -152,13 +156,16 @@ struct CompetitionFacts {
 #[serde(rename_all = "snake_case")]
 enum NameProvenance {
     DecodedSave,
+    LangDb,
     NotStoredInSave,
 }
 
 impl NameProvenance {
-    fn of(identity: &EntityIdentity) -> Self {
-        if identity.name.is_some() {
+    fn of(identity: &EntityIdentity, inline: bool) -> Self {
+        if inline {
             Self::DecodedSave
+        } else if identity.name.is_some() {
+            Self::LangDb
         } else {
             Self::NotStoredInSave
         }
@@ -170,6 +177,7 @@ impl NameProvenance {
 pub struct ClubDetail {
     identity: EntityIdentity,
     nation_name: Option<String>,
+    city_name: Option<String>,
     #[serde(flatten)]
     facts: ClubFacts,
 }
@@ -187,6 +195,7 @@ pub struct StadiumDetail {
     identity: EntityIdentity,
     name_provenance: NameProvenance,
     owner_club_name: Option<String>,
+    city_name: Option<String>,
     #[serde(flatten)]
     facts: StadiumFacts,
 }
@@ -206,6 +215,7 @@ pub struct NationDetail {
 pub struct CompetitionDetail {
     identity: EntityIdentity,
     name_provenance: NameProvenance,
+    short_name: Option<String>,
     team_count: usize,
     sample_clubs: Vec<String>,
 }
@@ -233,7 +243,60 @@ impl OrganizationIndex {
         }
     }
 
-    fn club_name(&self, uid: i32) -> Option<&str> {
+    pub(super) fn name_order(&self, kind: EntityKind) -> &[u32] {
+        match kind {
+            EntityKind::Club => self.clubs.name_order(),
+            EntityKind::Team => self.teams.name_order(),
+            EntityKind::Stadium => self.stadiums.name_order(),
+            EntityKind::Nation => self.nations.name_order(),
+            EntityKind::Competition => self.competitions.name_order(),
+            EntityKind::Player | EntityKind::Staff => {
+                unreachable!("person rows use the person index")
+            }
+        }
+    }
+
+    pub(super) fn referenced_cities(&self) -> HashSet<i32> {
+        self.clubs
+            .facts
+            .iter()
+            .filter_map(|row| row.city_uid)
+            .chain(self.stadiums.facts.iter().filter_map(|row| row.city_uid))
+            .collect()
+    }
+
+    pub(super) fn apply_language_names(&mut self, language: &mut LanguageDb) {
+        for (row, facts) in self
+            .stadiums
+            .identities
+            .iter_mut()
+            .zip(&self.stadiums.facts)
+        {
+            if !facts.inline_name {
+                row.name = language.stadiums.remove(&row.uid);
+            }
+        }
+        self.stadiums.name_order.take();
+        for (row, facts) in self
+            .competitions
+            .identities
+            .iter_mut()
+            .zip(&mut self.competitions.facts)
+        {
+            if !facts.inline_name {
+                if let Some(name) = language.competitions.remove(&row.uid) {
+                    row.name = Some(name.full);
+                    facts.short_name = Some(name.short);
+                } else {
+                    row.name = None;
+                    facts.short_name = None;
+                }
+            }
+        }
+        self.competitions.name_order.take();
+    }
+
+    pub(super) fn club_name(&self, uid: i32) -> Option<&str> {
         let (identity, facts) = self.clubs.get(uid)?;
         first_nonempty(&facts.short_name, identity.name.as_deref().unwrap_or(""))
     }
@@ -254,6 +317,7 @@ impl DatabaseIndex {
         Some(ClubDetail {
             identity: identity.clone(),
             nation_name,
+            city_name: self.city_name(facts.city_uid),
             facts,
         })
     }
@@ -270,11 +334,12 @@ impl DatabaseIndex {
         let (identity, facts) = self.organizations.stadiums.get(uid)?;
         Some(StadiumDetail {
             identity: identity.clone(),
-            name_provenance: NameProvenance::of(identity),
+            name_provenance: NameProvenance::of(identity, facts.inline_name),
             owner_club_name: facts
                 .owner_club_uid
                 .and_then(|uid| self.organizations.club_name(uid))
                 .map(str::to_owned),
+            city_name: self.city_name(facts.city_uid),
             facts: *facts,
         })
     }
@@ -295,7 +360,8 @@ impl DatabaseIndex {
         let (identity, facts) = self.organizations.competitions.get(uid)?;
         Some(CompetitionDetail {
             identity: identity.clone(),
-            name_provenance: NameProvenance::of(identity),
+            name_provenance: NameProvenance::of(identity, facts.inline_name),
+            short_name: facts.short_name.clone(),
             team_count: facts.team_count,
             sample_clubs: facts
                 .sample_clubs
@@ -482,6 +548,7 @@ impl OrganizationRows {
                     None,
                 ),
                 StadiumFacts {
+                    inline_name: !stadium.name.trim().is_empty(),
                     capacity: stadium.capacity,
                     seating_capacity: stadium.seating_capacity,
                     expansion_capacity: stadium.expansion_capacity,
@@ -513,13 +580,15 @@ impl OrganizationRows {
         let mut comp_rows = Vec::with_capacity(self.competitions.len());
         for comp in self.competitions {
             check()?;
+            let mut facts = competitions.remove(&comp.ids.uid).unwrap_or_default();
+            facts.inline_name = !comp.name.trim().is_empty();
             comp_rows.push((
                 identity(
                     comp.ids,
                     nonempty(comp.name.trim()).map(str::to_owned),
                     None,
                 ),
-                competitions.remove(&comp.ids.uid).unwrap_or_default(),
+                facts,
             ));
         }
         Ok(OrganizationIndex {

@@ -1,16 +1,20 @@
 mod entity_data;
 mod layout;
 mod person_data;
+mod query;
 mod reader;
 mod tables;
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
-    sync::atomic::{AtomicBool, Ordering},
+    collections::{HashMap, HashSet},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
-use crate::{DecodeError, verify_game_db_hmac};
+use crate::{DecodeError, LanguageDb, ManagedHuman, verify_game_db_hmac};
 pub use entity_data::{ClubDetail, CompetitionDetail, NationDetail, StadiumDetail, TeamDetail};
 use entity_data::{
     OrganizationCounts, OrganizationIndex, OrganizationRows, RawClub, RawStadium, RawTeam,
@@ -18,6 +22,7 @@ use entity_data::{
 use layout::{ClubBase, RawPersonBiography};
 use person_data::{Biography, PersonJob, PlayerBody, PlayerFacts, StaffBody, StaffFacts};
 pub use person_data::{PlayerDetail, ReadMode, StaffDetail};
+pub use query::{IdentityQuery, IdentitySort, QueryPage};
 use reader::{GameReader, RecordId};
 
 const TABLE_COUNT: usize = 51;
@@ -89,12 +94,17 @@ pub struct IdentityPage<'a> {
 struct IndexedFacts<T> {
     identities: Vec<EntityIdentity>,
     facts: Vec<T>,
+    name_order: OnceLock<Vec<u32>>,
 }
 
 impl<T> IndexedFacts<T> {
     fn new(rows: Vec<(EntityIdentity, T)>) -> Result<Self, DecodeError> {
         let (identities, facts) = ordered_facts(rows)?;
-        Ok(Self { identities, facts })
+        Ok(Self {
+            identities,
+            facts,
+            name_order: OnceLock::new(),
+        })
     }
 
     fn get(&self, uid: i32) -> Option<(&EntityIdentity, &T)> {
@@ -114,6 +124,7 @@ pub struct DatabaseIndex {
     players: IndexedFacts<PlayerFacts>,
     staff: IndexedFacts<StaffFacts>,
     organizations: OrganizationIndex,
+    city_names: HashMap<i32, String>,
 }
 
 impl DatabaseIndex {
@@ -126,6 +137,64 @@ impl DatabaseIndex {
         if let Some(date) = &summary.game_date {
             self.effective_game_date = Some(date.clone());
         }
+    }
+
+    pub fn apply_language_db(&mut self, mut language: LanguageDb) {
+        self.organizations.apply_language_names(&mut language);
+        // Retain only names referenced by this career; all other base-DB names are dropped.
+        let mut cities = self.organizations.referenced_cities();
+        cities.extend(
+            self.players
+                .facts
+                .iter()
+                .filter_map(|player| player.biography.birth_city_uid),
+        );
+        language.cities.retain(|uid, _| cities.contains(uid));
+        self.city_names = language.cities;
+    }
+
+    fn city_name(&self, uid: Option<i32>) -> Option<String> {
+        self.city_names.get(&uid?).cloned()
+    }
+
+    pub fn managed_humans(
+        &self,
+        summary: Option<&crate::SaveSummary>,
+        row_ids: &[i32],
+    ) -> Vec<ManagedHuman> {
+        let wanted: HashSet<_> = row_ids.iter().copied().collect();
+        let resolved: HashMap<_, _> = self
+            .staff
+            .identities
+            .iter()
+            .filter(|identity| wanted.contains(&identity.row_id))
+            .map(|identity| (identity.row_id, identity))
+            .collect();
+        let summaries = summary.map_or(&[][..], |summary| summary.managers.as_slice());
+        (0..summaries.len().max(row_ids.len()))
+            .map(|i| {
+                let row_id = row_ids.get(i).copied();
+                let person = row_id.and_then(|id| resolved.get(&id).copied());
+                let summary = summaries.get(i);
+                let club_uid = person.and_then(|row| row.club_uid);
+                ManagedHuman {
+                    person_uid: person.map(|row| row.uid),
+                    person_row_id: row_id,
+                    manager_name: person
+                        .and_then(|row| row.name.as_deref())
+                        .and_then(nonempty)
+                        .or_else(|| summary.and_then(|s| nonempty(&s.manager_name)))
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Manager #{}", i + 1)),
+                    club_uid,
+                    club_name: club_uid
+                        .and_then(|uid| self.organizations.club_name(uid))
+                        .or_else(|| summary.and_then(|s| nonempty(&s.club_name)))
+                        .unwrap_or("Unemployed")
+                        .to_owned(),
+                }
+            })
+            .collect()
     }
 
     fn rows(&self, kind: EntityKind) -> &[EntityIdentity] {
@@ -159,6 +228,13 @@ impl DatabaseIndex {
             .ok()
             .map(|idx| &rows[idx])
     }
+}
+
+pub(crate) fn supported_version(version: u16) -> bool {
+    matches!(
+        version,
+        0x757 | 0x75f | 0x763 | 0x765 | 0x76e | 0x773 | 0x774
+    )
 }
 
 struct NamedRecord {
@@ -559,6 +635,7 @@ impl IndexBuilder {
             players,
             staff,
             organizations,
+            city_names: HashMap::new(),
         };
         check_cancel()?;
         Ok(result)
@@ -669,10 +746,7 @@ pub fn parse_game_db_index(
         return Err(DecodeError::CorruptDatabase);
     }
     let version = r.u16()? as u16;
-    if !matches!(
-        version,
-        0x757 | 0x75f | 0x763 | 0x765 | 0x76e | 0x773 | 0x774
-    ) {
+    if !supported_version(version) {
         return Err(DecodeError::UnsupportedDbVersion);
     }
     r.ver = i64::from(version);

@@ -5,12 +5,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub use managerhub_fm_save::EntityKind;
 use managerhub_fm_save::{
     Archive, ClubDetail, CompetitionDetail, DatabaseIndex, DatabaseIndexSummary, DecodeError,
-    EntityIdentity, MAX_GAME_DB_BYTES, MAX_SAVE_BYTES, NationDetail, PlayerDetail, ReadMode,
-    SaveSummary, StadiumDetail, StaffDetail, TeamDetail, parse_game_db_index, parse_summary,
+    EntityIdentity, LanguageDb, MAX_GAME_DB_BYTES, MAX_LANG_DB_BYTES, MAX_SAVE_BYTES, ManagedHuman,
+    NationDetail, PlayerDetail, ReadMode, SaveSummary, StadiumDetail, StaffDetail, TeamDetail,
+    parse_game_db_index, parse_humans_member, parse_summary, read_language_db,
 };
+pub use managerhub_fm_save::{EntityKind, IdentityQuery};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -55,7 +56,25 @@ pub struct SourceSummary {
     pub member_count: usize,
     pub summary: Option<SaveSummary>,
     pub database: DatabaseIndexSummary,
+    pub managed_humans: Vec<ManagedHuman>,
+    pub language_db: Option<LanguageAttachment>,
     write_capability: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LanguageAttachment {
+    pub file_name: String,
+    pub size: u64,
+    pub sha256: String,
+    pub version: u16,
+    pub language_id: u32,
+}
+
+#[derive(Debug)]
+pub struct OpenedLanguageDb {
+    attachment: LanguageAttachment,
+    database: LanguageDb,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,6 +108,7 @@ pub struct SessionIdentityPage {
     pub kind: EntityKind,
     pub total: usize,
     pub offset: usize,
+    pub query: IdentityQuery,
     pub records: Vec<EntityIdentity>,
 }
 
@@ -153,18 +173,49 @@ impl SelectionSession {
         offset: usize,
         limit: usize,
     ) -> Result<SessionIdentityPage, SessionError> {
+        self.query(id, kind, IdentityQuery::default(), offset, limit)
+    }
+
+    pub fn query(
+        &self,
+        id: &str,
+        kind: EntityKind,
+        query: IdentityQuery,
+        offset: usize,
+        limit: usize,
+    ) -> Result<SessionIdentityPage, SessionError> {
         let active = self.active(id)?;
         let page = active
             .index
-            .page(kind, offset, limit)
+            .query(kind, &query, offset, limit)
             .ok_or(SessionError::InvalidQuery)?;
         Ok(SessionIdentityPage {
             id: id.to_owned(),
             kind,
             total: page.total,
-            offset: page.offset,
-            records: page.records.to_vec(),
+            offset,
+            query,
+            records: page.records,
         })
+    }
+
+    /// Atomically enrich only the active career; old revision tokens become stale.
+    pub fn attach_language(
+        &mut self,
+        id: &str,
+        opened: OpenedLanguageDb,
+    ) -> Result<&Selection, SessionError> {
+        self.active(id)?;
+        let next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or(SessionError::IdExhausted)?;
+        let active = self.active.as_mut().ok_or(SessionError::StaleSelection)?;
+        active.index.apply_language_db(opened.database);
+        active.selection.source.language_db = Some(opened.attachment);
+        active.selection.id = next_id.to_string();
+        self.next_id = next_id;
+        Ok(&active.selection)
     }
 
     /// The native renderer currently has only the public Realism read capability.
@@ -229,12 +280,12 @@ fn is_link(metadata: &Metadata) -> bool {
 }
 
 /// This accepts only paths obtained by the native dialog, not renderer-supplied paths.
-fn validate_path(path: &Path) -> Result<PathBuf, SessionError> {
+fn validate_path(path: &Path, extension: &str) -> Result<PathBuf, SessionError> {
     if !path.is_absolute()
         || !path
             .extension()
             .and_then(|value| value.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("fm"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
         || path
             .components()
             .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
@@ -307,6 +358,59 @@ fn fingerprint(file: &mut File, size: u64, cancel: &AtomicBool) -> Result<String
     Ok(format!("{:x}", hash.finalize()))
 }
 
+fn verify_unchanged(
+    path: &Path,
+    canonical: &Path,
+    extension: &str,
+    file: &File,
+    initial: &Metadata,
+) -> Result<(), SessionError> {
+    let final_metadata = file.metadata()?;
+    let opened_identity = same_file::Handle::from_file(file.try_clone()?)?;
+    let current_identity = same_file::Handle::from_path(canonical)?;
+    if opened_identity != current_identity
+        || final_metadata.len() != initial.len()
+        || final_metadata.modified()? != initial.modified()?
+        || validate_path(path, extension)? != canonical
+    {
+        return Err(SessionError::SourceChanged);
+    }
+    Ok(())
+}
+
+pub fn open_language_path(
+    path: &Path,
+    cancel: &AtomicBool,
+) -> Result<OpenedLanguageDb, SessionError> {
+    check_cancel(cancel)?;
+    let canonical = validate_path(path, "dat")?;
+    let mut file = open_readonly(&canonical)?;
+    let initial = file.metadata()?;
+    let size = initial.len();
+    if !(20..=MAX_LANG_DB_BYTES).contains(&size) {
+        return Err(DecodeError::SizeLimitExceeded.into());
+    }
+    let sha256 = fingerprint(&mut file, size, cancel)?;
+    let database = read_language_db(&mut file, size, cancel)?;
+    verify_unchanged(path, &canonical, "dat", &file, &initial)?;
+    check_cancel(cancel)?;
+    let attachment = LanguageAttachment {
+        file_name: path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(SessionError::InvalidPath)?
+            .to_owned(),
+        size,
+        sha256,
+        version: database.version,
+        language_id: database.language_id,
+    };
+    Ok(OpenedLanguageDb {
+        attachment,
+        database,
+    })
+}
+
 struct CancellableBuffer<'a> {
     bytes: Vec<u8>,
     cancel: &'a AtomicBool,
@@ -329,7 +433,7 @@ impl Write for CancellableBuffer<'_> {
 /// Open a source read-only; the retained repository owns compact person facts and entity identities.
 pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave, SessionError> {
     check_cancel(cancel)?;
-    let canonical = validate_path(path)?;
+    let canonical = validate_path(path, "fm")?;
     let mut file = open_readonly(&canonical)?;
     let initial = file.metadata()?;
     let size = initial.len();
@@ -343,6 +447,11 @@ pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave
         .read_member(&mut file, "save_game_summary.dat", 1024 * 1024)?
         .map(|bytes| parse_summary(&bytes))
         .transpose()?;
+    let human_rows = archive
+        .read_member(&mut file, "humans.dat", 1024 * 1024)?
+        .map(|bytes| parse_humans_member(&bytes))
+        .transpose()?
+        .unwrap_or_default();
     let member = archive
         .members()
         .iter()
@@ -370,16 +479,8 @@ pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave
         index.apply_save_summary(summary);
     }
     drop(buffer);
-    let final_metadata = file.metadata()?;
-    let opened_identity = same_file::Handle::from_file(file.try_clone()?)?;
-    let current_identity = same_file::Handle::from_path(&canonical)?;
-    if opened_identity != current_identity
-        || final_metadata.len() != size
-        || final_metadata.modified()? != initial.modified()?
-        || validate_path(path)? != canonical
-    {
-        return Err(SessionError::SourceChanged);
-    }
+    let managed_humans = index.managed_humans(summary.as_ref(), &human_rows);
+    verify_unchanged(path, &canonical, "fm", &file, &initial)?;
     check_cancel(cancel)?;
     let source = SourceSummary {
         path: path.to_str().ok_or(SessionError::InvalidPath)?.to_owned(),
@@ -394,6 +495,8 @@ pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave
         member_count: archive.members().len(),
         summary,
         database: index.summary().clone(),
+        managed_humans,
+        language_db: None,
         write_capability: false,
     };
     Ok(OpenedSave { source, index })

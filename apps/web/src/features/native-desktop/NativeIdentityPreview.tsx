@@ -2,12 +2,13 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import NativeEntityProfile from './NativeEntityProfile';
 import { Button } from '@managerhub/ui';
-import { NATIVE_ENTITY_KINDS, type NativeEntityKind, type NativeIdentityPage } from './native-contract';
+import { DEFAULT_NATIVE_QUERY, NATIVE_ENTITY_KINDS, NATIVE_SORTS, signedId, type NativeEntityKind, type NativeIdentityPage, type NativeIdentityQuery, type NativeIdentitySort } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import '../../i18n/register-save-db-i18n';
 import '../save-library/save-database-explorer.css';
 
 const PAGE_SIZE = 50;
+const SORT_LABELS: Record<NativeIdentitySort, string> = { uid_asc: 'UID ascending', uid_desc: 'UID descending', name_asc: 'Name ascending', name_desc: 'Name descending' };
 const LABELS: Record<NativeEntityKind, string> = {
   player: 'Players', staff: 'Staff', club: 'Clubs', team: 'Teams', stadium: 'Stadiums', nation: 'Nations', competition: 'Competitions'
 };
@@ -15,6 +16,13 @@ const LABELS: Record<NativeEntityKind, string> = {
 export default function NativeIdentityPreview({ id }: { readonly id: string }) {
   const { t } = useTranslation();
   const selectId = useId();
+  const searchId = useId();
+  const clubId = useId();
+  const sortId = useId();
+  const [search, setSearch] = useState('');
+  const [club, setClub] = useState('');
+  const [sort, setSort] = useState<NativeIdentitySort>('uid_asc');
+  const [query, setQuery] = useState<NativeIdentityQuery>(DEFAULT_NATIVE_QUERY);
   const [kind, setKind] = useState<NativeEntityKind>('player');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<NativeIdentityPage | null>(null);
@@ -24,24 +32,50 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
 
   useEffect(() => {
     let current = true;
-    void nativeSelection.page(id, kind, offset, PAGE_SIZE).then(result => {
+    void nativeSelection.page(id, kind, offset, PAGE_SIZE, query).then(result => {
       if (current) { setPage(result); setError(null); }
     }).catch(err => {
       if (current) { setPage(null); setError(nativeSelectionError(err)); }
     });
     return () => { current = false; };
-  }, [id, kind, offset]);
+  }, [id, kind, offset, query]);
 
   const active = page?.id === id && page.kind === kind && page.offset === offset ? page : null;
-  const move = (next: number) => { setError(null); setSelectedUid(null); setOffset(next); };
+  const loading = !page && !error;
+  const clubFilter = kind === 'player' || kind === 'staff' || kind === 'team';
+  const clubUid = club.trim() === '' ? null : Number(club);
+  const validClub = !clubFilter || clubUid === null || (/^-?\d+$/u.test(club.trim()) && signedId(clubUid));
+  const resetPage = () => { setError(null); setSelectedUid(null); setPage(null); };
+  const move = (next: number) => { resetPage(); setOffset(next); };
+  const submit = (next: NativeIdentityQuery) => { resetPage(); setOffset(0); setQuery(next); };
   return <div className="native-save-selection__identities">
-    <div className="native-save-selection__head">
+    <form className="native-save-selection__head" onSubmit={event => {
+      event.preventDefault();
+      if (validClub && !loading) submit({ search: search.trim(), clubUid: clubFilter ? clubUid : null, sort });
+    }}>
       <label htmlFor={selectId}>{t('Identity type')}</label>
-      <select id={selectId} value={kind} onChange={event => {
-        setError(null); setSelectedUid(null); setKind(event.target.value as NativeEntityKind); setOffset(0);
+      <select disabled={loading} id={selectId} value={kind} onChange={event => {
+        const next = event.target.value as NativeEntityKind;
+        setKind(next); setClub(''); submit({ ...query, clubUid: null });
       }}>
         {NATIVE_ENTITY_KINDS.map(value => <option key={value} value={value}>{t(LABELS[value])}</option>)}
       </select>
+      <label htmlFor={searchId}>{t('Search name or UID')}</label>
+      <input id={searchId} type="search" maxLength={128} value={search} onChange={event => setSearch(event.target.value)} disabled={loading}/>
+      {clubFilter && <>
+        <label htmlFor={clubId}>{t('Filter by club UID')}</label>
+        <input id={clubId} inputMode="numeric" maxLength={11} value={club} aria-invalid={!validClub} onChange={event => setClub(event.target.value)} disabled={loading}/>
+      </>}
+      <label htmlFor={sortId}>{t('Sort by')}</label>
+      <select id={sortId} value={sort} onChange={event => setSort(event.target.value as NativeIdentitySort)} disabled={loading}>
+        {NATIVE_SORTS.map(value => <option key={value} value={value}>{t(SORT_LABELS[value])}</option>)}
+      </select>
+      <Button type="submit" variant="quiet" disabled={!validClub || loading}>{t('Apply native query')}</Button>
+      <Button type="button" variant="quiet" disabled={loading} onClick={() => {
+        setSearch(''); setClub(''); setSort('uid_asc'); submit({ ...DEFAULT_NATIVE_QUERY });
+      }}>{t('Reset native query')}</Button>
+    </form>
+    <div className="native-save-selection__head">
       <Button variant="quiet" disabled={offset === 0 || !active} onClick={() => move(Math.max(0, offset - PAGE_SIZE))}>{t('Previous page')}</Button>
       <Button variant="quiet" disabled={!active || offset + PAGE_SIZE >= active.total} onClick={() => move(offset + PAGE_SIZE)}>{t('Next page')}</Button>
       {active && active.total > 0 && <span role="status">{t('Records {{first}}–{{last}} of {{total}}', { first: offset + 1, last: offset + active.records.length, total: active.total })}</span>}

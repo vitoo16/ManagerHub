@@ -36,7 +36,7 @@ pub struct Archive {
     members: Vec<ArchiveMember>,
 }
 
-fn inflate_into(
+pub(crate) fn inflate_into(
     mut input: impl Read,
     mut output: impl Write,
     limit: u64,

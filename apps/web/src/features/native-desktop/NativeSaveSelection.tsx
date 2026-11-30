@@ -21,15 +21,15 @@ export default function NativeSaveSelection() {
   const revision = useRef(0);
   const mounted = useRef(false);
 
-  const open = useCallback(async () => {
+  const runSelectionOperation = useCallback(async (operation: () => Promise<NativeSourceSelection | null | undefined>) => {
     if (pending.current) return;
     pending.current = true;
     revision.current++;
     setBusy(true);
     setError(null);
     try {
-      const result = await nativeSelection.pick();
-      if (mounted.current && result) setSelected(result);
+      const result = await operation();
+      if (mounted.current && result !== undefined) setSelected(result);
     } catch (err) {
       if (mounted.current) setError(nativeSelectionError(err));
     } finally {
@@ -37,6 +37,11 @@ export default function NativeSaveSelection() {
       if (mounted.current) setBusy(false);
     }
   }, []);
+
+  const open = useCallback(() => runSelectionOperation(async () => {
+    const result = await nativeSelection.pick();
+    return result ?? undefined;
+  }), [runSelectionOperation]);
 
   useEffect(() => {
     mounted.current = true;
@@ -61,22 +66,21 @@ export default function NativeSaveSelection() {
     };
   }, [open]);
 
-  const close = async () => {
-    if (!selected || pending.current) return;
-    pending.current = true;
-    revision.current++;
-    setBusy(true);
-    setError(null);
-    try {
-      await nativeSelection.close(selected.id);
-      if (mounted.current) setSelected(null);
-    } catch (err) {
-      if (mounted.current) setError(nativeSelectionError(err));
-    } finally {
-      pending.current = false;
-      if (mounted.current) setBusy(false);
+  const close = () => selected && runSelectionOperation(async () => {
+    await nativeSelection.close(selected.id);
+    return null;
+  });
+
+  const attachLanguage = () => selected && runSelectionOperation(async () => {
+    const result = await nativeSelection.attachLanguage(selected.id);
+    if (result) {
+      if (result.id === selected.id || result.source.sha256 !== selected.source.sha256 || !result.source.languageDb) {
+        throw new Error('Malformed native language attachment');
+      }
+      if (mounted.current) setPreviewFor(current => current === selected.id ? result.id : null);
     }
-  };
+    return result ?? undefined;
+  });
 
   const cancel = async () => {
     try {
@@ -91,6 +95,7 @@ export default function NativeSaveSelection() {
       <strong>{t('Native save session')}</strong>
       <Button variant="primary" disabled={busy} onClick={() => void open()}><Icon name="file" size={16}/>{t('Open local .fm')}</Button>
       {busy && <Button variant="quiet" onClick={() => void cancel()}>{t('Cancel')}</Button>}
+      {selected && !busy && <Button variant="quiet" onClick={() => void attachLanguage()}>{t(selected.source.languageDb ? 'Replace native language database' : 'Attach native language database')}</Button>}
       {selected && !busy && <Button variant="quiet" onClick={() => void close()}>{t('Close selected file')}</Button>}
     </div>
     <p>{t('The native session supports read-only details for seven entity types. Full module integration is still in progress.')}</p>
@@ -103,6 +108,15 @@ export default function NativeSaveSelection() {
       <span>{t('Indexed players: {{players}} · Staff: {{staff}} · Clubs: {{clubs}}', { players: selected.source.database.counts.players, staff: selected.source.database.counts.staff, clubs: selected.source.database.counts.clubs })}</span>
       <span>{t(selected.source.database.checksumVerified ? 'Checksum verified' : 'Structural checksum only; not cryptographically verified')}</span>
       <span>{t('Source file unchanged. Native writing is disabled.')}</span>
+      {selected.source.languageDb && <span>{t('Language DB: {{file}} · Language ID {{language}} · Version {{version}}', {
+        file: selected.source.languageDb.fileName, language: selected.source.languageDb.languageId, version: selected.source.languageDb.version.toString(16)
+      })}</span>}
+      {selected.source.managedHumans.length > 0 && <details>
+        <summary>{t('Managed humans: {{count}}', { count: selected.source.managedHumans.length })}</summary>
+        <ul>{selected.source.managedHumans.map((human, index) => <li key={`${human.personRowId ?? 'summary'}:${index}`}>
+          {human.managerName} · {human.clubName}{human.clubUid !== null && ` (${human.clubUid})`}
+        </li>)}</ul>
+      </details>}
       <div>
         <Button variant="quiet" aria-expanded={previewFor === selected.id} onClick={() => setPreviewFor(current => current === selected.id ? null : selected.id)}>{t(previewFor === selected.id ? 'Hide identity preview' : 'Browse indexed identities')}</Button>
         {previewFor === selected.id && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={selected.id} id={selected.id}/></Suspense>}

@@ -55,7 +55,7 @@ fn hash(bytes: &[u8]) -> String {
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
     let records = fixtures.manifest["fixtures"].as_array().unwrap();
-    assert_eq!(records.len(), 38);
+    assert_eq!(records.len(), 40);
     let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
     for expected in records {
         let path = fixtures.path(expected["file"].as_str().unwrap());
@@ -236,6 +236,8 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
         assert_eq!(value["size"], expected["size"]);
         assert_eq!(value["compressed"], expected["compressed"]);
         assert_eq!(value["summary"], expected["summary"]);
+        assert_eq!(value["managedHumans"], expected["managedHumans"]);
+        assert_eq!(value["languageDb"], Value::Null);
         assert_eq!(value["memberCount"], members.len());
         assert_eq!(value["writeCapability"], false);
         let mut structural = expected["database"].clone();
@@ -513,6 +515,25 @@ fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
         assert!(serde_json::to_vec(&detail).unwrap().len() < 8 * 1024);
         assert_eq!(session.page(&id, EntityKind::Club, 0, 50).unwrap().total, 3);
     }
+    let query = managerhub_fm_save::IdentityQuery {
+        search: "PLAYER42".into(),
+        club_uid: Some(1000),
+        sort: managerhub_fm_save::IdentitySort::NameAsc,
+    };
+    let filtered = session
+        .query(&id, EntityKind::Player, query, 0, 100)
+        .unwrap();
+    assert!(filtered.total > 0);
+    assert!(filtered.records.iter().all(|row| {
+        row.club_uid == Some(1000)
+            && row
+                .name
+                .as_deref()
+                .unwrap()
+                .to_lowercase()
+                .contains("player42")
+    }));
+    assert!(serde_json::to_vec(&filtered).unwrap().len() < 16 * 1024);
     let club = session
         .entity_detail(
             &id,
@@ -530,4 +551,299 @@ fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
         session.page(&id, EntityKind::Player, 0, 50),
         Err(SessionError::StaleSelection)
     ));
+}
+
+#[test]
+fn language_attachments_reconcile_without_reopening_and_invalidate_queries() {
+    use managerhub_fm_save::{IdentityQuery, IdentitySort};
+    use managerhub_save_session::open_language_path;
+
+    let fixtures = fixtures();
+    let path = fixtures.path("organization-boundaries.fm");
+    let original = fs::read(&path).unwrap();
+    let cancel = AtomicBool::new(false);
+    let mut session = SelectionSession::default();
+    let selected = session
+        .select(open_selected_path(&path, &cancel).unwrap())
+        .unwrap()
+        .clone();
+    let mut id = selected.id.clone();
+    let sort = IdentityQuery {
+        sort: IdentitySort::NameAsc,
+        ..Default::default()
+    };
+    fs::rename(&path, fixtures.directory.path().join("detached.fm")).unwrap();
+
+    for expected in fixtures.manifest["languageCases"].as_array().unwrap() {
+        let _ = session
+            .query(&id, EntityKind::Stadium, sort.clone(), 0, 100)
+            .unwrap();
+        let language = fixtures.path(expected["file"].as_str().unwrap());
+        let bytes = fs::read(&language).unwrap();
+        assert_eq!(
+            open_language_path(&language, &AtomicBool::new(true)).unwrap_err(),
+            SessionError::Cancelled
+        );
+        let opened = open_language_path(&language, &cancel).unwrap();
+        let next = session.attach_language(&id, opened).unwrap().clone();
+        assert_ne!(id, next.id);
+        assert!(matches!(
+            session.page(&id, EntityKind::Player, 0, 1),
+            Err(SessionError::StaleSelection)
+        ));
+        assert_eq!(next.source.sha256, selected.source.sha256);
+        assert_eq!(next.source.managed_humans, selected.source.managed_humans);
+        let metadata = serde_json::to_value(&next.source.language_db).unwrap();
+        assert_eq!(metadata["sha256"], expected["sha256"]);
+        assert_eq!(metadata["size"], expected["size"]);
+        assert_eq!(metadata["languageId"], 8);
+        assert_eq!(fs::read(language).unwrap(), bytes);
+        let stale = open_language_path(&fixtures.path(expected["file"].as_str().unwrap()), &cancel)
+            .unwrap();
+        assert!(matches!(
+            session.attach_language(&id, stale),
+            Err(SessionError::StaleSelection)
+        ));
+        id = next.id;
+        for kind in [
+            EntityKind::Player,
+            EntityKind::Club,
+            EntityKind::Stadium,
+            EntityKind::Competition,
+        ] {
+            let kind_key = serde_json::to_value(kind).unwrap();
+            for fields in expected["fields"][kind_key.as_str().unwrap()]
+                .as_array()
+                .unwrap()
+            {
+                let uid = fields["uid"].as_i64().unwrap() as i32;
+                let actual =
+                    serde_json::to_value(session.entity_detail(&id, kind, uid).unwrap()).unwrap();
+                for (field, value) in fields.as_object().unwrap() {
+                    let actual = match field.as_str() {
+                        "uid" | "name" => &actual["record"]["identity"][field],
+                        _ => &actual["record"][field],
+                    };
+                    assert_eq!(actual, value, "{kind:?} {uid}: {field}");
+                }
+            }
+        }
+        let page = session
+            .query(&id, EntityKind::Stadium, sort.clone(), 0, 100)
+            .unwrap();
+        let mut expected_rows = page.records.clone();
+        expected_rows
+            .sort_by_key(|row| (row.name.as_deref().unwrap_or("").to_lowercase(), row.uid));
+        assert_eq!(page.records, expected_rows);
+        let unicode = managerhub_fm_save::IdentityQuery {
+            search: "SÂN".into(),
+            ..Default::default()
+        };
+        let filtered = session
+            .query(&id, EntityKind::Stadium, unicode, 0, 100)
+            .unwrap();
+        assert_eq!(
+            filtered.total,
+            page.records
+                .iter()
+                .filter(|row| row
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.to_lowercase().contains("sân")))
+                .count()
+        );
+        let bad = fixtures.directory.path().join("invalid.dat");
+        fs::write(&bad, &bytes[..20]).unwrap();
+        assert!(open_language_path(&bad.canonicalize().unwrap(), &cancel).is_err());
+        assert_eq!(session.selected().unwrap().id, id);
+        let wire_path = fixtures.directory.path().join("enriched.json");
+        let details: Vec<_> = [
+            EntityKind::Player,
+            EntityKind::Staff,
+            EntityKind::Club,
+            EntityKind::Team,
+            EntityKind::Stadium,
+            EntityKind::Nation,
+            EntityKind::Competition,
+        ]
+        .into_iter()
+        .map(|kind| {
+            let uid = session.page(&id, kind, 0, 1).unwrap().records[0].uid;
+            session.entity_detail(&id, kind, uid).unwrap()
+        })
+        .collect();
+        fs::write(&wire_path, serde_json::to_vec(&json!({
+            "selection": session.selected().unwrap(), "page": session.page(&id, EntityKind::Player, 0, 3).unwrap(), "details": details
+        })).unwrap()).unwrap();
+        assert!(
+            Command::new("node")
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .arg("tests/native/validate-ipc.mjs")
+                .arg(&wire_path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    assert_eq!(
+        fs::read(fixtures.directory.path().join("detached.fm")).unwrap(),
+        original
+    );
+}
+
+#[test]
+fn public_queries_are_bounded_filtered_and_deterministic() {
+    use managerhub_fm_save::{IdentityQuery, IdentitySort};
+    let fixtures = fixtures();
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(
+            open_selected_path(
+                &fixtures.path("organization-aggregation.fm"),
+                &AtomicBool::new(false),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .id
+        .clone();
+    for kind in [
+        EntityKind::Player,
+        EntityKind::Staff,
+        EntityKind::Club,
+        EntityKind::Team,
+        EntityKind::Stadium,
+        EntityKind::Nation,
+        EntityKind::Competition,
+    ] {
+        let rows = session.page(&id, kind, 0, 100).unwrap().records;
+        for sort in [
+            IdentitySort::UidDesc,
+            IdentitySort::NameAsc,
+            IdentitySort::NameDesc,
+        ] {
+            let mut expected = rows.clone();
+            if matches!(sort, IdentitySort::NameAsc | IdentitySort::NameDesc) {
+                expected
+                    .sort_by_key(|row| (row.name.as_deref().unwrap_or("").to_lowercase(), row.uid));
+            }
+            if sort != IdentitySort::NameAsc {
+                expected.reverse();
+            }
+            let query = IdentityQuery {
+                sort,
+                ..Default::default()
+            };
+            let page = session.query(&id, kind, query.clone(), 0, 100).unwrap();
+            assert_eq!(page.records, expected);
+            assert_eq!(page.query, query);
+            let next = session.query(&id, kind, query, 1, 2).unwrap();
+            assert_eq!(next.records, expected[1..expected.len().min(3)]);
+        }
+    }
+    let rows = session
+        .page(&id, EntityKind::Player, 0, 100)
+        .unwrap()
+        .records;
+    let first = &rows[0];
+    let query = IdentityQuery {
+        search: first.uid.to_string(),
+        club_uid: first.club_uid,
+        sort: IdentitySort::NameDesc,
+    };
+    let page = session
+        .query(&id, EntityKind::Player, query.clone(), 0, 1)
+        .unwrap();
+    assert_eq!(page.records, std::slice::from_ref(first));
+    let query = IdentityQuery {
+        search: first.name.as_ref().unwrap().to_uppercase(),
+        ..Default::default()
+    };
+    assert!(
+        session
+            .query(&id, EntityKind::Player, query, 0, 100)
+            .unwrap()
+            .records
+            .contains(first)
+    );
+    let missing = IdentityQuery {
+        search: "no-such-name".into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        session
+            .query(&id, EntityKind::Player, missing.clone(), 0, 100)
+            .unwrap()
+            .total,
+        0
+    );
+    assert!(matches!(
+        session.query(&id, EntityKind::Player, missing, 1, 1),
+        Err(SessionError::InvalidQuery)
+    ));
+    for query in [
+        IdentityQuery {
+            search: "x".repeat(513),
+            ..Default::default()
+        },
+        IdentityQuery {
+            club_uid: Some(9001),
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            session.query(&id, EntityKind::Nation, query, 0, 1),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    assert!(
+        serde_json::from_value::<IdentityQuery>(
+            json!({"search":"","clubUid":null,"sort":"uid_asc","private":true})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<IdentityQuery>(
+            json!({"search":"","clubUid":null,"sort":"actual_ca"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn language_reader_checks_directory_compression_and_size_limits() {
+    use managerhub_fm_save::{MAX_LANG_DB_BYTES, read_language_db};
+    let fixtures = fixtures();
+    let bytes = fs::read(fixtures.path("language.dat")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let read =
+        |bytes: &[u8]| read_language_db(&mut Cursor::new(bytes), bytes.len() as u64, &cancel);
+    assert_eq!(read(&bytes).unwrap().language_id, 8);
+    let mut fallback = bytes.clone();
+    fallback[18..22].copy_from_slice(&9u32.to_le_bytes());
+    assert_eq!(read(&fallback).unwrap().language_id, 7);
+
+    let mut duplicate = bytes.clone();
+    duplicate[18..22].copy_from_slice(&7u32.to_le_bytes());
+    assert_eq!(read(&duplicate).unwrap_err(), DecodeError::CorruptDirectory);
+    let mut overlapping = bytes.clone();
+    overlapping[22..26].copy_from_slice(&17u32.to_le_bytes());
+    assert_eq!(
+        read(&overlapping).unwrap_err(),
+        DecodeError::CorruptDirectory
+    );
+    let mut wrong_version = bytes.clone();
+    wrong_version[6..8].copy_from_slice(&0x775u16.to_le_bytes());
+    assert_eq!(
+        read(&wrong_version).unwrap_err(),
+        DecodeError::UnsupportedDbVersion
+    );
+    let mut extra = bytes.clone();
+    extra.push(0);
+    assert!(read(&extra).is_err());
+    assert!(read(&bytes[..bytes.len() - 1]).is_err());
+    assert_eq!(
+        read_language_db(&mut Cursor::new(&bytes), MAX_LANG_DB_BYTES + 1, &cancel).unwrap_err(),
+        DecodeError::SizeLimitExceeded
+    );
 }

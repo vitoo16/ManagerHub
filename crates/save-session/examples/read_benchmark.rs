@@ -1,3 +1,4 @@
+use managerhub_fm_save::{IdentityQuery, IdentitySort};
 use managerhub_save_session::{EntityKind, SelectionSession, open_selected_path};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
@@ -57,6 +58,46 @@ fn main() {
         );
     }
     let club_detail_us = start.elapsed().as_secs_f64() * 1000.0;
+    let name_query = IdentityQuery {
+        sort: IdentitySort::NameAsc,
+        ..Default::default()
+    };
+    let start = Instant::now();
+    std::hint::black_box(
+        session
+            .query(&id, EntityKind::Player, name_query.clone(), 0, 50)
+            .expect("Cold name page"),
+    );
+    let cold_name_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .query(
+                    &id,
+                    EntityKind::Player,
+                    name_query.clone(),
+                    count.saturating_sub(50),
+                    50,
+                )
+                .expect("Warm name page"),
+        );
+    }
+    let name_page_us = start.elapsed().as_secs_f64() * 1000.0;
+    let filter = IdentityQuery {
+        search: "player42".to_owned(),
+        club_uid: Some(1000),
+        sort: IdentitySort::NameAsc,
+    };
+    let start = Instant::now();
+    for _ in 0..20 {
+        std::hint::black_box(
+            session
+                .query(&id, EntityKind::Player, filter.clone(), 0, 50)
+                .expect("Filtered name page"),
+        );
+    }
+    let filter_ms = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status
@@ -67,6 +108,6 @@ fn main() {
         }
     }
     println!(
-        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} source_bytes={size} players={count}"
+        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} mean_filter_ms={filter_ms:.2} source_bytes={size} players={count}"
     );
 }

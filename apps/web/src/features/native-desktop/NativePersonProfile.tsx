@@ -17,6 +17,7 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
       <dt>{t('Weekly wage')}</dt><dd>{formatCurrencyGbp(person.contract?.weeklyWageGbp)}</dd>
       <dt>{t('Contract expiry')}</dt><dd>{person.contract?.expiresAt ?? '—'}</dd>
       {active.kind === 'player' && <>
+        <dt>{t('Birth city')}</dt><dd>{active.record.birthCityName ?? active.record.birthCityUid ?? '—'}</dd>
         <dt>{t('Position')}</dt><dd>{active.record.positionSummary}</dd>
         <dt>{t('Market value')}</dt><dd>{formatCurrencyGbp(active.record.marketValueGbp)}</dd>
         <dt>{t('Height / Weight')}</dt><dd>{active.record.heightCm ?? '—'} cm / {active.record.weightKg ?? '—'} kg</dd>

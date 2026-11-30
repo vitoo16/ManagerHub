@@ -10,13 +10,13 @@ import { nativeSelection, nativeSelectionError } from './native-transport';
 type Fact = readonly [label: string, value: ReactNode];
 
 function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) => string): readonly Fact[] {
-  const provenance = (value: string) => t(value === 'decoded_save' ? 'Inline in save' : 'Not stored in .fm save');
+  const provenance = (value: string) => t(value === 'decoded_save' ? 'Inline in save' : value === 'lang_db' ? 'Resolved via lang_db.dat' : 'Not stored in .fm save');
   switch (detail.kind) {
     case 'club': {
       const row = detail.record;
       return [
         ['Short name', row.shortName], ['Nickname', row.nickname || null],
-        ['Nation', row.nationName ?? row.nationUid], ['City UID', row.cityUid], ['Founded', row.yearFounded],
+        ['Nation', row.nationName ?? row.nationUid], ['City UID', row.cityUid], ['City name', row.cityName], ['Founded', row.yearFounded],
         ['Professional status', row.professionalStatus],
         ['Training facilities', row.trainingFacilities], ['Youth facilities', row.youthFacilities],
         ['Youth coaching', row.youthCoaching], ['Youth recruitment', row.youthRecruitment],
@@ -43,7 +43,7 @@ function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) =>
       return [
         ['Name source', provenance(row.nameProvenance)], ['Capacity', row.capacity],
         ['Seating', row.seatingCapacity], ['Expansion', row.expansionCapacity],
-        ['Owner', row.ownerClubName ?? row.ownerClubUid], ['City UID', row.cityUid],
+        ['Owner', row.ownerClubName ?? row.ownerClubUid], ['City UID', row.cityUid], ['City name', row.cityName],
         ['Latitude', row.latitude], ['Longitude', row.longitude]
       ];
     }
@@ -53,7 +53,7 @@ function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) =>
     }
     case 'competition': {
       const row = detail.record;
-      return [['Name source', provenance(row.nameProvenance)], ['Teams count', row.teamCount], ['Sample clubs', row.sampleClubs.join(', ') || null]];
+      return [['Name source', provenance(row.nameProvenance)], ['Short name', row.shortName], ['Teams count', row.teamCount], ['Sample clubs', row.sampleClubs.join(', ') || null]];
     }
   }
 }

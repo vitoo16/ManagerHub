@@ -13,7 +13,7 @@ interface NativePerson extends NativeBiography {
 }
 export type NativePlayerRecord = NativePerson & Pick<DecodedSavePlayer,
   'positions' | 'positionSummary' | 'attributes' | 'leftFoot' | 'rightFoot' | 'heightCm' | 'weightKg' |
-  'morale' | 'marketValueGbp' | 'intCaps' | 'intGoals' | 'isLoanedIn' | 'parentClubUid'>;
+  'morale' | 'marketValueGbp' | 'intCaps' | 'intGoals' | 'isLoanedIn' | 'parentClubUid' | 'birthCityName'>;
 export interface NativeStaffRecord extends NativePerson {
   readonly isHuman: boolean;
   readonly attributes: DecodedStaffAttributes | null;
@@ -24,7 +24,7 @@ export type NativePersonDetail = { readonly id: string } & (
 );
 
 const commonKeys = ['identity', 'birthDate', 'calendarAge', 'teamType', 'primaryNationUid', 'birthCityUid', 'teamUid', 'contract'];
-const playerKeys = [...commonKeys, 'positions', 'positionSummary', 'attributes', 'leftFoot', 'rightFoot',
+const playerKeys = [...commonKeys, 'birthCityName', 'positions', 'positionSummary', 'attributes', 'leftFoot', 'rightFoot',
   'heightCm', 'weightKg', 'morale', 'marketValueGbp', 'intCaps', 'intGoals', 'isLoanedIn', 'parentClubUid'];
 const staffKeys = [...commonKeys, 'isHuman', 'attributes'];
 const rating = (value: unknown) => integer(value, 1, 20);
@@ -47,7 +47,7 @@ export function parseNativePerson(value: unknown, id: string, kind: NativePerson
       !nullableRange(row.calendarAge, 0, 350) || !nullableRange(row.teamType, 0, 255) || !nullableId(row.primaryNationUid) || !nullableId(row.birthCityUid) || !nullableId(row.teamUid) ||
       !validContract(row.contract)) throw error();
   if (kind === 'player') {
-    if (!exactKeys(row, playerKeys) || !ratings(row.positions, POSITION_KEYS) || !text(row.positionSummary, 128) ||
+    if (!exactKeys(row, playerKeys) || (row.birthCityName !== null && (!text(row.birthCityName, 1024) || row.birthCityUid === null)) || !ratings(row.positions, POSITION_KEYS) || !text(row.positionSummary, 128) ||
         !ratings(row.attributes, Object.keys(ATTRIBUTE_LABELS)) || !rating(row.leftFoot) || !rating(row.rightFoot) ||
         !nullableRange(row.heightCm, 120, 230) || !nullableRange(row.weightKg, 40, 140) ||
         !uint8(row.morale) || !money(row.marketValueGbp) || !uint8(row.intCaps) || !uint8(row.intGoals) ||

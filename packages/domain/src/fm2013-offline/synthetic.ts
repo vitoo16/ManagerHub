@@ -143,6 +143,7 @@ export interface SyntheticFm2013SaveSpec {
   readonly staffDataBytes?: readonly (Uint8Array | null)[];
   readonly signingKey?: Uint8Array;
   readonly omitSummary?: boolean;
+  readonly humanRowIds?: readonly number[] | null;
   readonly competitionName?: string | null;
   readonly extraTeams?: readonly SyntheticExtraTeam[];
 }
@@ -724,13 +725,12 @@ function buildSyntheticSummary(spec: {
   return w.toUint8Array();
 }
 
-function buildSyntheticHumans(humanPersonRowId: number): Uint8Array {
+function buildSyntheticHumans(humanPersonRowIds: readonly number[]): Uint8Array {
   const w = new BinaryWriter();
   w.raw(Uint8Array.of(0x02, 0x01, 0x74, 0x61, 0x64, 0x2e));
   w.u16(5); w.u8(0);
-  w.u16(1);
-  w.i32(humanPersonRowId);
-  w.i32(0);
+  w.u16(humanPersonRowIds.length);
+  for (const rowId of humanPersonRowIds) { w.i32(rowId); w.i32(0); }
   return w.toUint8Array();
 }
 
@@ -761,10 +761,10 @@ export async function buildSyntheticFm2013Save(spec: SyntheticFm2013SaveSpec = {
       buildSyntheticSummary({ gameVersion, managerName, clubShortName: managerClubShort, gameDateDoy, gameDateYear })
     ]);
   }
-  rawMembers.push(
-    ['humans', '.dat', buildSyntheticHumans(players.length + 1)],
-    ['game_db', '.dat', signedGameDb]
-  );
+  if (spec.humanRowIds !== null) {
+    rawMembers.push(['humans', '.dat', buildSyntheticHumans(spec.humanRowIds ?? [players.length + 1])]);
+  }
+  rawMembers.push(['game_db', '.dat', signedGameDb]);
 
   const storedBlobs: Uint8Array[] = [];
   const dirWriter = new BinaryWriter();

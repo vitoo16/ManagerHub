@@ -10,7 +10,7 @@
 |---|---|---|
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
-| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded identity pages and public entity detail IPC | Partial: synthetic identity/person/organization-field differential passed; language DB, remaining person/name fields, authoritative storage, filters and module cutover pending |
+| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation and public entity detail IPC | Partial: synthetic identity/person/organization/enrichment differential passed; remaining person/name fields, authoritative storage, mode and module cutover pending |
 | D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
@@ -213,3 +213,44 @@ At 150k this is approximately 50.0 MiB resident and 204.5 MiB peak in the **Rust
 ### Remaining
 
 Language database and managed-human resolution, remaining person DTO fields, native search/filter/sort and shared module consumers, source revision, mode ownership and authoritative bounded storage remain D2 work. Legacy TS decoding is retained as the baseline until verified cutover; it is not a second authoritative production engine. D0/D1 Windows smoke/installer and D2 full process-tree acceptance remain open. D3 domain/role/optimizer migration and draft transactions, D4 safe writer, D5 exact-build/field independent certification and consent and D6 installed release remain pending. No writer, source replacement, or module/phase acceptance status changed.
+
+## D2 — native language enrichment, managed humans and bounded search (PR #137)
+
+Fifth implementation slice, target branch `feat/rust-desktop-d0-d1`, parent `b0e0576ce2c53f009e2f19f28881a0edbf62ac5e`. Exact published commit and tested tree recorded on PR #137. No gate or module acceptance is promoted.
+
+### Code and parity
+
+- **MH-01/02/05:** `crates/fm-save/src/lang_db.rs` reads supported SI language databases with a 128 MiB file cap, at most 128 ordered unique language entries, 20 MiB decompression cap, 250,000 rows per table, bounded retained names, cancellation and exact zlib/table consumption. Selects English ID 8 or first available block; traverses all 15 tables, retains only the city/stadium/competition names needed by current profiles. `game_db/{mod,entity_data,person_data}.rs` links by UID; save-inline names take precedence, null remains unknown, external names have separate provenance, competition short name has full/short fallback. Replacing an attachment discards prior external names and invalidates affected lazy name indices, without decoding the career again or changing either file. Only referenced city names retained. Other language tables are structurally traversed, not yet migrated as retained facts.
+- **MH-01/02/05:** `summary.rs` and `save-session/src/lib.rs` reconcile up to 256 managed humans using optional summary/row IDs and existing staff/club identities; missing member and unresolved rows preserve summary/fallback labels rather than inventing person UIDs. A malformed present humans member fails closed (stricter than the legacy optional-member fallback). Source revisions invalidate stale reads on successful language attachment; failures preserve the current session.
+- **MH-02/27:** `game_db/query.rs` supports public name/UID search, club UID filtering for player/staff/team, and ascending/descending UID or case-insensitive name order. Max 100 records/page, 512 UTF-8 bytes search, fixed lazy per-kind name-order index (one u32 per identity), deterministic UID tie-break, no result cache or full-database serialization. ASCII fast path retains Unicode lowercase fallback; searches are accent-sensitive, not locale collation. `apps/desktop/src-tauri/` reuses native dialog/publish safeguards, allows only one in-flight identity query, runs scan/sort off the main thread, rejects stale and invalid requests, and adds a native-only language picker. `apps/web/src/features/native-desktop/` adds attach/replace, public search/filter/sort, shared query validation, managed-human summary and linked name display with VI/EN localization. User-selected local files stay read-only; no path/field/mode/writer capability from the renderer. No new dependency or independent renderer database added.
+- **Regression:** `tests/native/generate-fixtures.mjs`, `crates/save-session/tests/differential.rs`, synthetic builder and native transport tests preserve all 38 previous fixtures and add missing/unresolved humans (40 careers). TS oracle covers managed-human resolution and fresh enrichment for two synthetic attachments, one with all 15 tables populated and two directory languages (English second). Actual Rust-to-TS DTOs checked before/after enrichment, inline provenance, stale revisions, malformed language directory, truncation, trailing bytes, size bounds, cancellation, missing links, Unicode filtering, query echo, all seven kinds and name/UID ordering. Detached 10k source regression exercises pages, details and filtered results under existing wire-size bounds. Both files' hashes are preserved. All fixtures generated in temporary directories; no real saves, raw evidence or binaries committed.
+
+### Developer verification
+
+| Command | Actual result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 5 unit + 9 integration tests; 40 synthetic differential careers |
+| `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test` | PASS: 390 Vitest (59 files) + 140 Node (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: 446.0/450 KiB initial raw, 138.5/150 KiB gzip; 234.4/256 KiB fonts |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target, GNU-host/MSVC warning |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target, not Windows installer/runtime |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS |
+| `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained; combined Release not run per owner |
+
+### Measured native-core resource envelope
+
+Same Linux x64 synthetic fixture series, three runs each. Added cold name-order construction, 1,000 warm name pages, and 20 name+club-filtered queries to prior benchmark. Generation excluded. Source hash/decode/index included in open. RSS/HWM sampled via /proc; CPU user + system via child getrusage. Values below are observed minima–maxima, not p95.
+
+| Players | Open ms | Cold name ms | Warm name page µs | Filter ms | RSS KiB | Peak KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 28.30–84.30 | 3.80–16.80 | 1.95–3.77 | 0.19–0.29 | 4,804–4,808 | 15,304–15,412 | 0.0637–0.1024 |
+| 50,000 | 130.01–150.79 | 22.22–27.69 | 1.96–2.11 | 0.80–1.26 | 15,488–15,492 | 67,120–67,240 | 0.1846–0.2043 |
+| 150,000 | 457.08–764.65 | 72.29–93.27 | 1.74–2.42 | 2.21–3.61 | 51,220–51,224 | 209,368–209,380 | 0.5928–0.9096 |
+
+The initial allocation-free Unicode comparator measured 885.46–1006.27 ms cold name sort for identical 150k ASCII fixtures. The final ASCII-aware comparator measured 72.29–93.27 ms; Unicode cases still covered functionally. Shared-host timing varies; this is evidence only for this synthetic core workload, not Windows UI latency or real multilingual data. At 150k, approximately 50.0 MiB RSS / 204.5 MiB peak in the Rust process only. No language attachment included in the scale benchmark; real language/career combination and WebView2/GPU/helper totals still require Windows process-tree measurement. The fixture generator scales player count, not all real DB dimensions.
+
+### Remaining
+
+D2 still needs remaining person/metadata fields, canonical native session and mode ownership, bounded authoritative storage decision and shared module consumers. Legacy TS path retained as behavioral oracle/transitional implementation until verified cutover; no second authoritative production database is accepted. D0/D1 installed Windows verification, D3 domain/role/optimizer and drafts, D4 safe writer, D5 independent exact-build and field-specific game certification/consent, D6 Windows release and full resource acceptance remain open. Production writes disabled.

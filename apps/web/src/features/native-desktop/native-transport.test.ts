@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import { invoke } from '@tauri-apps/api/core';
-import { parseNativePage, parseNativeSelection } from './native-contract';
+import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection } from './native-contract';
 import nativeVi from '../../i18n/native-desktop-vi';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -12,10 +12,11 @@ describe('native selection IPC boundary', () => {
   it('has no path, binary or writer command from the renderer', async () => {
     await nativeSelection.get();
     await nativeSelection.pick();
+    await nativeSelection.attachLanguage('7');
     await nativeSelection.close('7');
     await nativeSelection.cancel();
     expect(vi.mocked(invoke).mock.calls).toEqual([
-      ['selected_save'], ['pick_save'], ['close_selected', { id: '7' }], ['cancel_selection']
+      ['selected_save'], ['pick_save'], ['pick_language_db', { id: '7' }], ['close_selected', { id: '7' }], ['cancel_selection']
     ]);
   });
 
@@ -23,25 +24,36 @@ describe('native selection IPC boundary', () => {
     const counts = { players: 1, staff: 0, humans: 0, clubs: 0, teams: 0, stadiums: 0, nations: 0, competitions: 0, cities: 0, awards: 0, injuries: 0, derbies: 0, currencies: 0, languages: 0, totalPersons: 1 };
     const database = { gameDbVersion: 0x774, headerGameDate: null, counts, checksumVerified: false };
     const value = { id: '1', source: { path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
-      compressed: true, memberCount: 3, summary: null, database, writeCapability: false } };
+      compressed: true, memberCount: 3, summary: null, database, managedHumans: [], languageDb: null, writeCapability: false } };
     expect(parseNativeSelection(value)).toEqual(value);
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, writeCapability: true } })).toThrow();
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, players: [] } })).toThrow();
     expect(() => parseNativeSelection({ ...value, id: '0' })).toThrow();
+    expect(() => parseNativeSelection({ ...value, source: { ...value.source, managedHumans: Array.from({ length: 257 }, () => ({})) } })).toThrow();
+    const languageDb = { fileName: 'lang_db.dat', size: 100, sha256: 'b'.repeat(64), version: 0x774, languageId: 8 };
+    expect(parseNativeSelection({ ...value, source: { ...value.source, languageDb } })?.source.languageDb).toEqual(languageDb);
+    expect(() => parseNativeSelection({ ...value, source: { ...value.source, languageDb: { ...languageDb, path: 'private.dat' } } })).toThrow();
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, database: { ...database, counts: { ...counts, players: -1 } } } })).toThrow();
   });
 
   it('binds bounded identity responses to the requested selection, entity kind and page', async () => {
     const first = { uid: 5, rowId: 1, name: 'Player', clubUid: null };
-    const page = { id: '7', kind: 'player', total: 1, offset: 0, records: [first] };
+    const page = { id: '7', kind: 'player', total: 1, offset: 0, query: DEFAULT_NATIVE_QUERY, records: [first] };
     vi.mocked(invoke).mockResolvedValueOnce(page);
     await expect(nativeSelection.page('7', 'player', 0, 50)).resolves.toEqual(page);
-    expect(invoke).toHaveBeenCalledWith('query_native_identities', { id: '7', kind: 'player', offset: 0, limit: 50 });
+    expect(invoke).toHaveBeenCalledWith('query_native_identities', { id: '7', kind: 'player', offset: 0, limit: 50, query: DEFAULT_NATIVE_QUERY });
     expect(() => parseNativePage({ ...page, id: '8' }, '7', 'player', 0, 50)).toThrow();
     expect(() => parseNativePage({ ...page, records: [{ ...first, actualCa: 180 }] }, '7', 'player', 0, 50)).toThrow();
     expect(() => parseNativePage({ ...page, total: 2, records: [first, first] }, '7', 'player', 0, 50)).toThrow();
     expect(() => parseNativePage(page, '7', 'staff', 0, 50)).toThrow();
     expect(() => parseNativePage(page, '7', 'player', 0, 101)).toThrow();
+    const query = { ...DEFAULT_NATIVE_QUERY, clubUid: 9001, sort: 'uid_desc' as const };
+    const filtered = { ...page, query, records: [{ ...first, clubUid: 9001 }] };
+    vi.mocked(invoke).mockResolvedValueOnce(filtered);
+    await expect(nativeSelection.page('7', 'player', 0, 50, query)).resolves.toEqual(filtered);
+    expect(() => parseNativePage(filtered, '7', 'player', 0, 50)).toThrow();
+    expect(() => parseNativePage({ ...filtered, records: [first] }, '7', 'player', 0, 50, query)).toThrow();
+    expect(() => parseNativePage({ ...filtered, total: 2, records: [...filtered.records, { ...filtered.records[0]!, uid: 6 }] }, '7', 'player', 0, 50, query)).toThrow();
   });
 
   it('requests a public person detail without a renderer-controlled visibility mode', async () => {
@@ -61,7 +73,7 @@ describe('native selection IPC boundary', () => {
     const stadium = { id: '7', kind: 'stadium', record: {
       identity: { uid: 5, rowId: 1, name: null, clubUid: null },
       nameProvenance: 'not_stored_in_save', capacity: 0, seatingCapacity: 0, expansionCapacity: 150,
-      ownerClubUid: null, ownerClubName: null, cityUid: 7, latitude: null, longitude: -180
+      ownerClubUid: null, ownerClubName: null, cityUid: 7, cityName: null, latitude: null, longitude: -180
     } };
     vi.mocked(invoke).mockResolvedValueOnce(stadium);
     await expect(nativeSelection.detail('7', 'stadium', 5)).resolves.toEqual(stadium);
@@ -73,9 +85,12 @@ describe('native selection IPC boundary', () => {
       vi.mocked(invoke).mockResolvedValueOnce({ ...stadium, record });
       await expect(nativeSelection.detail('7', 'stadium', 5)).rejects.toThrow();
     }
+    const enriched = { ...stadium, record: { ...stadium.record, identity: { ...stadium.record.identity, name: 'Sân A' }, nameProvenance: 'lang_db', cityName: 'Thành phố A' } };
+    vi.mocked(invoke).mockResolvedValueOnce(enriched);
+    await expect(nativeSelection.detail('7', 'stadium', 5)).resolves.toEqual(enriched);
     const competition = { id: '7', kind: 'competition', record: {
       identity: { uid: 5, rowId: 1, name: 'League', clubUid: null },
-      nameProvenance: 'decoded_save', teamCount: 8, sampleClubs: ['Club A', 'Club B']
+      nameProvenance: 'decoded_save', shortName: null, teamCount: 8, sampleClubs: ['Club A', 'Club B']
     } };
     vi.mocked(invoke).mockResolvedValueOnce(competition);
     await expect(nativeSelection.detail('7', 'competition', 5)).resolves.toEqual(competition);

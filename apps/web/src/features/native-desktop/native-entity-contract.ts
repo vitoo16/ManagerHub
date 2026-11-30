@@ -7,11 +7,11 @@ import { parseNativePerson, type NativePersonDetail, type NativePersonKind } fro
 type NativeOrganizationKind = Exclude<NativeEntityKind, NativePersonKind>;
 type IdentityRecord = { readonly identity: NativeIdentity };
 type NativeRecord<T, K extends keyof T> = IdentityRecord & Omit<T, 'uid' | 'rowId' | K>;
-type NativeClub = NativeRecord<DecodedSaveClub, 'fullName' | 'cityName'>;
+type NativeClub = NativeRecord<DecodedSaveClub, 'fullName'>;
 type NativeTeam = NativeRecord<DecodedSaveTeam, 'ownerClubUid' | 'ownerClubName'>;
-type NativeStadium = NativeRecord<DecodedSaveStadium, 'customName' | 'cityName'>;
+type NativeStadium = NativeRecord<DecodedSaveStadium, 'customName'>;
 type NativeNation = NativeRecord<DecodedSaveNation, 'fullName'>;
-type NativeCompetition = NativeRecord<DecodedSaveCompetition, 'customName' | 'shortName'>;
+type NativeCompetition = NativeRecord<DecodedSaveCompetition, 'customName'>;
 interface OrganizationRecords {
   club: NativeClub;
   team: NativeTeam;
@@ -33,12 +33,12 @@ const int16: Validator = value => integer(value, -32768, 32767);
 const nullableInt16: Validator = value => value === null || int16(value);
 const coordinate = (limit: number): Validator => value => value === null ||
   (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= limit);
-const provenance: Validator = value => value === 'decoded_save' || value === 'not_stored_in_save';
+const provenance: Validator = value => value === 'decoded_save' || value === 'lang_db' || value === 'not_stored_in_save';
 const peopleCounts = { playerCount: count, staffCount: count };
 const validators = {
   club: {
     shortName: name, sixLetterName: name, nickname: name, nationUid: nullableId, nationName: nullableName,
-    cityUid: nullableId, yearFounded: value => nullableRange(value, 1800, 2100),
+    cityUid: nullableId, cityName: nullableName, yearFounded: value => nullableRange(value, 1800, 2100),
     trainingFacilities: rating, youthFacilities: rating, youthCoaching: rating, youthRecruitment: rating,
     professionalStatus: uint8, financeType: value => value === 'basic' || value === 'full' || value === 'none',
     balanceGbp: nullableId, transferBudgetGbp: nullableId, transferBudgetSeasonGbp: nullableId,
@@ -51,12 +51,12 @@ const validators = {
   },
   stadium: {
     nameProvenance: provenance, capacity: signedId, seatingCapacity: signedId, expansionCapacity: signedId,
-    ownerClubUid: nullableId, ownerClubName: nullableName, cityUid: nullableId,
+    ownerClubUid: nullableId, ownerClubName: nullableName, cityUid: nullableId, cityName: nullableName,
     latitude: coordinate(90), longitude: coordinate(180)
   },
   nation: { shortName: name, clubCount: count, ...peopleCounts },
   competition: {
-    nameProvenance: provenance, teamCount: count,
+    nameProvenance: provenance, shortName: nullableName, teamCount: count,
     sampleClubs: value => Array.isArray(value) && value.length <= 6 && value.every(name) && new Set(value).size === value.length
   }
 } satisfies { [K in NativeOrganizationKind]: Record<Exclude<keyof OrganizationRecords[K], 'identity'>, Validator> };
@@ -71,7 +71,11 @@ export function parseNativeEntity(value: unknown, id: string, kind: NativeEntity
   }
   const identity = row.identity as NativeIdentity;
   if ((kind === 'competition' || kind === 'stadium') &&
-      row.nameProvenance !== (identity.name === null ? 'not_stored_in_save' : 'decoded_save')) {
+      (row.nameProvenance === 'not_stored_in_save') !== (identity.name === null)) {
+    throw new Error('Malformed native entity detail');
+  }
+  if ((kind === 'club' || kind === 'stadium') && row.cityUid === null && row.cityName !== null ||
+      kind === 'competition' && (row.nameProvenance === 'lang_db') !== (row.shortName !== null)) {
     throw new Error('Malformed native entity detail');
   }
   if (kind === 'club') {

@@ -1,9 +1,17 @@
 import { OBSERVED_FM2013_GAME_DB_VERSIONS } from '@managerhub/domain/fm2013-schema';
-import type { DecodedSaveEntityCounts } from '@managerhub/domain/fm2013-offline';
+import type { DecodedSaveEntityCounts, DecodedSaveHuman } from '@managerhub/domain/fm2013-offline';
 
 export const NATIVE_ENTITY_KINDS = ['player', 'staff', 'club', 'team', 'stadium', 'nation', 'competition'] as const;
 export type NativeEntityKind = typeof NATIVE_ENTITY_KINDS[number];
 export const NATIVE_PAGE_LIMIT = 100;
+export const NATIVE_SORTS = ['uid_asc', 'uid_desc', 'name_asc', 'name_desc'] as const;
+export type NativeIdentitySort = typeof NATIVE_SORTS[number];
+export interface NativeIdentityQuery {
+  readonly search: string;
+  readonly clubUid: number | null;
+  readonly sort: NativeIdentitySort;
+}
+export const DEFAULT_NATIVE_QUERY: NativeIdentityQuery = { search: '', clubUid: null, sort: 'uid_asc' };
 
 interface NativeIndexSummary {
   readonly gameDbVersion: number;
@@ -28,6 +36,11 @@ export interface NativeSourceSelection {
       readonly gameDate: string | null;
     } | null;
     readonly database: NativeIndexSummary;
+    readonly managedHumans: readonly DecodedSaveHuman[];
+    readonly languageDb: {
+      readonly fileName: string; readonly size: number; readonly sha256: string;
+      readonly version: number; readonly languageId: number;
+    } | null;
     readonly writeCapability: false;
   };
 }
@@ -44,6 +57,7 @@ export interface NativeIdentityPage {
   readonly kind: NativeEntityKind;
   readonly total: number;
   readonly offset: number;
+  readonly query: NativeIdentityQuery;
   readonly records: readonly NativeIdentity[];
 }
 
@@ -80,7 +94,7 @@ export function parseNativeSelection(value: unknown): NativeSourceSelection | nu
     throw new Error('Malformed native selection');
   }
   const source = value.source;
-  if (!exactKeys(source, ['path', 'fileName', 'size', 'sha256', 'compressed', 'memberCount', 'summary', 'database', 'writeCapability']) ||
+  if (!exactKeys(source, ['path', 'fileName', 'size', 'sha256', 'compressed', 'memberCount', 'summary', 'database', 'managedHumans', 'languageDb', 'writeCapability']) ||
       !text(source.path, 32767) || !source.path || !text(source.fileName, 255) || !source.fileName ||
       !integer(source.size, 1, 256 * 1024 * 1024) || typeof source.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/u.test(source.sha256) || typeof source.compressed !== 'boolean' ||
@@ -92,6 +106,16 @@ export function parseNativeSelection(value: unknown): NativeSourceSelection | nu
       !text(summary.databaseLabel, 512) || !text(summary.gameVersion, 128) || !date(summary.gameDate))) {
     throw new Error('Malformed native save summary');
   }
+  if (!Array.isArray(source.managedHumans) || source.managedHumans.length > 256 ||
+      !source.managedHumans.every(row => record(row) && exactKeys(row, ['personUid', 'personRowId', 'managerName', 'clubUid', 'clubName']) &&
+        nullableId(row.personUid) && nullableId(row.personRowId) && nullableId(row.clubUid) &&
+        text(row.managerName, 1024) && text(row.clubName, 1024))) throw new Error('Malformed native managed humans');
+  const lang = source.languageDb;
+  if (lang !== null && (!record(lang) || !exactKeys(lang, ['fileName', 'size', 'sha256', 'version', 'languageId']) ||
+      !text(lang.fileName, 255) || !lang.fileName || !integer(lang.size, 20, 128 * 1024 * 1024) ||
+      typeof lang.sha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(lang.sha256) ||
+      !(OBSERVED_FM2013_GAME_DB_VERSIONS as readonly number[]).includes(lang.version as number) ||
+      !integer(lang.languageId, 0, 0xffffffff))) throw new Error('Malformed native language database');
   return value as unknown as NativeSourceSelection;
 }
 
@@ -111,19 +135,27 @@ export function parseDetailEnvelope(value: unknown, id: string, kind: NativeEnti
   return value.record;
 }
 
-export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number): NativeIdentityPage {
-  if (!record(value) || !exactKeys(value, ['id', 'kind', 'total', 'offset', 'records']) ||
+export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number,
+  query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY): NativeIdentityPage {
+  if (!record(value) || !exactKeys(value, ['id', 'kind', 'total', 'offset', 'query', 'records']) ||
       !selectionId(id) || value.id !== id || value.kind !== kind || !NATIVE_ENTITY_KINDS.includes(kind) ||
       !count(value.total) || !count(value.offset) || value.offset !== offset || value.offset > value.total ||
       !integer(limit, 1, NATIVE_PAGE_LIMIT) || !Array.isArray(value.records) ||
-      value.records.length !== Math.min(limit, value.total - value.offset)) {
+      value.records.length !== Math.min(limit, value.total - value.offset) ||
+      !record(value.query) || !exactKeys(value.query, ['search', 'clubUid', 'sort']) ||
+      value.query.search !== query.search || value.query.clubUid !== query.clubUid || value.query.sort !== query.sort ||
+      !text(query.search, 512) || !nullableId(query.clubUid) || !NATIVE_SORTS.includes(query.sort)) {
     throw new Error('Malformed native identity page');
   }
+  const seen = new Set<number>();
   let previousUid: number | null = null;
   for (const row of value.records) {
-    if (!validNativeIdentity(row) || (previousUid !== null && row.uid <= previousUid)) {
+    if (!validNativeIdentity(row) || seen.has(row.uid) || (query.clubUid !== null && row.clubUid !== query.clubUid) ||
+        (previousUid !== null && ((query.sort === 'uid_asc' && row.uid <= previousUid) ||
+          (query.sort === 'uid_desc' && row.uid >= previousUid)))) {
       throw new Error('Malformed native identity');
     }
+    seen.add(row.uid);
     previousUid = row.uid;
   }
   return value as unknown as NativeIdentityPage;

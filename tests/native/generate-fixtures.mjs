@@ -1,16 +1,19 @@
 import './register-typescript.mjs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { writeFile } from 'node:fs/promises';
 
 const { buildSyntheticFm2013Save, SYNTHETIC_TEST_HMAC_KEY } =
   await import('../../packages/domain/src/fm2013-offline/synthetic.ts');
-const { parseFm2013Container, extractFm2013Member, parseSaveGameSummary } =
+const { parseFm2013Container, extractFm2013Member, parseSaveGameSummary, parseHumansMember, mergeHumanManagers } =
   await import('../../packages/domain/src/fm2013-offline/afe-container.ts');
 const { parseFm2013GameDb } = await import('../../packages/domain/src/fm2013-offline/game-db-parser.ts');
 const { OBSERVED_FM2013_GAME_DB_VERSIONS } = await import('../../packages/domain/src/fm2013-offline/types.ts');
 const { SAVE_COMPATIBILITY_PROFILES } = await import('../../packages/domain/src/save-compatibility.ts');
 
+const { buildSyntheticFm2013LangDb, parseFm2013LangDb, applyLangDbToSaveDatabase } =
+  await import('../../packages/domain/src/fm2013-offline/lang-db.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -22,6 +25,8 @@ for (const profile of SAVE_COMPATIBILITY_PROFILES.filter(profile => profile.fami
   }
 }
 cases.push({ file: 'without-summary.fm', spec: { omitSummary: true } });
+cases.push({ file: 'without-humans.fm', spec: { humanRowIds: null } });
+cases.push({ file: 'unresolved-humans.fm', spec: { humanRowIds: [-1, 123456789] } });
 for (const gameDbVersion of OBSERVED_FM2013_GAME_DB_VERSIONS) {
   for (const compressed of [false, true]) cases.push({
     file: `schema-${gameDbVersion.toString(16)}-${compressed ? 'compressed' : 'plain'}.fm`,
@@ -65,7 +70,51 @@ cases.push({ file: 'organization-aggregation.fm', spec: {
     { clubRow: 0, uid: 9902, teamType: 0, reputation: 6000 }
   ]
 } });
+// Populate the skipped tables independently of the Rust reader and put English second.
+function multiLanguageWithAllTables(first, english) {
+  const u32 = value => { const bytes = Buffer.alloc(4); bytes.writeUInt32LE(value); return bytes; };
+  const byte = value => Buffer.from([value]);
+  const str = value => Buffer.concat([u32(value.length), Buffer.from(value + '\0', 'utf16le')]);
+  const plain = str('Skipped name');
+  const tagged = Buffer.concat([plain, byte(0)]);
+  const list = Buffer.concat([byte(2), plain, plain]);
+  const record = (...fields) => Buffer.concat([u32(1), u32(123), ...fields]);
+  const raw = inflateSync(english.subarray(18));
+  // Retained fixture tables have variable length; scan their known counts/strings for boundaries.
+  let cursor = 0;
+  const take = bytes => { const start = cursor; cursor += bytes; return raw.subarray(start, cursor); };
+  const count = () => take(4).readUInt32LE();
+  const skipString = () => { const length = count(); if (length > 0) take(2 * length + 2); };
+  const retained = table => {
+    const start = cursor;
+    const rows = count();
+    for (let i = 0; i < rows; i++) {
+      take(4); skipString(); take(1);
+      if (table !== 6) { skipString(); take(1); }
+      if (table === 8) skipString();
+    }
+    return raw.subarray(start, cursor);
+  };
+  const city = retained(0);
+  take(5 * 4);
+  const stadium = retained(6);
+  take(4);
+  const competition = retained(8);
+  const block = deflateSync(Buffer.concat([
+    city, record(tagged, tagged, tagged, tagged, plain),
+    record(tagged, plain, plain, tagged, tagged, list),
+    record(tagged, tagged), record(tagged, tagged, plain, plain, list),
+    record(tagged, tagged), stadium, record(tagged, tagged, tagged), competition,
+    record(plain, list), record(byte(0), list, byte(0), list), record(tagged),
+    record(tagged, tagged), record(plain, plain, plain, plain, u32(0)), record(tagged)
+  ]));
+  const other = first.subarray(18);
+  return Buffer.concat([english.subarray(0, 9), byte(2), u32(7), u32(17),
+    u32(8), u32(17 + other.length), other, block]);
+}
+
 const manifest = [];
+const languageCases = [];
 for (const { file, spec } of cases) {
   const bytes = await buildSyntheticFm2013Save(spec);
   const container = await parseFm2013Container(bytes);
@@ -95,7 +144,7 @@ for (const { file, spec } of cases) {
   const personDetails = {
     player: gameDb.players.map(row => ({
       identity: identities.player.find(identity => identity.uid === row.uid),
-      ...biography(row), birthCityUid: row.birthCityUid, teamUid: row.teamUid, teamType: row.teamType,
+      ...biography(row), birthCityUid: row.birthCityUid, birthCityName: row.birthCityName ?? null, teamUid: row.teamUid, teamType: row.teamType,
       positionSummary: row.positionSummary, positions: row.positions, attributes: row.attributes,
       leftFoot: row.leftFoot, rightFoot: row.rightFoot, heightCm: row.heightCm, weightKg: row.weightKg,
       morale: row.morale, marketValueGbp: row.marketValueGbp, intCaps: row.intCaps, intGoals: row.intGoals,
@@ -113,19 +162,44 @@ for (const { file, spec } of cases) {
     }))
   };
   const organizationDetails = {
-    club: gameDb.clubs.map(({ uid, rowId: _rowId, fullName: _fullName, ...facts }) => ({ identity: identities.club.find(row => row.uid === uid), ...facts })),
+    club: gameDb.clubs.map(({ uid, rowId: _rowId, fullName: _fullName, ...facts }) => ({ identity: identities.club.find(row => row.uid === uid), ...facts, cityName: facts.cityName ?? null })),
     team: gameDb.teams.map(({ uid, rowId: _rowId, ownerClubUid: _ownerClubUid, ownerClubName: _ownerClubName, ...facts }) => ({ identity: identities.team.find(row => row.uid === uid), ...facts })),
-    stadium: gameDb.stadiums.map(({ uid, rowId: _rowId, customName: _customName, ...facts }) => ({ identity: identities.stadium.find(row => row.uid === uid), ...facts })),
+    stadium: gameDb.stadiums.map(({ uid, rowId: _rowId, customName: _customName, ...facts }) => ({ identity: identities.stadium.find(row => row.uid === uid), ...facts, cityName: facts.cityName ?? null })),
     nation: gameDb.nations.map(({ uid, rowId: _rowId, fullName: _fullName, ...facts }) => ({ identity: identities.nation.find(row => row.uid === uid), ...facts })),
-    competition: gameDb.competitions.map(({ uid, rowId: _rowId, customName: _customName, ...facts }) => ({ identity: identities.competition.find(row => row.uid === uid), ...facts }))
+    competition: gameDb.competitions.map(({ uid, rowId: _rowId, customName: _customName, ...facts }) => ({ identity: identities.competition.find(row => row.uid === uid), ...facts, shortName: facts.shortName ?? null }))
   };
   const database = { gameDbVersion: gameDb.gameDbVersion, headerGameDate: gameDb.headerGameDate, counts: gameDb.counts, checksumVerified: true };
   const summaryBytes = await extractFm2013Member(bytes, container, 'save_game_summary.dat');
   const summary = summaryBytes && parseSaveGameSummary(summaryBytes);
+  const humanBytes = await extractFm2013Member(bytes, container, 'humans.dat');
+  const managedHumans = mergeHumanManagers(summary?.humans ?? [], humanBytes ? parseHumansMember(humanBytes) : [],
+    rowId => gameDb.staffByRowId.get(rowId) ?? null);
+  if (file === 'organization-boundaries.fm') {
+    const other = await buildSyntheticFm2013LangDb({ cities: [[500, 'Wrong language']], stadiums: [], competitions: [] });
+    for (const [languageFile, spec] of [
+      ['language.dat', { cities: [[500, 'Thành phố A'], [501, 'Harborport']],
+        stadiums: [[8000, 'Sân A'], [8001, 'Must not overwrite'], [8002, 'Sân C']],
+        competitions: [[7001, 'Liga', 'LGA']] }],
+      ['language-replacement.dat', { cities: [[501, 'New Harbor']], stadiums: [[8002, 'New Stadium']], competitions: [] }]
+    ]) {
+      const single = await buildSyntheticFm2013LangDb(spec);
+      const language = languageFile === 'language.dat' ? multiLanguageWithAllTables(other, single) : single;
+      const lookup = await parseFm2013LangDb(language);
+      const enriched = applyLangDbToSaveDatabase({ ...gameDb, source: {} }, lookup);
+      const fields = {
+        player: enriched.players.map(row => ({ uid: row.uid, birthCityName: row.birthCityName ?? null })),
+        club: enriched.clubs.map(row => ({ uid: row.uid, cityName: row.cityName ?? null })),
+        stadium: enriched.stadiums.map(row => ({ uid: row.uid, name: row.customName, cityName: row.cityName ?? null, nameProvenance: row.nameProvenance })),
+        competition: enriched.competitions.map(row => ({ uid: row.uid, name: row.customName, shortName: row.shortName ?? null, nameProvenance: row.nameProvenance }))
+      };
+      await writeFile(join(directory, languageFile), language, { flag: 'wx' });
+      languageCases.push({ file: languageFile, sha256: sha(language), size: language.length, fields });
+    }
+  }
   await writeFile(join(directory, file), bytes, { flag: 'wx' });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, organizationDetails,
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, organizationDetails, managedHumans,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({
-  fixtures: manifest, syntheticKey: Array.from(SYNTHETIC_TEST_HMAC_KEY)
+  fixtures: manifest, languageCases, syntheticKey: Array.from(SYNTHETIC_TEST_HMAC_KEY)
 }), { flag: 'wx' });

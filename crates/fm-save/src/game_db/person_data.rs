@@ -390,6 +390,7 @@ pub struct StaffPrivate {
 #[serde(rename_all = "camelCase")]
 pub struct PlayerDetail {
     pub identity: EntityIdentity,
+    birth_city_name: Option<String>,
     #[serde(flatten)]
     biography: PersonBiography,
     positions: Ratings,
@@ -433,6 +434,7 @@ impl DatabaseIndex {
         let a = b.ability;
         Some(PlayerDetail {
             identity: identity.clone(),
+            birth_city_name: self.city_name(row.biography.birth_city_uid),
             biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
             position_summary: position_summary(&positions),
             positions,

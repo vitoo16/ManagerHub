@@ -2,12 +2,15 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    Selection, SelectionSession, SessionEntityDetail, SessionError, SessionIdentityPage,
-    open_selected_path,
+    IdentityQuery, Selection, SelectionSession, SessionEntityDetail, SessionError,
+    SessionIdentityPage, open_language_path, open_selected_path,
 };
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tauri::{
     AppHandle, Emitter, Manager, State, WebviewWindowBuilder,
@@ -23,6 +26,7 @@ const OPEN_REQUESTED: &str = "managerhub-open-requested";
 struct Picker {
     session: Mutex<SelectionSession>,
     operation: Mutex<Option<Arc<AtomicBool>>>,
+    query_in_flight: AtomicBool,
 }
 
 struct OpenOperation {
@@ -38,7 +42,50 @@ impl Drop for OpenOperation {
     }
 }
 
+impl OpenOperation {
+    fn choose(
+        &self,
+        app: &AppHandle,
+        label: &str,
+        extension: &str,
+    ) -> Result<Option<PathBuf>, SessionError> {
+        app.dialog()
+            .file()
+            .add_filter(label, &[extension])
+            .blocking_pick_file()
+            .map(|chosen| chosen.into_path().map_err(|_| SessionError::InvalidPath))
+            .transpose()
+    }
+
+    fn publish(
+        &self,
+        update: impl FnOnce(&mut SelectionSession) -> Result<Selection, SessionError>,
+    ) -> Result<Selection, SessionError> {
+        let _operation = self.picker.operation.lock().map_err(|_| SessionError::Io)?;
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(SessionError::Cancelled);
+        }
+        let mut session = self.picker.session.lock().map_err(|_| SessionError::Io)?;
+        update(&mut session)
+    }
+}
+
+struct QueryOperation(Arc<Picker>);
+
+impl Drop for QueryOperation {
+    fn drop(&mut self) {
+        self.0.query_in_flight.store(false, Ordering::Release);
+    }
+}
+
 impl Picker {
+    fn begin_query(self: &Arc<Self>) -> Result<QueryOperation, SessionError> {
+        self.query_in_flight
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .map_err(|_| SessionError::Busy)?;
+        Ok(QueryOperation(self.clone()))
+    }
+
     fn begin(self: &Arc<Self>) -> Result<OpenOperation, SessionError> {
         let mut operation = self.operation.lock().map_err(|_| SessionError::Io)?;
         if operation.is_some() {
@@ -60,27 +107,42 @@ async fn pick_save(
 ) -> Result<Option<Selection>, SessionError> {
     let job = state.inner().begin()?;
     tauri::async_runtime::spawn_blocking(move || {
-        let chosen = app
-            .dialog()
-            .file()
-            .add_filter("Football Manager", &["fm"])
-            .blocking_pick_file();
-        let Some(chosen) = chosen else {
+        let Some(path) = job.choose(&app, "Football Manager", "fm")? else {
             return Ok(None);
         };
-        let path = chosen.into_path().map_err(|_| SessionError::InvalidPath)?;
         let opened = open_selected_path(&path, &job.cancelled)?;
-        // Check cancellation under the same operation lock as cancel_selection before publishing.
-        let selection = {
-            let _operation = job.picker.operation.lock().map_err(|_| SessionError::Io)?;
-            if job.cancelled.load(Ordering::Relaxed) {
-                return Err(SessionError::Cancelled);
-            }
-            let mut session = job.picker.session.lock().map_err(|_| SessionError::Io)?;
-            session.select(opened)?.clone()
-        };
+        let selection = job.publish(|session| session.select(opened).cloned())?;
         update_title(&app, Some(&selection));
         Ok(Some(selection))
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
+async fn pick_language_db(
+    id: String,
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<Selection>, SessionError> {
+    let job = state.inner().begin()?;
+    {
+        let session = job.picker.session.lock().map_err(|_| SessionError::Io)?;
+        if session
+            .selected()
+            .is_none_or(|selection| selection.id != id)
+        {
+            return Err(SessionError::StaleSelection);
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = job.choose(&app, "Football Manager language database", "dat")? else {
+            return Ok(None);
+        };
+        let opened = open_language_path(&path, &job.cancelled)?;
+        Ok(Some(job.publish(|session| {
+            session.attach_language(&id, opened).cloned()
+        })?))
     })
     .await
     .map_err(|_| SessionError::Io)?
@@ -93,18 +155,24 @@ fn selected_save(state: State<'_, Arc<Picker>>) -> Result<Option<Selection>, Ses
 }
 
 #[tauri::command]
-fn query_native_identities(
+async fn query_native_identities(
     id: String,
     kind: EntityKind,
+    query: IdentityQuery,
     offset: usize,
     limit: usize,
     state: State<'_, Arc<Picker>>,
 ) -> Result<SessionIdentityPage, SessionError> {
-    state
-        .session
-        .lock()
-        .map_err(|_| SessionError::Io)?
-        .page(&id, kind, offset, limit)
+    let job = state.inner().begin_query()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = job.0.session.try_lock().map_err(|err| match err {
+            std::sync::TryLockError::WouldBlock => SessionError::Busy,
+            std::sync::TryLockError::Poisoned(_) => SessionError::Io,
+        })?;
+        session.query(&id, kind, query, offset, limit)
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
 }
 
 #[tauri::command]
@@ -197,6 +265,7 @@ fn main() {
         .manage(Arc::new(Picker::default()))
         .invoke_handler(tauri::generate_handler![
             pick_save,
+            pick_language_db,
             selected_save,
             query_native_identities,
             query_native_detail,
