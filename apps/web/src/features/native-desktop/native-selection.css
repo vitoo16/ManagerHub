@@ -1,0 +1,17 @@
+.native-save-selection {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+
+.native-save-selection__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.native-save-selection p { margin: 0; }
+.native-save-selection__detail { display: grid; gap: 4px; min-width: 0; }
+.native-save-selection__path { overflow-wrap: anywhere; }

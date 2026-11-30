@@ -1,3 +1,4 @@
+import { isTauri } from '@tauri-apps/api/core';
 import { setAppLocale } from './i18n';
 import { useTranslation } from 'react-i18next';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -24,6 +25,7 @@ import { useDialogFocus } from './useDialogFocus';
 import type { OpenPlayerDataset } from './usePlayerLibrary';
 import './app.css';
 
+const NativeSaveSelection = lazy(() => import('./features/native-desktop/NativeSaveSelection'));
 const Overview = lazy(() => import('./features/overview/Overview'));
 const SaveInspector = lazy(() => import('./features/save-library/SaveInspector'));
 const Systems = lazy(() => import('./features/systems/Systems'));
@@ -834,6 +836,7 @@ export default function App() {
       )}
 
       <main ref={viewScope} className="main-area" id="main-content" tabIndex={-1}>
+        {isTauri() && <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection/></Suspense>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>

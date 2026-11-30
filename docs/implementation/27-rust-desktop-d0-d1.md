@@ -1,0 +1,86 @@
+# Rust desktop migration — D0/D1 implementation and D2 container foundation
+
+**Date:** 2026-11-30  
+**Accepted source baseline:** `main@8429a92e626ce3ba7711323c9955fe431d8dffab`, merge PR #136.  
+**Candidate branch:** `feat/rust-desktop-d0-d1`. Candidate commit/tree identity is recorded on the pull request; this file describes the tested content, not a Windows release receipt.
+
+## Gate status
+
+| Gate | Implementation evidence | Acceptance status |
+|---|---|---|
+| D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
+| D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
+| D2 | Rust AFE v4 directory, streaming AES-128-CTR/zlib, HMAC footer contract, source fingerprint/identity and selection lifecycle | Partial: byte-level fixture differential passed; full game_db table decode, indexed native DB, paged entity access and cutover not implemented |
+| D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
+
+No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
+
+## D0 — preserved inventory
+
+The [27-module catalogue](../product/01-full-feature-catalog.md), [acceptance ledger](05-feature-acceptance-ledger.md) and [migration contract §6](26-rust-desktop-feature-preservation.md#6-phạm-vi-27-module-feature-preservation-matrix) are the authoritative full feature inventory, not duplicated here. Verified baseline routes and owners:
+
+| Module IDs | Existing source/behavior retained | Evidence |
+|---|---|---|
+| MH-01, MH-02, MH-05 | `App.tsx`, `features/save-library/`, `fm2013-offline/{index,afe-container,binary-reader,game-db-parser,lang-db,projection,validation}.ts`; worker decode, Save Library, Explorer, mode/source safety | Existing offline-decoder/admission and save-inspection tests; new native selection/codec tests for MH-01/05 |
+| MH-03 | `features/save-session/`, `editor-transactions.ts`, `writer.ts`; player/staff/club/stadium editing, CA/PA, mass/presets, draft, Undo/Redo and Save As preview | Existing writer/transaction/scalar/preset/navigation tests unchanged; no new writer path |
+| MH-04 | `features/historical-snapshots/`, historical capture/validation/storage | Existing historical snapshot tests and E2E unchanged |
+| MH-06, MH-09, MH-14, MH-15 | Player Lab, shared role registry, development/ability/training engines | Existing domain/workbench/react tests unchanged |
+| MH-07, MH-08, MH-10, MH-11, MH-16, MH-17, MH-20 | Squad Workspace, tactics, diagnostics/advisor, set pieces, optimizer and Matchday | Existing optimizer/tactics/set-piece/matchday/regression tests unchanged |
+| MH-12, MH-13, MH-19, MH-21, MH-22, MH-23, MH-25 | Recruitment, shortlist, club planning, finance/contract/continuity scenarios | Existing domain/report/scouting/planning tests unchanged |
+| MH-18, MH-24, MH-26 | Match review, offline staff perspectives and source-aware reports | Existing training/match review/staff briefing tests unchanged |
+| MH-27 | Existing shared assets, language, settings, IndexedDB and artifact libraries | Existing tests; added native host, typed IPC, VI/EN, lock-provenance and staging checks |
+
+Baseline source contains **58** TypeScript test files (384 Vitest tests), **24** Node test files (138 tests: 59 AFE, 76 FM2013, 3 CI), and **4** Playwright spec files (214 registered cases). Exact paths are reproducible via `git ls-tree -r --name-only 8429a92` filtered by `.test.ts`, `.test.mjs`, and `.spec.ts`. Node 24.22.3 on Linux x86_64 ran the unmodified baseline lint/format/typecheck, all 384+138 tests, and build/budget successfully. Startup assets 445.3 KiB raw / 138.3 KiB gzip-sum; 234.4 KiB fonts. This is not Windows acceptance.
+
+## D1/D2 changed ownership
+
+- Root Cargo workspace, pinned Rust **1.96.0**, Tauri/CLI/API **2.13.0**, locked Cargo/npm graphs. `apps/desktop/src-tauri` is a Windows host built from the existing Vite renderer. The packaged custom protocol is local; the Vite server is development only. Source includes NSIS + MSI configuration with an offline WebView2 installer mode; distribution builds/signature/installation remain unverified.
+- `crates/fm-save`: bounded recursive AFE directory, strict UTF-16, exact zlib stream consumption, non-overlap/extent guards, streaming decrypt/inflate into a caller-bounded sink, optional signing-context HMAC verification and summary metadata. No embedded game key. The reader does not infer edition support or fully decoded football records from metadata.
+- `crates/save-session`: dialog-supplied absolute path, .fm/regular file/size/reparse and ADS guards, canonicalization, read-only Windows sharing while inspecting, SHA-256 streamed in 64 KiB blocks, same-file handle identity + size/mtime recheck, cancellation, one current metadata selection and stale-close rejection. Read handles released after inspection. The future D2 authoritative source capability/database lifecycle (including retained file identity, external watcher, revisioned queries) is not claimed.
+- `apps/desktop/src-tauri/src/main.rs` and `capabilities/main.json`: main window only, native File / Ctrl+O dialog, constrained four application commands, no renderer-supplied paths, no FS/shell/write permissions, local navigation/CSP, allowlisted reference links opened externally. No renderer source bytes or full object graph transferred. Only bounded metadata returned. Async blocking work admits one operation and can cancel without replacing previous selection.
+- `apps/web/src/features/native-desktop`: native-only lazy panel + typed/runtime-validated JSON contract, VI/EN status/errors, native file title/path and clear "metadata only" copy. Existing Save Library remains the full legacy fallback. No rewritten/removed screens or domain rules. Existing browser data is untouched; migration of browser data into native storage is pending D3.
+- `tests/native` generates synthetic inputs via the existing TS oracle, with actual Rust serializer-to-TS wire validation. `crates/save-session/tests/differential.rs` checks 21 cases (10 baseline AFE build labels × compressed/uncompressed, plus omitted summary), all root member byte SHA-256, source SHA, directory metadata, summary and HMAC against existing TS code. This is container parity only, not the seven game_db schema variants, all entity fields or independent in-game verification. Rust negative tests cover corrupt/truncated/oversized directory/member inputs, nested/overlap/unsafe labels, expansion/trailing bytes, missing summary, wrong key and byte tamper, invalid/symlink path, stale close and cancellation. No game or private save used.
+- `ci/local-pipeline.json`, `scripts/local-ci.mjs`, `local-stage-release.mjs`, `desktop-smoke.ps1`: all original 10 Release stages remain, now 16 stages. Adds Rust toolchain/fmt/clippy/test, locked Tauri package, startup/UIA and sampled full-process-tree memory/CPU smoke; fails on runtime Node/listening TCP port, unavailable WebView2, resource budget violation, or lingering isolated WebView2 processes. New provenance hashes Cargo.lock and rust-toolchain.toml and stages only the current installer version; tests reject stale/ambiguous installers. Full profile adds the four Rust stages. Quick remains development-only. Windows script and actual packager have not run here.
+
+## Actual verification
+
+| Command (candidate, Linux unless noted) | Result |
+|---|---|
+| `npm run lint`, `npm run format:check`, `npm run typecheck` | PASS |
+| `npm test` | PASS: 387/387 Vitest (59 files), 140/140 Node (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: 445.8/450 KiB raw, 138.4/150 KiB gzip-sum, font/chunk gates pass |
+| `npx playwright test --list` | 214 registered in 4 files; no browser run |
+| `npx playwright install chromium` | BLOCKED: CDN HTTP 403; system Chromium launcher has no binary |
+| `cargo fmt --all -- --check` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 6 tests including 21 synthetic differential cases; 0 failures |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target check, including host test source |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target release compile/typecheck with built local frontend assets |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS native core benchmark executable |
+| `node scripts/local-ci.mjs --profile release --list` | 16 stages registered; combined Release deliberately NOT RUN |
+
+The initial Windows cross-check needed an actual `llvm-rc` resource compiler; after installing the Debian LLVM-19 tool locally, cross-target checks passed with GNU-host/MSVC-target warnings. No Windows executable link, installer, installed WebView2 runtime, native UI/IPC end-to-end, p95 latency, real game or release acceptance claim is made. Two Windows host unit tests are cross-target compiled, not executed.
+
+## Resource measurements (partial, not desktop acceptance)
+
+Used the existing synthetic generation/measurement script from the [architecture performance audit](../engineering/architecture-performance-audit-2026-11-30.md#appendix-reproducible-synthetic-benchmarks) with temporary paths. Node baseline run includes full decoded graphs/projections:
+
+| Synthetic players | Decode | RSS decoded base | RSS base + structured clone + 2 projections | RSS after optimizer |
+|---|---:|---:|---:|---:|
+| 10,000 | 328.3 ms | 153.84 MiB | 189.47 MiB | 212.24 MiB |
+| 30,000 | 421.6 ms | 273.19 MiB | 351.30 MiB | 402.79 MiB |
+
+Native benchmark command: build the release example as above, run `target/release/examples/read_benchmark <synthetic.fm>` three times per fixture; Linux child `resource.getrusage(RUSAGE_CHILDREN)` collected peak RSS and user+system CPU per invocation. The example reads SHA/identity/metadata then measures archive+streaming game_db extraction into a sink. The generator is excluded from each measured child invocation.
+
+| Synthetic players | Full source bytes / game_db bytes | Inspection range | Archive + member streaming range | Child peak RSS reported | Child CPU user+system |
+|---|---|---:|---:|---:|---:|
+| 10,000 | 613,272 / 6,240,113 | 0.58–1.27 ms | 3.75–3.84 ms | 8,448 KiB (8.25 MiB) | 0.0052–0.0064 s |
+| 30,000 | 1,814,680 / 18,695,713 | 1.39–2.08 ms | 11.49–12.29 ms | 8,448 KiB (8.25 MiB) | 0.0139–0.0155 s |
+
+**Not an apples-to-apples speedup:** the Rust stream does not parse/link/materialize the football database or render a WebView2 interface. The POSIX child's RSS reading can include launch overhead. No 10k/50k/150k loaded database budget, 2 GiB ceiling compliance, 200/350 MiB startup budget, native idle CPU or Windows process-tree result is certified. The required full acceptance runs await the actual Windows product and native database. All temporary generated fixtures used for benchmarks were removed.
+
+## Debt and next dependency
+
+This slice removes a potential full compressed/plaintext duplication from the Rust archive primitive, validates source identity and strict stream bounds, and provides one constrained native transport. It does not pretend the legacy browser fallback is resource-compliant. The original `PERF-01..07` full-database residency/worker cloning/eager projections/hidden workspace/undo/index issues remain until the D2/D3 cutover. No additional SQLite mirror, second role engine, experimental writer, runtime Node, research registry, or empty crates introduced.
+
+Next is porting the established `game-db-parser.ts` 51-table parser and exact schema/field contracts into Rust, proving semantic parity on all observed schema versions and the authorized corpus, then an owning session + bounded paged query/draft API consumed by the existing UI. Do not turn on native direct save or unrestricted Save As. D4 synthetic transaction/recovery and D5 independent career/build+field certification must precede any actual write. Keep all 27 modules and seven phases. Do not merge as accepted or run final release solely based on these checks.

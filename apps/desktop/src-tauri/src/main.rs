@@ -1,0 +1,256 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use managerhub_save_session::{Selection, SelectionSession, SessionError, inspect_selected_path};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use tauri::{
+    AppHandle, Emitter, Manager, State, WebviewWindowBuilder,
+    menu::{Menu, MenuItem, Submenu},
+    webview::NewWindowResponse,
+};
+use tauri_plugin_dialog::DialogExt;
+
+const MAIN: &str = "main";
+const OPEN_REQUESTED: &str = "managerhub-open-requested";
+
+#[derive(Default)]
+struct Picker {
+    session: Mutex<SelectionSession>,
+    operation: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+struct OpenOperation {
+    picker: Arc<Picker>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for OpenOperation {
+    fn drop(&mut self) {
+        if let Ok(mut operation) = self.picker.operation.lock() {
+            *operation = None;
+        }
+    }
+}
+
+impl Picker {
+    fn begin(self: &Arc<Self>) -> Result<OpenOperation, SessionError> {
+        let mut operation = self.operation.lock().map_err(|_| SessionError::Io)?;
+        if operation.is_some() {
+            return Err(SessionError::Busy);
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        *operation = Some(cancelled.clone());
+        Ok(OpenOperation {
+            picker: self.clone(),
+            cancelled,
+        })
+    }
+}
+
+#[tauri::command]
+async fn pick_save(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<Selection>, SessionError> {
+    let job = state.inner().begin()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = app
+            .dialog()
+            .file()
+            .add_filter("Football Manager", &["fm"])
+            .blocking_pick_file();
+        let Some(chosen) = chosen else {
+            return Ok(None);
+        };
+        let path = chosen.into_path().map_err(|_| SessionError::InvalidPath)?;
+        let source = inspect_selected_path(&path, &job.cancelled)?;
+        // Check cancellation under the same operation lock as cancel_selection before publishing.
+        let selection = {
+            let _operation = job.picker.operation.lock().map_err(|_| SessionError::Io)?;
+            if job.cancelled.load(Ordering::Relaxed) {
+                return Err(SessionError::Cancelled);
+            }
+            let mut session = job.picker.session.lock().map_err(|_| SessionError::Io)?;
+            session.select(source)?.clone()
+        };
+        update_title(&app, Some(&selection));
+        Ok(Some(selection))
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
+fn selected_save(state: State<'_, Arc<Picker>>) -> Result<Option<Selection>, SessionError> {
+    let session = state.session.lock().map_err(|_| SessionError::Io)?;
+    Ok(session.selected().cloned())
+}
+
+#[tauri::command]
+fn close_selected(
+    id: String,
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<(), SessionError> {
+    let operation = state.operation.lock().map_err(|_| SessionError::Io)?;
+    if operation.is_some() {
+        return Err(SessionError::Busy);
+    }
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .close(&id)?;
+    drop(operation);
+    update_title(&app, None);
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_selection(state: State<'_, Arc<Picker>>) -> Result<(), SessionError> {
+    let operation = state.operation.lock().map_err(|_| SessionError::Io)?;
+    if let Some(cancelled) = operation.as_ref() {
+        cancelled.store(true, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+fn update_title(app: &AppHandle, selection: Option<&Selection>) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        let title = selection.map_or_else(
+            || "ManagerHub".to_owned(),
+            |value| {
+                format!(
+                    "ManagerHub — .fm inspection / Kiểm tra: {}",
+                    value.source.file_name
+                )
+            },
+        );
+        if let Err(error) = window.set_title(&title) {
+            eprintln!("Could not update native window title: {error}");
+        }
+    }
+}
+
+fn reference_link(url: &tauri::Url) -> bool {
+    if url.scheme() != "https"
+        || url.port().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    match url.host_str() {
+        Some("github.com") => url.path().starts_with("/vitoo16/ManagerHub/"),
+        Some(
+            "www.fmscout.com"
+            | "community.sports-interactive.com"
+            | "fromthemarshesfm.wordpress.com"
+            | "fm-base.co.uk",
+        ) => true,
+        _ => false,
+    }
+}
+
+fn local_navigation(url: &tauri::Url) -> bool {
+    (url.scheme() == "http" && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+        || (url.scheme() == "tauri" && url.host_str() == Some("localhost"))
+        || (cfg!(debug_assertions)
+            && url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.port() == Some(4173))
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(Picker::default()))
+        .invoke_handler(tauri::generate_handler![
+            pick_save,
+            selected_save,
+            close_selected,
+            cancel_selection
+        ])
+        .setup(|app| {
+            let window = app
+                .config()
+                .app
+                .windows
+                .first()
+                .ok_or("Missing main window configuration")?;
+            WebviewWindowBuilder::from_config(app, window)?
+                .on_navigation(local_navigation)
+                .on_new_window(|url, _| {
+                    if reference_link(&url)
+                        && let Err(error) =
+                            tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+                    {
+                        eprintln!("Could not open external reference: {error}");
+                    }
+                    NewWindowResponse::Deny
+                })
+                .build()?;
+            let open = MenuItem::with_id(
+                app,
+                "open-save",
+                "Open save… / Mở tệp…",
+                true,
+                Some("Ctrl+O"),
+            )?;
+            let file = Submenu::with_items(app, "File / Tệp", true, &[&open])?;
+            app.set_menu(Menu::with_items(app, &[&file])?)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == "open-save"
+                && let Err(error) = app.emit_to(MAIN, OPEN_REQUESTED, ())
+            {
+                eprintln!("Could not deliver native open request: {error}");
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("ManagerHub desktop runtime failed");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_admits_one_operation_and_releases_cancelled_job() {
+        let picker = Arc::new(Picker::default());
+        let job = picker.begin().unwrap();
+        assert!(matches!(picker.begin(), Err(SessionError::Busy)));
+        job.cancelled.store(true, Ordering::Relaxed);
+        drop(job);
+        let next = picker.begin().unwrap();
+        assert!(!next.cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn navigation_stays_local_and_only_documentation_opens_externally() {
+        let url = |value: &str| tauri::Url::parse(value).unwrap();
+        assert!(local_navigation(&url("http://tauri.localhost/index.html")));
+        assert!(!local_navigation(&url(
+            "http://tauri.localhost:9000/index.html"
+        )));
+        assert!(!local_navigation(&url(
+            "https://github.com/vitoo16/ManagerHub"
+        )));
+        assert!(!local_navigation(&url("file:///C:/private.fm")));
+        assert!(reference_link(&url(
+            "https://github.com/vitoo16/ManagerHub/tree/main/docs"
+        )));
+        assert!(reference_link(&url(
+            "https://www.fmscout.com/a-guide-to-current-ability-in-football-manager.html"
+        )));
+        assert!(!reference_link(&url("https://github.com/other/repo")));
+        assert!(!reference_link(&url(
+            "https://www.fmscout.com.example.net/"
+        )));
+        assert!(!reference_link(&url("https://private@www.fmscout.com/")));
+        assert!(!reference_link(&url("http://www.fmscout.com/")));
+    }
+}

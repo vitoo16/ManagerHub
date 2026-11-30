@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const sourceScript = fileURLToPath(new URL('./local-ci.mjs', import.meta.url));
+const stageScript = fileURLToPath(new URL('./local-stage-release.mjs', import.meta.url));
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const fixtureEnv = { ...process.env };
 const localGitVariables = execFileSync('git', ['rev-parse', '--local-env-vars'], {
@@ -24,12 +25,15 @@ function fixture(run, stageCommand = 'node --version') {
     mkdirSync(join(root, 'scripts'));
     mkdirSync(join(root, 'ci'));
     writeFileSync(join(root, 'scripts', 'local-ci.mjs'), readFileSync(sourceScript));
+    writeFileSync(join(root, 'scripts', 'local-stage-release.mjs'), readFileSync(stageScript));
     writeFileSync(join(root, 'tracked.txt'), 'initial\n');
     writeFileSync(join(root, '.gitignore'), '.local-ci/\n');
     writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion":3}\n');
+    writeFileSync(join(root, 'Cargo.lock'), 'pinned-native-lock\n');
+    writeFileSync(join(root, 'rust-toolchain.toml'), 'pinned-toolchain\n');
     const config = { repository: 'fixture/managerhub', nodeMajor: Number(process.versions.node.split('.')[0]),
       stages: [{ id: 'fixture-stage', command: stageCommand }],
-      profiles: { quick: ['fixture-stage'], release: ['fixture-stage'] } };
+      profiles: { quick: ['fixture-stage'], release: ['fixture-stage'] }, nativeInputs: ['Cargo.lock', 'rust-toolchain.toml'] };
     writeFileSync(join(root, 'ci', 'local-pipeline.json'), JSON.stringify(config) + '\n');
     git(root, ['init', '-q']);
     git(root, ['config', '--local', 'core.autocrlf', 'false']);
@@ -64,6 +68,8 @@ test('clean Local CI embeds exact commit, lockfile/profile hashes and stage log 
   assert.equal(summary.source.sameInputsAtEnd, true);
   assert.equal(summary.source.ciConfigSha256, sha(readFileSync(join(root, 'ci', 'local-pipeline.json'))));
   assert.equal(summary.source.packageLockSha256, sha(readFileSync(join(root, 'package-lock.json'))));
+  assert.equal(summary.source.nativeInputSha256['Cargo.lock'], sha(readFileSync(join(root, 'Cargo.lock'))));
+  assert.equal(summary.source.nativeInputSha256['rust-toolchain.toml'], sha(readFileSync(join(root, 'rust-toolchain.toml'))));
   assert.equal(summary.stages[0].status, 'passed');
   assert.equal(summary.stages[0].logSha256, sha(readFileSync(join(runDir, summary.stages[0].logfile))));
 }));
@@ -92,3 +98,44 @@ test('moving HEAD during a passing stage makes overall CI fail closed', () => fi
   assert.equal(summary.success, false);
   assert.equal(summary.acceptanceEligible, false);
 }, 'git -c user.email=ci@example.invalid -c user.name=CI commit -q --allow-empty -m moved-during-ci'));
+
+test('changing a native lock input during a passing stage invalidates CI', () => fixture(root => {
+  const result = launch(root, 'quick');
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  const { summary } = latest(root, 'quick');
+  assert.equal(summary.stages[0].status, 'passed');
+  assert.equal(summary.source.sameInputsAtEnd, false);
+  assert.equal(summary.acceptanceEligible, false);
+}, `node -e "require('fs').appendFileSync('Cargo.lock', 'changed')"`));
+
+
+test('release staging selects current desktop version and rejects ambiguous installers', () => fixture(root => {
+  const configPath = join(root, 'ci', 'local-pipeline.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  config.releaseOutputs = ['web-dist'];
+  config.desktopBundle = { directory: 'bundle', config: 'desktop.json' };
+  writeFileSync(configPath, JSON.stringify(config));
+  writeFileSync(join(root, 'desktop.json'), JSON.stringify({ productName: 'ManagerHub', version: '0.1.0',
+    bundle: { targets: ['nsis', 'msi'] } }));
+  writeFileSync(join(root, '.gitignore'), '.local-ci/\nweb-dist/\nbundle/\n');
+  mkdirSync(join(root, 'web-dist'));
+  writeFileSync(join(root, 'web-dist', 'index.html'), '<html></html>');
+  mkdirSync(join(root, 'bundle', 'nsis'), { recursive: true });
+  mkdirSync(join(root, 'bundle', 'msi'), { recursive: true });
+  writeFileSync(join(root, 'bundle', 'nsis', 'ManagerHub_0.1.0_x64-setup.exe'), 'fixture');
+  writeFileSync(join(root, 'bundle', 'msi', 'ManagerHub_0.1.0_x64_en-US.msi'), 'fixture');
+  writeFileSync(join(root, 'bundle', 'nsis', 'ManagerHub_0.0.1_x64-setup.exe'), 'stale');
+  git(root, ['add', '.']);
+  git(root, ['-c', 'user.email=ci@example.invalid', '-c', 'user.name=CI Fixture', 'commit', '-qm', 'release fixture']);
+  const stage = () => spawnSync(process.execPath, [join(root, 'scripts', 'local-stage-release.mjs')],
+    { cwd: root, encoding: 'utf8', windowsHide: true, env: fixtureEnv });
+  const result = stage();
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const releaseRoot = join(root, '.local-ci', 'releases');
+  const directory = join(releaseRoot, readdirSync(releaseRoot)[0]);
+  const receipt = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'));
+  assert.equal(receipt.files.length, 3);
+  assert(!receipt.files.some(path => path.includes('0.0.1')));
+  writeFileSync(join(root, 'bundle', 'nsis', 'ManagerHub_0.1.0_arm64-setup.exe'), 'ambiguous');
+  assert.notEqual(stage().status, 0);
+}));

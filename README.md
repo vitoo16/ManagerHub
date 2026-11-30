@@ -4,7 +4,7 @@
 
 **Project status (2026-11-30):** The current React/Vite implementation includes a unified offline FM2013 read session, Database Explorer, reversible editor drafts, and analysis/planning modules with explicit compatibility limits. Native writer is experimental and production remains preview-only. See the [acceptance ledger](docs/implementation/05-feature-acceptance-ledger.md) for current per-module status. No affiliation with Sports Interactive, SEGA, Football Manager or FMRTE.
 
-**Approved next architecture:** Rust-first Windows desktop application (Tauri 2 + existing React UI). Open and eventually save directly at a local .fm path, only after writer certification and consent; preserve all 27 modules and resource limits. [ADR](docs/implementation/25-rust-desktop-architecture-adr.md) · [Migration contract and DEV prompt](docs/implementation/26-rust-desktop-feature-preservation.md) · [Baseline performance audit](docs/engineering/architecture-performance-audit-2026-11-30.md). Native implementation and installer are pending, not already shipped.
+**Approved next architecture:** Rust-first Windows desktop application (Tauri 2 + existing React UI). Open and eventually save directly at a local .fm path, only after writer certification and consent; preserve all 27 modules and resource limits. [ADR](docs/implementation/25-rust-desktop-architecture-adr.md) · [Migration contract and DEV prompt](docs/implementation/26-rust-desktop-feature-preservation.md) · [Baseline performance audit](docs/engineering/architecture-performance-audit-2026-11-30.md). The first native host and AFE inspection slice is implemented; Windows installer launch, database ownership and writer certification remain pending. See [D0/D1 implementation evidence](docs/implementation/27-rust-desktop-d0-d1.md).
 
 ## Project documentation
 - [Docs Home](docs/README.md) — Business, System, Product and Engineering.
@@ -17,6 +17,23 @@
 
 ## Agent Skills are installed directly in GitHub
 **15 project-local skills are checked into `.agents/skills/` (11 pinned upstream + 4 original ManagerHub skills).** No installer is required to retrieve these skill files after cloning. See [installed skills and limitations](.agents/README.md), [upstream SHA lock](.agents/skills-lock.json) and [AGENTS.md](AGENTS.md). The external scripts were not executed, and Impeccable's optional engine/provider hooks require separate reviewed setup; application npm dependencies are not installed by simply cloning. The existing `scripts/install-agent-skills.ps1` is now an optional local refresh/agent-provider setup helper; it may replace vendored copies and should only be run deliberately.
+
+## Windows desktop candidate (D1)
+
+Use Windows x64 with Microsoft C++ Build Tools (MSVC and Windows SDK), WebView2, Node.js 24 and Rustup. The checked-in `rust-toolchain.toml`, `Cargo.lock` and `package-lock.json` pin the toolchain and dependency graph.
+
+```powershell
+npm ci
+npm run desktop:dev
+# Installed desktop Release candidate (NSIS EXE and MSI):
+npm run desktop:build
+# Individual Rust checks without running the combined Release profile:
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+Build-time downloads are required for toolchain/installer dependencies; the packaged renderer uses bundled local assets and no Node.js runtime or localhost server. The current native Open control/shortcut performs a read-only AFE metadata inspection and does **not** yet load football records into the shared Rust database. The existing Save Library retains full browser-decoder functionality during migration. No true game-save writing is enabled. The Windows release profile additionally requires desktop package/smoke evidence; a cross-target Rust check is not an installer acceptance result.
 
 ## Run the current web implementation (migration baseline)
 Requires Node.js 22.12+ and npm with registry access. CI uses Node.js 24 and `npm ci` against the committed root `package-lock.json` (npm workspaces); after changing declared dependencies, regenerate the lockfile with `npm install` and commit both the manifest and lockfile. Do not switch package managers solely to regenerate it.
