@@ -16,7 +16,7 @@ Request {snapshotId, tactic, phase, constraints, scoringWeights, personnelOverri
 Request {targetPlayerId, incumbentPlayers[], roleNeed, budgetParams, timeHorizon}. Result {verdict, confidence, improvementDelta, affordabilityState, knownCosts, unknownCosts, internalAlternatives, evidenceRefs}. No unconditional verdict where key cost is unknown.
 
 ## Editor (future)
-Request must include certified adapter/build, source hash, explicit field patch, user approval; response contains diff preview, new *copy* path, backup path, independent parser validation and rollback proof. Unsupported writer always returns disabled.
+Request must include certified adapter/build, source hash, explicit field patch, user approval; response contains diff preview, certified target path (direct original path with explicit confirmation, or Save As), backup path, independent validation and recovery proof. Until D5 certification the writer remains disabled/preview-only. The [native session contract](../implementation/26-rust-desktop-feature-preservation.md) owns the target typed IPC and revision checks. Unsupported writer always returns disabled.
 
 ## User journeys and states
 - Read save then inspect player then change roles then compare incumbent then save scenario/report; no source mutation.

@@ -2,6 +2,8 @@
 
 **Product requirement:** ALL 27 feature IDs in [catalogue](../product/01-full-feature-catalog.md). **No MVP or demo-only phase**, no artificial short feature list. Every phase is a medium-size set of production-grade vertical slices with a complete acceptance gate. Do not claim delivery dates without actual team and benchmark data. All phases share [execution charter](00-execution-charter.md), [Glass/Motion spec](03-liquid-glass-motion-spec.md), [agent prompts](02-agent-prompts.md), [agent skills](04-motion-skills-and-references.md).
 
+> **2026-11-30 migration overlay:** The owner-approved [Rust-first ADR](25-rust-desktop-architecture-adr.md) and [feature-preservation contract](26-rust-desktop-feature-preservation.md) define D0–D6 architecture gates. They preserve rather than reset these seven product phases; D0–D6 migration gate IDs are distinct from the Phase 4 work-package IDs. Execute targeted migration on existing code, not historical templates from scratch. Desktop is primary; native direct Ctrl+S requires exact-build/field certification and explicit confirmation; retain Save As. Current acceptance remains in the ledger.
+
 ## Whole program — architecture and dependency plan
 ```text
 Phase 1: Architecture, CI, foundations, Liquid Glass Design System, Motion
@@ -126,7 +128,7 @@ Work packages:
 - G3 Optional local game bridge research behind explicit capability toggle, protocol/version handshake, least privileges; never quietly memory patch.
 - G4 Finish external imports, settings, privacy/export workflows, plugins/edition catalogs, role customization and all module cross-navigation.
 - G5 Whole-product E2E journeys, parser fuzzing, AI red team, strong mode isolation, keyboard/contrast/reduced motion, user-supplied long names and localization edge cases.
-- G6 Profile large databases and animated formation transitions on low-power devices; remove jank, bundle bloat, duplicated logic and unused dependencies. Release packaging for web + desktop with signed builds if platform credentials available.
+- G6 Profile large databases and animated formation transitions on low-power devices; remove jank, bundle bloat, duplicated logic and unused dependencies. Release packaging for the installed Rust-first Windows desktop app, with signed builds if platform credentials available; preserve web renderer regression coverage during migration.
 - G7 Produce compatibility matrix, honest limitations, setup guide, changelog, evidence of tests, release/checklist and maintainability audit.
 
 **Gate:** all MH-01..MH-27 have acceptance records (complete vs verified-incompatible limited support), test suites green, user original never damaged; no undocumented stubs, fake data or known avoidable debt, signed release where permitted. Never call unsupported editor integration complete; report limitation transparently and continue research rather than bypass validation.

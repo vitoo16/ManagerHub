@@ -5,6 +5,7 @@ This file routes coding agents to **one source of truth per concern**. It is not
 ## Project mandate
 
 - Build the **full 27-module ManagerHub product (MH-01..MH-27)** across the existing **seven integration phases**. **No MVP** or fake production features.
+- **Owner-approved architecture (2026-11-30):** migrate this existing project to a Rust-first installed Windows app (Tauri 2 + shared React UI). Preserve every feature, all 27 modules, stored user data and existing tests. Read the [desktop ADR](docs/implementation/25-rust-desktop-architecture-adr.md) and [migration contract](docs/implementation/26-rust-desktop-feature-preservation.md) before desktop work; begin with D0/D1, not Phase 1 from scratch.
 - **FM2013** is the current native compatibility/research target. Other Football Manager editions and builds require independently verified adapters; do not silently transpose game rules between editions.
 - Keep original save files immutable until an exact-build writer has passed the certification and user-consent gates.
 - Never invent football data, verified CA/PA, source values, model accuracy, player access or native-reader capabilities. Label experimental capture, read-only research and estimated metrics honestly.
@@ -18,6 +19,9 @@ This file routes coding agents to **one source of truth per concern**. It is not
 | Product scope and module IDs | [Feature catalogue](docs/product/01-full-feature-catalog.md) |
 | Delivery phases and dependencies | [Seven-phase delivery plan](docs/implementation/01-full-delivery-plan.md) |
 | What is actually implemented / accepted | [Feature acceptance ledger](docs/implementation/05-feature-acceptance-ledger.md), verified against current source and CI |
+| Desktop target, decisions and save safety | [Rust desktop ADR](docs/implementation/25-rust-desktop-architecture-adr.md) |
+| Rust migration order, feature parity, resource gates and DEV handoff | [Migration contract](docs/implementation/26-rust-desktop-feature-preservation.md) |
+| Baseline performance findings | [Tech Lead performance audit](docs/engineering/architecture-performance-audit-2026-11-30.md) |
 | Engineering rules, architecture, security and quality gates | [Engineering execution charter](docs/implementation/00-execution-charter.md) |
 | Visual design and motion | [Design system](docs/product/02-design-system.md) and [Liquid Glass/motion spec](docs/implementation/03-liquid-glass-motion-spec.md) |
 | Football semantics and data/provenance | [Business docs](docs/business/README.md) and [System docs](docs/system/README.md) |
@@ -43,6 +47,6 @@ This file routes coding agents to **one source of truth per concern**. It is not
 
 ## Status vs aspirations
 
-The current repository uses **npm workspaces, React/Vite, TypeScript, browser storage and bounded read-only research**. Earlier plan/prompt examples discuss possible future Tauri, Rust, SQLite, pnpm and other packages. **These are architecture candidates, not instructions to replace existing implementations.** Changes to package manager, persistence engine or native runtime require an explicit architecture decision, migration plan and tests.
+The current repository uses **npm workspaces, React/Vite, TypeScript, browser storage, offline FM2013 reads and reversible draft editing**. The owner has approved the **Rust-first desktop target** in the ADR above. It supersedes older stack-candidate wording; it does not claim native code is implemented. Use the migration gates D0–D6 to carry current behavior into Rust, not a big-bang rewrite. Keep npm/React and the existing 27-module/seven-phase product plan. SQLite is a bounded disk-backed candidate subject to evidence; unrelated package-manager changes remain unapproved. Production writers remain preview-only until exact-field/build certification and explicit consent; then Ctrl+S at the original path is allowed through a verified backup/replacement transaction. No 4 GB RAM footprint is acceptable.
 
 Phase prompts are templates for **assigned remaining work**, not an instruction to rerun Phase 1 or overwrite current modules. Do not modify the seven-phase roadmap or 27-module scope during a documentation-only governance task.
