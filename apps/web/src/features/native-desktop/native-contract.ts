@@ -12,7 +12,7 @@ interface NativeIndexSummary {
   readonly checksumVerified: boolean;
 }
 
-// The native repository includes compact person fields, not yet the complete football database.
+// The native repository includes compact indexed entity facts, not yet the complete football database.
 export interface NativeSourceSelection {
   readonly id: string;
   readonly source: {
@@ -62,7 +62,7 @@ export const text = (value: unknown, maximum: number): value is string =>
 export const integer = (value: unknown, minimum: number, maximum: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 export const date = (value: unknown) => value === null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value));
-const count = (value: unknown): value is number => integer(value, 0, 2_000_000);
+export const count = (value: unknown): value is number => integer(value, 0, 2_000_000);
 export const signedId = (value: unknown): value is number => integer(value, -0x80000000, 0x7fffffff);
 export const selectionId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,19}$/u.test(value);
 
@@ -99,6 +99,16 @@ export function validNativeIdentity(value: unknown): value is NativeIdentity {
   return record(value) && exactKeys(value, ['uid', 'rowId', 'name', 'clubUid']) &&
     signedId(value.uid) && signedId(value.rowId) && (value.name === null || text(value.name, 1024)) &&
     (value.clubUid === null || signedId(value.clubUid));
+}
+
+export const nullableId = (value: unknown) => value === null || signedId(value);
+export const nullableRange = (value: unknown, min: number, max: number) => value === null || integer(value, min, max);
+
+export function parseDetailEnvelope(value: unknown, id: string, kind: NativeEntityKind, uid: number) {
+  if (!selectionId(id) || !signedId(uid) || !record(value) || !exactKeys(value, ['id', 'kind', 'record']) ||
+      value.id !== id || value.kind !== kind || !record(value.record) ||
+      !validNativeIdentity(value.record.identity) || value.record.identity.uid !== uid) return null;
+  return value.record;
 }
 
 export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number): NativeIdentityPage {

@@ -40,6 +40,31 @@ cases.push({ file: 'person-boundaries.fm', spec: {
     playingDataBytes: Uint8Array.from({ length: 69 }, (_, i) => (i * 13 + 1) % 121),
     personality: [0, 1, 20, 21, 5, 15, 9, 13], staffDataRow: 0 }
 ] } });
+cases.push({ file: 'organization-boundaries.fm', spec: {
+  competitionName: null,
+  clubs: [
+    { uid: 9001, fullName: 'Northbridge Athletic', shortName: '', nationRow: 0, yearFounded: 1799,
+      balanceGbp: -12345, transferBudgetGbp: 0, weeklyWageBudgetGbp: 0, reputation: 0,
+      financeType: 'basic', facilities: [0, 20, 21, 1], nickname: 'The Bridge', stadiumName: null, coordinates: [NaN, 181] },
+    { uid: 9002, fullName: 'Harbor City', shortName: 'Harbor', nationRow: 1, yearFounded: 2100,
+      balanceGbp: 0, transferBudgetGbp: -1, weeklyWageBudgetGbp: 0, reputation: 9999,
+      financeType: 'full', stadiumName: '  Harbor Park  ', coordinates: [90, -180], teamType: 1 },
+    { uid: 9003, fullName: 'No Finance', shortName: 'NF', nationRow: -1, yearFounded: 2101,
+      balanceGbp: 0, transferBudgetGbp: 0, weeklyWageBudgetGbp: 0, reputation: -1,
+      financeType: 'none', nationalTeam: true, stadiumName: '  ' }
+  ]
+} });
+cases.push({ file: 'organization-aggregation.fm', spec: {
+  clubs: Array.from({ length: 9 }, (_, i) => ({
+    uid: 9001 + i, fullName: `Synthetic Club ${i}`, shortName: i < 2 ? 'Twin name' : `Club ${i}`,
+    nationRow: i % 2, yearFounded: 1900, balanceGbp: 0, transferBudgetGbp: 0, weeklyWageBudgetGbp: 0,
+    reputation: 1000 + i, teamType: i === 0 ? 2 : 0
+  })),
+  extraTeams: [
+    { clubRow: 0, uid: 9901, teamType: 0, reputation: 5000 },
+    { clubRow: 0, uid: 9902, teamType: 0, reputation: 6000 }
+  ]
+} });
 const manifest = [];
 for (const { file, spec } of cases) {
   const bytes = await buildSyntheticFm2013Save(spec);
@@ -87,11 +112,18 @@ for (const { file, spec } of cases) {
         currentReputation: row.currentReputation, worldReputation: row.worldReputation }
     }))
   };
+  const organizationDetails = {
+    club: gameDb.clubs.map(({ uid, rowId: _rowId, fullName: _fullName, ...facts }) => ({ identity: identities.club.find(row => row.uid === uid), ...facts })),
+    team: gameDb.teams.map(({ uid, rowId: _rowId, ownerClubUid: _ownerClubUid, ownerClubName: _ownerClubName, ...facts }) => ({ identity: identities.team.find(row => row.uid === uid), ...facts })),
+    stadium: gameDb.stadiums.map(({ uid, rowId: _rowId, customName: _customName, ...facts }) => ({ identity: identities.stadium.find(row => row.uid === uid), ...facts })),
+    nation: gameDb.nations.map(({ uid, rowId: _rowId, fullName: _fullName, ...facts }) => ({ identity: identities.nation.find(row => row.uid === uid), ...facts })),
+    competition: gameDb.competitions.map(({ uid, rowId: _rowId, customName: _customName, ...facts }) => ({ identity: identities.competition.find(row => row.uid === uid), ...facts }))
+  };
   const database = { gameDbVersion: gameDb.gameDbVersion, headerGameDate: gameDb.headerGameDate, counts: gameDb.counts, checksumVerified: true };
   const summaryBytes = await extractFm2013Member(bytes, container, 'save_game_summary.dat');
   const summary = summaryBytes && parseSaveGameSummary(summaryBytes);
   await writeFile(join(directory, file), bytes, { flag: 'wx' });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails,
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, organizationDetails,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

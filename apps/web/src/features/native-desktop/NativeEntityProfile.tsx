@@ -1,0 +1,93 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@managerhub/ui';
+import { formatCurrencyGbp } from '../format-save-values';
+import NativePersonProfile from './NativePersonProfile';
+import type { NativeEntityKind } from './native-contract';
+import type { NativeEntityDetail, NativeOrganizationDetail } from './native-entity-contract';
+import { nativeSelection, nativeSelectionError } from './native-transport';
+
+type Fact = readonly [label: string, value: ReactNode];
+
+function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) => string): readonly Fact[] {
+  const provenance = (value: string) => t(value === 'decoded_save' ? 'Inline in save' : 'Not stored in .fm save');
+  switch (detail.kind) {
+    case 'club': {
+      const row = detail.record;
+      return [
+        ['Short name', row.shortName], ['Nickname', row.nickname || null],
+        ['Nation', row.nationName ?? row.nationUid], ['City UID', row.cityUid], ['Founded', row.yearFounded],
+        ['Professional status', row.professionalStatus],
+        ['Training facilities', row.trainingFacilities], ['Youth facilities', row.youthFacilities],
+        ['Youth coaching', row.youthCoaching], ['Youth recruitment', row.youthRecruitment],
+        ['Finance type', t({ basic: 'Basic', full: 'Full', none: 'None' }[row.financeType])],
+        ['Cash balance', formatCurrencyGbp(row.balanceGbp)],
+        ['Transfer budget', formatCurrencyGbp(row.transferBudgetGbp)],
+        ['Season transfer budget (£)', formatCurrencyGbp(row.transferBudgetSeasonGbp)],
+        ['Weekly wage bill', formatCurrencyGbp(row.weeklyWageBillGbp)],
+        ['Wage budget', formatCurrencyGbp(row.weeklyWageBudgetGbp)],
+        ['Reputation', row.firstTeamReputation], ['Stadium UID', row.primaryStadiumUid],
+        ['Competition UID', row.primaryCompUid], ['Player count', row.playerCount], ['Staff count', row.staffCount]
+      ];
+    }
+    case 'team': {
+      const row = detail.record;
+      return [
+        ['Type', t(row.isNationalTeam ? 'National Team' : 'Club Team')], ['Club', row.identity.name],
+        ['Team type', row.teamType], ['Reputation', row.reputation],
+        ['Competition UID', row.compUid], ['Stadium UID', row.stadiumUid], ['Manager UID', row.managerPersonUid]
+      ];
+    }
+    case 'stadium': {
+      const row = detail.record;
+      return [
+        ['Name source', provenance(row.nameProvenance)], ['Capacity', row.capacity],
+        ['Seating', row.seatingCapacity], ['Expansion', row.expansionCapacity],
+        ['Owner', row.ownerClubName ?? row.ownerClubUid], ['City UID', row.cityUid],
+        ['Latitude', row.latitude], ['Longitude', row.longitude]
+      ];
+    }
+    case 'nation': {
+      const row = detail.record;
+      return [['Short name', row.shortName], ['Club count', row.clubCount], ['Player count', row.playerCount], ['Staff count', row.staffCount]];
+    }
+    case 'competition': {
+      const row = detail.record;
+      return [['Name source', provenance(row.nameProvenance)], ['Teams count', row.teamCount], ['Sample clubs', row.sampleClubs.join(', ') || null]];
+    }
+  }
+}
+
+export default function NativeEntityProfile({ id, kind, uid, onClose }: {
+  readonly id: string; readonly kind: NativeEntityKind; readonly uid: number; readonly onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    void nativeSelection.detail(id, kind, uid).then(result => {
+      if (current) setDetail(result);
+    }).catch(err => {
+      if (current) setError(nativeSelectionError(err));
+    });
+    return () => { current = false; };
+  }, [id, kind, uid]);
+  const active = detail?.id === id && detail.kind === kind && detail.record.identity.uid === uid ? detail : null;
+  return <section className="native-save-selection__profile" aria-label={t('Native public profile')}>
+    <div className="native-save-selection__head">
+      <strong>{active?.record.identity.name ?? t('Native public profile')} · {uid}</strong>
+      <Button variant="quiet" onClick={onClose}>{t('Close native profile')}</Button>
+    </div>
+    {error && <p role="alert">{t(error)}</p>}
+    {!error && !active && <p role="status">{t('Loading native profile…')}</p>}
+    {active && (active.kind === 'player' || active.kind === 'staff' ? <NativePersonProfile detail={active}/> :
+      <dl className="native-save-selection__facts">
+        {organizationFacts(active, t).map(([label, value]) => <FactRow key={label} label={t(label)} value={value}/>)}
+      </dl>)}
+  </section>;
+}
+
+function FactRow({ label, value }: { readonly label: string; readonly value: ReactNode }) {
+  return <><dt>{label}</dt><dd>{value ?? '—'}</dd></>;
+}

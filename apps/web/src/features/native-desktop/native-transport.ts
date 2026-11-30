@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import { parseNativePage, parseNativeSelection, type NativeEntityKind } from './native-contract';
-import type { NativePersonKind } from './native-person-contract';
 export type { NativeSourceSelection } from './native-contract';
 
 export const nativeSelection = {
@@ -9,9 +8,9 @@ export const nativeSelection = {
   pick: () => invoke<unknown>('pick_save').then(parseNativeSelection),
   page: (id: string, kind: NativeEntityKind, offset: number, limit: number) =>
     invoke<unknown>('query_native_identities', { id, kind, offset, limit }).then(value => parseNativePage(value, id, kind, offset, limit)),
-  person: async (id: string, kind: NativePersonKind, uid: number) => {
-    const { parseNativePerson } = await import('./native-person-contract');
-    return parseNativePerson(await invoke<unknown>('query_native_person', { id, kind, uid }), id, kind, uid);
+  detail: async (id: string, kind: NativeEntityKind, uid: number) => {
+    const { parseNativeEntity } = await import('./native-entity-contract');
+    return parseNativeEntity(await invoke<unknown>('query_native_detail', { id, kind, uid }), id, kind, uid);
   },
   close: (id: string) => invoke<void>('close_selected', { id }),
   cancel: () => invoke<void>('cancel_selection')

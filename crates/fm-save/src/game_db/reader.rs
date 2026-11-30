@@ -65,6 +65,13 @@ impl<'a> GameReader<'a> {
         self.check_cancel()?;
         Ok(i64::from(self.input.i32()?))
     }
+    pub(super) fn f32(&mut self) -> Result<f64, DecodeError> {
+        let bytes = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| DecodeError::CorruptDatabase)?;
+        Ok(f64::from(f32::from_le_bytes(bytes)))
+    }
     pub(super) fn date4(&mut self) -> Result<super::person_data::SaveDate, DecodeError> {
         Ok(super::person_data::SaveDate {
             day: self.i16()? as i16,

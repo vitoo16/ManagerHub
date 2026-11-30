@@ -1,3 +1,4 @@
+mod entity_data;
 mod layout;
 mod person_data;
 mod reader;
@@ -10,6 +11,10 @@ use std::{
 };
 
 use crate::{DecodeError, verify_game_db_hmac};
+pub use entity_data::{ClubDetail, CompetitionDetail, NationDetail, StadiumDetail, TeamDetail};
+use entity_data::{
+    OrganizationCounts, OrganizationIndex, OrganizationRows, RawClub, RawStadium, RawTeam,
+};
 use layout::{ClubBase, RawPersonBiography};
 use person_data::{Biography, PersonJob, PlayerBody, PlayerFacts, StaffBody, StaffFacts};
 pub use person_data::{PlayerDetail, ReadMode, StaffDetail};
@@ -80,20 +85,35 @@ pub struct IdentityPage<'a> {
     pub records: &'a [EntityIdentity],
 }
 
+#[derive(Debug)]
+struct IndexedFacts<T> {
+    identities: Vec<EntityIdentity>,
+    facts: Vec<T>,
+}
+
+impl<T> IndexedFacts<T> {
+    fn new(rows: Vec<(EntityIdentity, T)>) -> Result<Self, DecodeError> {
+        let (identities, facts) = ordered_facts(rows)?;
+        Ok(Self { identities, facts })
+    }
+
+    fn get(&self, uid: i32) -> Option<(&EntityIdentity, &T)> {
+        let i = self
+            .identities
+            .binary_search_by_key(&uid, |row| row.uid)
+            .ok()?;
+        Some((&self.identities[i], &self.facts[i]))
+    }
+}
+
 /// Read-only repository of indexed identities and compact person facts. The full member buffer is not retained.
 #[derive(Debug)]
 pub struct DatabaseIndex {
     summary: DatabaseIndexSummary,
     effective_game_date: Option<String>,
-    players: Vec<EntityIdentity>,
-    staff: Vec<EntityIdentity>,
-    player_facts: Vec<PlayerFacts>,
-    staff_facts: Vec<StaffFacts>,
-    clubs: Vec<EntityIdentity>,
-    teams: Vec<EntityIdentity>,
-    stadiums: Vec<EntityIdentity>,
-    nations: Vec<EntityIdentity>,
-    competitions: Vec<EntityIdentity>,
+    players: IndexedFacts<PlayerFacts>,
+    staff: IndexedFacts<StaffFacts>,
+    organizations: OrganizationIndex,
 }
 
 impl DatabaseIndex {
@@ -110,13 +130,9 @@ impl DatabaseIndex {
 
     fn rows(&self, kind: EntityKind) -> &[EntityIdentity] {
         match kind {
-            EntityKind::Player => &self.players,
-            EntityKind::Staff => &self.staff,
-            EntityKind::Club => &self.clubs,
-            EntityKind::Team => &self.teams,
-            EntityKind::Stadium => &self.stadiums,
-            EntityKind::Nation => &self.nations,
-            EntityKind::Competition => &self.competitions,
+            EntityKind::Player => &self.players.identities,
+            EntityKind::Staff => &self.staff.identities,
+            kind => self.organizations.rows(kind),
         }
     }
 
@@ -149,12 +165,6 @@ struct NamedRecord {
     ids: RecordId,
     name: String,
 }
-struct RawTeam {
-    ids: RecordId,
-    owner_club_row_id: i32,
-    is_national_team: bool,
-    team_type: u8,
-}
 struct RawPerson {
     ids: RecordId,
     name: RawPersonBiography,
@@ -169,10 +179,10 @@ struct IndexBuilder {
     table_counts: Vec<usize>,
     records: usize,
     text_bytes: usize,
-    clubs: Vec<ClubBase>,
+    clubs: Vec<RawClub>,
     competitions: Vec<NamedRecord>,
     nations: Vec<ClubBase>,
-    stadiums: Vec<NamedRecord>,
+    stadiums: Vec<RawStadium>,
     teams: Vec<RawTeam>,
     persons: Vec<RawPerson>,
     first_names: HashMap<i32, String>,
@@ -334,7 +344,10 @@ impl IndexBuilder {
         }
         let mut club_by_row = HashMap::new();
         for club in &self.clubs {
-            if club_by_row.insert(club.ids.row_id, club).is_some() {
+            if club_by_row
+                .insert(club.base.ids.row_id, &club.base)
+                .is_some()
+            {
                 return Err(DecodeError::CorruptDatabase);
             }
         }
@@ -371,6 +384,7 @@ impl IndexBuilder {
         let mut players = Vec::new();
         let mut staff = Vec::new();
         let mut humans = 0;
+        let mut organization_counts = OrganizationCounts::new(&self.teams);
         let mut nation_by_row = HashMap::new();
         for row in &self.nations {
             if nation_by_row.insert(row.ids.row_id, row.ids.uid).is_some() {
@@ -453,13 +467,20 @@ impl IndexBuilder {
                     .checked_mul(added)
                     .ok_or(DecodeError::SizeLimitExceeded)?,
             )?;
+            let row = identity(person.ids, Some(name), club_uid);
+            if player.is_some() {
+                organization_counts.add(&row, bio.nation_uid, true);
+            }
+            if staff_facts.is_some() {
+                organization_counts.add(&row, bio.nation_uid, false);
+            }
             match (player, staff_facts) {
                 (Some(p), Some(s)) => {
-                    players.push((identity(person.ids, Some(name.clone()), club_uid), p));
-                    staff.push((identity(person.ids, Some(name), club_uid), s));
+                    players.push((row.clone(), p));
+                    staff.push((row, s));
                 }
-                (Some(p), None) => players.push((identity(person.ids, Some(name), club_uid), p)),
-                (None, Some(s)) => staff.push((identity(person.ids, Some(name), club_uid), s)),
+                (Some(p), None) => players.push((row, p)),
+                (None, Some(s)) => staff.push((row, s)),
                 (None, None) => {}
             }
             if person.tag == 9 {
@@ -473,57 +494,59 @@ impl IndexBuilder {
         self.first_names = HashMap::new();
         self.second_names = HashMap::new();
         self.common_names = HashMap::new();
-        let (players, player_facts) = ordered_facts(players)?;
+        let players = IndexedFacts::new(players)?;
         check_cancel()?;
-        let (staff, staff_facts) = ordered_facts(staff)?;
+        let staff = IndexedFacts::new(staff)?;
         for name in self
             .clubs
             .iter()
-            .map(|row| &row.full_name)
-            .chain(self.nations.iter().map(|row| &row.full_name))
+            .flat_map(|row| {
+                [
+                    &row.base.full_name,
+                    &row.base.short_name,
+                    &row.base.six_letter_name,
+                    &row.nickname,
+                ]
+            })
+            .chain(
+                self.nations
+                    .iter()
+                    .flat_map(|row| [&row.full_name, &row.short_name]),
+            )
             .chain(self.stadiums.iter().map(|row| &row.name))
             .chain(self.competitions.iter().map(|row| &row.name))
         {
             check_identity_name(name)?;
         }
-        let clubs = self
-            .clubs
-            .into_iter()
-            .map(|row| identity(row.ids, Some(row.full_name), None))
-            .collect::<Vec<_>>();
-        let nations = self
-            .nations
-            .into_iter()
-            .map(|row| identity(row.ids, Some(row.full_name), None))
-            .collect::<Vec<_>>();
-        let to_identity = |row: NamedRecord| {
-            identity(row.ids, nonempty(row.name.trim()).map(str::to_owned), None)
-        };
-        let stadiums = self
-            .stadiums
-            .into_iter()
-            .map(to_identity)
-            .collect::<Vec<_>>();
-        let competitions = self
-            .competitions
-            .into_iter()
-            .map(to_identity)
-            .collect::<Vec<_>>();
-        let mut result = DatabaseIndex {
+        let organizations = OrganizationRows {
+            clubs: self.clubs,
+            teams: self.teams,
+            stadiums: self.stadiums,
+            nations: self.nations,
+            competitions: self.competitions,
+        }
+        .finish(
+            teams,
+            organization_counts,
+            &city_by_row,
+            &nation_by_row,
+            cancel,
+        )?;
+        let result = DatabaseIndex {
             effective_game_date: header_game_date.clone(),
             summary: DatabaseIndexSummary {
                 game_db_version: version,
                 header_game_date,
                 checksum_verified,
                 counts: EntityCounts {
-                    players: players.len(),
-                    staff: staff.len(),
+                    players: players.identities.len(),
+                    staff: staff.identities.len(),
                     humans,
-                    clubs: clubs.len(),
-                    teams: teams.len(),
-                    stadiums: stadiums.len(),
-                    nations: nations.len(),
-                    competitions: competitions.len(),
+                    clubs: organizations.rows(EntityKind::Club).len(),
+                    teams: organizations.rows(EntityKind::Team).len(),
+                    stadiums: organizations.rows(EntityKind::Stadium).len(),
+                    nations: organizations.rows(EntityKind::Nation).len(),
+                    competitions: organizations.rows(EntityKind::Competition).len(),
                     cities: self.table_counts[1],
                     awards: self.table_counts[0],
                     injuries: self.table_counts[6],
@@ -535,24 +558,8 @@ impl IndexBuilder {
             },
             players,
             staff,
-            player_facts,
-            staff_facts,
-            clubs,
-            teams,
-            stadiums,
-            nations,
-            competitions,
+            organizations,
         };
-        for rows in [
-            &mut result.clubs,
-            &mut result.teams,
-            &mut result.stadiums,
-            &mut result.nations,
-            &mut result.competitions,
-        ] {
-            check_cancel()?;
-            order_unique(rows, |row| row)?;
-        }
         check_cancel()?;
         Ok(result)
     }

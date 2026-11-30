@@ -8,11 +8,12 @@ if (!selection || selection.source.writeCapability !== false) throw new Error('N
 const page = parseNativePage(value.page, selection.id, 'player', 0, 3);
 if (page.total !== selection.source.database.counts.players) throw new Error('Native identity page count mismatch.');
 
-const { parseNativePerson } = await import('../../apps/web/src/features/native-desktop/native-person-contract.ts');
-for (const kind of ['player', 'staff']) {
-  const detail = value[kind];
+const { parseNativeEntity } = await import('../../apps/web/src/features/native-desktop/native-entity-contract.ts');
+if (new Set(value.details.map(detail => detail.kind)).size !== 7) throw new Error('Missing entity kinds.');
+for (const detail of value.details) {
+  const { kind } = detail;
   const uid = detail.record.identity.uid;
-  parseNativePerson(detail, selection.id, kind, uid);
+  parseNativeEntity(detail, selection.id, kind, uid);
   for (const rejected of [
     { ...detail, id: '99999' },
     { ...detail, record: { ...detail.record, private: null } },
@@ -20,7 +21,7 @@ for (const kind of ['player', 'staff']) {
     { ...detail, record: { ...detail.record, identity: { ...detail.record.identity, uid: uid + 1 } } }
   ]) {
     let accepted = false;
-    try { parseNativePerson(rejected, selection.id, kind, uid); accepted = true; } catch {}
-    if (accepted) throw new Error('Native person contract accepted a stale or widened response.');
+    try { parseNativeEntity(rejected, selection.id, kind, uid); accepted = true; } catch {}
+    if (accepted) throw new Error('Native entity contract accepted a stale or widened response.');
   }
 }

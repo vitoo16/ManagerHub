@@ -815,6 +815,8 @@ export default {
   "Inspect role inputs": "Xem dữ liệu vai trò",
   "Observed:": "Đã có:",
   "None": "Không có",
+  "Latitude": "Vĩ độ",
+  "Longitude": "Kinh độ",
   "Each candidate is scored against the same observed role attributes. Scores require at least 65% weighted attribute coverage. Declared positions are shown separately and do not establish positional familiarity. Scores are provisional ManagerHub role-fit estimates, not CA/PA, transfer value or a signing verdict.": "Tất cả ứng viên được chấm theo cùng bộ thuộc tính của vai trò đã chọn. Chỉ có điểm khi độ đầy đủ thuộc tính theo trọng số đạt ít nhất 65%. Vị trí khai báo được hiển thị riêng và chưa xác nhận mức độ quen vị trí. Điểm là ước tính phù hợp vai trò của ManagerHub, không phải CA/PA, giá chuyển nhượng hay kết luận mua cầu thủ.",
   "Mark candidates from this export, compare them in Player Lab and export a provisional scouting list.": "Đánh dấu cầu thủ từ dữ liệu đã xuất, so sánh trong Player Lab và xuất danh sách tuyển trạch tạm thời.",
   "Remove selected player from shortlist": "Bỏ cầu thủ đang chọn khỏi danh sách",

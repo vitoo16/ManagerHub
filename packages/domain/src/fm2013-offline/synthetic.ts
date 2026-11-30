@@ -113,6 +113,20 @@ export interface SyntheticClubSpec {
   readonly transferBudgetGbp: number;
   readonly weeklyWageBudgetGbp: number;
   readonly reputation: number;
+  readonly financeType?: 'basic' | 'full' | 'none';
+  readonly nickname?: string;
+  readonly facilities?: readonly [number, number, number, number];
+  readonly stadiumName?: string | null;
+  readonly coordinates?: readonly [number, number];
+  readonly nationalTeam?: boolean;
+  readonly teamType?: number;
+}
+
+interface SyntheticExtraTeam {
+  readonly clubRow: number;
+  readonly uid: number;
+  readonly teamType: number;
+  readonly reputation: number;
 }
 
 export interface SyntheticFm2013SaveSpec {
@@ -129,6 +143,8 @@ export interface SyntheticFm2013SaveSpec {
   readonly staffDataBytes?: readonly (Uint8Array | null)[];
   readonly signingKey?: Uint8Array;
   readonly omitSummary?: boolean;
+  readonly competitionName?: string | null;
+  readonly extraTeams?: readonly SyntheticExtraTeam[];
 }
 
 async function deflateZlib(bytes: Uint8Array): Promise<Uint8Array> {
@@ -241,7 +257,7 @@ function defaultSyntheticPlayers(): readonly SyntheticPlayerSpec[] {
 function buildSyntheticGameDb(spec: Required<Pick<
   SyntheticFm2013SaveSpec,
   'gameDbVersion' | 'gameDateDoy' | 'gameDateYear' | 'managerName' | 'managerClubRow'
->> & { clubs: readonly SyntheticClubSpec[]; players: readonly SyntheticPlayerSpec[]; staffDataBytes?: readonly (Uint8Array | null)[] }): Uint8Array {
+>> & { clubs: readonly SyntheticClubSpec[]; players: readonly SyntheticPlayerSpec[]; staffDataBytes?: readonly (Uint8Array | null)[]; competitionName?: string | null; extraTeams?: readonly SyntheticExtraTeam[] }): Uint8Array {
   const w = new BinaryWriter();
   const ver = spec.gameDbVersion;
   // Header: \x02\x01tad. + u16(ver) + u8(0)
@@ -270,36 +286,40 @@ function buildSyntheticGameDb(spec: Required<Pick<
   spec.clubs.forEach((club, rowId) => {
     w.u8(0); // tag=0 CLUB
     w.i32(club.nationRow); w.i32(-1); w.i32(club.nationRow); w.i32(rowId % 2); w.u8(0);
-    w.siStr(''); // nickname
-    w.u8(16); w.u8(15); w.u8(16); w.u16(club.yearFounded);
-    w.zeros(4); w.u8(1); w.u8(16); w.zeros(9);
+    w.siStr(club.nickname ?? '');
+    const [training, youth, coaching, recruitment] = club.facilities ?? [16, 15, 16, 16];
+    w.u8(training); w.u8(youth); w.u8(coaching); w.u16(club.yearFounded);
+    w.zeros(4); w.u8(1); w.u8(recruitment); w.zeros(9);
     w.i8(0); w.i8(0);
-    // fin_type = 1 (FINANCE_FULL)
-    w.i8(1);
-    w.i32(club.transferBudgetGbp);
-    w.i32(club.transferBudgetGbp);
-    w.zeros(21 * 4);
-    if (ver < 0x748) w.u8(0);
-    w.u8(0);
-    w.i32(0);
-    w.i32(Math.round(club.weeklyWageBudgetGbp * 0.8)); // weeklyWageBill
-    w.zeros(3 * 4);
-    if (ver >= 0x748) { w.i32(0); w.u8(0); }
-    w.zeros(4 * 4);
-    w.i32(club.weeklyWageBudgetGbp);
-    w.zeros(4 * 33 * 4 + 4 * 4 + 2);
-    w.i32(0); w.zeros(8 + 5); w.i32(0); w.zeros(3); w.date4(0, 1900); w.date4(0, 1900);
-    w.i8(0); w.i8(0);
-    w.date4(0, 1900); w.u8(0); w.zeros(13 * 4);
-    if (ver < 0x770) w.u8(0);
-    w.date4(0, 1900); w.i32(0);
-    if (ver >= 0x735) w.i32(0);
-    if (ver >= 0x770) w.i32(0);
-    // FINANCE_BASIC
-    w.i32(club.balanceGbp); w.zeros(4); w.date4(0, 1900); w.date4(0, 1900); w.date4(0, 1900);
-    if (ver >= 0x768) w.u8(0);
-    if (ver < 0x748) { w.i32(0); w.date4(0, 1900); }
-    w.i32(0); w.zeros(2); w.i32(0); w.i32(0); w.zeros(5 * 4); w.i32(0);
+    const finance = club.financeType ?? 'full';
+    w.i8({ full: 1, basic: 0, none: -1 }[finance]);
+    if (finance === 'full') {
+      w.i32(club.transferBudgetGbp);
+      w.i32(club.transferBudgetGbp);
+      w.zeros(21 * 4);
+      if (ver < 0x748) w.u8(0);
+      w.u8(0);
+      w.i32(0);
+      w.i32(Math.round(club.weeklyWageBudgetGbp * 0.8)); // weeklyWageBill
+      w.zeros(3 * 4);
+      if (ver >= 0x748) { w.i32(0); w.u8(0); }
+      w.zeros(4 * 4);
+      w.i32(club.weeklyWageBudgetGbp);
+      w.zeros(4 * 33 * 4 + 4 * 4 + 2);
+      w.i32(0); w.zeros(8 + 5); w.i32(0); w.zeros(3); w.date4(0, 1900); w.date4(0, 1900);
+      w.i8(0); w.i8(0);
+      w.date4(0, 1900); w.u8(0); w.zeros(13 * 4);
+      if (ver < 0x770) w.u8(0);
+      w.date4(0, 1900); w.i32(0);
+      if (ver >= 0x735) w.i32(0);
+      if (ver >= 0x770) w.i32(0);
+    }
+    if (finance !== 'none') {
+      w.i32(club.balanceGbp); w.zeros(4); w.date4(0, 1900); w.date4(0, 1900); w.date4(0, 1900);
+      if (ver >= 0x768) w.u8(0);
+      if (ver < 0x748) { w.i32(0); w.date4(0, 1900); }
+      w.i32(0); w.zeros(2); w.i32(0); w.i32(0); w.zeros(5 * 4); w.i32(0);
+    }
     // rest of CLUB
     w.i16(0); w.zeros(40);
     w.i8(0); w.i8(0); w.i8(0); w.i8(0);
@@ -323,8 +343,9 @@ function buildSyntheticGameDb(spec: Required<Pick<
 
   // T04 COMP (1)
   w.u32(1); w.u8(0);
-  w.u8(0); w.u8(0); w.u8(0); w.zeros(11); w.u8(4); // ct=4 inline name!
-  w.zeros(17); w.siStr('Premier Synthetic Division'); w.siStr('PSD');
+  w.u8(0); w.u8(0); w.u8(0); w.zeros(11); w.u8(spec.competitionName === null ? 0 : 4);
+  w.zeros(17);
+  if (spec.competitionName !== null) { w.siStr(spec.competitionName ?? 'Premier Synthetic Division'); w.siStr('PSD'); }
   w.zeros(16); w.u16(0); w.i16(0); w.u8(0); w.zeros(6);
   if (ver >= 0x758) w.i32(0);
   w.u8(0); w.i32(0); w.u8(0); w.u8(0); w.u8(0); w.i32(0);
@@ -422,10 +443,10 @@ function buildSyntheticGameDb(spec: Required<Pick<
     w.i32(55_000 - rowId * 15_000);
     w.i32(rowId); // ownerClubRowId
     w.zeros(1 + 4 + 4 + 3 + 4 + 10 + 1 + 40 + 1 + 4 + 4 + 2 + 2 + 2 + 2);
-    w.u8(0x10); // custom inline name flag
-    w.siStr(`${club.shortName} Park`);
+    w.u8(club.stadiumName === null ? 0 : 0x10);
+    if (club.stadiumName !== null) w.siStr(club.stadiumName ?? `${club.shortName} Park`);
     w.u8(0); w.i32(rowId % 2); w.i32(0); w.i16(200); w.date4(0, 1920);
-    w.f32(53.45); w.f32(-2.25);
+    w.f32(club.coordinates?.[0] ?? 53.45); w.f32(club.coordinates?.[1] ?? -2.25);
     w.dbRecord(rowId, 8000 + rowId);
   });
   w.tableFooter(8100);
@@ -433,17 +454,27 @@ function buildSyntheticGameDb(spec: Required<Pick<
   // T18 STADIUM_CHANGE, T19 STAGE_NAME
   w.emptyTable(); w.emptyTable();
 
-  // T20 TEAM (1 First Team per club)
+  // T20 TEAM
   const humanPersonRowId = spec.players.length + 1;
-  w.u32(spec.clubs.length); w.u8(0);
-  spec.clubs.forEach((club, rowId) => {
-    w.u8(10); // tag=10 TEAM
-    w.u8(0); // teamType=0 First Team
+  const teams = [
+    ...spec.clubs.map((club, clubRow) => ({ clubRow, uid: club.uid, teamType: club.teamType ?? 0, reputation: club.reputation })),
+    ...(spec.extraTeams ?? [])
+  ];
+  w.u32(teams.length); w.u8(0);
+  teams.forEach((team, rowId) => {
+    const club = spec.clubs[team.clubRow];
+    if (!club) throw new Error('Invalid synthetic team club row.');
+    w.u8(club.nationalTeam ? 11 : 10);
+    if (club.nationalTeam) {
+      w.zeros(18); w.i8(0); w.zeros(20);
+      w.zeros(98); w.i16(0); w.i8(0);
+    }
+    w.u8(team.teamType);
     w.u8(0);
-    w.i16(club.reputation); w.i16(club.reputation);
+    w.i16(team.reputation); w.i16(team.reputation);
     w.i32(0); // compRowId=0
     w.i32(0); w.i32(-1);
-    w.i32(rowId); // stadiumRowId
+    w.i32(team.clubRow); // stadiumRowId
     w.i32(rowId === spec.managerClubRow ? humanPersonRowId : -1); // manager
     w.i32(-1);
     w.zeros(29);
@@ -452,9 +483,9 @@ function buildSyntheticGameDb(spec: Required<Pick<
     w.i32(0); w.zeros(3);
     if (ver >= 0x766) w.i32(0);
     // TEAM_BASE
-    w.zeros(5); w.i32(rowId); // ownerClubRowId
+    w.zeros(5); w.i32(team.clubRow); // ownerClubRowId
     w.siStr(''); w.u8(0); w.siStr(''); w.u8(0);
-    w.dbRecord(rowId, club.uid);
+    w.dbRecord(rowId, team.uid);
   });
   w.tableFooter(9100);
 
@@ -717,7 +748,7 @@ export async function buildSyntheticFm2013Save(spec: SyntheticFm2013SaveSpec = {
   const managerClubShort = clubs[managerClubRow]?.shortName ?? clubs[0]?.shortName ?? 'Northbridge';
 
   const signingKey = spec.signingKey ?? SYNTHETIC_TEST_HMAC_KEY;
-  const unsignedGameDb = buildSyntheticGameDb({ gameDbVersion, gameDateDoy, gameDateYear, managerName, managerClubRow, clubs, players, staffDataBytes: spec.staffDataBytes });
+  const unsignedGameDb = buildSyntheticGameDb({ gameDbVersion, gameDateDoy, gameDateYear, managerName, managerClubRow, clubs, players, staffDataBytes: spec.staffDataBytes, competitionName: spec.competitionName, extraTeams: spec.extraTeams });
   const hmac = await computeGameDbHmacSha512(unsignedGameDb, signingKey);
   const signedGameDb = unsignedGameDb.slice();
   signedGameDb.set(hmac, signedGameDb.byteLength - 64);

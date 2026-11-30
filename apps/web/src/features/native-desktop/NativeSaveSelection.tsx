@@ -93,7 +93,7 @@ export default function NativeSaveSelection() {
       {busy && <Button variant="quiet" onClick={() => void cancel()}>{t('Cancel')}</Button>}
       {selected && !busy && <Button variant="quiet" onClick={() => void close()}>{t('Close selected file')}</Button>}
     </div>
-    <p>{t('The native session supports public player and staff details. Full module integration is still in progress.')}</p>
+    <p>{t('The native session supports read-only details for seven entity types. Full module integration is still in progress.')}</p>
     {busy && <p role="status" aria-live="polite">{t('Indexing selected local file…')}</p>}
     {error && <p role="alert">{t(error)}</p>}
     {selected && <div className="native-save-selection__detail" role="status" aria-live="polite">

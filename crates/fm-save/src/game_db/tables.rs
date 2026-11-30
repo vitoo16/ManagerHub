@@ -1,5 +1,6 @@
 use super::{
-    IndexBuilder, NamedRecord, RawTeam,
+    IndexBuilder, NamedRecord,
+    entity_data::{ClubFacilities, RawClub, RawStadium, RawTeam},
     layout::*,
     reader::{GameReader, RecordId},
 };
@@ -11,14 +12,26 @@ fn t02_city(r: &mut GameReader<'_>) -> Result<RecordId, DecodeError> {
     r.skip(13)?;
     r.record()
 }
-fn t03_club(r: &mut GameReader<'_>) -> Result<ClubBase, DecodeError> {
+fn t03_club(r: &mut GameReader<'_>) -> Result<RawClub, DecodeError> {
     let tag = r.u8()?;
     if tag == 0x0c {
         r.skip(9)?;
     }
-    r.skip(17)?;
-    r.skip_string()?;
-    r.skip(20)?;
+    let nation_row_id = r.i32()? as i32;
+    r.skip(8)?;
+    let city_row_id = r.i32()? as i32;
+    r.u8()?;
+    let nickname = r.string()?;
+    let training = r.u8()? as u8;
+    let youth = r.u8()? as u8;
+    let coaching = r.u8()? as u8;
+    let year = r.u16()? as u16;
+    r.skip(4)?;
+    let professional_status = r.u8()? as u8;
+    let recruitment = r.u8()? as u8;
+    r.skip(9)?;
+    let facilities = ClubFacilities::new(training, youth, coaching, recruitment);
+    let year_founded = (1800..=2100).contains(&year).then_some(year);
     let mut m = r.i8()?;
     if m > 0 {
         r.skip(m * 4)?;
@@ -27,14 +40,7 @@ fn t03_club(r: &mut GameReader<'_>) -> Result<ClubBase, DecodeError> {
     if m > 0 {
         r.skip(m * 4)?;
     }
-    let fin_type = r.i8()?;
-    if fin_type == 0 {
-        skip_finance_basic(r)?;
-    } else {
-        if fin_type == 1 {
-            skip_finance_full(r)?;
-        }
-    }
+    let finance = parse_finance(r)?;
     m = r.i16()?;
     if m > 0 {
         r.skip(m * 4)?;
@@ -91,7 +97,16 @@ fn t03_club(r: &mut GameReader<'_>) -> Result<ClubBase, DecodeError> {
         r.skip(m * 17)?;
     }
     let base = parse_club_base(r)?;
-    Ok(base)
+    Ok(RawClub {
+        base,
+        nation_row_id,
+        city_row_id,
+        nickname,
+        facilities,
+        year_founded,
+        professional_status,
+        finance,
+    })
 }
 fn t04_comp(r: &mut GameReader<'_>) -> Result<NamedRecord, DecodeError> {
     r.skip(14)?;
@@ -357,19 +372,36 @@ fn t16_sponsor(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
     r.skip(14)?;
     Ok(())
 }
-fn t17_stadium(r: &mut GameReader<'_>) -> Result<NamedRecord, DecodeError> {
-    r.skip(105)?;
+fn t17_stadium(r: &mut GameReader<'_>) -> Result<RawStadium, DecodeError> {
+    r.u8()?;
+    let capacity = r.i32()? as i32;
+    let seating_capacity = r.i32()? as i32;
+    let expansion_capacity = r.i32()? as i32;
+    r.i32()?;
+    let owner_club_row_id = r.i32()? as i32;
+    r.skip(84)?;
     let fl = r.u8()?;
     let custom_name = if (fl & 0x10) != 0 {
         r.string()?
     } else {
         "".to_owned()
     };
-    r.skip(23)?;
-    let rec = r.record()?;
-    Ok(NamedRecord {
-        ids: rec,
+    r.u8()?;
+    let city_row_id = r.i32()? as i32;
+    r.skip(10)?;
+    let latitude = r.f32()?;
+    let longitude = r.f32()?;
+    let ids = r.record()?;
+    Ok(RawStadium {
+        ids,
         name: custom_name,
+        owner_club_row_id,
+        city_row_id,
+        capacity,
+        seating_capacity,
+        expansion_capacity,
+        latitude: (latitude.is_finite() && latitude.abs() <= 90.0).then_some(latitude),
+        longitude: (longitude.is_finite() && longitude.abs() <= 180.0).then_some(longitude),
     })
 }
 fn t19_stage_name(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
@@ -393,7 +425,14 @@ fn t20_team(r: &mut GameReader<'_>) -> Result<RawTeam, DecodeError> {
         skip_club_history(r, true)?;
     }
     let team_type = r.u8()? as u8;
-    r.skip(58)?;
+    r.u8()?;
+    let reputation = r.i16()? as i16;
+    r.i16()?;
+    let comp_row_id = r.i32()? as i32;
+    r.skip(8)?;
+    let stadium_row_id = r.i32()? as i32;
+    let manager_person_row_id = r.i32()? as i32;
+    r.skip(33)?;
     let mut m = r.i16()?;
     if m > 0 {
         r.skip(m * 4)?;
@@ -449,6 +488,10 @@ fn t20_team(r: &mut GameReader<'_>) -> Result<RawTeam, DecodeError> {
         owner_club_row_id: owner_club_row_id as i32,
         is_national_team,
         team_type,
+        reputation,
+        comp_row_id,
+        stadium_row_id,
+        manager_person_row_id,
     })
 }
 fn t21_weather(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
@@ -536,7 +579,10 @@ pub(super) fn read_tables(
     index.skip_fixed_table(r, 71)?; // T01_AWARD
     index.cities = index.read_table(r, t02_city, |_| 0)?;
     index.clubs = index.read_table(r, t03_club, |row| {
-        row.full_name.len() + row.short_name.len()
+        row.base.full_name.len()
+            + row.base.short_name.len()
+            + row.base.six_letter_name.len()
+            + row.nickname.len()
     })?;
     index.competitions = index.read_table(r, t04_comp, |row| row.name.len())?;
     index.skip_table(r, t05_continent)?;
@@ -545,7 +591,7 @@ pub(super) fn read_tables(
     index.skip_table(r, t08_media_source)?;
     index.skip_table(r, t09_language)?;
     index.nations = index.read_table(r, t10_nation, |row| {
-        row.full_name.len() + row.short_name.len()
+        row.full_name.len() + row.short_name.len() + row.six_letter_name.len()
     })?;
     index.read_names(r)?;
     index.skip_fixed_table(r, 46)?; // T14_REGION

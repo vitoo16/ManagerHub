@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import NativePersonProfile from './NativePersonProfile';
+import NativeEntityProfile from './NativeEntityProfile';
 import { Button } from '@managerhub/ui';
 import { NATIVE_ENTITY_KINDS, type NativeEntityKind, type NativeIdentityPage } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
@@ -51,11 +51,9 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
     {!error && active?.total === 0 && <p>{t('No indexed records')}</p>}
     {active && active.total > 0 && <div className="native-save-selection__table"><table className="save-db-table">
         <thead><tr><th scope="col">{t('UID')}</th><th scope="col">{t('Name')}</th></tr></thead>
-        <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td>{kind === 'player' || kind === 'staff'
-          ? <Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button>
-          : row.name ?? '—'}</td></tr>)}</tbody>
+        <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td><Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button></td></tr>)}</tbody>
       </table></div>}
-    {active && selectedUid !== null && (kind === 'player' || kind === 'staff') &&
-      <NativePersonProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
+    {active && selectedUid !== null &&
+      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
   </div>;
 }

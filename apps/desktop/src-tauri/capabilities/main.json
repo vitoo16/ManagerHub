@@ -9,7 +9,7 @@
     "allow-pick-save",
     "allow-selected-save",
     "allow-query-native-identities",
-    "allow-query-native-person",
+    "allow-query-native-detail",
     "allow-close-selected",
     "allow-cancel-selection"
   ]

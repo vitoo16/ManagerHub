@@ -2,7 +2,7 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    Selection, SelectionSession, SessionError, SessionIdentityPage, SessionPersonDetail,
+    Selection, SelectionSession, SessionEntityDetail, SessionError, SessionIdentityPage,
     open_selected_path,
 };
 use std::sync::{
@@ -108,17 +108,17 @@ fn query_native_identities(
 }
 
 #[tauri::command]
-fn query_native_person(
+fn query_native_detail(
     id: String,
     kind: EntityKind,
     uid: i32,
     state: State<'_, Arc<Picker>>,
-) -> Result<SessionPersonDetail, SessionError> {
+) -> Result<SessionEntityDetail, SessionError> {
     state
         .session
         .lock()
         .map_err(|_| SessionError::Io)?
-        .person_detail(&id, kind, uid)
+        .entity_detail(&id, kind, uid)
 }
 
 #[tauri::command]
@@ -199,7 +199,7 @@ fn main() {
             pick_save,
             selected_save,
             query_native_identities,
-            query_native_person,
+            query_native_detail,
             close_selected,
             cancel_selection
         ])

@@ -19,8 +19,6 @@ export default {
   "Professional status code": "Mã trạng thái chuyên nghiệp",
   "Stadium editor sections": "Các mục chỉnh sửa sân vận động",
   "Seating cannot exceed total capacity. Reduce seating before reducing capacity.": "Số ghế không được vượt sức chứa. Hãy giảm số ghế trước khi giảm sức chứa.",
-  "Latitude": "Vĩ độ",
-  "Longitude": "Kinh độ",
   'Staff briefing': 'Báo cáo ban huấn luyện',
   'Tactical advisor': 'Cố vấn chiến thuật',
   'Offline rule-based alternatives. Each adjustment is tested separately on the current drawn shape against both rule sets. Fewer cautions do not mean a higher chance of winning.': 'Phương án theo quy tắc ngoại tuyến. Mỗi điều chỉnh được kiểm tra riêng trên sơ đồ hiện tại bằng cả hai bộ quy tắc. Ít cảnh báo hơn không đồng nghĩa dễ thắng hơn.',

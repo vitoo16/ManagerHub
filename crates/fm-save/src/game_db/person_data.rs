@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-use super::{DatabaseIndex, EntityIdentity, EntityKind};
+use super::{DatabaseIndex, EntityIdentity};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct SaveDate {
@@ -426,17 +426,13 @@ pub struct StaffDetail {
 
 impl DatabaseIndex {
     pub fn player_detail(&self, uid: i32, mode: ReadMode) -> Option<PlayerDetail> {
-        let index = self
-            .rows(EntityKind::Player)
-            .binary_search_by_key(&uid, |row| row.uid)
-            .ok()?;
-        let row = &self.player_facts[index];
+        let (identity, row) = self.players.get(uid)?;
         let p = &row.playing;
         let b = row.body;
         let positions = ratings(p, POSITIONS, position);
         let a = b.ability;
         Some(PlayerDetail {
-            identity: self.players[index].clone(),
+            identity: identity.clone(),
             biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
             position_summary: position_summary(&positions),
             positions,
@@ -466,14 +462,10 @@ impl DatabaseIndex {
         })
     }
     pub fn staff_detail(&self, uid: i32, mode: ReadMode) -> Option<StaffDetail> {
-        let index = self
-            .rows(EntityKind::Staff)
-            .binary_search_by_key(&uid, |row| row.uid)
-            .ok()?;
-        let row = &self.staff_facts[index];
+        let (identity, row) = self.staff.get(uid)?;
         let a = row.body.ability;
         Some(StaffDetail {
-            identity: self.staff[index].clone(),
+            identity: identity.clone(),
             biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
             is_human: row.is_human,
             attributes: row.attributes.map(|data| {

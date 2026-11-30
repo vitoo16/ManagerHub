@@ -48,12 +48,40 @@ describe('native selection IPC boundary', () => {
     const staff = { id: '7', kind: 'staff', record: { identity: { uid: 5, rowId: 1, name: 'Staff', clubUid: null },
       birthDate: null, calendarAge: null, teamType: null, primaryNationUid: null, birthCityUid: null, teamUid: null, isHuman: false, contract: null, attributes: null } };
     vi.mocked(invoke).mockResolvedValueOnce(staff);
-    await expect(nativeSelection.person('7', 'staff', 5)).resolves.toEqual(staff);
-    expect(invoke).toHaveBeenCalledWith('query_native_person', { id: '7', kind: 'staff', uid: 5 });
+    await expect(nativeSelection.detail('7', 'staff', 5)).resolves.toEqual(staff);
+    expect(invoke).toHaveBeenCalledWith('query_native_detail', { id: '7', kind: 'staff', uid: 5 });
     for (const record of [{ ...staff.record, private: null }, { ...staff.record, staffCa: 200 },
       { ...staff.record, attributes: { attacking: 21 } }, { ...staff.record, identity: { ...staff.record.identity, uid: 6 } }]) {
       vi.mocked(invoke).mockResolvedValueOnce({ ...staff, record });
-      await expect(nativeSelection.person('7', 'staff', 5)).rejects.toThrow('Malformed native person detail');
+      await expect(nativeSelection.detail('7', 'staff', 5)).rejects.toThrow('Malformed native person detail');
+    }
+  });
+
+  it('accepts only bounded, source-consistent organization detail responses', async () => {
+    const stadium = { id: '7', kind: 'stadium', record: {
+      identity: { uid: 5, rowId: 1, name: null, clubUid: null },
+      nameProvenance: 'not_stored_in_save', capacity: 0, seatingCapacity: 0, expansionCapacity: 150,
+      ownerClubUid: null, ownerClubName: null, cityUid: 7, latitude: null, longitude: -180
+    } };
+    vi.mocked(invoke).mockResolvedValueOnce(stadium);
+    await expect(nativeSelection.detail('7', 'stadium', 5)).resolves.toEqual(stadium);
+    expect(invoke).toHaveBeenCalledWith('query_native_detail', { id: '7', kind: 'stadium', uid: 5 });
+    for (const record of [
+      { ...stadium.record, latitude: 91 }, { ...stadium.record, longitude: Infinity },
+      { ...stadium.record, nameProvenance: 'decoded_save' }, { ...stadium.record, private: null }
+    ]) {
+      vi.mocked(invoke).mockResolvedValueOnce({ ...stadium, record });
+      await expect(nativeSelection.detail('7', 'stadium', 5)).rejects.toThrow();
+    }
+    const competition = { id: '7', kind: 'competition', record: {
+      identity: { uid: 5, rowId: 1, name: 'League', clubUid: null },
+      nameProvenance: 'decoded_save', teamCount: 8, sampleClubs: ['Club A', 'Club B']
+    } };
+    vi.mocked(invoke).mockResolvedValueOnce(competition);
+    await expect(nativeSelection.detail('7', 'competition', 5)).resolves.toEqual(competition);
+    for (const sampleClubs of [Array.from({ length: 7 }, (_, i) => String(i)), ['Club A', 'Club A']]) {
+      vi.mocked(invoke).mockResolvedValueOnce({ ...competition, record: { ...competition.record, sampleClubs } });
+      await expect(nativeSelection.detail('7', 'competition', 5)).rejects.toThrow();
     }
   });
 

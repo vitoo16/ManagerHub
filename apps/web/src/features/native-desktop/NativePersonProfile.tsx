@@ -1,39 +1,17 @@
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AttributePropertyGroup, Button } from '@managerhub/ui';
+import { AttributePropertyGroup } from '@managerhub/ui';
 import { ATTRIBUTE_GROUPS, ATTRIBUTE_LABELS } from '@managerhub/domain/player-import';
 import { POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
 import { formatCurrencyGbp } from '../format-save-values';
-import { nativeSelection, nativeSelectionError } from './native-transport';
-import type { NativePersonDetail, NativePersonKind } from './native-person-contract';
+import type { NativePersonDetail } from './native-person-contract';
 
-export default function NativePersonProfile({ id, kind, uid, onClose }: {
-  readonly id: string; readonly kind: NativePersonKind; readonly uid: number; readonly onClose: () => void;
-}) {
+export default function NativePersonProfile({ detail: active }: { readonly detail: NativePersonDetail }) {
   const { t } = useTranslation();
-  const [detail, setDetail] = useState<NativePersonDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let current = true;
-    void nativeSelection.person(id, kind, uid).then(result => {
-      if (current) setDetail(result);
-    }).catch(err => {
-      if (current) setError(nativeSelectionError(err));
-    });
-    return () => { current = false; };
-  }, [id, kind, uid]);
-  const active = detail?.id === id && detail.kind === kind && detail.record.identity.uid === uid ? detail : null;
-  const person = active?.record;
-  return <section className="native-save-selection__profile" aria-label={t('Native public profile')}>
-    <div className="native-save-selection__head">
-      <strong>{person?.identity.name ?? t('Native public profile')}</strong>
-      <Button variant="quiet" onClick={onClose}>{t('Close native profile')}</Button>
-    </div>
+  const person = active.record;
+  return <>
     <p>{t('Public details only; CA/PA and private fields remain unavailable.')}</p>
-    {error && <p role="alert">{t(error)}</p>}
-    {!error && !person && <p role="status">{t('Loading native profile…')}</p>}
-    {person && <dl className="native-save-selection__facts">
+    <dl className="native-save-selection__facts">
       <dt>{t('Birth date')}</dt><dd>{person.birthDate ?? '—'}</dd>
       <dt>{t('Age')}</dt><dd>{person.calendarAge ?? '—'}</dd>
       <dt>{t('Weekly wage')}</dt><dd>{formatCurrencyGbp(person.contract?.weeklyWageGbp)}</dd>
@@ -47,8 +25,8 @@ export default function NativePersonProfile({ id, kind, uid, onClose }: {
         <dt>{t('International caps')}</dt><dd>{active.record.intCaps}</dd>
         <dt>{t('International goals')}</dt><dd>{active.record.intGoals}</dd>
       </>}
-    </dl>}
-    {active?.kind === 'player' && <>
+    </dl>
+    {active.kind === 'player' && <>
       {Object.entries(ATTRIBUTE_GROUPS).map(([group, keys]) => <details key={group}>
         <summary>{t(group)}</summary>
         <AttributePropertyGroup title={t(group)} fields={keys.map(key => ({
@@ -61,11 +39,11 @@ export default function NativePersonProfile({ id, kind, uid, onClose }: {
         }))}/>
       </details>
     </>}
-    {active?.kind === 'staff' && (active.record.attributes ? <details>
+    {active.kind === 'staff' && (active.record.attributes ? <details>
       <summary>{t('Coaching, Scouting, Mental & Medical Attributes (1–20)')}</summary>
       <AttributePropertyGroup title={t('Attributes')} fields={STAFF_ATTR_KEYS.map(({ key, label }) => ({
         key, label: t(label), value: active.record.attributes?.[key]
       }))}/>
     </details> : <p>{t('No staff attributes in source')}</p>)}
-  </section>;
+  </>;
 }

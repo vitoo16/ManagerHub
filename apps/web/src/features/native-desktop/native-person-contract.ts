@@ -2,7 +2,7 @@ import { ATTRIBUTE_LABELS } from '@managerhub/domain/player-import';
 import type { DecodedPlayerContract, DecodedSavePlayer, DecodedStaffAttributes } from '@managerhub/domain/fm2013-offline';
 import { POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
-import { date, exactKeys, integer, record, selectionId, signedId, text, validNativeIdentity, type NativeIdentity } from './native-contract';
+import { date, exactKeys, integer, record, nullableId, nullableRange, parseDetailEnvelope, text, type NativeIdentity } from './native-contract';
 
 export type NativePersonKind = 'player' | 'staff';
 type NativeBiography = Pick<DecodedSavePlayer, 'birthDate' | 'calendarAge' | 'teamType' | 'primaryNationUid' | 'birthCityUid' | 'teamUid'>;
@@ -29,9 +29,7 @@ const playerKeys = [...commonKeys, 'positions', 'positionSummary', 'attributes',
 const staffKeys = [...commonKeys, 'isHuman', 'attributes'];
 const rating = (value: unknown) => integer(value, 1, 20);
 const uint8 = (value: unknown) => integer(value, 0, 255);
-const nullableId = (value: unknown) => value === null || signedId(value);
 const money = (value: unknown) => value === null || integer(value, 0, 0x7fffffff);
-const nullableRange = (value: unknown, min: number, max: number) => value === null || integer(value, min, max);
 const ratings = (value: unknown, keys: readonly string[]) =>
   record(value) && exactKeys(value, keys) && Object.values(value).every(rating);
 
@@ -44,10 +42,8 @@ function validContract(value: unknown) {
 /** Only the public native projection is accepted: extra data, even a private:null member, is rejected. */
 export function parseNativePerson(value: unknown, id: string, kind: NativePersonKind, uid: number): NativePersonDetail {
   const error = () => new Error('Malformed native person detail');
-  if (!selectionId(id) || !signedId(uid) || !record(value) || !exactKeys(value, ['id', 'kind', 'record']) ||
-      value.id !== id || value.kind !== kind || !record(value.record)) throw error();
-  const row = value.record;
-  if (!validNativeIdentity(row.identity) || row.identity.uid !== uid || !date(row.birthDate) ||
+  const row = parseDetailEnvelope(value, id, kind, uid);
+  if (!row || !date(row.birthDate) ||
       !nullableRange(row.calendarAge, 0, 350) || !nullableRange(row.teamType, 0, 255) || !nullableId(row.primaryNationUid) || !nullableId(row.birthCityUid) || !nullableId(row.teamUid) ||
       !validContract(row.contract)) throw error();
   if (kind === 'player') {

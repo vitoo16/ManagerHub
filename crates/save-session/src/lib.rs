@@ -7,9 +7,9 @@ use std::{
 
 pub use managerhub_fm_save::EntityKind;
 use managerhub_fm_save::{
-    Archive, DatabaseIndex, DatabaseIndexSummary, DecodeError, EntityIdentity, MAX_GAME_DB_BYTES,
-    MAX_SAVE_BYTES, PlayerDetail, ReadMode, SaveSummary, StaffDetail, parse_game_db_index,
-    parse_summary,
+    Archive, ClubDetail, CompetitionDetail, DatabaseIndex, DatabaseIndexSummary, DecodeError,
+    EntityIdentity, MAX_GAME_DB_BYTES, MAX_SAVE_BYTES, NationDetail, PlayerDetail, ReadMode,
+    SaveSummary, StadiumDetail, StaffDetail, TeamDetail, parse_game_db_index, parse_summary,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -94,16 +94,21 @@ pub struct SessionIdentityPage {
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "record", rename_all = "snake_case")]
-pub enum PersonDetail {
+pub enum EntityDetail {
     Player(PlayerDetail),
     Staff(StaffDetail),
+    Club(ClubDetail),
+    Team(TeamDetail),
+    Stadium(StadiumDetail),
+    Nation(NationDetail),
+    Competition(CompetitionDetail),
 }
 
 #[derive(Debug, Serialize)]
-pub struct SessionPersonDetail {
+pub struct SessionEntityDetail {
     pub id: String,
     #[serde(flatten)]
-    pub detail: PersonDetail,
+    pub detail: EntityDetail,
 }
 
 #[derive(Default)]
@@ -164,26 +169,33 @@ impl SelectionSession {
 
     /// The native renderer currently has only the public Realism read capability.
     /// No mode or field selector is accepted from IPC.
-    pub fn person_detail(
+    pub fn entity_detail(
         &self,
         id: &str,
         kind: EntityKind,
         uid: i32,
-    ) -> Result<SessionPersonDetail, SessionError> {
+    ) -> Result<SessionEntityDetail, SessionError> {
         let active = self.active(id)?;
         let detail = match kind {
             EntityKind::Player => active
                 .index
                 .player_detail(uid, ReadMode::Realism)
-                .map(PersonDetail::Player),
+                .map(EntityDetail::Player),
             EntityKind::Staff => active
                 .index
                 .staff_detail(uid, ReadMode::Realism)
-                .map(PersonDetail::Staff),
-            _ => None,
+                .map(EntityDetail::Staff),
+            EntityKind::Club => active.index.club_detail(uid).map(EntityDetail::Club),
+            EntityKind::Team => active.index.team_detail(uid).map(EntityDetail::Team),
+            EntityKind::Stadium => active.index.stadium_detail(uid).map(EntityDetail::Stadium),
+            EntityKind::Nation => active.index.nation_detail(uid).map(EntityDetail::Nation),
+            EntityKind::Competition => active
+                .index
+                .competition_detail(uid)
+                .map(EntityDetail::Competition),
         }
         .ok_or(SessionError::InvalidQuery)?;
-        Ok(SessionPersonDetail {
+        Ok(SessionEntityDetail {
             id: id.to_owned(),
             detail,
         })

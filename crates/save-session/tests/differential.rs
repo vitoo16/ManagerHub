@@ -55,7 +55,7 @@ fn hash(bytes: &[u8]) -> String {
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
     let records = fixtures.manifest["fixtures"].as_array().unwrap();
-    assert_eq!(records.len(), 36);
+    assert_eq!(records.len(), 38);
     let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
     for expected in records {
         let path = fixtures.path(expected["file"].as_str().unwrap());
@@ -103,6 +103,61 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
                     );
                     for row in page.records {
                         assert_eq!(index.find(kind, row.uid), Some(row));
+                    }
+                }
+                for kind in [
+                    EntityKind::Club,
+                    EntityKind::Team,
+                    EntityKind::Stadium,
+                    EntityKind::Nation,
+                    EntityKind::Competition,
+                ] {
+                    let key = serde_json::to_value(kind).unwrap();
+                    for expected_detail in expected["organizationDetails"][key.as_str().unwrap()]
+                        .as_array()
+                        .unwrap()
+                    {
+                        let uid = expected_detail["identity"]["uid"].as_i64().unwrap() as i32;
+                        let mut actual = match kind {
+                            EntityKind::Club => {
+                                serde_json::to_value(index.club_detail(uid).unwrap())
+                            }
+                            EntityKind::Team => {
+                                serde_json::to_value(index.team_detail(uid).unwrap())
+                            }
+                            EntityKind::Stadium => {
+                                serde_json::to_value(index.stadium_detail(uid).unwrap())
+                            }
+                            EntityKind::Nation => {
+                                serde_json::to_value(index.nation_detail(uid).unwrap())
+                            }
+                            EntityKind::Competition => {
+                                serde_json::to_value(index.competition_detail(uid).unwrap())
+                            }
+                            _ => unreachable!(),
+                        }
+                        .unwrap();
+                        let mut expected_detail = expected_detail.clone();
+                        if kind == EntityKind::Stadium {
+                            for key in ["latitude", "longitude"] {
+                                let actual = actual.as_object_mut().unwrap().remove(key).unwrap();
+                                let expected = expected_detail
+                                    .as_object_mut()
+                                    .unwrap()
+                                    .remove(key)
+                                    .unwrap();
+                                assert_eq!(
+                                    actual.as_f64(),
+                                    expected.as_f64(),
+                                    "stadium {uid}: {key}"
+                                );
+                            }
+                        }
+                        assert_eq!(
+                            actual, expected_detail,
+                            "{kind:?} {uid}, {}",
+                            expected["file"]
+                        );
                     }
                 }
                 for expected_detail in expected["personDetails"]["player"].as_array().unwrap() {
@@ -266,7 +321,7 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         Err(SessionError::InvalidQuery)
     ));
     let player = session
-        .person_detail(&first, EntityKind::Player, page.records[0].uid)
+        .entity_detail(&first, EntityKind::Player, page.records[0].uid)
         .unwrap();
     let staff_uid = session
         .page(&first, EntityKind::Staff, 0, 1)
@@ -274,23 +329,32 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         .records[0]
         .uid;
     let staff = session
-        .person_detail(&first, EntityKind::Staff, staff_uid)
+        .entity_detail(&first, EntityKind::Staff, staff_uid)
         .unwrap();
     assert!(matches!(
-        session.person_detail(&first, EntityKind::Club, 9001),
+        session.entity_detail(&first, EntityKind::Club, i32::MIN),
         Err(SessionError::InvalidQuery)
     ));
     assert!(matches!(
-        session.person_detail("999", EntityKind::Player, page.records[0].uid),
+        session.entity_detail("999", EntityKind::Player, page.records[0].uid),
         Err(SessionError::StaleSelection)
     ));
     let wire_path = fixtures.directory.path().join("selection.json");
+    let mut details = vec![player, staff];
+    for kind in [
+        EntityKind::Club,
+        EntityKind::Team,
+        EntityKind::Stadium,
+        EntityKind::Nation,
+        EntityKind::Competition,
+    ] {
+        let uid = session.page(&first, kind, 0, 1).unwrap().records[0].uid;
+        details.push(session.entity_detail(&first, kind, uid).unwrap());
+    }
     fs::write(
         &wire_path,
-        serde_json::to_vec(
-            &json!({ "selection": selected, "page": page, "player": player, "staff": staff }),
-        )
-        .unwrap(),
+        serde_json::to_vec(&json!({ "selection": selected, "page": page, "details": details }))
+            .unwrap(),
     )
     .unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -442,16 +506,24 @@ fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
         assert_eq!(page.records[49].uid, 100_049 + offset as i32);
         assert!(serde_json::to_vec(&page).unwrap().len() < 16 * 1024);
         let detail = session
-            .person_detail(&id, EntityKind::Player, page.records[0].uid)
+            .entity_detail(&id, EntityKind::Player, page.records[0].uid)
             .unwrap();
         let detail = serde_json::to_value(detail).unwrap();
         assert!(detail["record"].get("private").is_none());
         assert!(serde_json::to_vec(&detail).unwrap().len() < 8 * 1024);
         assert_eq!(session.page(&id, EntityKind::Club, 0, 50).unwrap().total, 3);
     }
+    let club = session
+        .entity_detail(
+            &id,
+            EntityKind::Club,
+            session.page(&id, EntityKind::Club, 0, 1).unwrap().records[0].uid,
+        )
+        .unwrap();
+    assert!(serde_json::to_vec(&club).unwrap().len() < 8 * 1024);
     session.close(&id).unwrap();
     assert!(matches!(
-        session.person_detail(&id, EntityKind::Player, 100_000),
+        session.entity_detail(&id, EntityKind::Player, 100_000),
         Err(SessionError::StaleSelection)
     ));
     assert!(matches!(
