@@ -1,4 +1,9 @@
 export default {
+  'Native ability diagnostics': 'Chẩn đoán năng lực native',
+  'Loading native ability diagnostics…': 'Đang tải chẩn đoán năng lực native…',
+  'RCA diagnostics reflect the proposed values.': 'Chẩn đoán RCA dựa trên giá trị đề xuất.',
+  'RCA diagnostics reflect the current draft values.': 'Chẩn đoán RCA dựa trên giá trị bản nháp hiện tại.',
+  'Retry native ability diagnostics': 'Thử lại chẩn đoán năng lực native',
   'Native mass edit & presets': 'Chỉnh sửa hàng loạt & mẫu nhanh native',
   'Native record preset': 'Mẫu nhanh cho hồ sơ native',
   'Preview preset': 'Xem trước mẫu nhanh',

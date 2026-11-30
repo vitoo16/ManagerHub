@@ -4,8 +4,8 @@ use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
     BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage,
     DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
-    SessionEntityDetail, SessionError, SessionIdentityPage, SessionPersonPage, SessionRoleFits,
-    open_language_path, open_selected_path,
+    SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage,
+    SessionPersonPage, SessionRoleFits, open_language_path, open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -225,6 +225,20 @@ async fn query_native_role_fits(
 }
 
 #[tauri::command]
+fn query_native_ability_budget(
+    id: String,
+    uid: i32,
+    preview_token: Option<String>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<SessionAbilityBudget, SessionError> {
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .ability_budget(&id, uid, preview_token.as_deref())
+}
+
+#[tauri::command]
 fn query_native_draft_fields(
     id: String,
     kind: DraftEntity,
@@ -420,6 +434,7 @@ fn main() {
             query_native_identities,
             query_native_people,
             query_native_role_fits,
+            query_native_ability_budget,
             query_native_detail,
             query_native_draft_fields,
             query_native_draft_changes,

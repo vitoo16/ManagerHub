@@ -491,3 +491,36 @@ Linux x64 Release, one observation per size before/after optimizing the quick sc
 | 150,000 | 3,031.94 | 21.62 | 0.33 | 59.21 / 1,111 | 63,268 | 214,824 | 1.030 |
 
 Core-only 150k RSS 61.79 MiB and HWM 209.79 MiB. Quick no-op avoids the temporary full detail DTO per candidate; generic fields continue to use a bounded single-record source projection. These measurements do not include WebView2, GPU, independent helpers or Windows startup and therefore do not establish the whole-app budget. No real game save, raw dump, benchmark output or temporary browser configuration is committed. Independent real-career storage coverage, whole-tree measurements, remaining D3–D6 gates and exact-build/field writer certification remain pending.
+
+## D3 — Native CA/PA and advisory RCA diagnostics (PR #137)
+
+Implementation on `feat/rust-desktop-d0-d1`, continuing `5254fa31fa0b3b1c78cff0559f6ca64da76a9a7b` (accepted main `8429a92e626ce3ba7711323c9955fe431d8dffab`). Affected MH-03, MH-05, MH-06, MH-27; MH-09 continues to use the separate role-demand engine, not RCA cost weights. No acceptance or product-phase status promotion.
+
+- `packages/domain/src/rca-model.json` is the single edition/build profile, archetype/attribute/foot weight and historical affine coefficient catalogue. TS adapters preserve prior public exports; `crates/domain/src/rca.rs` evaluates the same FM2013 advisory rule set including explicit unavailable states, observed-weight coverage, highest natural-position cost, fallback/provenance, uncertain feet, signed differences and known CA/PA. The historical WB/wide-midfield coefficients are universal historical values, not separate independently fitted models. FM2026 remains reference-only; no certification or new calibration is inferred. The synthetic receipt is retained unchanged as historical evidence; its numeric results must still match and the updated source fingerprint includes the shared JSON as a model input. Current TS RCA model source SHA-256: `1e7110b4af16618e2d1d67a39bf2e0b085c88b4c5d31236b234fc89e70fa10a8`.
+- `crates/save-session/src/ability.rs` resolves a single selected player through the authoritative source and canonical draft registry, projects staged fields and exact-token prepared changes (including attributes, position familiarity and feet), and suppresses absent/redundant proposal snapshots. No full database IPC, new cache, duplicate database, dependency or second decode. The existing Editor-only boundary, revision and preview token govern the read-only command. Unknown PA/CA and unknown/incompatible build remain explicit; Realism/stale revision/stale token are rejected.
+- `apps/desktop/src-tauri` exposes one narrowly allowlisted read-only command; `native-ability-contract.ts` rejects malformed or write-capable results. `NativeDraftEditor` reuses the presentation-only `AbilityBudgetView` for original/current/proposed comparison and model disclosure, with localized loading/errors and disabled Auto Match. The browser reference continues using TS during Development and other consumer migration. Native production no longer invokes the TS RCA calculation. Retire the transitional calculation only after the remaining browser/Development consumers have verified native equivalents.
+- The draft workflow and existing limits are unchanged. Advisory RCA is not Recommended CA/eCA or a certified engine; no automatic CA write or PA raise, no original save write, no backup/replacement operation. No raw research evidence, game files, private saves, generated benchmark fixtures, or temporary configuration committed.
+
+### Verification (implementation checks, not combined Release CI)
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 28 tests (3 draft, 2 role, 1 RCA, 5 reader, 17 session). 462 complete RCA reports including boundary, partial, natural/explicit/wide/GK/unsupported edition/build/position cases, 735 position/attribute reference weights, and 548 source player snapshots across the 40 synthetic careers. Source and proposed native wire payloads run through the actual TS contract parser and TS oracle. Exact preview, staged fields, unknown PA, stale token/revision, Undo/Redo, Realism denial and unchanged source SHA-256 covered. |
+| `cargo fmt --all -- --check`, core strict Clippy | PASS. |
+| `npm run check`, `npm run lint`, `npm run format:check` | PASS 395 Vitest, 140 Node, typecheck, build, lint, formatting. Initial static assets 423.2/450 KiB raw, 130.5/150 KiB gzip-sum. Existing synthetic RCA receipt remains unchanged; a separate current model-source fingerprint is verified against this Markdown evidence. |
+| Targeted Linux Chromium 131 Playwright (native shell desktop/mobile; compact RCA/manual development desktop/mobile; Player Lab Development Realism desktop) | PASS 5/5; native renderer uses mocked IPC, actual Rust JSON independently checked by differential tests. Not actual Windows/WebView2/game validation. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target (Rust 1.96.0/LLVM 19; GNU-host/MSVC resource warnings). No installer or Windows execution claimed. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+| `node scripts/local-ci.mjs --profile release --list` | Existing 16 stages retained; combined CI deferred until implementation completion. |
+
+### Rust-only resource measurements
+
+Linux x64 Release, synthetic careers generated outside measurement. 1,000 selected-player diagnostics with no pending token and 1,000 with validated CA preview, in addition to existing reader/session/role/draft/mass benchmark actions. Payload lengths from actual Rust JSON (not WebView IPC RTT); shell user+system CPU for the whole core benchmark; RSS/HWM from /proc/self/status at end. Single observations, not controlled percentile or whole-app measurements.
+
+| Players | Source mean µs / bytes | Preview mean µs / bytes | RSS KiB | HWM KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|
+| 10,000 | 106.31 / 598 | 146.09 / 1,106 | 6,888 | 16,076 | 0.561 |
+| 50,000 | 76.64 / 599 | 96.68 / 1,108 | 22,824 | 70,240 | 0.627 |
+| 150,000 | 68.60 / 598 | 79.16 / 1,106 | 63,472 | 214,796 | 1.078 |
+
+150k core-only RSS 61.98 MiB and HWM 209.76 MiB. These measurements include prior benchmark work and exclude WebView2, GPU, helper processes, installer, actual game and Windows startup. They do not establish whole-process-tree budget acceptance. D2 independent real-career/storage acceptance, D3 Development V1/V2/V3 and remaining domain cutover (Recruitment, tactical/optimizer, plans, persistence and more), D4 safe writer, D5 exact-build/field independent FM2013 validation and consent, D6 installed Windows release and process-tree tests remain outstanding.

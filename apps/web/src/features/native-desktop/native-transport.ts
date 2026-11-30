@@ -26,6 +26,10 @@ export const nativeSelection = {
     const { parseNativeEntity } = await import('./native-entity-contract');
     return parseNativeEntity(await invoke<unknown>('query_native_detail', { id, kind, uid }), id, kind, uid, mode);
   },
+  abilityBudget: async (id: string, uid: number, previewToken: string | null = null) => {
+    const { parseNativeAbilityBudget } = await import('./native-ability-contract');
+    return parseNativeAbilityBudget(await invoke<unknown>('query_native_ability_budget', { id, uid, previewToken }), id, uid, previewToken);
+  },
   draftFields: async (id: string, kind: DraftEntity, uid: number) => {
     const { parseDraftFields } = await import('./native-draft-contract');
     return parseDraftFields(await invoke<unknown>('query_native_draft_fields', { id, kind, uid }), id, kind, uid);

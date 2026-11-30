@@ -112,10 +112,41 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
     } else {
         Vec::new()
     };
+    let ability = if selection.context.mode == ReadMode::Editor {
+        Some(session.ability_budget(id, player_uid, None).unwrap())
+    } else {
+        assert!(matches!(
+            session.ability_budget(id, player_uid, None),
+            Err(SessionError::EditorRequired)
+        ));
+        None
+    };
+    let ability_preview = ability.as_ref().map(|baseline| {
+        let value = if baseline.source.ca == Some(199) {
+            198
+        } else {
+            199
+        };
+        let preview = session
+            .preview_draft(
+                id,
+                vec![managerhub_save_session::DraftInput {
+                    kind: managerhub_save_session::DraftEntity::Player,
+                    uid: player_uid,
+                    field: "actualCa".into(),
+                    value: managerhub_domain::drafts::DraftValue::Number(value),
+                }],
+            )
+            .unwrap();
+        let response = session
+            .ability_budget(id, player_uid, Some(&preview.token))
+            .unwrap();
+        json!({"token": preview.token, "ca": value, "response": response})
+    });
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
         "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
-        "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews,
+        "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews, "ability": ability, "abilityPreview": ability_preview,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
             session.query_people(id, EntityKind::Staff, Default::default(), 0, 3).unwrap()
@@ -1903,4 +1934,177 @@ fn native_mass_edit_is_scoped_atomic_and_bounded() {
     assert_eq!(unknown.counts.unavailable, 1);
     assert!(unknown.preview.is_none());
     assert_eq!(hash(&fs::read(boundary).unwrap()), boundary_hash);
+}
+
+#[test]
+fn native_ability_budget_uses_authoritative_drafts_and_exact_preview() {
+    use managerhub_domain::drafts::{DraftEntity, DraftInput, DraftValue};
+    use managerhub_save_session::DraftAction;
+    let fixtures = fixtures();
+    let mut comparisons = 0;
+    for fixture in fixtures.manifest["fixtures"].as_array().unwrap() {
+        let path = fixtures.path(fixture["file"].as_str().unwrap());
+        let mut session = SelectionSession::default();
+        let initial = session
+            .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+            .unwrap()
+            .id
+            .clone();
+        let id = session
+            .set_context(&initial, ReadMode::Editor, None)
+            .unwrap()
+            .id
+            .clone();
+        for expected in fixture["abilityBudgets"].as_array().unwrap() {
+            let uid = expected["uid"].as_i64().unwrap() as i32;
+            let actual = session.ability_budget(&id, uid, None).unwrap();
+            // JSON integer and float representations are semantically equal in the wire contract.
+            let mut value = json!(actual.source);
+            let expected = &expected["expected"];
+            fn canonical_numbers(value: &mut Value) {
+                match value {
+                    Value::Number(number) => {
+                        if number.is_f64() {
+                            let number = number.as_f64().unwrap();
+                            if number.fract() == 0.0 {
+                                *value = json!(number as i64);
+                            }
+                        }
+                    }
+                    Value::Array(items) => items.iter_mut().for_each(canonical_numbers),
+                    Value::Object(items) => items.values_mut().for_each(canonical_numbers),
+                    _ => {}
+                }
+            }
+            canonical_numbers(&mut value);
+            assert_eq!(&value, expected, "{} player {uid}", fixture["file"]);
+            assert!(actual.draft.is_none() && actual.proposed.is_none());
+            comparisons += 1;
+        }
+        assert_eq!(
+            hash(&fs::read(path).unwrap()),
+            fixture["sha256"].as_str().unwrap()
+        );
+    }
+    eprintln!("Native source ability budget comparisons: {comparisons}");
+
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original_hash = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let realism = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let uid = session
+        .page(&realism, EntityKind::Player, 0, 1)
+        .unwrap()
+        .records[0]
+        .uid;
+    assert!(matches!(
+        session.ability_budget(&realism, uid, None),
+        Err(SessionError::EditorRequired)
+    ));
+    let id = session
+        .set_context(&realism, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let before = session.ability_budget(&id, uid, None).unwrap();
+    assert_eq!(before.source.rca_diagnostics.status, "evaluated");
+    assert!(!before.source.auto_match_available);
+    let ca = if before.source.ca == Some(199) {
+        198
+    } else {
+        199
+    };
+    let inputs = [
+        ("actualCa", ca),
+        ("attributes.finishing", 20),
+        ("positions.ST", 20),
+        ("leftFoot", 20),
+        ("rightFoot", 20),
+    ]
+    .into_iter()
+    .map(|(field, value)| DraftInput {
+        kind: DraftEntity::Player,
+        uid,
+        field: field.into(),
+        value: DraftValue::Number(value),
+    })
+    .collect();
+    let preview = session.preview_draft(&id, inputs).unwrap();
+    let proposal = session
+        .ability_budget(&id, uid, Some(&preview.token))
+        .unwrap();
+    assert_eq!(json!(proposal.source), json!(before.source));
+    assert!(proposal.draft.is_none());
+    let proposed = proposal.proposed.unwrap();
+    assert_eq!(proposed.ca, Some(ca as u16));
+    assert_eq!(proposed.pa, before.source.pa);
+    assert_eq!(
+        proposed
+            .rca_diagnostics
+            .foot
+            .as_ref()
+            .unwrap()
+            .weaker_foot_rating,
+        Some(20)
+    );
+    assert!(!proposed.auto_match_available);
+    assert!(proposed.recommended_ca.is_none() && proposed.remaining_rca_budget.is_none());
+    assert!(!session.has_pending_drafts());
+    assert!(matches!(
+        session.ability_budget(&id, uid, Some("99999")),
+        Err(SessionError::StalePreview)
+    ));
+    let applied = session.apply_draft(&id, &preview.token).unwrap().id.clone();
+    assert!(matches!(
+        session.ability_budget(&id, uid, None),
+        Err(SessionError::StaleSelection)
+    ));
+    assert!(matches!(
+        session.ability_budget(&applied, uid, Some(&preview.token)),
+        Err(SessionError::StalePreview)
+    ));
+    let draft = session.ability_budget(&applied, uid, None).unwrap();
+    assert_eq!(json!(draft.draft.unwrap()), json!(proposed));
+    assert_eq!(json!(draft.source), json!(before.source));
+    let undone = session
+        .draft_action(&applied, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        session
+            .ability_budget(&undone, uid, None)
+            .unwrap()
+            .draft
+            .is_none()
+    );
+    let redone = session
+        .draft_action(&undone, DraftAction::Redo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(
+            session
+                .ability_budget(&redone, uid, None)
+                .unwrap()
+                .draft
+                .unwrap()
+        ),
+        json!(proposed)
+    );
+    let realism = session
+        .set_context(&redone, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.ability_budget(&realism, uid, None),
+        Err(SessionError::EditorRequired)
+    ));
+    assert_eq!(hash(&fs::read(path).unwrap()), original_hash);
 }

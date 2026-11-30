@@ -7,6 +7,7 @@ fn main() {
             "query_native_identities",
             "query_native_people",
             "query_native_role_fits",
+            "query_native_ability_budget",
             "query_native_detail",
             "query_native_draft_fields",
             "query_native_draft_changes",

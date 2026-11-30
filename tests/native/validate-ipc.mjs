@@ -76,3 +76,19 @@ for (const { request, response } of value.batchPreviews) {
   assert.deepEqual(parseBatchPreview(response, selection.id, request), response);
   assert.throws(() => parseBatchPreview({ ...response, counts: { ...response.counts, matched: response.counts.matched + 1 } }, selection.id, request));
 }
+
+const { parseNativeAbilityBudget } = await import('../../apps/web/src/features/native-desktop/native-ability-contract.ts');
+const { abilitySnapshot } = await import('./ability-oracle.mjs');
+if (selection.context.mode === 'editor') {
+  const response = parseNativeAbilityBudget(value.ability, selection.id, player.identity.uid, null);
+  const expected = abilitySnapshot({ ...player, ...player.private }, selection.source.summary?.gameVersion?.trim() || null);
+  assert.deepEqual(response.source, expected);
+  assert.throws(() => parseNativeAbilityBudget({ ...response, source: { ...response.source, autoMatchAvailable: true } }, selection.id, player.identity.uid, null));
+  const { token, ca, response: payload } = value.abilityPreview;
+  const preview = parseNativeAbilityBudget(payload, selection.id, player.identity.uid, token);
+  assert.deepEqual(preview.source, expected);
+  assert.deepEqual(preview.proposed, abilitySnapshot({ ...player, ...player.private, actualCa: ca }, selection.source.summary?.gameVersion?.trim() || null));
+} else {
+  assert.equal(value.ability, null);
+  assert.equal(value.abilityPreview, null);
+}

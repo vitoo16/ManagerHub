@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@managerhub/ui';
 import { draftFieldLabel } from '../save-session/draft-field-label';
+import NativeAbilityBudget from './NativeAbilityBudget';
 import { BatchSummary, NativeDraftPreview } from './NativeDraftPreview';
 import { fieldSpec, presetChoices, type BatchCounts, type PresetId, type DraftEntity, type DraftFields, type DraftInput, type DraftPreview, type DraftValue } from './native-draft-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
@@ -77,6 +78,7 @@ export default function NativeDraftEditor({ id, kind, uid, onApply }: {
     </div>}
     {error && <p role="alert">{t(error)}</p>}
     {!active && !error && <p role="status">{t('Loading native draft fields…')}</p>}
+    {active && kind === 'player' && <NativeAbilityBudget key={JSON.stringify([id, uid, preview?.token ?? null])} id={id} uid={uid} previewToken={preview?.token ?? null}/>}
     {active && !active.fields.length && <p>{t('No editable fields in this source record.')}</p>}
     {selected && <form className="native-save-selection__detail" onSubmit={event => {
       event.preventDefault();

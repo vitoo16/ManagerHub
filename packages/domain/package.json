@@ -15,6 +15,7 @@
     "./fm2013-offline": "./src/fm2013-offline/index.ts",
     "./fm2013-draft-fields": "./src/fm2013-draft-fields.json",
     "./fm2013-draft-presets": "./src/fm2013-draft-presets.json",
+    "./rca-model": "./src/rca-model.json",
     "./fm2013-schema": "./src/fm2013-schema.ts",
     "./player-import": "./src/player-import.ts",
     "./football-role-registry": "./src/football-role-registry.ts",

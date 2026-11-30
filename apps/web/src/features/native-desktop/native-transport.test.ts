@@ -102,6 +102,32 @@ describe('native selection IPC boundary', () => {
     await expect(nativeSelection.previewBatchDraft('7', { ...preset, preset: 'inspire_team' })).rejects.toThrow();
   });
 
+  it('rejects stale, widened or write-capable ability diagnostics', async () => {
+    const source = { ca: 130, pa: 160, remainingPotential: 30, recommendedCa: null, remainingRcaBudget: null,
+      autoMatchAvailable: false, advisoryRca: 90, caMinusAdvisoryRca: 40, paMinusAdvisoryRca: 70,
+      exceedsPotentialAbility: false, rcaDiagnostics: { status: 'evaluated', profile: { profileId: 'FM2013-research-v2', edition: 'FM2013' },
+        selectedPosition: 'ST', positionSelectionBasis: 'natural-20', observedWeightCoverage: 1,
+        candidateScores: [{ isFallbackMapping: false }], foot: { weakerFootRating: 10, weakerFootWeight: 7.5 } } };
+    const response = { id: '7', uid: 3, previewToken: null, source, draft: null, proposed: null };
+    vi.mocked(invoke).mockResolvedValueOnce(response);
+    await expect(nativeSelection.abilityBudget('7', 3)).resolves.toEqual(response);
+    expect(invoke).toHaveBeenCalledWith('query_native_ability_budget', { id: '7', uid: 3, previewToken: null });
+    for (const rejected of [
+      { ...response, uid: 4 }, { ...response, previewToken: '99' }, { ...response, proposed: source },
+      { ...response, source: { ...source, autoMatchAvailable: true } },
+      { ...response, source: { ...source, recommendedCa: 90 } },
+      { ...response, source: { ...source, remainingPotential: 31 } },
+      { ...response, source: { ...source, rcaDiagnostics: { ...source.rcaDiagnostics, observedWeightCoverage: 0.6 } } },
+      { ...response, source: { ...source, rcaDiagnostics: { ...source.rcaDiagnostics, hiddenPlaying: {} } } }
+    ]) {
+      vi.mocked(invoke).mockResolvedValueOnce(rejected);
+      await expect(nativeSelection.abilityBudget('7', 3)).rejects.toThrow();
+    }
+    const proposed = { ...response, previewToken: '9', proposed: { ...source, ca: 180, remainingPotential: -20, caMinusAdvisoryRca: 90 } };
+    vi.mocked(invoke).mockResolvedValueOnce(proposed);
+    await expect(nativeSelection.abilityBudget('7', 3, '9')).resolves.toEqual(proposed);
+  });
+
   it('binds bounded identity responses to the requested selection, entity kind and page', async () => {
     const first = { uid: 5, rowId: 1, name: 'Player', clubUid: null };
     const page = { id: '7', kind: 'player', total: 1, offset: 0, query: DEFAULT_NATIVE_QUERY, records: [first] };

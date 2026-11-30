@@ -18,6 +18,7 @@ const { EMPTY_SAVE_DRAFT_OVERLAY, buildPlayerPresetPatch, buildClubSquadPresetOv
   normalizeOverlayAgainstDatabase, summarizeDraftChanges } =
   await import('../../packages/domain/src/fm2013-offline/editor-transactions.ts');
 const { default: presets } = await import('../../packages/domain/src/fm2013-draft-presets.json', { with: { type: 'json' } });
+const { abilitySnapshot } = await import('./ability-oracle.mjs');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -224,8 +225,9 @@ for (const { file, spec } of cases) {
         .map(({ entityKind: kind, uid, field, before, after }) => ({ kind, uid, field, before, after }));
       return { kind, uid: row.uid, preset, changes };
     }));
+  const abilityBudgets = gameDb.players.map(row => ({ uid: row.uid, expected: abilitySnapshot(row, summary?.gameVersion?.trim() || null) }));
   await writeFile(join(directory, file), bytes, { flag: 'wx' });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets,
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

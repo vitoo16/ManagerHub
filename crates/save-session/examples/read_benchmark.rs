@@ -297,6 +297,46 @@ fn main() {
         "batch_all_noop_ms={batch_noop_ms:.2} batch_limit_ms={batch_limit_ms:.2} batch_search_ms={batch_search_ms:.2} batch_search_matches={}",
         batch.counts.matched
     );
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .ability_budget(&revision, uid, None)
+                .expect("Source ability diagnostics"),
+        );
+    }
+    let ability_us = start.elapsed().as_secs_f64() * 1000.0;
+    let ability_bytes = serde_json::to_vec(&session.ability_budget(&revision, uid, None).unwrap())
+        .unwrap()
+        .len();
+    let preview = session
+        .preview_draft(
+            &revision,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid,
+                field: "actualCa".into(),
+                value: DraftValue::Number(180),
+            }],
+        )
+        .unwrap();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .ability_budget(&revision, uid, Some(&preview.token))
+                .expect("Proposed ability diagnostics"),
+        );
+    }
+    let ability_preview_us = start.elapsed().as_secs_f64() * 1000.0;
+    let projected = session
+        .ability_budget(&revision, uid, Some(&preview.token))
+        .unwrap();
+    assert!(projected.proposed.is_some());
+    let ability_preview_bytes = serde_json::to_vec(&projected).unwrap().len();
+    println!(
+        "ability_us={ability_us:.2} ability_bytes={ability_bytes} ability_preview_us={ability_preview_us:.2} ability_preview_bytes={ability_preview_bytes}"
+    );
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status
