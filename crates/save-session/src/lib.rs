@@ -1,3 +1,5 @@
+pub use managerhub_domain::roles::RoleTarget;
+use managerhub_domain::roles::{ScoredRole, analyze_roles, score_duty};
 use std::{
     fs::{self, File, Metadata, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -147,6 +149,14 @@ pub struct SessionEntityDetail {
     pub detail: EntityDetail,
 }
 
+#[derive(Debug, Serialize)]
+pub struct SessionRoleFits {
+    pub id: String,
+    pub uid: i32,
+    pub target: Option<RoleTarget>,
+    pub roles: Vec<ScoredRole<'static>>,
+}
+
 #[derive(Default)]
 pub struct SelectionSession {
     next_id: u64,
@@ -294,6 +304,33 @@ impl SelectionSession {
             self.next_id = next_id;
         }
         self.selected().ok_or(SessionError::StaleSelection)
+    }
+
+    /// Role fit uses only authoritative public attributes, independent of Editor permission.
+    pub fn role_fits(
+        &self,
+        id: &str,
+        uid: i32,
+        target: Option<RoleTarget>,
+    ) -> Result<SessionRoleFits, SessionError> {
+        let active = self.active(id)?;
+        let attributes = active
+            .index
+            .public_player_attributes(uid)
+            .ok_or(SessionError::InvalidQuery)?;
+        let value = |key: &str| attributes.get(key).copied();
+        let roles = match &target {
+            Some(target) => {
+                vec![score_duty("FM2013", target, value).ok_or(SessionError::InvalidQuery)?]
+            }
+            None => analyze_roles("FM2013", value),
+        };
+        Ok(SessionRoleFits {
+            id: id.to_owned(),
+            uid,
+            target,
+            roles,
+        })
     }
 
     /// Project fields according to Rust-owned session mode, never a per-record renderer override.

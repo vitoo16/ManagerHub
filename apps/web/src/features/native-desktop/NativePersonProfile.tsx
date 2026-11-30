@@ -1,3 +1,4 @@
+import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AttributePropertyGroup } from '@managerhub/ui';
 import { ATTRIBUTE_GROUPS, ATTRIBUTE_LABELS } from '@managerhub/domain/player-import';
@@ -6,9 +7,12 @@ import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
 import { formatCurrencyGbp } from '../format-save-values';
 import type { NativePersonDetail } from './native-person-contract';
 
+const NativeRoleAnalysis = lazy(() => import('./NativeRoleAnalysis'));
+
 export default function NativePersonProfile({ detail: active }: { readonly detail: NativePersonDetail }) {
   const { t } = useTranslation();
   const person = active.record;
+  const [showRoles, setShowRoles] = useState(false);
   return <>
     <p>{t(active.mode === 'editor' ? 'Decoded Editor values are read-only; native writing is disabled.' : 'Public details only; CA/PA and private fields remain unavailable.')}</p>
     <dl className="native-save-selection__facts">
@@ -61,6 +65,10 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
       </>}
     </details>}
     {active.kind === 'player' && <>
+      <details onToggle={event => setShowRoles(event.currentTarget.open)}>
+        <summary>{t('Role fit')}</summary>
+        {showRoles && <Suspense fallback={<p role="status">{t('Loading native role analysis…')}</p>}><NativeRoleAnalysis id={active.id} player={active.record}/></Suspense>}
+      </details>
       {Object.entries(ATTRIBUTE_GROUPS).map(([group, keys]) => <details key={group}>
         <summary>{t(group)}</summary>
         <AttributePropertyGroup title={t(group)} fields={keys.map(key => ({

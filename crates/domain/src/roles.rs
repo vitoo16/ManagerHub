@@ -1,0 +1,180 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::OnceLock};
+
+type Demands = Vec<(String, u8)>;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Role {
+    id: String,
+    title: String,
+    slot: String,
+    native_title: String,
+    positions: Vec<String>,
+    duties: Vec<String>,
+    demands: Demands,
+    duty_importance: BTreeMap<String, Demands>,
+    baseline: bool,
+}
+
+fn catalogue() -> &'static [Role] {
+    static ROLES: OnceLock<Vec<Role>> = OnceLock::new();
+    ROLES.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../packages/domain/src/fm2013-roles.json"
+        ))
+        .expect("Embedded FM2013 role catalogue must be valid")
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct RoleEvidence<'a> {
+    attribute: &'a str,
+    value: u8,
+    weight: u8,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ScoredRole<'a> {
+    id: &'a str,
+    title: &'a str,
+    slot: &'a str,
+    pub score: Option<u8>,
+    pub coverage: f64,
+    evidence: Vec<RoleEvidence<'a>>,
+    missing: Vec<&'a str>,
+}
+
+fn score<'a>(
+    id: &'a str,
+    title: &'a str,
+    slot: &'a str,
+    demands: impl IntoIterator<Item = (&'a str, u8)>,
+    value: impl Fn(&str) -> Option<u8>,
+) -> ScoredRole<'a> {
+    let mut total = 0_u32;
+    let mut seen = 0_u32;
+    let mut sum = 0.0;
+    let mut evidence = Vec::new();
+    let mut missing = Vec::new();
+    for (attribute, weight) in demands {
+        total += u32::from(weight);
+        if let Some(v) = value(attribute).filter(|v| (1..=20).contains(v)) {
+            evidence.push(RoleEvidence {
+                attribute,
+                value: v,
+                weight,
+            });
+            seen += u32::from(weight);
+            sum += (f64::from(v - 1) / 19.0) * f64::from(weight);
+        } else {
+            missing.push(attribute);
+        }
+    }
+    let coverage = if total == 0 {
+        0.0
+    } else {
+        f64::from(seen) / f64::from(total)
+    };
+    let score =
+        (coverage >= 0.65 && seen > 0).then(|| ((sum / f64::from(seen)) * 100.0).round() as u8);
+    ScoredRole {
+        id,
+        title,
+        slot,
+        score,
+        coverage,
+        evidence,
+        missing,
+    }
+}
+
+/// ManagerHub's existing weighted attribute-fit index, not a native FM ability or match prediction.
+pub fn analyze_roles(
+    edition: &str,
+    value: impl Fn(&str) -> Option<u8>,
+) -> Vec<ScoredRole<'static>> {
+    if edition != "FM2013" {
+        return Vec::new();
+    }
+    let mut results: Vec<_> = catalogue()
+        .iter()
+        .filter(|role| role.baseline)
+        .map(|role| {
+            score(
+                &role.id,
+                &role.title,
+                &role.slot,
+                role.demands
+                    .iter()
+                    .map(|(key, weight)| (key.as_str(), *weight)),
+                &value,
+            )
+        })
+        .collect();
+    results.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.coverage.total_cmp(&a.coverage))
+    });
+    results
+}
+
+/// A concrete role/duty request; no renderer-supplied player attributes.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoleTarget {
+    role_id: String,
+    position: String,
+    duty: String,
+}
+
+/// Score an edition-compatible concrete duty. Overrides retain the baseline requirement order.
+pub fn score_duty(
+    edition: &str,
+    target: &RoleTarget,
+    value: impl Fn(&str) -> Option<u8>,
+) -> Option<ScoredRole<'static>> {
+    if edition != "FM2013" || target.duty == "automatic" {
+        return None;
+    }
+    let role = catalogue().iter().find(|role| role.id == target.role_id)?;
+    let position = role
+        .positions
+        .iter()
+        .find(|p| *p == &target.position)?
+        .as_str();
+    if !role.duties.contains(&target.duty) {
+        return None;
+    }
+    let overrides = role
+        .duty_importance
+        .get(&target.duty)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let demands = role
+        .demands
+        .iter()
+        .map(|(key, weight)| {
+            (
+                key.as_str(),
+                overrides
+                    .iter()
+                    .find(|(k, _)| k == key)
+                    .map_or(*weight, |(_, v)| *v),
+            )
+        })
+        .chain(
+            overrides
+                .iter()
+                .filter(|(key, _)| !role.demands.iter().any(|(k, _)| k == key))
+                .map(|(key, weight)| (key.as_str(), *weight)),
+        );
+    Some(score(
+        &role.id,
+        &role.native_title,
+        position,
+        demands,
+        value,
+    ))
+}

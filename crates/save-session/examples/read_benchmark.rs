@@ -42,6 +42,22 @@ fn main() {
         );
     }
     let detail_us = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .role_fits(&id, uid, None)
+                .expect("Public role ranking"),
+        );
+    }
+    let role_us = start.elapsed().as_secs_f64() * 1000.0;
+    let role_bytes = serde_json::to_vec(
+        &session
+            .role_fits(&id, uid, None)
+            .expect("Public role ranking"),
+    )
+    .expect("Serialize public role ranking")
+    .len();
     let club_uid = session
         .page(&id, EntityKind::Club, 0, 1)
         .expect("Club page")
@@ -182,6 +198,6 @@ fn main() {
         }
     }
     println!(
-        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} cold_roster_ms={cold_roster_ms:.2} mean_roster_page_us={roster_page_us:.2} mean_filter_ms={filter_ms:.2} mean_context_profile_us={context_profile_us:.2} mean_person_page_us={person_page_us:.2} person_page_bytes={person_page_bytes} source_bytes={size} players={count}"
+        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_role_ranking_us={role_us:.2} role_ranking_bytes={role_bytes} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} cold_roster_ms={cold_roster_ms:.2} mean_roster_page_us={roster_page_us:.2} mean_filter_ms={filter_ms:.2} mean_context_profile_us={context_profile_us:.2} mean_person_page_us={person_page_us:.2} person_page_bytes={person_page_bytes} source_bytes={size} players={count}"
     );
 }

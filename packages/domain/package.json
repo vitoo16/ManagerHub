@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./save-library": "./src/save-library.ts",
     "./squad-scenarios": "./src/squad-scenarios.ts",
+    "./squad-plan-state": "./src/squad-plan-state.ts",
     "./tactical-scenarios": "./src/tactical-scenarios.ts",
     "./tactical-state": "./src/tactical-state.ts",
     "./types": "./src/types.ts",
@@ -14,6 +15,7 @@
     "./fm2013-offline": "./src/fm2013-offline/index.ts",
     "./fm2013-schema": "./src/fm2013-schema.ts",
     "./player-import": "./src/player-import.ts",
+    "./football-role-registry": "./src/football-role-registry.ts",
     "./format-bytes": "./src/format-bytes.ts",
     "./fm2013-experimental-writer": "./src/fm2013-offline/writer.ts",
     "./fm2013-synthetic": "./src/fm2013-offline/synthetic.ts"

@@ -7,10 +7,10 @@ export const DEFAULT_ROLE_TARGET: DevelopmentRoleTarget = { position: 'MC', role
 export const ROLE_DUTY_LABELS: Record<RoleDuty, string> = { defend: 'Defend duty', support: 'Support duty', attack: 'Attack duty',
   stopper: 'Stopper duty', cover: 'Cover duty', automatic: 'Automatic duty' };
 
-export function RoleTargetSelector({ target, onChange, allowAutomatic = true }: {
+export function RoleTargetSelector({ target, onChange, allowAutomatic = true, disabled = false }: {
   readonly target: DevelopmentRoleTarget;
   readonly onChange: (target: DevelopmentRoleTarget) => void;
-  readonly allowAutomatic?: boolean;
+  readonly allowAutomatic?: boolean; readonly disabled?: boolean;
 }) {
   const { t } = useTranslation();
   const baseId = useId();
@@ -23,15 +23,15 @@ export function RoleTargetSelector({ target, onChange, allowAutomatic = true }: 
     if (next && duty) onChange({ position, roleId: next.id, duty });
   };
   return <div className="player-attribute-controls">
-    <div className="player-attribute-field"><label htmlFor={baseId + '-pos'}>{t('Target position')}</label><select id={baseId + '-pos'} value={target.position}
+    <div className="player-attribute-field"><label htmlFor={baseId + '-pos'}>{t('Target position')}</label><select disabled={disabled} id={baseId + '-pos'} value={target.position}
       onChange={event => chooseRole(event.currentTarget.value as RolePosition)}>
       {FM2013_ROLE_POSITIONS.map(item => <option key={item}>{item}</option>)}
     </select></div>
-    <div className="player-attribute-field"><label htmlFor={baseId + '-role'}>{t('Target role')}</label><select id={baseId + '-role'} value={target.roleId}
+    <div className="player-attribute-field"><label htmlFor={baseId + '-role'}>{t('Target role')}</label><select disabled={disabled} id={baseId + '-role'} value={target.roleId}
       onChange={event => chooseRole(target.position, event.currentTarget.value)}>
       {choices.map(item => <option key={item.id} value={item.id}>{t(item.nativeTitle)}</option>)}
     </select></div>
-    <div className="player-attribute-field"><label htmlFor={baseId + '-duty'}>{t('Target duty')}</label><select id={baseId + '-duty'} value={target.duty}
+    <div className="player-attribute-field"><label htmlFor={baseId + '-duty'}>{t('Target duty')}</label><select disabled={disabled} id={baseId + '-duty'} value={target.duty}
       onChange={event => onChange({ ...target, duty: event.currentTarget.value as RoleDuty })}>
       {duties.map(item => <option key={item} value={item}>{t(ROLE_DUTY_LABELS[item])}</option>)}
     </select></div>

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import './register-typescript.mjs';
 const { parseNativePage, parseNativeSelection } = await import('../../apps/web/src/features/native-desktop/native-contract.ts');
@@ -39,4 +40,19 @@ for (const roster of value.people) {
       if (accepted) throw new Error('Native roster accepted a widened or invalid projection.');
     }
   }
+}
+
+const { parseNativeRoleFits } = await import('../../apps/web/src/features/native-desktop/native-role-contract.ts');
+const { analyzeRoles, scoreRole } = await import('../../packages/domain/src/player-analysis.ts');
+const { getRoleDutyProfile } = await import('../../packages/domain/src/football-role-registry.ts');
+const player = value.details.find(detail => detail.kind === 'player').record;
+for (const response of value.roleFits) {
+  const actual = parseNativeRoleFits(response, selection.id, player.identity.uid, response.target);
+  const target = response.target;
+  const expected = target ? [scoreRole(player, getRoleDutyProfile('FM2013', target.roleId, target.position, target.duty))] : analyzeRoles(player);
+  assert.deepEqual(actual, expected, 'Native public role fit differs from TypeScript oracle.');
+  const invalid = { ...response, roles: [{ ...response.roles[0], actualCa: 180 }, ...response.roles.slice(1)] };
+  let accepted = false;
+  try { parseNativeRoleFits(invalid, selection.id, player.identity.uid, response.target); accepted = true; } catch {}
+  if (accepted) throw new Error('Native role contract accepted a widened projection.');
 }

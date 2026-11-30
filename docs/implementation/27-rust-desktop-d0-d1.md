@@ -11,7 +11,8 @@
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
 | D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation, Rust-owned mode/club, revisioned detail IPC, source name/contract relationships, indexed roster queries and public person list projections shared with native Player Lab | Partial: synthetic identity/person/organization/enrichment/context and roster differential passed; real-career storage acceptance and shared domain/module cutover pending |
-| D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
+| D3 | Native role-fit ranking and concrete-duty engine with a shared FM2013 role catalogue; legacy UI components reused | Partial: role parity verified in synthetic/renderer tests; native repository/storage, draft registry/history and remaining domain cutover pending |
+| D4–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
 
@@ -380,3 +381,42 @@ Combined Windows Local CI Release is deferred until implementation completion pe
 | 150,000 | 551.72–885.87 | 69.00–131.36 | 19,611 | 62,400–62,408 | 214,584–214,736 | 0.8309–1.2398 |
 
 150k maximum observed native RSS 60.95 MiB, HWM 209.70 MiB, 50-row JSON 19.15 KiB. This does not prove full Windows process-tree budget, real-career peak, latency or repeated-career memory plateau. The measured list payload is bounded by page size; not a universal byte guarantee for every possible source name. Remaining gates: actual installed Windows D0/D1/D6, D2 native module queries and real-career storage, D3 domain/role/optimizer and draft/storage cutover, D4 safe writer, D5 independent build/field validation plus explicit write consent. No real save changed and no true direct write enabled.
+
+## D3 — Shared role catalogue and native role-fit analysis (PR #137)
+
+Ninth implementation slice (2026-12-01), based on published candidate `862bb6fdbdc4bbc701d9cb9052cf27f4f9392c7e` on `feat/rust-desktop-d0-d1`. Exact candidate commit/tree recorded in PR #137. Independent domain work while D2 real-career/Windows acceptance remains pending; does not close either gate.
+
+- **MH-06/09:** one canonical `packages/domain/src/fm2013-roles.json` catalogue extracted from the existing 28 FM2013 reference roles. `football-role-registry.ts` continues to expose the same TS API and reference provenance. An exact deep comparison with the previous committed registry returned all 28 unchanged including the ten baseline profiles, role IDs, ordering, positions, duties and importance. `crates/domain/{Cargo.toml,src/lib.rs,src/roles.rs}` consumes the same embedded JSON; ordered requirements retain JS floating-point accumulation and override order. New Cargo workspace member; only existing locked serde, serde_json and test tempfile crates reused. No new third-party dependency or duplicate catalogue.
+- **B02/B03/B04/B13, MH-06/09:** preserve existing `managerhub-role-importance-v1` attribute-fit heuristic. Inputs are source-visible 1–20 attributes from `DatabaseIndex`; each requirement contributes its 1–3 ManagerHub-authored weight; weighted coverage below 65% suppresses score; score 0–100, exact old rounding, stable tie ordering, explainable inputs/weights/missing keys. No CA/PA, hidden traits, estimated match probability, tactical synergy or native positional eligibility consumed. Concrete role/duty requires compatible FM2013 position and duty, unknown edition/id/duty rejected; automatic duty has no numeric result without choosing a concrete duty. Positional familiarity remains a separate decoded read value; community-reference role availability is not exact-build native menu certification.
+- **MH-02/05/06/09/27:** `fm-save/src/game_db/person_data.rs` projects the existing public field registry. `save-session/src/lib.rs` + Tauri `query_native_role_fits` resolve by authoritative session revision and player UID, optional concrete target, no renderer-supplied attribute vector or mode permission. The same bounded query executor and main-window ACL are used. Rust returns only 10 rankings or one duty result; no database-shaped IPC, role-result caches or writes. TS runtime validates exact envelope, player/target/catalogue/weights, evidence partition, coverage and score range; forged/widened/stale results rejected. Both Editor and Realism get identical public results.
+- **MH-06/09/27:** native profile lazily opens `NativeRoleAnalysis` with the existing `RoleRanking`, `RoleExplorerContent`, `RoleEvidence`, `RoleTargetSelector`, VI/EN copy and existing player-workspace CSS. The browser path retains the same score model as the migration oracle/fallback until all its consumers are verified in Rust. Native role UI does not invoke TS scoring or mount a legacy player dataset. Closing the panel releases the role DTO, no hidden mounted role workspaces. Recruitment, development, RCA, optimizer and other domain paths have not migrated.
+- **MH-27 / debt resolved:** initial bundle would have increased to 451.6 KiB with the shared JSON. Extracted only the existing lightweight squad-plan initializer and types into `packages/domain/src/squad-plan-state.ts` (re-exported by the existing `squad-scenarios.ts` contract); app startup now bypasses eager optimizer and catalogue loading. Same default plans and scenario behavior, no budget/test waiver.
+- **Regression:** `crates/domain/tests/role_parity.rs` and `tests/native/generate-role-fixtures.mjs` compare all ten baseline results and 97 concrete role/position/duty combinations across 16 deterministic attribute vectors (1,712 result comparisons, including missing/invalid observations, pure 1/20, tie ranks, unknown edition and incompatible targets). Exact score, order, input weights/values and missing keys; coverage compared to machine epsilon to normalize JSON integer/float representation. `save-session/tests/differential.rs` and `tests/native/validate-ipc.mjs` compare actual Rust native player ranking/duty to decoded TS profile, both modes, reject stale revision and invalid target and preserve original-source immutability. `native-transport.test.ts` rejects malformed/stale/widened/incorrect-weight responses. Renderer E2E tests native profile ranking/evidence, concrete and automatic duty, continued browser workflow and existing legacy role selector. No real game validation implied.
+
+### Developer verification
+
+| Command | Actual result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-domain -p managerhub-save-session` | PASS 19 tests: 5 reader unit + 12 session integration + 2 role parity |
+| `cargo clippy --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` | PASS: 392 Vitest (59 files) + 140 Node |
+| `npm run build` | PASS 423.0/450 KiB initial raw, 130.4/150 KiB gzip, 234.4/256 KiB fonts; 25.1 KiB lower raw startup than preceding slice |
+| `playwright test --grep 'native shell shares mode\|complete offline FM2013 save workflow'` and `--grep 'FM2013 role reference filters'` | PASS 6/6 desktop/mobile Chromium 131 Linux, temporary config; native IPC mocked, actual IPC serialization separately Rust-tested. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target, GNU-host/MSVC warnings |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS, all three fixture sizes |
+
+Combined Windows Local CI Release remains deferred until implementation completion; all 16 stages retained (workspace Rust test includes new crate).
+
+### Measured Rust resource envelope
+
+Same Linux x64 synthetic careers as prior slice, three Release runs at each size. Previous workload plus 1,000 selected-player baseline ranking projections and one serialized ranking. CPU = child user + system; VmRSS/HWM sampled via /proc. Timings include no renderer, IPC transport or GPU; concurrent jobs/allocator variation preclude any full-tree or controlled speedup claim.
+
+| Players | Open ms | Mean ranking µs | JSON bytes (10 scores) | RSS KiB | Peak KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 24.60–31.59 | 5.15–7.65 | 4,538 | 6,048–6,072 | 15,952–16,040 | 0.1365–0.1627 |
+| 50,000 | 146.94–228.72 | 5.13–6.13 | 4,538 | 21,992–22,004 | 69,988–70,120 | 0.3115–0.4178 |
+| 150,000 | 493.36–597.80 | 5.09–5.38 | 4,538 | 62,536–62,564 | 214,756–214,908 | 0.8383–1.1118 |
+
+150k core-only max RSS 61.10 MiB, HWM 209.87 MiB. Native role result is bounded independently of career size, 4.43 KiB measured. Full Windows resource budgets, real-career storage and all other D3 domains remain pending. MH-06/09/27 remain in their existing acceptance status; no save file modified, writer still disabled.

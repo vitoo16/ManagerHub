@@ -6,6 +6,7 @@ fn main() {
             "selected_save",
             "query_native_identities",
             "query_native_people",
+            "query_native_role_fits",
             "query_native_detail",
             "set_native_context",
             "close_selected",

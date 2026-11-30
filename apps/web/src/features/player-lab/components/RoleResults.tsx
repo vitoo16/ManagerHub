@@ -1,6 +1,6 @@
 import { memo, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { analyzeRoles, type PlayerExport } from '@managerhub/domain';
+import { analyzeRoles, type PlayerExport, type ScoredRole } from '@managerhub/domain';
 import { Icon } from '@managerhub/ui';
 import { RoleEvidence } from './RoleEvidence';
 import { FM2013RoleExplorer } from './FM2013RoleExplorer';
@@ -10,12 +10,18 @@ function RoleResults({player, roles: suppliedRoles}:{player:PlayerExport;roles?:
   const { t } = useTranslation();
   const roles=useMemo(()=>suppliedRoles??analyzeRoles(player),[suppliedRoles,player]);
   const [catalog, setCatalog] = useState(false);
+  return <div className="role-results">
+    <label className="player-attribute-sort"><input type="checkbox" checked={catalog} onChange={event => setCatalog(event.currentTarget.checked)}/>{t('Explore FM2013 role and duty reference')}</label>
+    {catalog ? <FM2013RoleExplorer player={player}/> : <RoleRanking roles={roles}/>}
+  </div>;
+}
+
+export function RoleRanking({ roles }: { readonly roles: readonly ScoredRole[] }) {
+  const { t } = useTranslation();
   const [expanded,setExpanded]=useState<string|null>(null);
   const [page, setPage] = useState(0);
   const range = reportPage(roles.length, page, 10);
-  return <div className="role-results">
-    <label className="player-attribute-sort"><input type="checkbox" checked={catalog} onChange={event => setCatalog(event.currentTarget.checked)}/>{t('Explore FM2013 role and duty reference')}</label>
-    {catalog ? <FM2013RoleExplorer player={player}/> : <>
+  return <>
     <p className="module-disclaimer">{t("Role fit shows how well the visible attributes match a role. It isn't CA, star rating or a match prediction. We skip scoring when too many attributes are missing.")}</p>
     {roles.slice(range.start, range.end).map(role=><div key={role.id} className="role-result">
       <button className="role-result__button" aria-expanded={expanded===role.id} onClick={()=>setExpanded(x=>x===role.id?null:role.id)}>
@@ -27,8 +33,7 @@ function RoleResults({player, roles: suppliedRoles}:{player:PlayerExport;roles?:
       </div>}
     </div>)}
     <ReportPagination label={t('Role ranking page')} range={range} onChange={next => { setPage(next); setExpanded(null); }}/>
-    </>}
-  </div>;
+  </>;
 }
 
 export default memo(RoleResults);

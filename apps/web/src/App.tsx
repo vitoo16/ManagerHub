@@ -2,7 +2,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { setAppLocale } from './i18n';
 import { useTranslation } from 'react-i18next';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createDefaultSquadPlans, type SquadPlanKey, type SquadPlans } from '@managerhub/domain/squad-scenarios';
+import { createDefaultSquadPlans, type SquadPlanKey, type SquadPlans } from '@managerhub/domain/squad-plan-state';
 import { defaultTacticalScenarios, tacticalScenarioForFormation } from '@managerhub/domain/tactical-state';
 import type { TacticalScenarios } from '@managerhub/domain/tactical-scenarios';
 import type { SaveIdentity, WorkspaceKey } from '@managerhub/domain/types';
@@ -882,7 +882,7 @@ export default function App() {
         {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') ? 'workspace' : undefined}>
           {nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') && <div className="page-title">
             <h1>{t(view === 'saves' ? 'Save Library' : view === 'players' ? 'Player Lab' : 'Classic Editor')}</h1>
-            {view === 'players' && <p>{t('Native player browsing is available. Role analysis, recruitment and development are not yet migrated; close the native session to use the existing browser workflows.')}</p>}
+            {view === 'players' && <p>{t('Native browsing and attribute-based role analysis are available. Recruitment and development are not yet migrated; close the native session to use the existing browser workflows.')}</p>}
             {view === 'editor' && <p>{t('Native Editor records are read-only during migration. Use the shared native browser below.')}</p>}
           </div>}
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection

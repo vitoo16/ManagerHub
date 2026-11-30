@@ -1,10 +1,19 @@
 import { expect, test } from '@playwright/test';
+import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
+import { analyzeRoles, scoreRole } from '../../packages/domain/src/player-analysis';
+import { getRoleDutyProfile } from '../../packages/domain/src/football-role-registry';
+import { POSITION_KEYS } from '../../apps/web/src/features/player-attribute-fields';
 import { buildSyntheticFm2013Save } from '../../packages/domain/src/fm2013-offline/synthetic';
 
 test('native shell shares mode and managed club, disposes private records and excludes browser sources', async ({ page }) => {
   // This tests renderer lifecycle against the typed IPC contract, not the Windows host.
   // Actual Rust-produced projections and stale-token rejection are covered by differential.rs.
-  await page.addInitScript(() => {
+  const attributes = Object.fromEntries(Object.keys(ATTRIBUTE_LABELS).map(key => [key, 10]));
+  const positions = Object.fromEntries(POSITION_KEYS.map(key => [key, key === 'ST' ? 20 : 1]));
+  const ranking = analyzeRoles({ attributes } as Parameters<typeof analyzeRoles>[0]);
+  const target = { roleId: 'central-midfielder', position: 'MC', duty: 'support' } as const;
+  const dutyScore = scoreRole({ attributes }, getRoleDutyProfile('FM2013', target.roleId, target.position, target.duty)!);
+  await page.addInitScript(({ attributes, positions, ranking, dutyScore }) => {
     const club = { uid: 9001, rowId: 0, name: 'Native Club', clubUid: null };
     const player = { uid: 1001, rowId: 1, name: 'Native Player', clubUid: club.uid };
     const staff = { uid: 1002, rowId: 2, name: 'Native Staff', clubUid: club.uid };
@@ -55,9 +64,19 @@ test('native shell shares mode and managed club, disposes private records and ex
                 parentClubUid: null, parentClubName: null, squadNumber: 9 } : { isHuman: false, jobType: 3 })
             })) : records };
         }
+        if (command === 'query_native_role_fits') {
+          if (args.uid !== player.uid || selected.context.mode !== 'realism') throw 'invalid_query';
+          return { id: selected.id, uid: args.uid, target: args.target, roles: args.target === null ? ranking : [dutyScore] };
+        }
         if (command === 'query_native_detail') {
           const mode = selected.context.mode;
-          const record = args.kind === 'staff' ? {
+          const record = args.kind === 'player' ? {
+            identity: player, personTag: 2, firstName: 'Native', lastName: 'Player', commonName: null, fullName: player.name,
+            primaryNationName: null, clubName: club.name, clubShortName: club.name, birthDate: null, calendarAge: 24, teamType: null,
+            primaryNationUid: null, birthCityUid: null, birthCityName: null, teamUid: null, contract: null, positions, attributes,
+            positionSummary: 'ST (C)', leftFoot: 10, rightFoot: 10, heightCm: 180, weightKg: 75, morale: 10,
+            marketValueGbp: 0, intCaps: 0, intGoals: 0, isLoanedIn: false, parentClubUid: null, parentClubName: null
+          } : args.kind === 'staff' ? {
             identity: staff, personTag: 1, firstName: 'Native', lastName: 'Staff', commonName: null, primaryNationName: null, clubName: club.name, birthDate: null, calendarAge: null, teamType: null,
             primaryNationUid: null, birthCityUid: null, teamUid: null, contract: null, isHuman: false, attributes: null,
             ...(mode === 'editor' ? { private: { staffCa: 123, staffPa: -9, homeReputation: 100, currentReputation: 200, worldReputation: 300 } } : {})
@@ -74,7 +93,7 @@ test('native shell shares mode and managed club, disposes private records and ex
         throw new Error('Unexpected native command: ' + command);
       }
     } });
-  });
+  }, { attributes, positions, ranking, dutyScore });
   await page.goto('/#/saves');
   const panel = page.locator('.native-save-selection');
   await panel.getByRole('button', { name: 'Open local .fm' }).click();
@@ -121,6 +140,18 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(panel.getByLabel('Identity type')).toHaveCount(0);
   await expect(panel.getByText('Managed club: Native Club')).toBeVisible();
   await expect(panel).toContainText('career.fm');
+  await panel.getByRole('button', { name: 'Native Player', exact: true }).click();
+  await panel.getByText('Role fit', { exact: true }).click();
+  await expect(panel.getByRole('button', { name: /Advanced Forward.*47\/100/ })).toBeVisible();
+  await panel.getByRole('button', { name: /Advanced Forward.*47\/100/ }).click();
+  await expect(panel.getByText('Inputs used for this role')).toBeVisible();
+  await panel.getByLabel('Explore FM2013 role and duty reference').check();
+  await expect(panel.getByLabel('Target role')).toHaveValue('central-midfielder');
+  await expect(panel.locator('.insight-line').filter({ hasText: 'Role fit' })).toContainText('47/100');
+  await expect(panel.getByText('Inputs used for this role')).toBeVisible();
+  await panel.getByLabel('Target duty').selectOption('automatic');
+  await expect(panel).toContainText('Automatic duty depends on the tactical strategy.');
+  await expect(panel.getByText('Inputs used for this role')).toHaveCount(0);
   await page.goto('/#/overview');
   await expect(panel.locator('.native-save-selection__identities')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Browse indexed identities' }).click();

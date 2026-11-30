@@ -2091,6 +2091,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "managerhub-domain"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "managerhub-fm-save"
 version = "0.1.0"
 dependencies = [
@@ -2106,6 +2115,7 @@ dependencies = [
 name = "managerhub-save-session"
 version = "0.1.0"
 dependencies = [
+ "managerhub-domain",
  "managerhub-fm-save",
  "same-file",
  "serde",

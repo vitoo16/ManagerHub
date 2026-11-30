@@ -2,8 +2,9 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    IdentityQuery, ReadMode, Selection, SelectionSession, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionPersonPage, open_language_path, open_selected_path,
+    IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession, SessionEntityDetail,
+    SessionError, SessionIdentityPage, SessionPersonPage, SessionRoleFits, open_language_path,
+    open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -201,6 +202,19 @@ async fn query_native_people(
 }
 
 #[tauri::command]
+async fn query_native_role_fits(
+    id: String,
+    uid: i32,
+    target: Option<RoleTarget>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<SessionRoleFits, SessionError> {
+    run_query(state.inner(), move |session| {
+        session.role_fits(&id, uid, target)
+    })
+    .await
+}
+
+#[tauri::command]
 fn query_native_detail(
     id: String,
     kind: EntityKind,
@@ -309,6 +323,7 @@ fn main() {
             selected_save,
             query_native_identities,
             query_native_people,
+            query_native_role_fits,
             query_native_detail,
             set_native_context,
             close_selected,

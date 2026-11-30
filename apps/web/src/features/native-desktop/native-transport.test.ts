@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import { invoke } from '@tauri-apps/api/core';
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection } from './native-contract';
+import { analyzeRoles, type PlayerExport } from '@managerhub/domain';
 import nativeVi from '../../i18n/native-desktop-vi';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -87,6 +88,27 @@ describe('native selection IPC boundary', () => {
         vi.mocked(invoke).mockResolvedValueOnce(rejected);
         await expect(nativeSelection.people('7', kind, 0, 50, query)).rejects.toThrow();
       }
+    }
+  });
+
+  it('accepts only role results bound to the selected player, target and shared public catalogue', async () => {
+    const roles = analyzeRoles({ attributes: { finishing: 20 } } as PlayerExport);
+    const response = { id: '7', uid: 5, target: null, roles };
+    vi.mocked(invoke).mockResolvedValueOnce(response);
+    await expect(nativeSelection.roles('7', 5)).resolves.toEqual(roles);
+    expect(invoke).toHaveBeenCalledWith('query_native_role_fits', { id: '7', uid: 5, target: null });
+    const first = roles[0]!;
+    for (const rejected of [
+      { ...response, id: '8' },
+      { ...response, uid: 6 },
+      { ...response, target: { roleId: 'poacher', position: 'ST', duty: 'attack' } },
+      { ...response, roles: [...roles, first] },
+      { ...response, roles: [{ ...first, actualCa: 180 }, ...roles.slice(1)] },
+      { ...response, roles: [{ ...first, coverage: 1 }, ...roles.slice(1)] },
+      { ...response, roles: [{ ...first, evidence: [{ attribute: 'finishing', value: 20, weight: 99 }] }, ...roles.slice(1)] }
+    ]) {
+      vi.mocked(invoke).mockResolvedValueOnce(rejected);
+      await expect(nativeSelection.roles('7', 5)).rejects.toThrow();
     }
   });
 

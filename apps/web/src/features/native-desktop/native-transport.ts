@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { DevelopmentRoleTarget } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery } from './native-contract';
@@ -15,6 +16,10 @@ export const nativeSelection = {
   people: async (id: string, kind: 'player' | 'staff', offset: number, limit: number, query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY) => {
     const { parseNativePersonPage } = await import('./native-person-contract');
     return parseNativePersonPage(await invoke<unknown>('query_native_people', { id, kind, offset, limit, query }), id, kind, offset, limit, query);
+  },
+  roles: async (id: string, uid: number, target: DevelopmentRoleTarget | null = null) => {
+    const { parseNativeRoleFits } = await import('./native-role-contract');
+    return parseNativeRoleFits(await invoke<unknown>('query_native_role_fits', { id, uid, target }), id, uid, target);
   },
   detail: async (id: string, kind: NativeEntityKind, uid: number, mode: DecodedSaveMode = 'realism') => {
     const { parseNativeEntity } = await import('./native-entity-contract');

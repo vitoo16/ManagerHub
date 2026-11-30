@@ -69,9 +69,22 @@ fn assert_wire_contract(session: &SelectionSession, fixtures: &Fixtures) {
         session.entity_detail(id, kind, uid).unwrap()
     })
     .collect();
+    let player_uid = session.page(id, EntityKind::Player, 0, 1).unwrap().records[0].uid;
+    let target = json!({"roleId":"central-midfielder","position":"MC","duty":"support"});
+    let roles = [
+        session.role_fits(id, player_uid, None).unwrap(),
+        session
+            .role_fits(
+                id,
+                player_uid,
+                Some(serde_json::from_value(target).unwrap()),
+            )
+            .unwrap(),
+    ];
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
         "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
+        "roleFits": roles,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
             session.query_people(id, EntityKind::Staff, Default::default(), 0, 3).unwrap()
@@ -1156,4 +1169,42 @@ fn native_person_pages_are_public_mode_invariant_and_bounded() {
             Err(SessionError::InvalidQuery)
         ));
     }
+}
+
+#[test]
+fn role_fits_are_public_revision_bound_and_reject_invalid_targets() {
+    let fixtures = fixtures();
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&fixtures.first(), &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let uid = session.page(&id, EntityKind::Player, 0, 1).unwrap().records[0].uid;
+    let realism = json!(session.role_fits(&id, uid, None).unwrap());
+    assert_eq!(realism["roles"].as_array().unwrap().len(), 10);
+    assert!(matches!(
+        session.role_fits(&id, i32::MIN, None),
+        Err(SessionError::InvalidQuery)
+    ));
+    let invalid =
+        serde_json::from_value(json!({"roleId":"goalkeeper","position":"MC","duty":"support"}))
+            .unwrap();
+    assert!(matches!(
+        session.role_fits(&id, uid, Some(invalid)),
+        Err(SessionError::InvalidQuery)
+    ));
+    let next = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.role_fits(&id, uid, None),
+        Err(SessionError::StaleSelection)
+    ));
+    assert_eq!(
+        json!(session.role_fits(&next, uid, None).unwrap())["roles"],
+        realism["roles"]
+    );
 }

@@ -595,6 +595,12 @@ impl DatabaseIndex {
 }
 
 impl DatabaseIndex {
+    pub fn public_player_attributes(&self, uid: i32) -> Option<BTreeMap<&'static str, u8>> {
+        self.players
+            .get(uid)
+            .map(|(_, row)| ratings(&row.playing, PLAYING, rating))
+    }
+
     pub fn player_detail(&self, uid: i32, mode: ReadMode) -> Option<PlayerDetail> {
         let (identity, row) = self.players.get(uid)?;
         let p = &row.playing;
