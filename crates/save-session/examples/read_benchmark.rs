@@ -1,5 +1,9 @@
+use managerhub_domain::drafts::DraftValue;
 use managerhub_fm_save::{IdentityQuery, IdentitySort};
-use managerhub_save_session::{EntityKind, ReadMode, SelectionSession, open_selected_path};
+use managerhub_save_session::{
+    DraftAction, DraftEntity, DraftInput, EntityKind, ReadMode, SelectionSession,
+    open_selected_path,
+};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
 fn main() {
@@ -188,6 +192,67 @@ fn main() {
         );
     }
     let context_profile_us = start.elapsed().as_secs_f64() * 1000.0;
+    revision = session
+        .set_context(&revision, ReadMode::Editor, Some(club_uid))
+        .expect("Editor context")
+        .id
+        .clone();
+    let mut inputs = Vec::new();
+    for offset in (0..count.min(1000)).step_by(100) {
+        let page = session
+            .page(&revision, EntityKind::Player, offset, 100)
+            .expect("Draft benchmark page");
+        inputs.extend(page.records.into_iter().map(|row| DraftInput {
+            kind: DraftEntity::Player,
+            uid: row.uid,
+            field: "actualCa".into(),
+            value: DraftValue::Number(200),
+        }));
+    }
+    let start = Instant::now();
+    let prepared = session
+        .preview_draft(&revision, inputs)
+        .expect("Mass draft preview");
+    let draft_preview_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let draft_preview_fields = prepared.changes.len();
+    let start = Instant::now();
+    revision = session
+        .apply_draft(&revision, &prepared.token)
+        .expect("Apply draft")
+        .id
+        .clone();
+    let draft_apply_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    revision = session
+        .draft_action(&revision, DraftAction::Undo)
+        .expect("Undo draft")
+        .id
+        .clone();
+    revision = session
+        .draft_action(&revision, DraftAction::Redo)
+        .expect("Redo draft")
+        .id
+        .clone();
+    let draft_undo_redo_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .draft_fields(&revision, DraftEntity::Player, uid)
+                .expect("Editable fields"),
+        );
+    }
+    let draft_fields_us = start.elapsed().as_secs_f64() * 1000.0;
+    let draft_fields_bytes = serde_json::to_vec(
+        &session
+            .draft_fields(&revision, DraftEntity::Player, uid)
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
+    println!(
+        "draft_preview_fields={draft_preview_fields} draft_preview_ms={draft_preview_ms:.2} draft_apply_ms={draft_apply_ms:.2} draft_undo_redo_ms={draft_undo_redo_ms:.2} mean_draft_fields_us={draft_fields_us:.2} draft_fields_bytes={draft_fields_bytes}"
+    );
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

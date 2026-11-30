@@ -15,8 +15,8 @@ const LABELS: Record<NativeEntityKind, string> = {
   player: 'Players', staff: 'Staff', club: 'Clubs', team: 'Teams', stadium: 'Stadiums', nation: 'Nations', competition: 'Competitions'
 };
 
-export default function NativeIdentityPreview({ selection, suspended, onManageClub, playersOnly = false }: {
-  readonly playersOnly?: boolean; readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
+export default function NativeIdentityPreview({ selection, suspended, onManageClub, onApplyDraft, playersOnly = false }: {
+  readonly onApplyDraft: (token: string) => void; readonly playersOnly?: boolean; readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
 }) {
   const { id, context } = selection;
   const managedClub = context.managedClub;
@@ -121,6 +121,6 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
         })}</tbody>
       </table></div>}
     {active && selectedUid !== null && active.records.some(row => ('identity' in row ? row.identity.uid : row.uid) === selectedUid) &&
-      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onBrowseClub={browseClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
+      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onApplyDraft={onApplyDraft} onBrowseClub={browseClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
   </div>;
 }

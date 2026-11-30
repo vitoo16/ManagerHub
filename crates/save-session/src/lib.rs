@@ -1,3 +1,7 @@
+mod drafts;
+pub use drafts::{DraftAction, DraftFields, DraftPage, DraftPreview};
+use managerhub_domain::drafts::{DraftBook, DraftError, DraftStatus, PreparedDraft};
+pub use managerhub_domain::drafts::{DraftEntity, DraftInput};
 pub use managerhub_domain::roles::RoleTarget;
 use managerhub_domain::roles::{ScoredRole, analyze_roles, score_duty};
 use std::{
@@ -28,6 +32,10 @@ pub enum SessionError {
     StaleSelection,
     IdExhausted,
     InvalidQuery,
+    EditorRequired,
+    PendingDrafts,
+    StalePreview,
+    Draft(DraftError),
     Io,
     Decode(DecodeError),
 }
@@ -88,6 +96,8 @@ pub struct Selection {
     /// Stable for the lifetime of the active career, including mode and language changes.
     pub session_id: String,
     pub context: SessionContext,
+    pub draft_pending: bool,
+    pub draft: Option<DraftStatus>,
     pub source: SourceSummary,
 }
 
@@ -113,6 +123,8 @@ impl OpenedSave {
 struct ActiveSelection {
     selection: Selection,
     index: DatabaseIndex,
+    drafts: DraftBook,
+    preview: Option<(u64, PreparedDraft)>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -160,6 +172,7 @@ pub struct SessionRoleFits {
 #[derive(Default)]
 pub struct SelectionSession {
     next_id: u64,
+    next_preview_id: u64,
     active: Option<ActiveSelection>,
 }
 
@@ -169,6 +182,9 @@ impl SelectionSession {
     }
 
     pub fn select(&mut self, opened: OpenedSave) -> Result<&Selection, SessionError> {
+        if self.has_pending_drafts() {
+            return Err(SessionError::PendingDrafts);
+        }
         self.next_id = self.next_revision()?;
         let id = self.next_id.to_string();
         let managed_club = opened
@@ -187,9 +203,13 @@ impl SelectionSession {
                         mode: ReadMode::Realism,
                         managed_club,
                     },
+                    draft_pending: false,
+                    draft: None,
                     source: opened.source,
                 },
                 index: opened.index,
+                drafts: DraftBook::default(),
+                preview: None,
             })
             .selection)
     }
@@ -274,6 +294,7 @@ impl SelectionSession {
         active.index.apply_language_db(opened.database);
         active.selection.source.language_db = Some(opened.attachment);
         active.selection.id = next_id.to_string();
+        active.preview = None;
         self.next_id = next_id;
         Ok(&active.selection)
     }
@@ -300,13 +321,15 @@ impl SelectionSession {
             let next_id = self.next_revision()?;
             let active = self.active.as_mut().ok_or(SessionError::StaleSelection)?;
             active.selection.context = context;
+            active.update_draft_status();
+            active.preview = None;
             active.selection.id = next_id.to_string();
             self.next_id = next_id;
         }
         self.selected().ok_or(SessionError::StaleSelection)
     }
 
-    /// Role fit uses only authoritative public attributes, independent of Editor permission.
+    /// Realism uses source attributes; Editor projects staged public attribute changes.
     pub fn role_fits(
         &self,
         id: &str,
@@ -318,7 +341,18 @@ impl SelectionSession {
             .index
             .public_player_attributes(uid)
             .ok_or(SessionError::InvalidQuery)?;
-        let value = |key: &str| attributes.get(key).copied();
+        let value = |key: &str| {
+            if active.selection.context.mode == ReadMode::Editor && active.selection.draft_pending {
+                let field = format!("attributes.{key}");
+                if let Some(managerhub_domain::drafts::DraftValue::Number(value)) =
+                    managerhub_domain::drafts::DraftKey::resolve(DraftEntity::Player, uid, &field)
+                        .and_then(|key| active.drafts.get(key))
+                {
+                    return u8::try_from(*value).ok();
+                }
+            }
+            attributes.get(key).copied()
+        };
         let roles = match &target {
             Some(target) => {
                 vec![score_duty("FM2013", target, value).ok_or(SessionError::InvalidQuery)?]
@@ -369,6 +403,9 @@ impl SelectionSession {
 
     pub fn close(&mut self, id: &str) -> Result<(), SessionError> {
         self.active(id)?;
+        if self.has_pending_drafts() {
+            return Err(SessionError::PendingDrafts);
+        }
         self.active = None;
         Ok(())
     }

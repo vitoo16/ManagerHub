@@ -25,7 +25,7 @@ describe('native selection IPC boundary', () => {
   it('rejects extra data and any write-enabled native response', () => {
     const counts = { players: 1, staff: 0, humans: 0, clubs: 0, teams: 0, stadiums: 0, nations: 0, competitions: 0, cities: 0, awards: 0, injuries: 0, derbies: 0, currencies: 0, languages: 0, totalPersons: 1 };
     const database = { gameDbVersion: 0x774, headerGameDate: null, counts, checksumVerified: false };
-    const value = { id: '1', sessionId: '1', context: { mode: 'realism', managedClub: null }, source: { path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
+    const value = { id: '1', sessionId: '1', draftPending: false, draft: null, context: { mode: 'realism', managedClub: null }, source: { path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
       compressed: true, memberCount: 3, summary: null, database, managedHumans: [], languageDb: null, writeCapability: false } };
     expect(parseNativeSelection(value)).toEqual(value);
     expect(() => parseNativeSelection({ ...value, sessionId: '0' })).toThrow();
@@ -42,6 +42,34 @@ describe('native selection IPC boundary', () => {
     expect(parseNativeSelection({ ...value, source: { ...value.source, languageDb } })?.source.languageDb).toEqual(languageDb);
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, languageDb: { ...languageDb, path: 'private.dat' } } })).toThrow();
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, database: { ...database, counts: { ...counts, players: -1 } } } })).toThrow();
+  });
+
+  it('binds draft field, preview and change pages to the revision, entity and canonical registry', async () => {
+    const input = { kind: 'player', uid: 3, field: 'actualCa', value: 150 } as const;
+    const field = { ...input, original: 120 };
+    const fields = { id: '7', kind: 'player', uid: 3, fields: [field] };
+    vi.mocked(invoke).mockResolvedValueOnce(fields);
+    await expect(nativeSelection.draftFields('7', 'player', 3)).resolves.toEqual(fields);
+    for (const rejected of [{ ...fields, id: '8' }, { ...fields, fields: [field, field] },
+      { ...fields, fields: [{ ...field, field: 'unknown' }] }, { ...fields, fields: [{ ...field, value: 201 }] }]) {
+      vi.mocked(invoke).mockResolvedValueOnce(rejected);
+      await expect(nativeSelection.draftFields('7', 'player', 3)).rejects.toThrow();
+    }
+    const { value: after, ...base } = field;
+    const change = { ...base, before: 120, after };
+    const preview = { id: '7', token: '9', changes: [change] };
+    vi.mocked(invoke).mockResolvedValueOnce(preview);
+    await expect(nativeSelection.previewDraft('7', [input])).resolves.toEqual(preview);
+    for (const rejected of [{ ...preview, token: '0' }, { ...preview, changes: [{ ...change, after: 151 }] },
+      { ...preview, changes: [{ ...change, uid: 4 }] }, { ...preview, changes: [{ ...change, original: null }] }]) {
+      vi.mocked(invoke).mockResolvedValueOnce(rejected);
+      await expect(nativeSelection.previewDraft('7', [input])).rejects.toThrow();
+    }
+    const page = { id: '7', total: 1, offset: 0, changes: [field] };
+    vi.mocked(invoke).mockResolvedValueOnce(page);
+    await expect(nativeSelection.draftChanges('7', 0, 50)).resolves.toEqual(page);
+    vi.mocked(invoke).mockResolvedValueOnce({ ...page, changes: [{ ...field, value: 120 }] });
+    await expect(nativeSelection.draftChanges('7', 0, 50)).rejects.toThrow();
   });
 
   it('binds bounded identity responses to the requested selection, entity kind and page', async () => {

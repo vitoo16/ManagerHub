@@ -14,7 +14,7 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
   const person = active.record;
   const [showRoles, setShowRoles] = useState(false);
   return <>
-    <p>{t(active.mode === 'editor' ? 'Decoded Editor values are read-only; native writing is disabled.' : 'Public details only; CA/PA and private fields remain unavailable.')}</p>
+    <p>{t(active.mode === 'editor' ? 'Source values; use the native draft editor to stage changes. Native writing is disabled.' : 'Public details only; CA/PA and private fields remain unavailable.')}</p>
     <dl className="native-save-selection__facts">
       <dt>{t('Primary nation')}</dt><dd>{person.primaryNationName ?? person.primaryNationUid ?? '—'}</dd>
       <dt>{t('Club')}</dt><dd>{person.clubName ?? person.identity.clubUid ?? '—'}</dd>
@@ -67,6 +67,7 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
     {active.kind === 'player' && <>
       <details onToggle={event => setShowRoles(event.currentTarget.open)}>
         <summary>{t('Role fit')}</summary>
+        {active.mode === 'editor' && <p>{t('Role scores use staged attributes; positional familiarity is from the source.')}</p>}
         {showRoles && <Suspense fallback={<p role="status">{t('Loading native role analysis…')}</p>}><NativeRoleAnalysis id={active.id} player={active.record}/></Suspense>}
       </details>
       {Object.entries(ATTRIBUTE_GROUPS).map(([group, keys]) => <details key={group}>

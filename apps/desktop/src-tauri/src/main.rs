@@ -2,8 +2,9 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession, SessionEntityDetail,
-    SessionError, SessionIdentityPage, SessionPersonPage, SessionRoleFits, open_language_path,
+    DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage, DraftPreview, IdentityQuery,
+    ReadMode, RoleTarget, Selection, SelectionSession, SessionEntityDetail, SessionError,
+    SessionIdentityPage, SessionPersonPage, SessionRoleFits, open_language_path,
     open_selected_path,
 };
 use std::{
@@ -58,10 +59,10 @@ impl OpenOperation {
             .transpose()
     }
 
-    fn publish(
+    fn publish<T>(
         &self,
-        update: impl FnOnce(&mut SelectionSession) -> Result<Selection, SessionError>,
-    ) -> Result<Selection, SessionError> {
+        update: impl FnOnce(&mut SelectionSession) -> Result<T, SessionError>,
+    ) -> Result<T, SessionError> {
         let _operation = self.picker.operation.lock().map_err(|_| SessionError::Io)?;
         if self.cancelled.load(Ordering::Relaxed) {
             return Err(SessionError::Cancelled);
@@ -107,6 +108,15 @@ async fn pick_save(
     state: State<'_, Arc<Picker>>,
 ) -> Result<Option<Selection>, SessionError> {
     let job = state.inner().begin()?;
+    if job
+        .picker
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .has_pending_drafts()
+    {
+        return Err(SessionError::PendingDrafts);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = job.choose(&app, "Football Manager", "fm")? else {
             return Ok(None);
@@ -210,6 +220,80 @@ async fn query_native_role_fits(
 ) -> Result<SessionRoleFits, SessionError> {
     run_query(state.inner(), move |session| {
         session.role_fits(&id, uid, target)
+    })
+    .await
+}
+
+#[tauri::command]
+fn query_native_draft_fields(
+    id: String,
+    kind: DraftEntity,
+    uid: i32,
+    state: State<'_, Arc<Picker>>,
+) -> Result<DraftFields, SessionError> {
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .draft_fields(&id, kind, uid)
+}
+
+#[tauri::command]
+fn query_native_draft_changes(
+    id: String,
+    offset: usize,
+    limit: usize,
+    state: State<'_, Arc<Picker>>,
+) -> Result<DraftPage, SessionError> {
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .draft_changes(&id, offset, limit)
+}
+
+async fn run_edit<T: Send + 'static>(
+    state: &Arc<Picker>,
+    edit: impl FnOnce(&mut SelectionSession) -> Result<T, SessionError> + Send + 'static,
+) -> Result<T, SessionError> {
+    let job = state.begin()?;
+    tauri::async_runtime::spawn_blocking(move || job.publish(edit))
+        .await
+        .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
+async fn preview_native_draft(
+    id: String,
+    inputs: Vec<DraftInput>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<DraftPreview, SessionError> {
+    run_edit(state.inner(), move |session| {
+        session.preview_draft(&id, inputs)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn apply_native_draft(
+    id: String,
+    token: String,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Selection, SessionError> {
+    run_edit(state.inner(), move |session| {
+        session.apply_draft(&id, &token).cloned()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn act_native_draft(
+    id: String,
+    action: DraftAction,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Selection, SessionError> {
+    run_edit(state.inner(), move |session| {
+        session.draft_action(&id, action).cloned()
     })
     .await
 }
@@ -325,6 +409,11 @@ fn main() {
             query_native_people,
             query_native_role_fits,
             query_native_detail,
+            query_native_draft_fields,
+            query_native_draft_changes,
+            preview_native_draft,
+            apply_native_draft,
+            act_native_draft,
             set_native_context,
             close_selected,
             cancel_selection
@@ -358,6 +447,23 @@ fn main() {
             let file = Submenu::with_items(app, "File / Tệp", true, &[&open])?;
             app.set_menu(Menu::with_items(app, &[&file])?)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let picker = window.state::<Arc<Picker>>();
+                if picker
+                    .operation
+                    .try_lock()
+                    .map_or(true, |operation| operation.is_some())
+                    || picker
+                        .session
+                        .try_lock()
+                        .map_or(true, |session| session.has_pending_drafts())
+                {
+                    api.prevent_close();
+                    let _ = window.emit("managerhub-drafts-block-close", ());
+                }
+            }
         })
         .on_menu_event(|app, event| {
             if event.id().as_ref() == "open-save"

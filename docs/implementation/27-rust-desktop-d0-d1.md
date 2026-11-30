@@ -420,3 +420,40 @@ Same Linux x64 synthetic careers as prior slice, three Release runs at each size
 | 150,000 | 493.36–597.80 | 5.09–5.38 | 4,538 | 62,536–62,564 | 214,756–214,908 | 0.8383–1.1118 |
 
 150k core-only max RSS 61.10 MiB, HWM 209.87 MiB. Native role result is bounded independently of career size, 4.43 KiB measured. Full Windows resource budgets, real-career storage and all other D3 domains remain pending. MH-06/09/27 remain in their existing acceptance status; no save file modified, writer still disabled.
+
+## D3 — Native Editor draft transaction foundation (PR #137)
+
+Implementation slice based on exact preceding candidate `c3a2d77533261ee30a46586a1932432d3c8076a4`, accepted main `8429a92e626ce3ba7711323c9955fe431d8dffab`. Target PR head branch `feat/rust-desktop-d0-d1`. **Implementation evidence only**; no D3 acceptance or writer promotion.
+
+- MH-01/03/05/06/27: one Rust-owned draft book per career, sparse original/value deltas, monotonic revision and preview tokens; preview never mutates the overlay until the matching token is consumed. New previews, context/language changes and history actions invalidate old previews. Missing entities/fields, unknown PA, unavailable contract/personality, invalid integers/dates, conflicting shared-byte aliases and inconsistent stadium seating/capacity are rejected atomically.
+- Canonical `packages/domain/src/fm2013-draft-fields.json`: 129 registered IDs (92 player, 25 staff, 9 club, 3 stadium), 128 canonical fields + punching alias. Each has a runtime DTO path and allowed type/range. Both the existing transitional TS validators and Rust use this registry; reused existing Editor field labels including the extracted stadium scalar metadata. Registry presence is a **draft permission**, not proof of a writable binary field. Actual source availability is enforced separately.
+- Native Editor field query for one selected record, explicit queue/preview/apply, paged global change review, Undo/Redo, confirmed discard, close/reopen guards and VI/EN copy. Strict IPC validates revision, entity, canonical keys, requested proposed values, token, page and status. Realism receives only a generic pending flag for lifecycle safety, no draft values, private registry projection, counts or history; public role scores use source attributes. Editor role scores use staged public attributes; profile/roster facts and positional familiarity remain explicitly source-based.
+- Bounded memory: 2,048 fields per transaction, 20,000 changed fields, at most 100 undo/redo transactions and 50,000 retained history deltas; oldest history can be released while staged values remain, with visible truncation status. One pending prepared transaction, one temporary entity DTO at a time, no second database or full-database IPC. Field pages at most one entity; change pages at most 100 (renderer 50).
+- Changed paths: `crates/domain/src/drafts.rs`, its regression test, `crates/save-session/src/{lib,drafts}.rs`, benchmark and differential test, Tauri command/permission manifest and host, shared field registry and legacy validators, native renderer contract/transport and draft panels, shared Editor label/scalar extraction, translations, E2E and wire validator. Existing dependency `serde_json` moves from test-only to runtime use in session; lockfiles/dependency set unchanged.
+- Native drafts are **session-only**, not persisted on restart. Multi-entity atomic transactions are tested in core; existing native UI queues multiple fields on one record; legacy mass edit, presets, CA/PA/RCA diagnostics, all other domain modules and persistent draft scenarios still require native feature-preserving cutover. No direct-save command, backup replacement, Ctrl+S writer or certified Save As is enabled. Original save hash is unchanged in the integration test. No real-save or Windows installed-runtime certification claimed.
+
+### Verification (implementation checks, not combined CI)
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 24 tests (3 new draft unit/stress, 2 role parity, 5 reader unit, 14 session integration/differential). Existing 40-career synthetic matrix preserved. New cases check sparse no-op, alias/dates/ranges, capacity, bounded history/overlay, stale tokens/revisions, four-entity transactions, unavailable/unknown PA/personality, source SHA-256 and Realism isolation. Actual Rust field envelopes compared to the source DTO and parsed by TS. |
+| `cargo fmt --all -- --check`, strict core Clippy | PASS |
+| `npm run check`, `npm run lint`, `npm run format:check` | PASS 393 Vitest (59 files), 140 Node; TypeScript, translations, lint, formatting, build and existing browser tests preserved. |
+| `npm run build` (also part of check) | PASS 423.1/450 KiB initial raw; 130.5/150 KiB gzip; 234.4/256 KiB fonts. |
+| `playwright test --grep 'native shell shares mode'` and `--grep 'complete offline FM2013 save workflow'` on both desktop/mobile | PASS 4/4 targeted cases. Linux Chromium 131 fallback via temporary local configuration (native IPC mocked); run each project/case separately after single-process browser reuse failed to launch the second test. Windows runtime is not tested by this. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target with Rust 1.96.0/LLVM 19 resource tools; GNU-host/MSVC warnings. |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target, not a linked installer or installed runtime acceptance. |
+| `node scripts/local-ci.mjs --profile release --list` | Existing 16 stages intact. Combined Windows Release remains deferred to implementation completion. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+
+### Rust-only resource measurements
+
+Three Linux x64 Release runs at each synthetic career size, prior benchmark workload extended by one 1,000-player CA transaction (1,000 actual changed fields), apply, undo/redo, and 1,000 selected-player field projections. `tests/native/generate-benchmark.mjs` fixture generation excluded from measurement. RSS/HWM from /proc/self/status; child CPU from getrusage (user+system). Concurrent work caused timing variation (particularly one 10k run), so ranges are observations, not controlled speedup or full-process-tree measurements.
+
+| Players | Open ms | Preview 1k ms | Apply 1k ms | Undo+redo ms | Mean draft field query µs | Fields JSON bytes | RSS KiB | HWM KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 73.40–170.93 | 22.54–94.03 | 0.12–0.19 | 0.15–0.18 | 45.39–243.56 | 7,805 | 6,556–6,616 | 15,880–15,996 | 0.2688–1.0159 |
+| 50,000 | 156.08–323.05 | 18.60–20.52 | 0.14–0.22 | 0.14–0.17 | 44.64–62.32 | 7,807 | 22,496–22,544 | 70,100–70,172 | 0.3857–0.6191 |
+| 150,000 | 434.75–648.61 | 19.70–33.55 | 0.13–0.26 | 0.15 | 47.32–56.03 | 7,809 | 63,040–63,100 | 214,848–214,864 | 0.8148–1.2413 |
+
+At 150k, core max RSS 61.62 MiB, HWM 209.83 MiB, including the 1,000 changed fields and history. This does **not** establish Windows/WebView2/GPU/full-tree startup or loaded-memory budget compliance; those measurements, real-career storage/semantic acceptance, remaining domain parity and exact-build/field writer certification remain pending. No private saves, backups, binaries, temporary browser configuration or generated benchmark fixtures are committed.

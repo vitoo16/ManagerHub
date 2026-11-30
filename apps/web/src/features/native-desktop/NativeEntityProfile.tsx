@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@managerhub/ui';
 import { formatCurrencyGbp } from '../format-save-values';
@@ -7,6 +7,8 @@ import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 import type { NativeEntityKind } from './native-contract';
 import type { NativeEntityDetail, NativeOrganizationDetail } from './native-entity-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
+
+const NativeDraftEditor = lazy(() => import('./NativeDraftEditor'));
 
 type Fact = readonly [label: string, value: ReactNode];
 
@@ -59,11 +61,13 @@ function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) =>
   }
 }
 
-export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUid, onManageClub, onBrowseClub, onClose }: {
+export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUid, onManageClub, onBrowseClub, onApplyDraft, onClose }: {
   readonly id: string; readonly kind: NativeEntityKind; readonly uid: number; readonly mode: DecodedSaveMode;
+  readonly onApplyDraft: (token: string) => void;
   readonly managedClubUid: number | null; readonly onManageClub: (uid: number) => void; readonly onBrowseClub: (uid: number, kind: 'player' | 'staff' | 'team') => void; readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const [showDraft, setShowDraft] = useState(false);
   const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -90,6 +94,10 @@ export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUi
     </div>
     {error && <p role="alert">{t(error)}</p>}
     {!error && !active && <p role="status">{t('Loading native profile…')}</p>}
+    {active && mode === 'editor' && (active.kind === 'player' || active.kind === 'staff' || active.kind === 'club' || active.kind === 'stadium') && <details onToggle={event => setShowDraft(event.currentTarget.open)}>
+      <summary>{t('Native draft editor')}</summary>
+      {showDraft && <Suspense fallback={<p role="status">{t('Loading native draft fields…')}</p>}><NativeDraftEditor id={id} kind={active.kind} uid={uid} onApply={onApplyDraft}/></Suspense>}
+    </details>}
     {active && (active.kind === 'player' || active.kind === 'staff' ? <NativePersonProfile detail={active}/> :
       <dl className="native-save-selection__facts">
         {organizationFacts(active, t).map(([label, value]) => <FactRow key={label} label={t(label)} value={value}/>)}

@@ -56,3 +56,17 @@ for (const response of value.roleFits) {
   try { parseNativeRoleFits(invalid, selection.id, player.identity.uid, response.target); accepted = true; } catch {}
   if (accepted) throw new Error('Native role contract accepted a widened projection.');
 }
+
+const { parseDraftFields } = await import('../../apps/web/src/features/native-desktop/native-draft-contract.ts');
+assert.equal(value.draftFields.length, selection.context.mode === 'editor' ? 4 : 0);
+for (const fields of value.draftFields) {
+  assert.deepEqual(parseDraftFields(fields, selection.id, fields.kind, fields.uid), fields);
+  const detail = value.details.find(detail => detail.kind === fields.kind).record;
+  const { default: registry } = await import('../../packages/domain/src/fm2013-draft-fields.json', { with: { type: 'json' } });
+  const expected = Object.entries(registry[fields.kind]).filter(([, spec]) => !spec.alias).flatMap(([field, spec]) => {
+    const original = spec.path.split('.').reduce((value, path) => value?.[path], detail);
+    if (original == null || (['potentialAbility', 'staffPa'].includes(field) && original < 1)) return [];
+    return [{ kind: fields.kind, uid: fields.uid, field, original, value: original }];
+  }).sort((a, b) => a.field < b.field ? -1 : a.field > b.field ? 1 : 0);
+  assert.deepEqual(fields.fields, expected, 'Native field projection differs from source detail oracle.');
+}

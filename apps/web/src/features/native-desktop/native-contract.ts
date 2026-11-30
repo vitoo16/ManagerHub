@@ -26,10 +26,19 @@ export interface NativeSessionContext {
   readonly managedClub: { readonly uid: number; readonly name: string; readonly playerCount: number } | null;
 }
 
+export interface NativeDraftStatus {
+  readonly changedFields: number;
+  readonly undoCount: number;
+  readonly redoCount: number;
+  readonly historyTruncated: boolean;
+}
+
 export interface NativeSourceSelection {
   readonly id: string;
   readonly sessionId: string;
   readonly context: NativeSessionContext;
+  readonly draftPending: boolean;
+  readonly draft: NativeDraftStatus | null;
   readonly source: {
     readonly path: string;
     readonly fileName: string;
@@ -106,8 +115,16 @@ function validContext(value: unknown): value is NativeSessionContext {
 /** Reject unexpected fields, malformed payloads and any write-capable response. */
 export function parseNativeSelection(value: unknown): NativeSourceSelection | null {
   if (value === null) return null;
-  if (!record(value) || !exactKeys(value, ['id', 'sessionId', 'context', 'source']) || !selectionId(value.id) || !selectionId(value.sessionId) || BigInt(value.id) < BigInt(value.sessionId) || !validContext(value.context) || !record(value.source)) {
+  if (!record(value) || !exactKeys(value, ['id', 'sessionId', 'context', 'source', 'draftPending', 'draft']) || !selectionId(value.id) || !selectionId(value.sessionId) || BigInt(value.id) < BigInt(value.sessionId) || !validContext(value.context) || !record(value.source)) {
     throw new Error('Malformed native selection');
+  }
+  const draft = value.draft;
+  if (typeof value.draftPending !== 'boolean' || (value.context.mode === 'realism' ? draft !== null :
+    !record(draft) || !exactKeys(draft, ['changedFields', 'undoCount', 'redoCount', 'historyTruncated']) ||
+    !integer(draft.changedFields, 0, 20_000) || !integer(draft.undoCount, 0, 100) || !integer(draft.redoCount, 0, 100) ||
+    draft.undoCount + draft.redoCount > 100 || typeof draft.historyTruncated !== 'boolean' ||
+    value.draftPending !== (draft.changedFields + draft.undoCount + draft.redoCount > 0))) {
+    throw new Error('Malformed native draft status');
   }
   const source = value.source;
   if (!exactKeys(source, ['path', 'fileName', 'size', 'sha256', 'compressed', 'memberCount', 'summary', 'database', 'managedHumans', 'languageDb', 'writeCapability']) ||

@@ -6,11 +6,13 @@ import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 import { formatBytes } from '@managerhub/domain/format-bytes';
 import { nativeSelection, nativeSelectionError, type NativeSourceSelection } from './native-transport';
 import { registerTranslationBundle } from '../../i18n';
+import type { DraftAction } from './native-draft-contract';
 import nativeVi from '../../i18n/native-desktop-vi';
 import '../../i18n/register-save-db-i18n';
 import './native-selection.css';
 
 registerTranslationBundle(nativeVi);
+const NativeDraftChanges = lazy(() => import('./NativeDraftChanges'));
 const NativeIdentityPreview = lazy(() => import('./NativeIdentityPreview'));
 type OperationPhase = 'file' | 'context' | 'connection';
 const sameCareer = (before: NativeSourceSelection, after: NativeSourceSelection) =>
@@ -34,6 +36,8 @@ export default function NativeSaveSelection({
   const { t } = useTranslation();
   const [phase, setPhase] = useState<OperationPhase | null>(null);
   const busy = phase !== null;
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const revision = useRef(0);
@@ -68,6 +72,10 @@ export default function NativeSaveSelection({
   }, [onBusyChange, onChange]);
 
   const open = useCallback(() => {
+    if (selected?.draftPending) {
+      setError('Discard native drafts before closing or opening another save.');
+      return;
+    }
     if (!beforeOpen()) {
       setError('Unload the browser session and finish any pending operation before native Open.');
       return;
@@ -76,12 +84,12 @@ export default function NativeSaveSelection({
       const result = await nativeSelection.pick();
       return result ?? undefined;
     }, 'file');
-  }, [beforeOpen, runSelectionOperation]);
+  }, [beforeOpen, runSelectionOperation, selected?.draftPending]);
 
   useEffect(() => {
     mounted.current = true;
     let disposed = false;
-    let unlisten: (() => void) | undefined;
+    const stops: (() => void)[] = [];
     const request = revision.current;
     void nativeSelection.get().then(result => {
       if (!disposed && request === revision.current && !pending.current) onChange(result);
@@ -90,14 +98,17 @@ export default function NativeSaveSelection({
     });
     void listen('managerhub-open-requested', () => void open()).then(stop => {
       if (disposed) stop();
-      else unlisten = stop;
+      else stops.push(stop);
     }).catch(err => {
       if (!disposed) setError(nativeSelectionError(err));
     });
+    void listen('managerhub-drafts-block-close', () => setError('Finish the native operation or discard drafts before closing.')).then(stop => {
+      if (disposed) stop(); else stops.push(stop);
+    }).catch(err => { if (!disposed) setError(nativeSelectionError(err)); });
     return () => {
       disposed = true;
       mounted.current = false;
-      unlisten?.();
+      stops.forEach(stop => stop());
     };
   }, [open, onChange]);
 
@@ -128,6 +139,20 @@ export default function NativeSaveSelection({
     return result;
   });
 
+  const mutateDraft = (operation: (id: string) => Promise<NativeSourceSelection | null>) => selected && runSelectionOperation(async () => {
+    const result = await operation(selected.id);
+    if (!result || !sameCareer(selected, result) || BigInt(result.id) < BigInt(selected.id) ||
+        result.context.mode !== 'editor' || result.context.managedClub?.uid !== selected.context.managedClub?.uid) {
+      throw new Error('Malformed native draft mutation');
+    }
+    return result;
+  });
+  const applyDraft = (token: string) => void mutateDraft(id => nativeSelection.applyDraft(id, token));
+  const draftAction = (action: DraftAction) => {
+    setConfirmDiscard(false);
+    void mutateDraft(id => nativeSelection.draftAction(id, action));
+  };
+
   const cancel = async () => {
     try {
       await nativeSelection.cancel();
@@ -139,12 +164,12 @@ export default function NativeSaveSelection({
   return <Surface className="native-save-selection">
     <div className="native-save-selection__head">
       <strong>{t('Native save session')}</strong>
-      <Button variant="primary" disabled={busy || selected === undefined || legacyResident || legacyBusy} onClick={() => void open()}><Icon name="file" size={16}/>{t('Open local .fm')}</Button>
+      <Button variant="primary" disabled={busy || selected === undefined || legacyResident || legacyBusy || selected?.draftPending} onClick={() => void open()}><Icon name="file" size={16}/>{t('Open local .fm')}</Button>
       {phase === 'file' && <Button variant="quiet" onClick={() => void cancel()}>{t('Cancel')}</Button>}
       {selected && !busy && <Button variant="quiet" onClick={() => void attachLanguage()}>{t(selected.source.languageDb ? 'Replace native language database' : 'Attach native language database')}</Button>}
-      {selected && !busy && <Button variant="quiet" onClick={() => void close()}>{t('Close selected file')}</Button>}
+      {selected && !busy && <Button variant="quiet" disabled={selected.draftPending} onClick={() => void close()}>{t('Close selected file')}</Button>}
     </div>
-    <p>{t('The native session supports read-only details for seven entity types. Full module integration is still in progress.')}</p>
+    <p>{t('Native profiles and session drafts are available. Full module integration is still in progress.')}</p>
     {legacyResident && <div>
       <p>{t('Unload the browser session before native Open. Original files and saved library records are preserved.')}</p>
       <Button variant="quiet" disabled={busy || legacyBusy || selected === undefined} onClick={onUnloadLegacy}>{t('Unload browser session')}</Button>
@@ -169,6 +194,25 @@ export default function NativeSaveSelection({
         <span role="status">{t('Managed club')}: {selected.context.managedClub ? selected.context.managedClub.name || selected.context.managedClub.uid : t('All clubs')}</span>
         {selected.context.managedClub && <Button variant="quiet" disabled={busy} onClick={() => void changeContext(selected.context.mode, null)}>{t('All clubs')}</Button>}
       </div>
+      {selected.draftPending && <p role="status">{t('Discard native drafts before closing or opening another save.')}</p>}
+      {selected.draft && !busy && <section aria-label={t('Native draft history')}>
+        <div className="native-save-selection__head">
+          <span>{t('Native draft fields: {{count}}', { count: selected.draft.changedFields })}</span>
+          <Button variant="quiet" disabled={!selected.draft.undoCount} onClick={() => draftAction('undo')}>{t('Undo')}</Button>
+          <Button variant="quiet" disabled={!selected.draft.redoCount} onClick={() => draftAction('redo')}>{t('Redo')}</Button>
+          <Button variant="quiet" disabled={!selected.draftPending} onClick={() => setConfirmDiscard(true)}>{t('Discard native drafts')}</Button>
+        </div>
+        {selected.draft.historyTruncated && <p>{t('Older undo history was released. Draft values are preserved.')}</p>}
+        {confirmDiscard && selected.draftPending && <div>
+          <p>{t('Discard all session drafts and their undo history?')}</p>
+          <Button variant="primary" onClick={() => draftAction('discard')}>{t('Confirm discard')}</Button>
+          <Button variant="quiet" onClick={() => setConfirmDiscard(false)}>{t('Cancel')}</Button>
+        </div>}
+        {selected.draft.changedFields > 0 && <details open={showChanges} onToggle={event => setShowChanges(event.currentTarget.open)}>
+          <summary>{t('Review native draft changes')}</summary>
+          {showChanges && <Suspense fallback={<p role="status">{t('Loading native draft fields…')}</p>}><NativeDraftChanges key={selected.id} id={selected.id}/></Suspense>}
+        </details>}
+      </section>}
       {selected.source.languageDb && <span>{t('Language DB: {{file}} · Language ID {{language}} · Version {{version}}', {
         file: selected.source.languageDb.fileName, language: selected.source.languageDb.languageId, version: selected.source.languageDb.version.toString(16)
       })}</span>}
@@ -180,7 +224,7 @@ export default function NativeSaveSelection({
       </details>}
       <div>
         {!browse && <Button variant="quiet" disabled={busy} onClick={onBrowse}>{t('Browse indexed identities')}</Button>}
-        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} selection={selected} suspended={busy} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
+        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} selection={selected} suspended={busy} onApplyDraft={applyDraft} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
       </div>
     </div>}
   </Surface>;

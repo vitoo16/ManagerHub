@@ -883,7 +883,7 @@ export default function App() {
           {nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') && <div className="page-title">
             <h1>{t(view === 'saves' ? 'Save Library' : view === 'players' ? 'Player Lab' : 'Classic Editor')}</h1>
             {view === 'players' && <p>{t('Native browsing and attribute-based role analysis are available. Recruitment and development are not yet migrated; close the native session to use the existing browser workflows.')}</p>}
-            {view === 'editor' && <p>{t('Native Editor records are read-only during migration. Use the shared native browser below.')}</p>}
+            {view === 'editor' && <p>{t('Use the shared native browser to stage Editor drafts. Native writing is disabled.')}</p>}
           </div>}
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
             selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen}

@@ -3,6 +3,7 @@ import type { DevelopmentRoleTarget } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery } from './native-contract';
+import type { DraftAction, DraftEntity, DraftInput } from './native-draft-contract';
 export type { NativeSourceSelection } from './native-contract';
 
 export const nativeSelection = {
@@ -25,11 +26,38 @@ export const nativeSelection = {
     const { parseNativeEntity } = await import('./native-entity-contract');
     return parseNativeEntity(await invoke<unknown>('query_native_detail', { id, kind, uid }), id, kind, uid, mode);
   },
+  draftFields: async (id: string, kind: DraftEntity, uid: number) => {
+    const { parseDraftFields } = await import('./native-draft-contract');
+    return parseDraftFields(await invoke<unknown>('query_native_draft_fields', { id, kind, uid }), id, kind, uid);
+  },
+  draftChanges: async (id: string, offset: number, limit: number) => {
+    const { parseDraftPage } = await import('./native-draft-contract');
+    return parseDraftPage(await invoke<unknown>('query_native_draft_changes', { id, offset, limit }), id, offset, limit);
+  },
+  previewDraft: async (id: string, inputs: readonly DraftInput[]) => {
+    const { parseDraftPreview } = await import('./native-draft-contract');
+    return parseDraftPreview(await invoke<unknown>('preview_native_draft', { id, inputs }), id, inputs);
+  },
+  applyDraft: (id: string, token: string) => invoke<unknown>('apply_native_draft', { id, token }).then(parseNativeSelection),
+  draftAction: (id: string, action: DraftAction) => invoke<unknown>('act_native_draft', { id, action }).then(parseNativeSelection),
   close: (id: string) => invoke<void>('close_selected', { id }),
   cancel: () => invoke<void>('cancel_selection')
 };
 
 export function nativeSelectionError(error: unknown): string {
+  if (error === 'editor_required') return 'Switch to Editor mode to manage drafts.';
+  if (error === 'pending_drafts') return 'Discard native drafts before closing or opening another save.';
+  if (error === 'stale_preview') return 'The draft preview expired. Preview again.';
+  if (typeof error === 'object' && error !== null && 'draft' in error) {
+    switch (error.draft) {
+      case 'invalid_field':
+      case 'unavailable': return 'This field is unavailable in the native source.';
+      case 'invalid_value': return 'The draft value is outside the allowed range.';
+      case 'conflicting_fields': return 'The transaction contains conflicting draft values.';
+      case 'limit': return 'The native draft transaction limit was reached.';
+      case 'invalid_capacity': return 'Seating capacity cannot exceed stadium capacity.';
+    }
+  }
   if (error === 'busy') return 'Another native file operation is in progress.';
   if (error === 'cancelled') return 'Native file selection was cancelled.';
   if (error === 'invalid_path') return 'Select a regular local .fm or .dat file without symbolic links.';

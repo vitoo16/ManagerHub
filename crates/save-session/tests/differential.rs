@@ -81,10 +81,27 @@ fn assert_wire_contract(session: &SelectionSession, fixtures: &Fixtures) {
             )
             .unwrap(),
     ];
+    let draft_fields = if selection.context.mode == ReadMode::Editor {
+        use managerhub_save_session::DraftEntity;
+        [
+            (EntityKind::Player, DraftEntity::Player),
+            (EntityKind::Staff, DraftEntity::Staff),
+            (EntityKind::Club, DraftEntity::Club),
+            (EntityKind::Stadium, DraftEntity::Stadium),
+        ]
+        .into_iter()
+        .map(|(entity, kind)| {
+            let uid = session.page(id, entity, 0, 1).unwrap().records[0].uid;
+            session.draft_fields(id, kind, uid).unwrap()
+        })
+        .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
         "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
-        "roleFits": roles,
+        "roleFits": roles, "draftFields": draft_fields,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
             session.query_people(id, EntityKind::Staff, Default::default(), 0, 3).unwrap()
@@ -1207,4 +1224,294 @@ fn role_fits_are_public_revision_bound_and_reject_invalid_targets() {
         json!(session.role_fits(&next, uid, None).unwrap())["roles"],
         realism["roles"]
     );
+}
+
+#[test]
+fn native_drafts_are_preview_bound_reversible_and_isolated_from_source_and_realism() {
+    use managerhub_domain::drafts::{DraftEntity, DraftError, DraftInput, DraftValue};
+    use managerhub_save_session::DraftAction;
+    let fixtures = fixtures();
+    let path = fixtures.first();
+    let before = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let uid = session.page(&id, EntityKind::Player, 0, 1).unwrap().records[0].uid;
+    let baseline = json!(session.role_fits(&id, uid, None).unwrap())["roles"].clone();
+    assert!(matches!(
+        session.draft_fields(&id, DraftEntity::Player, uid),
+        Err(SessionError::EditorRequired)
+    ));
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let fields = session
+        .draft_fields(&editor, DraftEntity::Player, uid)
+        .unwrap();
+    let ca = fields
+        .fields
+        .iter()
+        .find(|field| field.key.field == "actualCa")
+        .unwrap();
+    let original = ca.value.clone();
+    let proposed = if original == DraftValue::Number(150) {
+        149
+    } else {
+        150
+    };
+    let attribute = fields
+        .fields
+        .iter()
+        .find(|field| field.key.field == "attributes.finishing")
+        .unwrap();
+    let finishing = if attribute.value == DraftValue::Number(20) {
+        1
+    } else {
+        20
+    };
+    let input = |field: &str, value| DraftInput {
+        kind: DraftEntity::Player,
+        uid,
+        field: field.into(),
+        value: DraftValue::Number(value),
+    };
+    let inputs = vec![
+        input("actualCa", proposed),
+        input("attributes.finishing", finishing),
+    ];
+    let first = session.preview_draft(&editor, inputs.clone()).unwrap();
+    assert_eq!(first.changes.len(), 2);
+    assert!(!session.has_pending_drafts());
+    assert!(matches!(
+        session.preview_draft(&editor, vec![input("actualCa", 201)]),
+        Err(SessionError::Draft(DraftError::InvalidValue))
+    ));
+    assert!(matches!(
+        session.apply_draft(&editor, &first.token),
+        Err(SessionError::StalePreview)
+    ));
+    let preview = session.preview_draft(&editor, inputs.clone()).unwrap();
+    let second = session.preview_draft(&editor, inputs.clone()).unwrap();
+    assert!(matches!(
+        session.apply_draft(&editor, &preview.token),
+        Err(SessionError::StalePreview)
+    ));
+    let applied = session.apply_draft(&editor, &second.token).unwrap().clone();
+    assert_eq!(applied.draft.unwrap().changed_fields, 2);
+    assert!(applied.draft_pending);
+    assert!(matches!(
+        session.apply_draft(&editor, &second.token),
+        Err(SessionError::StaleSelection)
+    ));
+    assert_ne!(
+        json!(session.role_fits(&applied.id, uid, None).unwrap())["roles"],
+        baseline
+    );
+    let page = session.draft_changes(&applied.id, 0, 100).unwrap();
+    assert_eq!(page.total, 2);
+    assert!(matches!(
+        session.close(&applied.id),
+        Err(SessionError::PendingDrafts)
+    ));
+    assert!(matches!(
+        session.select(open_selected_path(&path, &AtomicBool::new(false)).unwrap()),
+        Err(SessionError::PendingDrafts)
+    ));
+    let realism = session
+        .set_context(&applied.id, ReadMode::Realism, None)
+        .unwrap()
+        .clone();
+    assert!(realism.draft_pending && realism.draft.is_none());
+    assert!(matches!(
+        session.draft_changes(&realism.id, 0, 100),
+        Err(SessionError::EditorRequired)
+    ));
+    assert!(matches!(
+        session.draft_action(&realism.id, DraftAction::Discard),
+        Err(SessionError::EditorRequired)
+    ));
+    assert!(matches!(
+        session.preview_draft(&realism.id, inputs.clone()),
+        Err(SessionError::EditorRequired)
+    ));
+    assert_eq!(
+        json!(session.role_fits(&realism.id, uid, None).unwrap())["roles"],
+        baseline
+    );
+    let detail = json!(
+        session
+            .entity_detail(&realism.id, EntityKind::Player, uid)
+            .unwrap()
+    );
+    assert!(detail["record"].get("private").is_none());
+    assert_eq!(
+        detail["record"]["attributes"]["finishing"],
+        json!(attribute.original)
+    );
+    let e = session
+        .set_context(&realism.id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let undone = session.draft_action(&e, DraftAction::Undo).unwrap().clone();
+    assert_eq!(undone.draft.unwrap().changed_fields, 0);
+    assert_eq!(
+        json!(session.role_fits(&undone.id, uid, None).unwrap())["roles"],
+        baseline
+    );
+    let redone = session
+        .draft_action(&undone.id, DraftAction::Redo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(session.draft_changes(&redone, 0, 100).unwrap().total, 2);
+    let noop = session.preview_draft(&redone, inputs).unwrap();
+    assert!(noop.changes.is_empty());
+    assert_eq!(
+        session.apply_draft(&redone, &noop.token).unwrap().id,
+        redone
+    );
+    let discarded = session
+        .draft_action(&redone, DraftAction::Discard)
+        .unwrap()
+        .clone();
+    assert!(!discarded.draft_pending);
+    assert_eq!(hash(&fs::read(&path).unwrap()), before);
+    assert_eq!(json!(discarded)["source"]["writeCapability"], false);
+    session.close(&discarded.id).unwrap();
+}
+
+#[test]
+fn native_cross_entity_transactions_preserve_missing_fields_and_capacity_invariants() {
+    use managerhub_domain::drafts::{DraftEntity, DraftError, DraftInput, DraftValue};
+    use managerhub_save_session::DraftAction;
+    let fixtures = fixtures();
+    let path = fixtures.first();
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let uid = |kind| session.page(&id, kind, 0, 1).unwrap().records[0].uid;
+    let player = uid(EntityKind::Player);
+    let staff = uid(EntityKind::Staff);
+    let club = uid(EntityKind::Club);
+    let stadium = uid(EntityKind::Stadium);
+    let number = |kind, uid, field: &str, value| DraftInput {
+        kind,
+        uid,
+        field: field.into(),
+        value: DraftValue::Number(value),
+    };
+    let inputs = vec![
+        number(DraftEntity::Player, player, "potentialAbility", 190),
+        DraftInput {
+            kind: DraftEntity::Player,
+            uid: player,
+            field: "contractExpiresAt".into(),
+            value: DraftValue::Date("2020-06-30".into()),
+        },
+        number(DraftEntity::Staff, staff, "staffCa", 170),
+        number(DraftEntity::Club, club, "trainingFacilities", 20),
+        number(DraftEntity::Stadium, stadium, "capacity", 45_000),
+        number(DraftEntity::Stadium, stadium, "seatingCapacity", 40_000),
+    ];
+    let mut rejected = inputs.clone();
+    rejected.push(number(
+        DraftEntity::Staff,
+        i32::MIN,
+        "weeklyWageGbp",
+        10_000,
+    ));
+    assert!(matches!(
+        session.preview_draft(&id, rejected),
+        Err(SessionError::Draft(DraftError::Unavailable))
+    ));
+    assert!(!session.has_pending_drafts());
+    assert!(matches!(
+        session.preview_draft(
+            &id,
+            vec![number(DraftEntity::Stadium, stadium, "capacity", 45_000)]
+        ),
+        Err(SessionError::Draft(DraftError::InvalidCapacity))
+    ));
+    let preview = session.preview_draft(&id, inputs.clone()).unwrap();
+    assert_eq!(preview.changes.len(), inputs.len());
+    let applied = session.apply_draft(&id, &preview.token).unwrap().id.clone();
+    let page = session.draft_changes(&applied, 0, 100).unwrap();
+    assert_eq!(page.total, inputs.len());
+    for input in &inputs {
+        let fields = session
+            .draft_fields(&applied, input.kind, input.uid)
+            .unwrap();
+        let field = fields
+            .fields
+            .iter()
+            .find(|field| field.key.field == input.field)
+            .unwrap();
+        assert_eq!(field.value, input.value);
+        assert_ne!(field.original, input.value);
+    }
+    let undone = session
+        .draft_action(&applied, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(session.draft_changes(&undone, 0, 100).unwrap().total, 0);
+    let redone = session
+        .draft_action(&undone, DraftAction::Redo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        session.draft_changes(&redone, 0, 100).unwrap().changes,
+        page.changes
+    );
+    session.draft_action(&redone, DraftAction::Discard).unwrap();
+    let boundary = session
+        .select(
+            open_selected_path(
+                &fixtures.path("person-boundaries.fm"),
+                &AtomicBool::new(false),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .id
+        .clone();
+    let boundary = session
+        .set_context(&boundary, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let unknown = session
+        .draft_fields(&boundary, DraftEntity::Player, 321001)
+        .unwrap();
+    assert!(
+        !unknown
+            .fields
+            .iter()
+            .any(|field| field.key.field == "potentialAbility"
+                || field.key.field.starts_with("personality."))
+    );
+    for field in ["potentialAbility", "personality.professionalism"] {
+        assert!(matches!(
+            session.preview_draft(
+                &boundary,
+                vec![number(DraftEntity::Player, 321001, field, 20)]
+            ),
+            Err(SessionError::Draft(DraftError::Unavailable))
+        ));
+    }
 }

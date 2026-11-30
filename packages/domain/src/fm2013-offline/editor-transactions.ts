@@ -1,3 +1,4 @@
+import draftFields from '../fm2013-draft-fields.json' with { type: 'json' };
 import type { AttributeKey } from '../player-import';
 import { isoToSiDate } from './binary-reader';
 import { formatPositionSummary } from './game-db-parser';
@@ -144,13 +145,27 @@ function assertValidIsoDate(name: string, value: string): void {
   }
 }
 
-export const PLAYER_DRAFT_NUMBER_RANGES = {
-  actualCa: [1, 200], potentialAbility: [1, 200],
-  homeReputation: [1, 10_000], currentReputation: [1, 10_000], worldReputation: [1, 10_000],
-  morale: [1, 20], marketValueGbp: [0, 1_500_000_000], heightCm: [130, 225], weightKg: [45, 135],
-  leftFoot: [1, 20], rightFoot: [1, 20], intCaps: [0, 250], intGoals: [0, 250],
-  weeklyWageGbp: [0, 10_000_000], squadNumber: [1, 99]
-} as const;
+type ScalarRanges<T> = {
+  readonly [K in keyof T as K extends `${string}.${string}` ? never : T[K] extends { range: number[] } ? K : never]: readonly [number, number]
+};
+function scalarRanges<T extends Record<string, { range: number[] | null }>>(fields: T): ScalarRanges<T> {
+  return Object.fromEntries(Object.entries(fields)
+    .filter(([id, definition]) => !id.includes('.') && definition.range !== null)
+    .map(([id, definition]) => [id, definition.range])) as unknown as ScalarRanges<T>;
+}
+
+function validateNestedDraftNumbers(kind: 'player' | 'staff', group: string, values: object): void {
+  const fields: Readonly<Record<string, { range: readonly number[] | null }>> = draftFields[kind];
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) continue;
+    const field = group + '.' + key;
+    const range = Object.hasOwn(fields, field) ? fields[field]?.range : null;
+    if (!range) throw new FM2013DecodeError('INVALID_FILE', 'Unknown draft field "' + field + '".');
+    assertSafeInt(field, value, range[0]!, range[1]!);
+  }
+}
+
+export const PLAYER_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.player);
 
 export type PlayerDraftNumberKey = keyof typeof PLAYER_DRAFT_NUMBER_RANGES;
 
@@ -189,35 +204,23 @@ export function validatePlayerDraftPatch(patch: PlayerDraftPatch, base?: Decoded
     assertValidIsoDate('contractExpiresAt', patch.contractExpiresAt);
   }
   if (patch.positions) {
-    for (const [k, v] of Object.entries(patch.positions)) {
-      if (v !== undefined) assertSafeInt(`positions.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'positions', patch.positions);
   }
   if (patch.attributes) {
-    for (const [k, v] of Object.entries(patch.attributes)) {
-      if (v !== undefined) assertSafeInt(`attributes.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'attributes', patch.attributes);
   }
   if (patch.hiddenPlaying) {
-    for (const [k, v] of Object.entries(patch.hiddenPlaying)) {
-      if (v !== undefined) assertSafeInt(`hiddenPlaying.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'hiddenPlaying', patch.hiddenPlaying);
   }
   if (patch.personality) {
     if (base && !base.personality) {
       throw new FM2013DecodeError('INVALID_FILE', 'Player does not have an editable PERSON_DATA personality record.');
     }
-    for (const [k, v] of Object.entries(patch.personality)) {
-      if (v !== undefined) assertSafeInt(`personality.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'personality', patch.personality);
   }
 }
 
-export const STAFF_DRAFT_NUMBER_RANGES = {
-  staffCa: [1, 200], staffPa: [1, 200], homeReputation: [1, 10_000],
-  currentReputation: [1, 10_000], worldReputation: [1, 10_000],
-  weeklyWageGbp: [0, 10_000_000]
-} as const;
+export const STAFF_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.staff);
 export type StaffDraftNumberKey = keyof typeof STAFF_DRAFT_NUMBER_RANGES;
 
 export function readStaffDraftNumber(staff: DecodedSaveStaff, key: StaffDraftNumberKey): number | null {
@@ -245,18 +248,11 @@ export function validateStaffDraftPatch(patch: StaffDraftPatch, base?: DecodedSa
     if (base && !base.attributes) {
       throw new FM2013DecodeError('INVALID_FILE', 'Staff member has no NON_PLAYING_DATA record to edit.');
     }
-    for (const [k, v] of Object.entries(patch.attributes)) {
-      if (v !== undefined) assertSafeInt(`staff.attributes.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('staff', 'attributes', patch.attributes);
   }
 }
 
-export const CLUB_DRAFT_NUMBER_RANGES = {
-  balanceGbp: [-1_000_000_000, 1_500_000_000], transferBudgetGbp: [0, 1_500_000_000],
-  transferBudgetSeasonGbp: [0, 1_500_000_000], weeklyWageBudgetGbp: [0, 50_000_000],
-  trainingFacilities: [1, 20], youthFacilities: [1, 20], youthCoaching: [1, 20],
-  youthRecruitment: [1, 20], yearFounded: [1800, 2100]
-} as const;
+export const CLUB_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.club);
 export type ClubDraftNumberKey = keyof typeof CLUB_DRAFT_NUMBER_RANGES;
 
 export function readClubDraftNumber(club: DecodedSaveClub, key: ClubDraftNumberKey): number | null {
@@ -278,9 +274,7 @@ export function validateClubDraftPatch(patch: ClubDraftPatch, base?: DecodedSave
   }
 }
 
-export const STADIUM_DRAFT_NUMBER_RANGES = {
-  capacity: [100, 500_000], seatingCapacity: [0, 500_000], expansionCapacity: [0, 500_000]
-} as const;
+export const STADIUM_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.stadium);
 export type StadiumDraftNumberKey = keyof typeof STADIUM_DRAFT_NUMBER_RANGES;
 
 export function validateStadiumDraftPatch(patch: StadiumDraftPatch): void {

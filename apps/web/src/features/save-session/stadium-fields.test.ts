@@ -3,7 +3,7 @@ import { applyDraftOverlayToDatabase, commitEditorTransaction, createEmptyEditor
   redoEditorTransaction, STADIUM_DRAFT_NUMBER_RANGES, undoEditorTransaction, validateStadiumDraftPatch,
   type DecodedSaveDatabase, type StadiumDraftPatch } from '@managerhub/domain/fm2013-offline';
 import { buildSyntheticFm2013Save } from '@managerhub/domain/fm2013-synthetic';
-import { STADIUM_FIELDS } from './StadiumEditorRecord';
+import { STADIUM_FIELDS } from './stadium-scalar-fields';
 
 let db: DecodedSaveDatabase;
 beforeAll(async () => { db = await decodeFm2013Save(await buildSyntheticFm2013Save(), { fileName: 'stadium.fm' }); });

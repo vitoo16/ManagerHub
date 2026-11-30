@@ -25,7 +25,14 @@ test('native shell shares mode and managed club, disposes private records and ex
           competitions: 0, cities: 0, awards: 0, injuries: 0, derbies: 0, currencies: 0, languages: 0, totalPersons: 2 } }
     };
     type Context = { mode: 'realism' | 'editor'; managedClub: { uid: number; name: string; playerCount: number } | null };
-    type Selection = { id: string; sessionId: string; context: Context; source: typeof source };
+    type DraftStatus = { changedFields: number; undoCount: number; redoCount: number; historyTruncated: boolean };
+    type Selection = { id: string; sessionId: string; context: Context; source: typeof source; draftPending: boolean; draft: DraftStatus | null };
+    let draftCa = 123;
+    let undo = false;
+    let redo = false;
+    let proposed = 123;
+    let token = 0;
+    const draftStatus = () => ({ changedFields: Number(draftCa !== 123), undoCount: Number(undo), redoCount: Number(redo), historyTruncated: false });
     let selected: Selection | null = null;
     let revision = 0;
     let picks = 0;
@@ -39,7 +46,7 @@ test('native shell shares mode and managed club, disposes private records and ex
         if (command === 'selected_save') return selected;
         if (command === 'pick_save') {
           const id = String(++revision);
-          selected = { id, sessionId: id, source, context: { mode: 'realism', managedClub: null } };
+          selected = { id, sessionId: id, source, draftPending: false, draft: null, context: { mode: 'realism', managedClub: null } };
           // Simulate the native publication succeeding but its second response being malformed.
           return ++picks === 2 ? { ...selected, unexpected: true } : selected;
         }
@@ -48,7 +55,26 @@ test('native shell shares mode and managed club, disposes private records and ex
         if (command === 'set_native_context') {
           const mode = args.mode;
           if ((mode !== 'editor' && mode !== 'realism') || (args.managedClubUid !== null && args.managedClubUid !== club.uid)) throw 'invalid_query';
-          selected = { ...selected, id: String(++revision), context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
+          selected = { ...selected, id: String(++revision), draft: mode === 'editor' ? draftStatus() : null, context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
+          return selected;
+        }
+        if (command === 'query_native_draft_fields' || command === 'query_native_draft_changes' || command === 'preview_native_draft' || command === 'apply_native_draft' || command === 'act_native_draft') {
+          if (selected.context.mode !== 'editor') throw 'editor_required';
+          const field = { kind: 'staff', uid: staff.uid, field: 'staffCa', original: 123 };
+          if (command === 'query_native_draft_fields') return { id: selected.id, kind: args.kind, uid: args.uid, fields: [{ ...field, value: draftCa }] };
+          if (command === 'query_native_draft_changes') return { id: selected.id, offset: args.offset, total: Number(draftCa !== 123), changes: draftCa !== 123 ? [{ ...field, value: draftCa }] : [] };
+          if (command === 'preview_native_draft') {
+            const inputs = args.inputs as { value: number }[];
+            proposed = inputs[0]!.value;
+            return { id: selected.id, token: String(++token), changes: [{ ...field, before: draftCa, after: proposed }] };
+          }
+          if (command === 'apply_native_draft') { if (args.token !== String(token)) throw 'stale_preview'; draftCa = proposed; undo = true; redo = false; }
+          if (command === 'act_native_draft') {
+            if (args.action === 'undo') { draftCa = 123; undo = false; redo = true; }
+            if (args.action === 'redo') { draftCa = proposed; undo = true; redo = false; }
+            if (args.action === 'discard') { draftCa = 123; undo = false; redo = false; }
+          }
+          selected = { ...selected, id: String(++revision), draftPending: undo || redo, draft: draftStatus() };
           return selected;
         }
         if (command === 'query_native_identities' || command === 'query_native_people') {
@@ -107,13 +133,36 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(panel.getByText('Native', { exact: true })).toBeVisible();
   await expect(panel.getByText('Actual CA', { exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Editor mode', exact: true }).click();
-  await expect(panel.getByText('Decoded Editor values are read-only')).toBeVisible();
+  await expect(panel.getByText('Source values; use the native draft editor to stage changes.')).toBeVisible();
   await panel.getByText('Ability & Reputation', { exact: true }).click();
   await expect(panel.getByText('123', { exact: true })).toBeVisible();
   await expect(panel.getByText('-9', { exact: true })).toBeVisible();
+  await panel.getByText('Native draft editor', { exact: true }).click();
+  await panel.getByLabel('Draft field', { exact: true }).selectOption('staffCa');
+  await panel.getByLabel('Proposed value', { exact: true }).fill('145');
+  await panel.getByRole('button', { name: 'Queue draft field' }).click();
+  await panel.getByRole('button', { name: 'Preview changes', exact: true }).click();
+  await expect(panel.getByRole('region', { name: 'Native draft preview' })).toContainText('145');
+  await panel.getByRole('button', { name: 'Apply native draft' }).click();
+  await expect(panel.getByText('Native draft fields: 1')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Close selected file' })).toBeDisabled();
+  await panel.getByText('Review native draft changes').click();
+  await expect(panel.getByRole('cell', { name: '145', exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(panel.getByText('Native draft fields: 0')).toBeVisible();
+  await panel.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(panel.getByText('Native draft fields: 1')).toBeVisible();
   await panel.getByRole('button', { name: 'Realism mode', exact: true }).click();
   await expect(panel).toContainText('Public details only');
   await expect(panel.getByText('123', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('145', { exact: true })).toHaveCount(0);
+  await expect(panel.getByRole('region', { name: 'Native draft history' })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Open local .fm' })).toBeDisabled();
+  await panel.getByRole('button', { name: 'Editor mode', exact: true }).click();
+  await panel.getByRole('button', { name: 'Discard native drafts', exact: true }).click();
+  await panel.getByRole('button', { name: 'Confirm discard' }).click();
+  await expect(panel.getByRole('button', { name: 'Close selected file' })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Realism mode', exact: true }).click();
 
   await panel.getByLabel('Identity type').selectOption('club');
   await panel.getByRole('button', { name: 'Native Club', exact: true }).click();
