@@ -12,10 +12,10 @@
 - **Security:** read-only immutable saves until a certified writer exists; versioned adapters; strict mode visibility; original user data local by default. LLM cannot mutate the save.
 - **Speed:** parallelize only independent work streams with stable typed interfaces and clear file ownership. Never trade away architecture, tests, accessibility, provenance or editor safety for velocity.
 
-## Implementation defaults (ADR candidates, decide & lock during Phase 1)
+## Implementation defaults (approved Rust-first target; incremental migration)
 
-> **Current-state guardrail (2026-11-03):** The running repository uses npm workspaces, React/Vite/TypeScript, browser IndexedDB and read-only research tools. The options below are historical/planned ADR candidates, **not an automatic migration mandate**. Inspect existing implementation and tests before proposing pnpm, Tauri, Rust, SQLite, a new package boundary or alternate runtime. Require an ADR, compatibility/migration plan, and measurable benefit before changing a working foundation.
-- Monorepo: pnpm workspaces + Turborepo **only if beneficial**, no tooling duplication.
+> **Owner-approved decision (2026-11-30):** [Rust desktop ADR](25-rust-desktop-architecture-adr.md) owns the target architecture; [feature-preservation contract](26-rust-desktop-feature-preservation.md) owns migration details and acceptance gates D0–D6. Keep existing npm/React and business semantics; Rust owns native data/IO, permissions, draft and gradually ported domain engines. Tauri 2 hosts the existing UI. SQLite is a candidate bounded backing store; no full duplicate DB. The old web path is transition/baseline only. No 4 GB memory footprint; certified direct save only after D5 + explicit consent. All seven product phases remain in scope. Historical package suggestions below require separate justification; they are not instructions to create new layers or switch package managers.
+- Monorepo: retain existing npm workspaces; add Cargo workspace/toolchain and lockfile for native code as needed. No unrelated package-manager switch or tooling duplication.
 - apps/web: React + TypeScript + Vite (shared renderer); apps/desktop: Tauri + same web UI; avoid duplicated screens.
 - packages/ui (headless accessible primitives, design tokens + Liquid Glass surface semantics); packages/motion (CSS + GSAP facade); packages/domain (schema, stable identities, provenance), packages/football (pure scoring/recruitment/tactics), packages/charts (single source-aware chart API); packages/app (feature composition, optional if reuse justified).
 - Rust crates/fm-save for versioned binary adapters, no unsafe raw writes; SQLite local snapshots; a typed Rust/TS bridge; worker threads for parse/optimization.
@@ -23,20 +23,9 @@
 - GSAP + @gsap/react for coordinated animation, Flip and accessible pitch interactions. CSS transitions for simple state. **Motion React is a documented alternative, not an automatic extra dependency.**
 - All versions pinned in lockfile; no unreproducible unbounded third-party installs in CI.
 
-## Repository structure proposal (adjust after ADR, no competing duplicates)
-```text
-apps/web                   shared product front-end
-apps/desktop               Tauri host and secure local integration
-packages/ui                tokens, accessibility, glass surfaces, primitives
-packages/motion            reusable transition hooks and GSAP ownership
-packages/domain            player, team, save snapshot, field evidence, errors
-packages/football          eCA, Role Fit, tactic rules, scouting, optimization
-packages/charts            consistent chart API, data contract, source badges
-crates/fm-save              parser adapters, format sniffers, fixtures
-crates/desktop-bridge       Tauri commands, SQLite IO, strict permissions
-tests/fixtures             consented synthetic/anonymized data, build metadata
-docs/implementation        execution charter, plan, prompts, design and references
-```
+## Repository structure
+
+Use the [approved ADR target](25-rust-desktop-architecture-adr.md#3-repository-target-not-current-tree) and migration contract; retain existing package boundaries until a real migration slice needs a new one. No speculative packages/crates, duplicate domain code or empty scaffolding.
 
 ## Mandatory cross-module contracts (agree before parallel coding)
 1. `EditionBuild`, `SaveSnapshotId`, `PlayerKey` include career lineage; parser never invents missing values.

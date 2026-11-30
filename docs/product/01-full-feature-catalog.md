@@ -3,6 +3,8 @@
 **Updated:** 2026-10-27 | **Status:** proposed scope, **not shipped code**.
 **Vision:** Football Management Operating System = game-data explorer and safe editor + football intelligence + squad & club decision-support. FMRTE is an inspiration, not an API dependency or product affiliation. Requirements are **version-aware** and **source-aware**.
 
+> **2026-11-30:** [Rust-first desktop ADR](../implementation/25-rust-desktop-architecture-adr.md) adopts installed Windows/local-file workflows. [Migration contract](../implementation/26-rust-desktop-feature-preservation.md) preserves all 27 modules and existing functionality. Scope below is still the product requirement, not proof of shipped support.
+
 ## Six product pillars, 27 modules
 
 Every feature has a stable ID so engineering and design docs can cross-reference it. "Needs" means data must be demonstrably available; absence yields a supported partial mode or clear empty state.
@@ -13,7 +15,7 @@ Every feature has a stable ID so engineering and design docs can cross-reference
 |---|---|---|---|
 | MH-01 | Save Manager & Reader | User-selected local import, format/build detection, multiple careers, import diagnostics, historical snapshots, coverage per domain | Never mutate original; unknown binary family -> Unsupported, no invented squad |
 | MH-02 | Player Database & Advanced Explorer | Player search/filter, nationality, positions/foot, CA/PA when verified, technical/mental/physical/hidden attributes, contracts, comparisons, exports | Every field has source/version; null != 0; privacy modes apply |
-| MH-03 | Advanced Save Editor | FMRTE13-grade player/staff/club/finance/stadium editing, presets, mass edit, Undo/Redo draft overlay, semantic diff preview, and certified lossless `Save As .fm` copy writer | Certified exact-build `afe` v4 decoder + `HMAC-SHA512` writer with independent reparse validation; original `.fm` never mutated; disabled in Realism mode and on unverified builds/editions |
+| MH-03 | Advanced Save Editor | FMRTE13-grade player/staff/club/finance/stadium editing, presets, mass edit, Undo/Redo draft overlay, semantic diff preview, and certified local direct Save (Ctrl+S) plus lossless `Save As .fm` copy writer | Certified exact-build/field `afe` v4 decoder + `HMAC-SHA512` writer with independent reparse and actual-game validation; original `.fm` immutable until explicit consent + verified temp candidate, backup and safe replacement; disabled in Realism mode and on unverified builds/editions |
 | MH-04 | Development History | Multi-snapshot CA/attribute graphs, seasonal progress, minutes and interventions, trends and cautions | Same player identity, scale, game version and chronology verified; model changes flagged |
 | MH-05 | Data Integrity & Compatibility | Adapter matrix, corruption checks, field coverage/lineage, immutable copies, parser diagnostics | Prevent unsupported writes; full provenance and recovery |
 

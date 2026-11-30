@@ -2,7 +2,9 @@
 
 **Football Management Intelligence Platform** — một công cụ phân tích và hỗ trợ quyết định cho Football Manager, hướng tới đọc save, đánh giá cầu thủ, eCA, chiến thuật, Squad Planner, tuyển trạch, quản trị CLB và (chỉ khi xác minh được) chỉnh sửa CA/PA an toàn.
 
-**Project status (2026-10-29):** The React/Vite app shell, read-only .fm signature/archive-index inspection, Player Lab import and local export library, Squad Planner scenarios, and automated desktop/mobile checks are implemented. Save-inspection metadata can now be explicitly saved in IndexedDB; full game-save decoding and native editing are NOT implemented. No affiliation with Sports Interactive, SEGA, Football Manager or FMRTE.
+**Project status (2026-11-30):** The current React/Vite implementation includes a unified offline FM2013 read session, Database Explorer, reversible editor drafts, and analysis/planning modules with explicit compatibility limits. Native writer is experimental and production remains preview-only. See the [acceptance ledger](docs/implementation/05-feature-acceptance-ledger.md) for current per-module status. No affiliation with Sports Interactive, SEGA, Football Manager or FMRTE.
+
+**Approved next architecture:** Rust-first Windows desktop application (Tauri 2 + existing React UI). Open and eventually save directly at a local .fm path, only after writer certification and consent; preserve all 27 modules and resource limits. [ADR](docs/implementation/25-rust-desktop-architecture-adr.md) · [Migration contract and DEV prompt](docs/implementation/26-rust-desktop-feature-preservation.md) · [Baseline performance audit](docs/engineering/architecture-performance-audit-2026-11-30.md). Native implementation and installer are pending, not already shipped.
 
 ## Project documentation
 - [Docs Home](docs/README.md) — Business, System, Product and Engineering.
@@ -16,7 +18,7 @@
 ## Agent Skills are installed directly in GitHub
 **15 project-local skills are checked into `.agents/skills/` (11 pinned upstream + 4 original ManagerHub skills).** No installer is required to retrieve these skill files after cloning. See [installed skills and limitations](.agents/README.md), [upstream SHA lock](.agents/skills-lock.json) and [AGENTS.md](AGENTS.md). The external scripts were not executed, and Impeccable's optional engine/provider hooks require separate reviewed setup; application npm dependencies are not installed by simply cloning. The existing `scripts/install-agent-skills.ps1` is now an optional local refresh/agent-provider setup helper; it may replace vendored copies and should only be run deliberately.
 
-## Run the actual app (Phase 1 source)
+## Run the current web implementation (migration baseline)
 Requires Node.js 22.12+ and npm with registry access. CI uses Node.js 24 and `npm ci` against the committed root `package-lock.json` (npm workspaces); after changing declared dependencies, regenerate the lockfile with `npm install` and commit both the manifest and lockfile. Do not switch package managers solely to regenerate it.
 
 ```bash
@@ -36,10 +38,10 @@ npm run test:e2e
 
 **Quality tooling:** The project pins `oxlint` and Prettier. `npm run lint` checks first-party application, package, test and research-script sources; `npm run format:check` currently checks workspace JSON manifests and formatter/linter configs, **not all legacy TypeScript/TSX/CSS/Markdown formatting**. TypeScript 7.0.2 currently conflicts with `typescript-eslint@8.72.1`'s declared peer ceiling below 6.1, so we did not force unsupported ESLint TypeScript parsing. That compatibility and broader format coverage remain open engineering tasks. Vendored `.agents/` source is excluded from application formatting.
 
-The Save Library recognizes .fm container signatures, optional SHA-256 and an **experimental bounded listing of internal archive member names** when structurally available. You may explicitly save the resulting inspection metadata to this browser and restore it after reload; **the original .fm bytes are never persisted or uploaded**. **Player Lab** imports user-exported **HTML/CSV/TSV/TXT**, analyzes visible 1–20 attributes and displays provisional role-fit scores and charts. The app does **not** decode save players or CA/PA. The Tauri desktop host and Rust parser have not been built. See [implementation evidence/limits](docs/implementation/06-code-started.md).
+The Save Library recognizes .fm container signatures, optional SHA-256 and an **experimental bounded listing of internal archive member names** when structurally available. You may explicitly save the resulting inspection metadata to this browser and restore it after reload; **the original .fm bytes are never persisted or uploaded**. **Player Lab** imports user-exported **HTML/CSV/TSV/TXT**, analyzes visible 1–20 attributes and displays provisional role-fit scores and charts. The historical Phase 1 inspection-only description has been superseded by the implemented offline FM2013 reader and draft editor implementation; see the [current ledger](docs/implementation/05-feature-acceptance-ledger.md) for field/build limits. The Tauri desktop host and Rust parser have not been built. Use the [migration contract](docs/implementation/26-rust-desktop-feature-preservation.md) for the next implementation steps.
 
 ## Next implementation milestone
-Validate with real FM print/export fixtures, continue versioned .fm reader/persistent snapshots, then train and calibrate eCA from independently verified same-version CA labels, and integrate Tactical Lab, Squad Planner and decision-aware scouting. Native save editing remains a separately gated phase.
+Start D0/D1 of the [Rust Desktop migration contract](docs/implementation/26-rust-desktop-feature-preservation.md), preserving the existing feature set rather than restarting Phase 1. Continue remaining calibration, writer certification and product-scope work through the existing seven-phase plan.
 ## Full product implementation — no MVP
 - [Full seven-phase plan](docs/implementation/01-full-delivery-plan.md)
 - [Execution charter — clean code, DRY and no accepted known avoidable debt](docs/implementation/00-execution-charter.md)

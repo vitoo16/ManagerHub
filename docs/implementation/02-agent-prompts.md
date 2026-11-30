@@ -4,6 +4,10 @@
 
 **How to use (current repo first):** Start with root `AGENTS.md`, then consult the charter, current acceptance ledger and only the relevant plan section. The phase prompts below are **historical templates for assigned remaining work**, not a queue to execute automatically or permission to overwrite existing architecture. Remove already-completed steps, review outdated stack/tool references against current code, and implement only verified gaps. Skills are conditional on task relevance and actual installation; team work requires non-overlapping ownership and stable contracts.
 
+## ACTIVE PROMPT — Rust Desktop migration (owner-approved 2026-11-30)
+
+For the current architecture task, use [the migration contract, §15](26-rust-desktop-feature-preservation.md#15-actionable-devagent-start-prompt) as the ready-to-run implementation prompt. Read [the ADR](25-rust-desktop-architecture-adr.md) first. Work from the existing project, not a new application; D0–D6 are architecture gates distinct from the seven product phases. Do not rerun the historical Phase 1 prompt or treat Rust/Tauri as an undecided candidate.
+
 ## MASTER CONTRACT — Read before an assigned phase/task
 
 The earlier master contract has been consolidated into [AGENTS.md](../../AGENTS.md) and [the execution charter](00-execution-charter.md). **Do not append another universal instruction block to an agent's context.**

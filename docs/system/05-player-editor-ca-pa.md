@@ -1,6 +1,6 @@
 # S05 — CA/PA and advanced player editor (future gated)
 
-**Not implemented.** The save contains proprietary binary structures; read-only decoder support does not automatically confer edit/write support. FMRTE live-game memory editing is a distinct pathway from static .fm file rewriting.
+**Status:** reversible draft editing is implemented, experimental copy writer is not production-certified (see [ledger](../implementation/05-feature-acceptance-ledger.md)). The [Rust desktop ADR](../implementation/25-rust-desktop-architecture-adr.md) supersedes older copy-only target wording. The save contains proprietary binary structures; read-only decoder support does not automatically confer edit/write support. FMRTE live-game memory editing is a distinct pathway from static .fm file rewriting.
 
 Display Actual CA/PA only when verified and authorized by edition/build adapter. Estimated CA and Role Fit are ManagerHub's calculations and not editable FM fields. `Role editing` may mean tactical selection, position familiarity, role-weight settings or hidden native data; model these separately.
 
@@ -12,7 +12,7 @@ Display Actual CA/PA only when verified and authorized by edition/build adapter.
 5. Write a **temporary new copy** in an isolated worker; original remains unchanged.
 6. Reopen with an independent reader; validate data consistency and semantic diff.
 7. Verify that the game can load the modified copy and expected field(s) appear.
-8. Publish changed copy and a visible rollback/restore command. On any failed check, refuse to expose modified copy as safe.
+8. For certified fields/builds and with explicit confirmation, publish via verified native replacement at the selected original path (Ctrl+S) or a distinct user-selected Save As path; retain verified backup and recovery journal. Follow [migration contract §5](../implementation/26-rust-desktop-feature-preservation.md) for failure checks and restore. The original stays unchanged up to the certified replacement step. On failure, refuse success and recover from verified backup as required.
 
 No automatic memory patching or bypass of game's checks; separate explicit integration research required before any live editing. Never promise bulk edits without test coverage on all affected native records.
 
