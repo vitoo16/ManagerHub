@@ -26,3 +26,17 @@ for (const detail of value.details) {
     if (accepted) throw new Error('Native entity contract accepted a stale or widened response.');
   }
 }
+
+const { parseNativePersonPage } = await import('../../apps/web/src/features/native-desktop/native-person-contract.ts');
+if (value.people.length !== 2) throw new Error('Missing native roster projections.');
+for (const roster of value.people) {
+  parseNativePersonPage(roster, selection.id, roster.kind, 0, 3, roster.query);
+  if (roster.records.length) {
+    const first = roster.records[0];
+    for (const row of [{ ...first, private: null }, { ...first, actualCa: 190 }, { ...first, personKind: roster.kind === 'player' ? 'staff' : 'player' }]) {
+      let accepted = false;
+      try { parseNativePersonPage({ ...roster, records: [row, ...roster.records.slice(1)] }, selection.id, roster.kind, 0, 3, roster.query); accepted = true; } catch {}
+      if (accepted) throw new Error('Native roster accepted a widened or invalid projection.');
+    }
+  }
+}

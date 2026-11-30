@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import NativeEntityProfile from './NativeEntityProfile';
 import { Button } from '@managerhub/ui';
+import { formatCurrencyGbp } from '../format-save-values';
+import type { NativePersonPage } from './native-person-contract';
 import { DEFAULT_NATIVE_QUERY, NATIVE_ENTITY_KINDS, NATIVE_SORTS, signedId, type NativeEntityKind, type NativeIdentityPage, type NativeIdentityQuery, type NativeIdentitySort, type NativeSourceSelection } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import '../../i18n/register-save-db-i18n';
@@ -13,8 +15,8 @@ const LABELS: Record<NativeEntityKind, string> = {
   player: 'Players', staff: 'Staff', club: 'Clubs', team: 'Teams', stadium: 'Stadiums', nation: 'Nations', competition: 'Competitions'
 };
 
-export default function NativeIdentityPreview({ selection, suspended, onManageClub }: {
-  readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
+export default function NativeIdentityPreview({ selection, suspended, onManageClub, playersOnly = false }: {
+  readonly playersOnly?: boolean; readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
 }) {
   const { id, context } = selection;
   const managedClub = context.managedClub;
@@ -30,7 +32,7 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   const [query, setQuery] = useState<NativeIdentityQuery>(DEFAULT_NATIVE_QUERY);
   const [kind, setKind] = useState<NativeEntityKind>('player');
   const [offset, setOffset] = useState(0);
-  const [page, setPage] = useState<NativeIdentityPage | null>(null);
+  const [page, setPage] = useState<NativeIdentityPage | NativePersonPage | null>(null);
   const profileTrigger = useRef<HTMLButtonElement | null>(null);
   const [selectedUid, setSelectedUid] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,7 +40,9 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   useEffect(() => {
     if (suspended) return;
     let current = true;
-    void nativeSelection.page(id, kind, offset, PAGE_SIZE, query).then(result => {
+    const request = kind === 'player' || kind === 'staff' ?
+      nativeSelection.people(id, kind, offset, PAGE_SIZE, query) : nativeSelection.page(id, kind, offset, PAGE_SIZE, query);
+    void request.then(result => {
       if (current) { setPage(result); setError(null); }
     }).catch(err => {
       if (current) { setPage(null); setError(nativeSelectionError(err)); }
@@ -48,6 +52,7 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
 
   const active = !suspended && page?.id === id && page.kind === kind && page.offset === offset ? page : null;
   const loading = suspended || (!active && !error);
+  const personKind = kind === 'player' || kind === 'staff';
   const clubFilter = kind === 'player' || kind === 'staff' || kind === 'team';
   const clubUid = club.trim() === '' ? null : Number(club);
   const validClub = !clubFilter || clubUid === null || (/^-?\d+$/u.test(club.trim()) && signedId(clubUid));
@@ -65,13 +70,13 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
       event.preventDefault();
       if (validClub && !loading) submit({ search: search.trim(), clubUid: clubFilter ? clubUid : null, sort });
     }}>
-      <label htmlFor={selectId}>{t('Identity type')}</label>
+      {!playersOnly && <><label htmlFor={selectId}>{t('Identity type')}</label>
       <select disabled={loading} id={selectId} value={kind} onChange={event => {
         const next = event.target.value as NativeEntityKind;
         setKind(next); setClub(''); submit({ ...query, clubUid: null });
       }}>
         {NATIVE_ENTITY_KINDS.map(value => <option key={value} value={value}>{t(LABELS[value])}</option>)}
-      </select>
+      </select></>}
       <label htmlFor={searchId}>{t('Search name or UID')}</label>
       <input id={searchId} type="search" maxLength={128} value={search} onChange={event => setSearch(event.target.value)} disabled={loading}/>
       {clubFilter && <>
@@ -98,10 +103,24 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
     {!error && !active && <p role="status">{t('Loading identity page…')}</p>}
     {!error && active?.total === 0 && <p>{t('No indexed records')}</p>}
     {active && active.total > 0 && <div className="native-save-selection__table"><table className="save-db-table">
-        <thead><tr><th scope="col">{t('UID')}</th><th scope="col">{t('Name')}</th></tr></thead>
-        <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td><Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button></td></tr>)}</tbody>
+        <thead><tr><th scope="col">{t('UID')}</th><th scope="col">{t('Name')}</th>
+          {personKind && <><th scope="col">{t('Age')}</th><th scope="col">{t('Club')}</th>
+            <th scope="col">{t('Primary nation')}</th><th scope="col">{t(kind === 'player' ? 'Position' : 'Job code')}</th>
+            <th scope="col">{t('Weekly wage')}</th><th scope="col">{t('Contract expiry')}</th></>}
+        </tr></thead>
+        <tbody>{active.records.map(record => {
+          const row = 'identity' in record ? record.identity : record;
+          return <tr key={row.uid}><td>{row.uid}</td><td><Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button></td>
+            {'identity' in record && <>
+              <td>{record.calendarAge ?? '—'}</td><td>{record.clubName ?? record.identity.clubUid ?? '—'}</td>
+              <td>{record.primaryNationName ?? record.primaryNationUid ?? '—'}</td>
+              <td>{record.personKind === 'player' ? record.positionSummary : record.jobType ?? '—'}</td>
+              <td>{formatCurrencyGbp(record.weeklyWageGbp)}</td><td>{record.contractExpiresAt ?? '—'}</td>
+            </>}
+          </tr>;
+        })}</tbody>
       </table></div>}
-    {active && selectedUid !== null && active.records.some(row => row.uid === selectedUid) &&
+    {active && selectedUid !== null && active.records.some(row => ('identity' in row ? row.identity.uid : row.uid) === selectedUid) &&
       <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onBrowseClub={browseClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
   </div>;
 }

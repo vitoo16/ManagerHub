@@ -2,7 +2,7 @@ import { ATTRIBUTE_LABELS } from '@managerhub/domain/player-import';
 import type { DecodedPlayerContract, DecodedSavePlayer, DecodedStaffAttributes, DecodedSaveMode, DecodedHiddenPlayingAttributes, DecodedPersonalityAttributes } from '@managerhub/domain/fm2013-offline';
 import { HIDDEN_KEYS, PERSONALITY_KEYS, POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
-import { date, exactKeys, integer, record, nullableId, nullableRange, parseDetailEnvelope, text, type NativeIdentity } from './native-contract';
+import { date, exactKeys, integer, record, nullableId, nullableRange, parseDetailEnvelope, parsePage, validNativeIdentity, text, type NativePage, type NativeIdentityQuery, type NativeIdentity } from './native-contract';
 
 export type NativePersonKind = 'player' | 'staff';
 type NativeBiography = Pick<DecodedSavePlayer, 'firstName' | 'lastName' | 'commonName' | 'birthDate' |
@@ -99,4 +99,43 @@ export function parseNativePerson(value: unknown, id: string, kind: NativePerson
         (row.attributes !== null && !ratings(row.attributes, STAFF_ATTR_KEYS.map(field => field.key)))) throw error();
   } else throw error();
   return value as unknown as NativePersonDetail;
+}
+
+type NativePersonListCommon = Pick<DecodedSavePlayer, 'calendarAge' | 'primaryNationUid' | 'primaryNationName' | 'clubName'> & {
+  readonly identity: NativeIdentity;
+  readonly weeklyWageGbp: number | null;
+  readonly contractExpiresAt: string | null;
+};
+type NativePlayerListRow = NativePersonListCommon & Pick<DecodedSavePlayer, 'positionSummary' | 'marketValueGbp' |
+  'isLoanedIn' | 'parentClubUid' | 'parentClubName' | 'squadNumber'> & { readonly personKind: 'player' };
+type NativeStaffListRow = NativePersonListCommon & { readonly personKind: 'staff'; readonly isHuman: boolean; readonly jobType: number | null };
+export type NativePersonListRow = NativePlayerListRow | NativeStaffListRow;
+export type NativePersonPage = NativePage<NativePersonListRow>;
+
+const personListCommonKeys = ['identity', 'personKind', 'calendarAge', 'primaryNationUid', 'primaryNationName',
+  'clubName', 'weeklyWageGbp', 'contractExpiresAt'];
+const playerListKeys = [...personListCommonKeys, 'positionSummary', 'marketValueGbp', 'isLoanedIn',
+  'parentClubUid', 'parentClubName', 'squadNumber'];
+const staffListKeys = [...personListCommonKeys, 'isHuman', 'jobType'];
+
+function personListIdentity(value: unknown, kind: NativePersonKind): NativeIdentity | null {
+  if (!record(value) || !validNativeIdentity(value.identity) || value.personKind !== kind ||
+      !nullableRange(value.calendarAge, 0, 350) || !nullableId(value.primaryNationUid) ||
+      !linkedName(value.primaryNationName, value.primaryNationUid) || !linkedName(value.clubName, value.identity.clubUid) ||
+      !money(value.weeklyWageGbp) || !date(value.contractExpiresAt)) return null;
+  if (kind === 'player') {
+    if (!exactKeys(value, playerListKeys) || !text(value.positionSummary, 128) ||
+        !money(value.marketValueGbp) || typeof value.isLoanedIn !== 'boolean' || !nullableId(value.parentClubUid) ||
+        !linkedName(value.parentClubName, value.parentClubUid) ||
+        (!value.isLoanedIn && value.parentClubUid !== null) || !nullableRange(value.squadNumber, 1, 99)) return null;
+  } else if (!exactKeys(value, staffListKeys) || typeof value.isHuman !== 'boolean' ||
+      !nullableRange(value.jobType, 0, 255)) return null;
+  return value.identity;
+}
+
+/** This list projection is public in both modes; no ability or hidden member is admissible. */
+export function parseNativePersonPage(value: unknown, id: string, kind: NativePersonKind, offset: number, limit: number,
+  query: NativeIdentityQuery): NativePersonPage {
+  if (kind !== 'player' && kind !== 'staff') throw new Error('Invalid native person kind');
+  return parsePage<NativePersonListRow>(value, id, kind, offset, limit, query, item => personListIdentity(item, kind));
 }

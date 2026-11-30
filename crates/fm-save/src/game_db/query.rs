@@ -20,9 +20,9 @@ pub struct IdentityQuery {
     pub sort: IdentitySort,
 }
 
-pub struct QueryPage {
+pub struct QueryPage<T = EntityIdentity> {
     pub total: usize,
-    pub records: Vec<EntityIdentity>,
+    pub records: Vec<T>,
 }
 
 impl<T> IndexedFacts<T> {

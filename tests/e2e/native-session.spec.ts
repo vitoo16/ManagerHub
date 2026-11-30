@@ -42,12 +42,18 @@ test('native shell shares mode and managed club, disposes private records and ex
           selected = { ...selected, id: String(++revision), context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
           return selected;
         }
-        if (command === 'query_native_identities') {
+        if (command === 'query_native_identities' || command === 'query_native_people') {
           const kindRows = args.kind === 'player' ? [player] : args.kind === 'staff' ? [staff] : args.kind === 'club' ? [club] : [];
           const query = args.query as { clubUid: number | null; search: string };
           const records = kindRows.filter(row => (query.clubUid === null || query.clubUid === row.clubUid) &&
             (!query.search || row.name.toLowerCase().includes(query.search.toLowerCase()) || String(row.uid) === query.search));
-          return { id: selected.id, kind: args.kind, total: records.length, offset: args.offset, query: args.query, records };
+          return { id: selected.id, kind: args.kind, total: records.length, offset: args.offset, query: args.query,
+            records: command === 'query_native_people' ? records.map(identity => ({
+              identity, personKind: args.kind, calendarAge: 24, primaryNationUid: null, primaryNationName: null,
+              clubName: club.name, weeklyWageGbp: 0, contractExpiresAt: '2015-06-30',
+              ...(args.kind === 'player' ? { positionSummary: 'ST (C)', marketValueGbp: 0, isLoanedIn: false,
+                parentClubUid: null, parentClubName: null, squadNumber: 9 } : { isHuman: false, jobType: 3 })
+            })) : records };
         }
         if (command === 'query_native_detail') {
           const mode = selected.context.mode;
@@ -107,6 +113,14 @@ test('native shell shares mode and managed club, disposes private records and ex
   await panel.getByRole('button', { name: 'Reset native query' }).click();
   await expect(panel.getByLabel('Filter by club UID')).toHaveValue('');
   await expect(panel.getByText('Managed club: Native Club')).toBeVisible();
+  await page.goto('/#/players');
+  await expect(page.getByRole('heading', { name: 'Player Lab', exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Native Player' })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: 'ST (C)', exact: true })).toBeVisible();
+  await expect(panel.getByRole('cell', { name: '2015-06-30', exact: true })).toBeVisible();
+  await expect(panel.getByLabel('Identity type')).toHaveCount(0);
+  await expect(panel.getByText('Managed club: Native Club')).toBeVisible();
+  await expect(panel).toContainText('career.fm');
   await page.goto('/#/overview');
   await expect(panel.locator('.native-save-selection__identities')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Browse indexed identities' }).click();

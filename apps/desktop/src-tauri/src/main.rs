@@ -3,7 +3,7 @@
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
     IdentityQuery, ReadMode, Selection, SelectionSession, SessionEntityDetail, SessionError,
-    SessionIdentityPage, open_language_path, open_selected_path,
+    SessionIdentityPage, SessionPersonPage, open_language_path, open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -154,6 +154,22 @@ fn selected_save(state: State<'_, Arc<Picker>>) -> Result<Option<Selection>, Ses
     Ok(session.selected().cloned())
 }
 
+async fn run_query<T: Send + 'static>(
+    state: &Arc<Picker>,
+    query: impl FnOnce(&SelectionSession) -> Result<T, SessionError> + Send + 'static,
+) -> Result<T, SessionError> {
+    let job = state.begin_query()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let session = job.0.session.try_lock().map_err(|err| match err {
+            std::sync::TryLockError::WouldBlock => SessionError::Busy,
+            std::sync::TryLockError::Poisoned(_) => SessionError::Io,
+        })?;
+        query(&session)
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
 #[tauri::command]
 async fn query_native_identities(
     id: String,
@@ -163,16 +179,25 @@ async fn query_native_identities(
     limit: usize,
     state: State<'_, Arc<Picker>>,
 ) -> Result<SessionIdentityPage, SessionError> {
-    let job = state.inner().begin_query()?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let session = job.0.session.try_lock().map_err(|err| match err {
-            std::sync::TryLockError::WouldBlock => SessionError::Busy,
-            std::sync::TryLockError::Poisoned(_) => SessionError::Io,
-        })?;
+    run_query(state.inner(), move |session| {
         session.query(&id, kind, query, offset, limit)
     })
     .await
-    .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
+async fn query_native_people(
+    id: String,
+    kind: EntityKind,
+    query: IdentityQuery,
+    offset: usize,
+    limit: usize,
+    state: State<'_, Arc<Picker>>,
+) -> Result<SessionPersonPage, SessionError> {
+    run_query(state.inner(), move |session| {
+        session.query_people(&id, kind, query, offset, limit)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -283,6 +308,7 @@ fn main() {
             pick_language_db,
             selected_save,
             query_native_identities,
+            query_native_people,
             query_native_detail,
             set_native_context,
             close_selected,

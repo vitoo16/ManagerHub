@@ -8,8 +8,9 @@ use std::{
 use managerhub_fm_save::{
     Archive, ClubDetail, CompetitionDetail, DatabaseIndex, DatabaseIndexSummary, DecodeError,
     EntityIdentity, LanguageDb, MAX_GAME_DB_BYTES, MAX_LANG_DB_BYTES, MAX_SAVE_BYTES, ManagedClub,
-    ManagedHuman, NationDetail, PlayerDetail, SaveSummary, StadiumDetail, StaffDetail, TeamDetail,
-    parse_game_db_index, parse_humans_member, parse_summary, read_language_db,
+    ManagedHuman, NationDetail, PersonListRow, PlayerDetail, SaveSummary, StadiumDetail,
+    StaffDetail, TeamDetail, parse_game_db_index, parse_humans_member, parse_summary,
+    read_language_db,
 };
 pub use managerhub_fm_save::{EntityKind, IdentityQuery, ReadMode};
 use serde::Serialize;
@@ -114,14 +115,17 @@ struct ActiveSelection {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionIdentityPage {
+pub struct SessionPage<T> {
     pub id: String,
     pub kind: EntityKind,
     pub total: usize,
     pub offset: usize,
     pub query: IdentityQuery,
-    pub records: Vec<EntityIdentity>,
+    pub records: Vec<T>,
 }
+
+pub type SessionIdentityPage = SessionPage<EntityIdentity>;
+pub type SessionPersonPage = SessionPage<PersonListRow>;
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "record", rename_all = "snake_case")]
@@ -215,6 +219,30 @@ impl SelectionSession {
             .query(kind, &query, offset, limit)
             .ok_or(SessionError::InvalidQuery)?;
         Ok(SessionIdentityPage {
+            id: id.to_owned(),
+            kind,
+            total: page.total,
+            offset,
+            query,
+            records: page.records,
+        })
+    }
+
+    /// Same filter/order/page bounds as the identity browser; only visible person facts are projected.
+    pub fn query_people(
+        &self,
+        id: &str,
+        kind: EntityKind,
+        query: IdentityQuery,
+        offset: usize,
+        limit: usize,
+    ) -> Result<SessionPersonPage, SessionError> {
+        let active = self.active(id)?;
+        let page = active
+            .index
+            .query_people(kind, &query, offset, limit)
+            .ok_or(SessionError::InvalidQuery)?;
+        Ok(SessionPersonPage {
             id: id.to_owned(),
             kind,
             total: page.total,

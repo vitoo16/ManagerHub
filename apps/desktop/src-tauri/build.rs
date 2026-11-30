@@ -5,6 +5,7 @@ fn main() {
             "pick_language_db",
             "selected_save",
             "query_native_identities",
+            "query_native_people",
             "query_native_detail",
             "set_native_context",
             "close_selected",

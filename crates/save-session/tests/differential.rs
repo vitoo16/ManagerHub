@@ -71,7 +71,11 @@ fn assert_wire_contract(session: &SelectionSession, fixtures: &Fixtures) {
     .collect();
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
-        "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details
+        "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
+        "people": [
+            session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
+            session.query_people(id, EntityKind::Staff, Default::default(), 0, 3).unwrap()
+        ]
     })).unwrap()).unwrap();
     assert!(
         Command::new("node")
@@ -192,6 +196,18 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
                             expected["file"]
                         );
                     }
+                }
+                for kind in [EntityKind::Player, EntityKind::Staff] {
+                    let key = serde_json::to_value(kind).unwrap();
+                    let list = index
+                        .query_people(kind, &Default::default(), 0, 100)
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::to_value(list.records).unwrap(),
+                        expected["personLists"][key.as_str().unwrap()],
+                        "{kind:?} roster, {}",
+                        expected["file"]
+                    );
                 }
                 for expected_detail in expected["personDetails"]["player"].as_array().unwrap() {
                     let uid = expected_detail["identity"]["uid"].as_i64().unwrap() as i32;
@@ -552,6 +568,20 @@ fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
         assert_eq!(page.records[0].uid, 100_000 + offset as i32);
         assert_eq!(page.records[49].uid, 100_049 + offset as i32);
         assert!(serde_json::to_vec(&page).unwrap().len() < 16 * 1024);
+        let people = session
+            .query_people(&id, EntityKind::Player, Default::default(), offset, 50)
+            .unwrap();
+        assert_eq!(people.total, page.total);
+        assert_eq!(
+            people
+                .records
+                .iter()
+                .map(|row| &row.identity)
+                .collect::<Vec<_>>(),
+            page.records.iter().collect::<Vec<_>>()
+        );
+        assert!(serde_json::to_vec(&people).unwrap().len() < 40 * 1024);
+
         let detail = session
             .entity_detail(&id, EntityKind::Player, page.records[0].uid)
             .unwrap();
@@ -1061,4 +1091,69 @@ fn native_context_owns_mode_club_and_revision_without_redecoding() {
         fs::read(fixtures.directory.path().join("detached-context.fm")).unwrap(),
         original
     );
+}
+
+#[test]
+fn native_person_pages_are_public_mode_invariant_and_bounded() {
+    use managerhub_fm_save::{IdentityQuery, IdentitySort};
+    let fixtures = fixtures();
+    let mut session = SelectionSession::default();
+    let cancel = AtomicBool::new(false);
+    let id = session
+        .select(open_selected_path(&fixtures.first(), &cancel).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let query = IdentityQuery {
+        club_uid: session
+            .selected()
+            .unwrap()
+            .context
+            .managed_club
+            .as_ref()
+            .map(|club| club.uid),
+        sort: IdentitySort::NameDesc,
+        ..Default::default()
+    };
+    let realism = session
+        .query_people(&id, EntityKind::Player, query.clone(), 0, 3)
+        .unwrap();
+    let identities = session
+        .query(&id, EntityKind::Player, query.clone(), 0, 3)
+        .unwrap();
+    assert_eq!(
+        realism
+            .records
+            .iter()
+            .map(|row| &row.identity)
+            .collect::<Vec<_>>(),
+        identities.records.iter().collect::<Vec<_>>()
+    );
+    let editor_id = session
+        .set_context(&id, ReadMode::Editor, query.club_uid)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.query_people(&id, EntityKind::Player, query.clone(), 0, 3),
+        Err(SessionError::StaleSelection)
+    ));
+    let editor = session
+        .query_people(&editor_id, EntityKind::Player, query.clone(), 0, 3)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(realism.records).unwrap(),
+        serde_json::to_value(editor.records).unwrap()
+    );
+    for (kind, offset, limit) in [
+        (EntityKind::Club, 0, 3),
+        (EntityKind::Player, usize::MAX, 3),
+        (EntityKind::Staff, 0, 101),
+        (EntityKind::Player, 0, 0),
+    ] {
+        assert!(matches!(
+            session.query_people(&editor_id, kind, Default::default(), offset, limit),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
 }

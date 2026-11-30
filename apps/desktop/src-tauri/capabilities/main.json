@@ -10,6 +10,7 @@
     "allow-pick-language-db",
     "allow-selected-save",
     "allow-query-native-identities",
+    "allow-query-native-people",
     "allow-query-native-detail",
     "allow-set-native-context",
     "allow-close-selected",

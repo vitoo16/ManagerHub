@@ -158,6 +158,22 @@ for (const { file, spec } of cases) {
         currentReputation: row.currentReputation, worldReputation: row.worldReputation }
     }))
   };
+  const personListCommon = (row, identity) => ({
+    identity, calendarAge: row.calendarAge, primaryNationUid: row.primaryNationUid, primaryNationName: row.primaryNationName,
+    clubName: row.clubShortName ?? row.clubName, weeklyWageGbp: row.weeklyWageGbp ?? row.contract?.weeklyWageGbp ?? null,
+    contractExpiresAt: row.contractExpiresAt ?? row.contract?.expiresAt ?? null
+  });
+  const personLists = {
+    player: gameDb.players.map(row => ({
+      ...personListCommon(row, identities.player.find(identity => identity.uid === row.uid)), personKind: 'player',
+      positionSummary: row.positionSummary, marketValueGbp: row.marketValueGbp, isLoanedIn: row.isLoanedIn,
+      parentClubUid: row.parentClubUid, parentClubName: row.parentClubName, squadNumber: row.squadNumber
+    })).sort((a, b) => a.identity.uid - b.identity.uid),
+    staff: gameDb.staff.map(row => ({
+      ...personListCommon(row, identities.staff.find(identity => identity.uid === row.uid)), personKind: 'staff',
+      isHuman: row.isHuman, jobType: row.jobType
+    })).sort((a, b) => a.identity.uid - b.identity.uid)
+  };
   const organizationDetails = {
     club: gameDb.clubs.map(({ uid, rowId: _rowId, fullName: _fullName, ...facts }) => ({ identity: identities.club.find(row => row.uid === uid), ...facts, cityName: facts.cityName ?? null })),
     team: gameDb.teams.map(({ uid, rowId: _rowId, ownerClubUid: _ownerClubUid, ownerClubName: _ownerClubName, ...facts }) => ({ identity: identities.team.find(row => row.uid === uid), ...facts })),
@@ -194,7 +210,7 @@ for (const { file, spec } of cases) {
     }
   }
   await writeFile(join(directory, file), bytes, { flag: 'wx' });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, organizationDetails, managedHumans,
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

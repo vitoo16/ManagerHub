@@ -18,7 +18,7 @@ const sameCareer = (before: NativeSourceSelection, after: NativeSourceSelection)
   before.source.path === after.source.path;
 
 export default function NativeSaveSelection({
-  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, onBrowse
+  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, onBrowse
 }: {
   readonly selected: NativeSourceSelection | null | undefined;
   readonly onChange: (selection: NativeSourceSelection | null | undefined) => void;
@@ -28,6 +28,7 @@ export default function NativeSaveSelection({
   readonly legacyBusy: boolean;
   readonly onUnloadLegacy: () => void;
   readonly browse: boolean;
+  readonly playersOnly?: boolean;
   readonly onBrowse: () => void;
 }) {
   const { t } = useTranslation();
@@ -179,7 +180,7 @@ export default function NativeSaveSelection({
       </details>}
       <div>
         {!browse && <Button variant="quiet" disabled={busy} onClick={onBrowse}>{t('Browse indexed identities')}</Button>}
-        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={selected.sessionId} selection={selected} suspended={busy} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
+        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} selection={selected} suspended={busy} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
       </div>
     </div>}
   </Surface>;

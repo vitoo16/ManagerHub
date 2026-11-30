@@ -5,6 +5,7 @@ export default {
   'Updating native session…': 'Đang cập nhật phiên native…',
   'Connecting to native session…': 'Đang kết nối phiên native…',
   'Retry native connection': 'Thử kết nối native lại',
+  'Native player browsing is available. Role analysis, recruitment and development are not yet migrated; close the native session to use the existing browser workflows.': 'Có thể duyệt cầu thủ native. Phân tích vai trò, tuyển dụng và phát triển chưa chuyển đổi; đóng phiên native để dùng các quy trình trình duyệt hiện có.',
   'Native session active. Close it to use browser-only modules during migration.': 'Phiên native đang hoạt động. Đóng phiên để sử dụng các module chỉ hỗ trợ trình duyệt trong thời gian chuyển đổi.',
   'Native Editor records are read-only during migration. Use the shared native browser below.': 'Bản ghi Editor native chỉ đọc trong thời gian chuyển đổi. Sử dụng trình duyệt native dùng chung bên dưới.',
   'Native Editor profile': 'Hồ sơ Editor native',

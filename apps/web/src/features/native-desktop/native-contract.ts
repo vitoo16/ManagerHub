@@ -59,14 +59,16 @@ export interface NativeIdentity {
   readonly clubUid: number | null;
 }
 
-export interface NativeIdentityPage {
+export interface NativePage<T> {
   readonly id: string;
   readonly kind: NativeEntityKind;
   readonly total: number;
   readonly offset: number;
   readonly query: NativeIdentityQuery;
-  readonly records: readonly NativeIdentity[];
+  readonly records: readonly T[];
 }
+
+export type NativeIdentityPage = NativePage<NativeIdentity>;
 
 const countFields = {
   players: true, staff: true, humans: true, clubs: true, teams: true, stadiums: true, nations: true,
@@ -152,8 +154,8 @@ export function parseDetailEnvelope(value: unknown, id: string, kind: NativeEnti
   return value.record as Record<string, unknown> & { identity: NativeIdentity };
 }
 
-export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number,
-  query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY): NativeIdentityPage {
+export function parsePage<T>(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number,
+  query: NativeIdentityQuery, identityOf: (value: unknown) => NativeIdentity | null): NativePage<T> {
   if (!record(value) || !exactKeys(value, ['id', 'kind', 'total', 'offset', 'query', 'records']) ||
       !selectionId(id) || value.id !== id || value.kind !== kind || !NATIVE_ENTITY_KINDS.includes(kind) ||
       !count(value.total) || !count(value.offset) || value.offset !== offset || value.offset > value.total ||
@@ -166,8 +168,9 @@ export function parseNativePage(value: unknown, id: string, kind: NativeEntityKi
   }
   const seen = new Set<number>();
   let previousUid: number | null = null;
-  for (const row of value.records) {
-    if (!validNativeIdentity(row) || seen.has(row.uid) || (query.clubUid !== null && row.clubUid !== query.clubUid) ||
+  for (const item of value.records) {
+    const row = identityOf(item);
+    if (!row || seen.has(row.uid) || (query.clubUid !== null && row.clubUid !== query.clubUid) ||
         (previousUid !== null && ((query.sort === 'uid_asc' && row.uid <= previousUid) ||
           (query.sort === 'uid_desc' && row.uid >= previousUid)))) {
       throw new Error('Malformed native identity');
@@ -175,5 +178,10 @@ export function parseNativePage(value: unknown, id: string, kind: NativeEntityKi
     seen.add(row.uid);
     previousUid = row.uid;
   }
-  return value as unknown as NativeIdentityPage;
+  return value as unknown as NativePage<T>;
+}
+
+export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number,
+  query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY): NativeIdentityPage {
+  return parsePage<NativeIdentity>(value, id, kind, offset, limit, query, item => validNativeIdentity(item) ? item : null);
 }

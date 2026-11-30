@@ -63,6 +63,33 @@ describe('native selection IPC boundary', () => {
     expect(() => parseNativePage({ ...filtered, total: 2, records: [...filtered.records, { ...filtered.records[0]!, uid: 6 }] }, '7', 'player', 0, 50, query)).toThrow();
   });
 
+  it('requests bounded public player and staff lists without private or unrelated rows', async () => {
+    const query = { ...DEFAULT_NATIVE_QUERY, clubUid: 9001 };
+    const common = { identity: { uid: 5, rowId: 1, name: 'Player', clubUid: 9001 },
+      calendarAge: 24, primaryNationUid: null, primaryNationName: null, clubName: 'Club',
+      weeklyWageGbp: 0, contractExpiresAt: '2015-06-30' };
+    const player = { ...common, personKind: 'player', positionSummary: 'ST (C)', marketValueGbp: 0,
+      isLoanedIn: false, parentClubUid: null, parentClubName: null, squadNumber: 9 };
+    const staff = { ...common, personKind: 'staff', isHuman: false, jobType: 3 };
+    for (const [kind, row] of [['player', player], ['staff', staff]] as const) {
+      const page = { id: '7', kind, query, total: 1, offset: 0, records: [row] };
+      vi.mocked(invoke).mockResolvedValueOnce(page);
+      await expect(nativeSelection.people('7', kind, 0, 50, query)).resolves.toEqual(page);
+      expect(invoke).toHaveBeenCalledWith('query_native_people', { id: '7', kind, offset: 0, limit: 50, query });
+      for (const rejected of [
+        { ...page, id: '8' },
+        { ...page, records: [{ ...row, private: null }] },
+        { ...page, records: [{ ...row, actualCa: 170 }] },
+        { ...page, records: [{ ...row, weeklyWageGbp: -1 }] },
+        { ...page, records: [{ ...row, identity: { ...row.identity, clubUid: 9002 } }] },
+        { ...page, records: [{ ...row, personKind: kind === 'player' ? 'staff' : 'player' }] }
+      ]) {
+        vi.mocked(invoke).mockResolvedValueOnce(rejected);
+        await expect(nativeSelection.people('7', kind, 0, 50, query)).rejects.toThrow();
+      }
+    }
+  });
+
   it('requests a public person detail without a renderer-controlled visibility mode', async () => {
     const staff = { id: '7', mode: 'realism', kind: 'staff', record: { identity: { uid: 5, rowId: 1, name: 'Staff', clubUid: null },
       personTag: 1, firstName: 'Staff', lastName: '', commonName: null, primaryNationName: null, clubName: null,

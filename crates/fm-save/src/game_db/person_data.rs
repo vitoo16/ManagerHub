@@ -34,6 +34,12 @@ pub(super) struct PlayerBody {
     pub height: i16,
 }
 
+impl PlayerBody {
+    fn market_value(self) -> Option<i32> {
+        (self.market_value >= 0).then_some(self.market_value)
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StaffBody {
     pub ability: Ability,
@@ -343,13 +349,16 @@ fn calendar_age(birth: &str, date: &str) -> Option<u16> {
     years.checked_sub(u16::from(date.get(5..)? < birth.get(5..)?))
 }
 
+fn age_at(birth_date: Option<&str>, db: &DatabaseIndex) -> Option<u16> {
+    birth_date
+        .zip(db.effective_game_date.as_deref())
+        .and_then(|(birth, date)| calendar_age(birth, date))
+}
+
 impl PersonBiography {
     fn project(value: &Biography, db: &DatabaseIndex, club_name: Option<&str>) -> Self {
         let birth_date = value.birth_date.iso();
-        let calendar_age = birth_date
-            .as_deref()
-            .zip(db.effective_game_date.as_deref())
-            .and_then(|(birth, date)| calendar_age(birth, date));
+        let calendar_age = age_at(birth_date.as_deref(), db);
         Self {
             person_tag: value.person_tag,
             first_name: value.names.first.as_deref().unwrap_or("").to_owned(),
@@ -465,6 +474,126 @@ pub struct StaffDetail {
     private: Option<StaffPrivate>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonListRow {
+    pub identity: EntityIdentity,
+    calendar_age: Option<u16>,
+    primary_nation_uid: Option<i32>,
+    primary_nation_name: Option<String>,
+    club_name: Option<String>,
+    weekly_wage_gbp: Option<i32>,
+    contract_expires_at: Option<String>,
+    #[serde(flatten)]
+    facts: PersonListFacts,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "personKind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum PersonListFacts {
+    Player {
+        position_summary: String,
+        market_value_gbp: Option<i32>,
+        is_loaned_in: bool,
+        parent_club_uid: Option<i32>,
+        parent_club_name: Option<String>,
+        squad_number: Option<u8>,
+    },
+    Staff {
+        is_human: bool,
+        job_type: Option<u8>,
+    },
+}
+
+impl DatabaseIndex {
+    pub fn query_people(
+        &self,
+        kind: super::EntityKind,
+        query: &super::IdentityQuery,
+        offset: usize,
+        limit: usize,
+    ) -> Option<super::QueryPage<PersonListRow>> {
+        if !matches!(kind, super::EntityKind::Player | super::EntityKind::Staff) {
+            return None;
+        }
+        let page = self.query(kind, query, offset, limit)?;
+        let records = page
+            .records
+            .into_iter()
+            .map(|row| self.person_list_row(kind, row))
+            .collect::<Option<Vec<_>>>()?;
+        Some(super::QueryPage {
+            total: page.total,
+            records,
+        })
+    }
+
+    /// A public, bounded list projection, independent of Editor permission.
+    fn person_list_row(
+        &self,
+        kind: super::EntityKind,
+        identity: EntityIdentity,
+    ) -> Option<PersonListRow> {
+        let (bio, contract, facts) = match kind {
+            super::EntityKind::Player => {
+                let (_, row) = self.players.get(identity.uid)?;
+                (
+                    &row.biography,
+                    row.contract,
+                    PersonListFacts::Player {
+                        position_summary: position_summary(&ratings(
+                            &row.playing,
+                            POSITIONS,
+                            position,
+                        )),
+                        market_value_gbp: row.body.market_value(),
+                        is_loaned_in: row.loaned,
+                        parent_club_uid: row.parent_club_uid,
+                        parent_club_name: row
+                            .parent_club_uid
+                            .and_then(|uid| self.organizations.club_name(uid))
+                            .map(str::to_owned),
+                        squad_number: row.contract.and_then(|contract| contract.squad_number),
+                    },
+                )
+            }
+            super::EntityKind::Staff => {
+                let (_, row) = self.staff.get(identity.uid)?;
+                (
+                    &row.biography,
+                    row.contract,
+                    PersonListFacts::Staff {
+                        is_human: row.is_human,
+                        job_type: row.contract.map(|contract| contract.job_type),
+                    },
+                )
+            }
+            _ => return None,
+        };
+        let club_name = identity
+            .club_uid
+            .and_then(|uid| self.organizations.club_name(uid))
+            .map(str::to_owned);
+        Some(PersonListRow {
+            identity,
+            calendar_age: age_at(bio.birth_date.iso().as_deref(), self),
+            primary_nation_uid: bio.nation_uid,
+            primary_nation_name: bio
+                .nation_uid
+                .and_then(|uid| self.organizations.nation_name(uid))
+                .map(str::to_owned),
+            club_name,
+            weekly_wage_gbp: contract.and_then(|contract| contract.wage),
+            contract_expires_at: contract.and_then(|contract| contract.expires.iso()),
+            facts,
+        })
+    }
+}
+
 impl DatabaseIndex {
     pub fn player_detail(&self, uid: i32, mode: ReadMode) -> Option<PlayerDetail> {
         let (identity, row) = self.players.get(uid)?;
@@ -506,7 +635,7 @@ impl DatabaseIndex {
             height_cm: (120..=230).contains(&b.height).then_some(b.height),
             weight_kg: (40..=140).contains(&b.weight).then_some(b.weight),
             morale: b.morale,
-            market_value_gbp: (b.market_value >= 0).then_some(b.market_value),
+            market_value_gbp: b.market_value(),
             int_caps: row.int_caps,
             int_goals: row.int_goals,
             is_loaned_in: row.loaned,

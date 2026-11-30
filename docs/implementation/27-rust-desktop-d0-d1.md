@@ -10,7 +10,7 @@
 |---|---|---|
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
-| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation, Rust-owned mode/club, revisioned detail IPC, source name/contract relationships and indexed roster queries | Partial: synthetic identity/person/organization/enrichment/context and roster differential passed; real-career storage acceptance and shared domain/module cutover pending |
+| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation, Rust-owned mode/club, revisioned detail IPC, source name/contract relationships, indexed roster queries and public person list projections shared with native Player Lab | Partial: synthetic identity/person/organization/enrichment/context and roster differential passed; real-career storage acceptance and shared domain/module cutover pending |
 | D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
@@ -342,3 +342,41 @@ Trade-off: the first club-name order incurs a bounded sort; subsequent club page
 ### Remaining boundaries
 
 D2 continues: native shared consumers (notably role intelligence, squad optimizer, recruitment, planning), real-career/language coverage, storage budget and persistent artifact migration. SQLite remains a candidate, not a duplicate mirror added on speculation; process-tree and real-career storage measurements still decide. Decoder-supported person metadata coverage progresses but native domain/transaction/parity, unsupported raw fields, and independent writer certification remain outstanding. Existing browser-only workflows still require closing native session; do not count them as migrated. D3–D6 and the seven product phases are not replaced or promoted. No actual game file write, release installer launch, or independent FM2013 certification performed.
+
+
+## D2 — Public person pages and native Player Lab browsing (PR #137)
+
+Eighth implementation slice (2026-12-01), based on published candidate `184a3e21da11fa16e05140f892f545a1eb73da12` on `feat/rust-desktop-d0-d1`. Exact candidate commit/tree and acceptance status are recorded on PR #137. This slice does not close D2.
+
+- **MH-01/02/03/05/06/27:** `crates/fm-save/src/game_db/{person_data,query,mod}.rs`, `crates/fm-save/src/lib.rs` project owned player/staff list rows from the existing bounded identity query and indexed canonical person/organization/contract facts. Both visibility modes use the same public list schema (identity, age, primary nation and club links, wage/expiry, player position summary, market value, squad number, loan/parent club or staff human flag/job code). Age, position formatting, market value and source relations reuse the existing domain rules; no per-row profile construction, private attributes, re-decoding, second database or list cache. Unknown person kind, limit, filter, offset and stale revision are rejected. Native IPC hard cap remains 100 records; UI uses 50.
+- **MH-02/03/06/27:** `crates/save-session/src/lib.rs`, `apps/desktop/src-tauri/{src/main.rs,build.rs,capabilities/main.json}` expose one revisioned `query_native_people` command through the same bounded off-main-thread query executor and app-only allowlist. Generic page envelopes preserve the existing identity command contract. No write/path/binary privileges added.
+- **MH-02/03/06/27:** `apps/web/src/features/native-desktop/{native-contract,native-person-contract,native-transport,NativeIdentityPreview,NativeSaveSelection}.*`, `App.tsx`, `i18n/native-desktop-vi.ts` share the strict page validation, existing native browser and table formatters. Private fields are not injected into the React database. Native Player Lab renders only player pages; the full person detail is requested only on explicit row selection, and existing mode/revision disposal remains enforced. The native player browser is unmounted on other workspace views. Existing Player Lab is available after closing the native session; role fit, development, recruitment and other domain consumers have **not** migrated. No feature acceptance promoted.
+- **Tests:** `tests/native/{generate-fixtures,validate-ipc}.mjs`, `crates/save-session/tests/differential.rs`, `apps/web/src/features/native-desktop/native-transport.test.ts` compare all 40 synthetic career person-list projections to the TypeScript oracle and reject private/widened, wrong-kind, inconsistent-club and stale responses. Detached 10k career regression checks a serialized 50-person response stays below 40 KiB and remains unchanged between Editor/Realism, without accessing the source again. `tests/e2e/native-session.spec.ts` exercises the shared Player Lab route using a mocked Tauri bridge, exact mode/club conservation, list columns, browser isolation and persisted browser restoration. Existing tests are retained. No new dependencies or private/raw artifacts.
+
+### Developer verification
+
+| Command | Actual result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 5 unit + 11 differential/integration tests (40 synthetic careers, actual Rust-to-TS IPC projections in both modes) |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` | PASS: 391 Vitest (59 files) + 140 Node (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: 448.1/450 KiB initial raw JS/CSS, 139.0/150 KiB gzip, 234.4/256 KiB fonts |
+| `playwright test --grep 'native shell shares mode\|complete offline FM2013 save workflow'` | PASS 4/4 desktop/mobile with temporary Linux config and external Chromium 131.0.6778.0. Not installed Windows host. No repo dependency/config change. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target, GNU-host/MSVC warnings |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS |
+
+Combined Windows Local CI Release is deferred until implementation completion per owner direction; no stages removed or weakened.
+
+### Measured Rust resource envelope
+
+`tests/native/generate-benchmark.mjs`, `crates/save-session/examples/read_benchmark.rs`: 3 Linux x64 Release runs at each size. Existing open/index/name/roster/profile/context benchmark plus 1,000 public 50-person projections and one serialized person page. CPU = child user + system time, peak/stable sampled via /proc, fixture generation excluded. Other build/test jobs were running concurrently; timing and allocator variation are not a controlled before/after performance comparison. Results are Rust-only (not WebView2, GPU, frontend or end-to-end IPC).
+
+| Players | Open ms | Mean person page µs | JSON bytes (50 rows) | RSS KiB | Peak KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 23.17–44.74 | 76.81–149.59 | 19,306 | 5,876–5,900 | 15,868–15,924 | 0.1307–0.2341 |
+| 50,000 | 135.01–183.95 | 72.06–107.38 | 19,440 | 21,796–21,820 | 69,612–70,076 | 0.2790–0.3486 |
+| 150,000 | 551.72–885.87 | 69.00–131.36 | 19,611 | 62,400–62,408 | 214,584–214,736 | 0.8309–1.2398 |
+
+150k maximum observed native RSS 60.95 MiB, HWM 209.70 MiB, 50-row JSON 19.15 KiB. This does not prove full Windows process-tree budget, real-career peak, latency or repeated-career memory plateau. The measured list payload is bounded by page size; not a universal byte guarantee for every possible source name. Remaining gates: actual installed Windows D0/D1/D6, D2 native module queries and real-career storage, D3 domain/role/optimizer and draft/storage cutover, D4 safe writer, D5 independent build/field validation plus explicit write consent. No real save changed and no true direct write enabled.

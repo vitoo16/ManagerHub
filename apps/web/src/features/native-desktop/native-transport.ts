@@ -12,6 +12,10 @@ export const nativeSelection = {
     invoke<unknown>('set_native_context', { id, mode, managedClubUid }).then(parseNativeSelection),
   page: (id: string, kind: NativeEntityKind, offset: number, limit: number, query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY) =>
     invoke<unknown>('query_native_identities', { id, kind, offset, limit, query }).then(value => parseNativePage(value, id, kind, offset, limit, query)),
+  people: async (id: string, kind: 'player' | 'staff', offset: number, limit: number, query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY) => {
+    const { parseNativePersonPage } = await import('./native-person-contract');
+    return parseNativePersonPage(await invoke<unknown>('query_native_people', { id, kind, offset, limit, query }), id, kind, offset, limit, query);
+  },
   detail: async (id: string, kind: NativeEntityKind, uid: number, mode: DecodedSaveMode = 'realism') => {
     const { parseNativeEntity } = await import('./native-entity-contract');
     return parseNativeEntity(await invoke<unknown>('query_native_detail', { id, kind, uid }), id, kind, uid, mode);

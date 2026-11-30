@@ -879,17 +879,18 @@ export default function App() {
       )}
 
       <main ref={viewScope} className="main-area" id="main-content" tabIndex={-1}>
-        {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor') ? 'workspace' : undefined}>
-          {nativeSelection && (view === 'saves' || view === 'editor') && <div className="page-title">
-            <h1>{t(view === 'saves' ? 'Save Library' : 'Classic Editor')}</h1>
+        {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') ? 'workspace' : undefined}>
+          {nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') && <div className="page-title">
+            <h1>{t(view === 'saves' ? 'Save Library' : view === 'players' ? 'Player Lab' : 'Classic Editor')}</h1>
+            {view === 'players' && <p>{t('Native player browsing is available. Role analysis, recruitment and development are not yet migrated; close the native session to use the existing browser workflows.')}</p>}
             {view === 'editor' && <p>{t('Native Editor records are read-only during migration. Use the shared native browser below.')}</p>}
           </div>}
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
             selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen}
             legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
-            browse={view === 'saves' || view === 'editor'} onBrowse={openSaves}/></Suspense>
+            browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'} onBrowse={openSaves}/></Suspense>
         </div>}
-        {nativeSelection && view !== 'saves' && view !== 'editor' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
+        {nativeSelection && view !== 'saves' && view !== 'editor' && view !== 'players' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>
@@ -908,7 +909,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('players') && (!nativeSelection || view === 'players') && (
+        {visitedViews.has('players') && !nativeSelection && (
           <div hidden={view !== 'players'} data-animate={view === 'players' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <PlayerWorkspace
