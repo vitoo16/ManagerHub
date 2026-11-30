@@ -15,7 +15,9 @@ use std::{
 };
 
 use crate::{DecodeError, LanguageDb, ManagedHuman, verify_game_db_hmac};
-pub use entity_data::{ClubDetail, CompetitionDetail, NationDetail, StadiumDetail, TeamDetail};
+pub use entity_data::{
+    ClubDetail, CompetitionDetail, ManagedClub, NationDetail, StadiumDetail, TeamDetail,
+};
 use entity_data::{
     OrganizationCounts, OrganizationIndex, OrganizationRows, RawClub, RawStadium, RawTeam,
 };

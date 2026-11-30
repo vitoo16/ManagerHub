@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery } from './native-contract';
 export type { NativeSourceSelection } from './native-contract';
@@ -7,11 +8,13 @@ export const nativeSelection = {
   get: () => invoke<unknown>('selected_save').then(parseNativeSelection),
   pick: () => invoke<unknown>('pick_save').then(parseNativeSelection),
   attachLanguage: (id: string) => invoke<unknown>('pick_language_db', { id }).then(parseNativeSelection),
+  setContext: (id: string, mode: DecodedSaveMode, managedClubUid: number | null) =>
+    invoke<unknown>('set_native_context', { id, mode, managedClubUid }).then(parseNativeSelection),
   page: (id: string, kind: NativeEntityKind, offset: number, limit: number, query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY) =>
     invoke<unknown>('query_native_identities', { id, kind, offset, limit, query }).then(value => parseNativePage(value, id, kind, offset, limit, query)),
-  detail: async (id: string, kind: NativeEntityKind, uid: number) => {
+  detail: async (id: string, kind: NativeEntityKind, uid: number, mode: DecodedSaveMode = 'realism') => {
     const { parseNativeEntity } = await import('./native-entity-contract');
-    return parseNativeEntity(await invoke<unknown>('query_native_detail', { id, kind, uid }), id, kind, uid);
+    return parseNativeEntity(await invoke<unknown>('query_native_detail', { id, kind, uid }), id, kind, uid, mode);
   },
   close: (id: string) => invoke<void>('close_selected', { id }),
   cancel: () => invoke<void>('cancel_selection')

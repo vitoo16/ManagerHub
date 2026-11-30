@@ -51,6 +51,39 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn assert_wire_contract(session: &SelectionSession, fixtures: &Fixtures) {
+    let selection = session.selected().unwrap();
+    let id = &selection.id;
+    let details: Vec<_> = [
+        EntityKind::Player,
+        EntityKind::Staff,
+        EntityKind::Club,
+        EntityKind::Team,
+        EntityKind::Stadium,
+        EntityKind::Nation,
+        EntityKind::Competition,
+    ]
+    .into_iter()
+    .map(|kind| {
+        let uid = session.page(id, kind, 0, 1).unwrap().records[0].uid;
+        session.entity_detail(id, kind, uid).unwrap()
+    })
+    .collect();
+    let wire_path = fixtures.directory.path().join("wire.json");
+    fs::write(&wire_path, serde_json::to_vec(&json!({
+        "selection": selection, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details
+    })).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-ipc.mjs")
+            .arg(&wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 #[test]
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
@@ -243,6 +276,32 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
         let mut structural = expected["database"].clone();
         structural["checksumVerified"] = json!(false);
         assert_eq!(value["database"], structural);
+        let mut session = SelectionSession::default();
+        let active = session.select(opened).unwrap();
+        let expected_club = expected["managedHumans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|human| human["clubUid"].as_i64())
+            .find(|uid| {
+                expected["organizationDetails"]["club"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|club| {
+                        club["identity"]["uid"].as_i64() == Some(*uid)
+                            && club["playerCount"].as_u64().unwrap_or(0) > 0
+                    })
+            });
+        assert_eq!(
+            active
+                .context
+                .managed_club
+                .as_ref()
+                .map(|club| i64::from(club.uid)),
+            expected_club
+        );
+        assert_eq!(active.context.mode, ReadMode::Realism);
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }
@@ -322,7 +381,7 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         session.page(&first, EntityKind::Player, 0, 101),
         Err(SessionError::InvalidQuery)
     ));
-    let player = session
+    let _player = session
         .entity_detail(&first, EntityKind::Player, page.records[0].uid)
         .unwrap();
     let staff_uid = session
@@ -330,7 +389,7 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         .unwrap()
         .records[0]
         .uid;
-    let staff = session
+    let _staff = session
         .entity_detail(&first, EntityKind::Staff, staff_uid)
         .unwrap();
     assert!(matches!(
@@ -341,34 +400,7 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         session.entity_detail("999", EntityKind::Player, page.records[0].uid),
         Err(SessionError::StaleSelection)
     ));
-    let wire_path = fixtures.directory.path().join("selection.json");
-    let mut details = vec![player, staff];
-    for kind in [
-        EntityKind::Club,
-        EntityKind::Team,
-        EntityKind::Stadium,
-        EntityKind::Nation,
-        EntityKind::Competition,
-    ] {
-        let uid = session.page(&first, kind, 0, 1).unwrap().records[0].uid;
-        details.push(session.entity_detail(&first, kind, uid).unwrap());
-    }
-    fs::write(
-        &wire_path,
-        serde_json::to_vec(&json!({ "selection": selected, "page": page, "details": details }))
-            .unwrap(),
-    )
-    .unwrap();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    assert!(
-        Command::new("node")
-            .current_dir(root)
-            .arg("tests/native/validate-ipc.mjs")
-            .arg(wire_path)
-            .status()
-            .unwrap()
-            .success()
-    );
+    assert_wire_contract(&session, &fixtures);
     assert_eq!(
         open_selected_path(&path, &AtomicBool::new(true)).unwrap_err(),
         SessionError::Cancelled
@@ -656,34 +688,7 @@ fn language_attachments_reconcile_without_reopening_and_invalidate_queries() {
         fs::write(&bad, &bytes[..20]).unwrap();
         assert!(open_language_path(&bad.canonicalize().unwrap(), &cancel).is_err());
         assert_eq!(session.selected().unwrap().id, id);
-        let wire_path = fixtures.directory.path().join("enriched.json");
-        let details: Vec<_> = [
-            EntityKind::Player,
-            EntityKind::Staff,
-            EntityKind::Club,
-            EntityKind::Team,
-            EntityKind::Stadium,
-            EntityKind::Nation,
-            EntityKind::Competition,
-        ]
-        .into_iter()
-        .map(|kind| {
-            let uid = session.page(&id, kind, 0, 1).unwrap().records[0].uid;
-            session.entity_detail(&id, kind, uid).unwrap()
-        })
-        .collect();
-        fs::write(&wire_path, serde_json::to_vec(&json!({
-            "selection": session.selected().unwrap(), "page": session.page(&id, EntityKind::Player, 0, 3).unwrap(), "details": details
-        })).unwrap()).unwrap();
-        assert!(
-            Command::new("node")
-                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-                .arg("tests/native/validate-ipc.mjs")
-                .arg(&wire_path)
-                .status()
-                .unwrap()
-                .success()
-        );
+        assert_wire_contract(&session, &fixtures);
     }
     assert_eq!(
         fs::read(fixtures.directory.path().join("detached.fm")).unwrap(),
@@ -845,5 +850,157 @@ fn language_reader_checks_directory_compression_and_size_limits() {
     assert_eq!(
         read_language_db(&mut Cursor::new(&bytes), MAX_LANG_DB_BYTES + 1, &cancel).unwrap_err(),
         DecodeError::SizeLimitExceeded
+    );
+}
+
+#[test]
+fn native_context_owns_mode_club_and_revision_without_redecoding() {
+    use managerhub_save_session::open_language_path;
+    let fixtures = fixtures();
+    let cancel = AtomicBool::new(false);
+    let mut session = SelectionSession::default();
+    let path = fixtures.first();
+    let original = fs::read(&path).unwrap();
+    let initial = session
+        .select(open_selected_path(&path, &cancel).unwrap())
+        .unwrap()
+        .clone();
+    assert_eq!(initial.id, initial.session_id);
+    assert_eq!(initial.context.mode, ReadMode::Realism);
+    let default_club = initial
+        .context
+        .managed_club
+        .clone()
+        .expect("default managed club");
+    assert!(
+        initial
+            .source
+            .managed_humans
+            .iter()
+            .any(|manager| manager.club_uid == Some(default_club.uid))
+    );
+    let initial_pages = session
+        .page(&initial.id, EntityKind::Player, 0, 100)
+        .unwrap();
+    assert_eq!(
+        initial_pages
+            .records
+            .iter()
+            .filter(|row| row.club_uid == Some(default_club.uid))
+            .count(),
+        default_club.player_count
+    );
+    let player_uid = initial_pages.records[0].uid;
+    let realism = serde_json::to_value(
+        session
+            .entity_detail(&initial.id, EntityKind::Player, player_uid)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(realism["mode"], "realism");
+    assert!(realism["record"].get("private").is_none());
+
+    fs::rename(&path, fixtures.directory.path().join("detached-context.fm")).unwrap();
+    let editor = session
+        .set_context(&initial.id, ReadMode::Editor, Some(default_club.uid))
+        .unwrap()
+        .clone();
+    assert_ne!(initial.id, editor.id);
+    assert_eq!(initial.session_id, editor.session_id);
+    assert_eq!(editor.source.sha256, initial.source.sha256);
+    assert_eq!(editor.context.mode, ReadMode::Editor);
+    assert_eq!(editor.context.managed_club, Some(default_club.clone()));
+    let detail = serde_json::to_value(
+        session
+            .entity_detail(&editor.id, EntityKind::Player, player_uid)
+            .unwrap(),
+    )
+    .unwrap();
+    let oracle = fixtures.manifest["fixtures"][0]["personDetails"]["player"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|value| value["identity"]["uid"] == player_uid)
+        .unwrap();
+    assert_eq!(detail["record"]["private"], oracle["private"]);
+    assert_eq!(detail["mode"], "editor");
+    assert_wire_contract(&session, &fixtures);
+    assert!(matches!(
+        session.entity_detail(&initial.id, EntityKind::Player, player_uid),
+        Err(SessionError::StaleSelection)
+    ));
+    assert!(matches!(
+        session.set_context(&initial.id, ReadMode::Realism, None),
+        Err(SessionError::StaleSelection)
+    ));
+    assert!(matches!(
+        session.set_context(&editor.id, ReadMode::Realism, Some(i32::MIN)),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(session.selected().unwrap().context, editor.context);
+    assert_eq!(
+        session
+            .set_context(&editor.id, ReadMode::Editor, Some(default_club.uid))
+            .unwrap()
+            .id,
+        editor.id
+    );
+
+    // The managed-club selection does not silently narrow an independent Explorer query.
+    let another = initial_pages
+        .records
+        .iter()
+        .filter_map(|row| row.club_uid)
+        .find(|&uid| uid != default_club.uid)
+        .unwrap();
+    let changed = session
+        .set_context(&editor.id, ReadMode::Editor, Some(another))
+        .unwrap()
+        .clone();
+    assert_ne!(changed.id, editor.id);
+    assert_eq!(
+        session
+            .page(&changed.id, EntityKind::Player, 0, 100)
+            .unwrap()
+            .records,
+        initial_pages.records
+    );
+    let language = open_language_path(&fixtures.path("language.dat"), &cancel).unwrap();
+    let enriched = session
+        .attach_language(&changed.id, language)
+        .unwrap()
+        .clone();
+    assert_eq!(enriched.session_id, changed.session_id);
+    assert_eq!(enriched.context, changed.context);
+
+    let public = session
+        .set_context(&enriched.id, ReadMode::Realism, None)
+        .unwrap()
+        .clone();
+    assert_eq!(public.session_id, initial.session_id);
+    assert!(public.context.managed_club.is_none());
+    assert_eq!(public.context.mode, ReadMode::Realism);
+    assert!(matches!(
+        session.entity_detail(&enriched.id, EntityKind::Player, player_uid),
+        Err(SessionError::StaleSelection)
+    ));
+    let current = serde_json::to_value(
+        session
+            .entity_detail(&public.id, EntityKind::Player, player_uid)
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(current["record"].get("private").is_none());
+    assert_wire_contract(&session, &fixtures);
+    let next = session
+        .select(open_selected_path(&fixtures.path("unresolved-humans.fm"), &cancel).unwrap())
+        .unwrap()
+        .clone();
+    assert_ne!(next.session_id, public.session_id);
+    assert_eq!(next.context.mode, ReadMode::Realism);
+    assert!(next.context.managed_club.is_none());
+    assert_eq!(
+        fs::read(fixtures.directory.path().join("detached-context.fm")).unwrap(),
+        original
     );
 }

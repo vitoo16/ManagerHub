@@ -13,19 +13,26 @@ describe('native selection IPC boundary', () => {
     await nativeSelection.get();
     await nativeSelection.pick();
     await nativeSelection.attachLanguage('7');
+    await nativeSelection.setContext('7', 'editor', 9001);
     await nativeSelection.close('7');
     await nativeSelection.cancel();
     expect(vi.mocked(invoke).mock.calls).toEqual([
-      ['selected_save'], ['pick_save'], ['pick_language_db', { id: '7' }], ['close_selected', { id: '7' }], ['cancel_selection']
+      ['selected_save'], ['pick_save'], ['pick_language_db', { id: '7' }], ['set_native_context', { id: '7', mode: 'editor', managedClubUid: 9001 }], ['close_selected', { id: '7' }], ['cancel_selection']
     ]);
   });
 
   it('rejects extra data and any write-enabled native response', () => {
     const counts = { players: 1, staff: 0, humans: 0, clubs: 0, teams: 0, stadiums: 0, nations: 0, competitions: 0, cities: 0, awards: 0, injuries: 0, derbies: 0, currencies: 0, languages: 0, totalPersons: 1 };
     const database = { gameDbVersion: 0x774, headerGameDate: null, counts, checksumVerified: false };
-    const value = { id: '1', source: { path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
+    const value = { id: '1', sessionId: '1', context: { mode: 'realism', managedClub: null }, source: { path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
       compressed: true, memberCount: 3, summary: null, database, managedHumans: [], languageDb: null, writeCapability: false } };
     expect(parseNativeSelection(value)).toEqual(value);
+    expect(() => parseNativeSelection({ ...value, sessionId: '0' })).toThrow();
+    expect(() => parseNativeSelection({ ...value, sessionId: '2' })).toThrow();
+    expect(() => parseNativeSelection({ ...value, id: '18446744073709551616' })).toThrow();
+    expect(() => parseNativeSelection({ ...value, context: { mode: 'editor', managedClub: { uid: 9001, name: 'Club', playerCount: 2 } } })).toThrow();
+    expect(() => parseNativeSelection({ ...value, context: { ...value.context, mode: 'admin' } })).toThrow();
+    expect(() => parseNativeSelection({ ...value, context: { mode: 'editor', managedClub: { uid: 9001, name: 'Club', playerCount: 0 } } })).toThrow();
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, writeCapability: true } })).toThrow();
     expect(() => parseNativeSelection({ ...value, source: { ...value.source, players: [] } })).toThrow();
     expect(() => parseNativeSelection({ ...value, id: '0' })).toThrow();
@@ -57,11 +64,23 @@ describe('native selection IPC boundary', () => {
   });
 
   it('requests a public person detail without a renderer-controlled visibility mode', async () => {
-    const staff = { id: '7', kind: 'staff', record: { identity: { uid: 5, rowId: 1, name: 'Staff', clubUid: null },
+    const staff = { id: '7', mode: 'realism', kind: 'staff', record: { identity: { uid: 5, rowId: 1, name: 'Staff', clubUid: null },
       birthDate: null, calendarAge: null, teamType: null, primaryNationUid: null, birthCityUid: null, teamUid: null, isHuman: false, contract: null, attributes: null } };
     vi.mocked(invoke).mockResolvedValueOnce(staff);
     await expect(nativeSelection.detail('7', 'staff', 5)).resolves.toEqual(staff);
     expect(invoke).toHaveBeenCalledWith('query_native_detail', { id: '7', kind: 'staff', uid: 5 });
+    const editor = { ...staff, mode: 'editor', record: { ...staff.record, private: {
+      staffCa: 0, staffPa: -9, homeReputation: 1, currentReputation: 100, worldReputation: 9999
+    } } };
+    vi.mocked(invoke).mockResolvedValueOnce(editor);
+    await expect(nativeSelection.detail('7', 'staff', 5, 'editor')).resolves.toEqual(editor);
+    expect(invoke).toHaveBeenCalledWith('query_native_detail', { id: '7', kind: 'staff', uid: 5 });
+    for (const invalid of [editor, { ...staff, record: editor.record }]) {
+      vi.mocked(invoke).mockResolvedValueOnce(invalid);
+      await expect(nativeSelection.detail('7', 'staff', 5)).rejects.toThrow();
+    }
+    vi.mocked(invoke).mockResolvedValueOnce({ ...staff, mode: 'editor' });
+    await expect(nativeSelection.detail('7', 'staff', 5, 'editor')).rejects.toThrow();
     for (const record of [{ ...staff.record, private: null }, { ...staff.record, staffCa: 200 },
       { ...staff.record, attributes: { attacking: 21 } }, { ...staff.record, identity: { ...staff.record.identity, uid: 6 } }]) {
       vi.mocked(invoke).mockResolvedValueOnce({ ...staff, record });
@@ -70,7 +89,7 @@ describe('native selection IPC boundary', () => {
   });
 
   it('accepts only bounded, source-consistent organization detail responses', async () => {
-    const stadium = { id: '7', kind: 'stadium', record: {
+    const stadium = { id: '7', mode: 'realism', kind: 'stadium', record: {
       identity: { uid: 5, rowId: 1, name: null, clubUid: null },
       nameProvenance: 'not_stored_in_save', capacity: 0, seatingCapacity: 0, expansionCapacity: 150,
       ownerClubUid: null, ownerClubName: null, cityUid: 7, cityName: null, latitude: null, longitude: -180
@@ -88,7 +107,7 @@ describe('native selection IPC boundary', () => {
     const enriched = { ...stadium, record: { ...stadium.record, identity: { ...stadium.record.identity, name: 'Sân A' }, nameProvenance: 'lang_db', cityName: 'Thành phố A' } };
     vi.mocked(invoke).mockResolvedValueOnce(enriched);
     await expect(nativeSelection.detail('7', 'stadium', 5)).resolves.toEqual(enriched);
-    const competition = { id: '7', kind: 'competition', record: {
+    const competition = { id: '7', mode: 'realism', kind: 'competition', record: {
       identity: { uid: 5, rowId: 1, name: 'League', clubUid: null },
       nameProvenance: 'decoded_save', shortName: null, teamCount: 8, sampleClubs: ['Club A', 'Club B']
     } };

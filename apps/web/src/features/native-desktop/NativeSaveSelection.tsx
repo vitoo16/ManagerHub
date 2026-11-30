@@ -2,46 +2,80 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
 import { Button, Icon, Surface } from '@managerhub/ui';
+import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 import { formatBytes } from '@managerhub/domain/format-bytes';
 import { nativeSelection, nativeSelectionError, type NativeSourceSelection } from './native-transport';
 import { registerTranslationBundle } from '../../i18n';
 import nativeVi from '../../i18n/native-desktop-vi';
+import '../../i18n/register-save-db-i18n';
 import './native-selection.css';
 
 registerTranslationBundle(nativeVi);
 const NativeIdentityPreview = lazy(() => import('./NativeIdentityPreview'));
+type OperationPhase = 'file' | 'context' | 'connection';
+const sameCareer = (before: NativeSourceSelection, after: NativeSourceSelection) =>
+  before.sessionId === after.sessionId && before.source.sha256 === after.source.sha256 &&
+  before.source.path === after.source.path;
 
-export default function NativeSaveSelection() {
+export default function NativeSaveSelection({
+  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, onBrowse
+}: {
+  readonly selected: NativeSourceSelection | null | undefined;
+  readonly onChange: (selection: NativeSourceSelection | null | undefined) => void;
+  readonly onBusyChange: (busy: boolean) => void;
+  readonly beforeOpen: () => boolean;
+  readonly legacyResident: boolean;
+  readonly legacyBusy: boolean;
+  readonly onUnloadLegacy: () => void;
+  readonly browse: boolean;
+  readonly onBrowse: () => void;
+}) {
   const { t } = useTranslation();
-  const [selected, setSelected] = useState<NativeSourceSelection | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [previewFor, setPreviewFor] = useState<string | null>(null);
+  const [phase, setPhase] = useState<OperationPhase | null>(null);
+  const busy = phase !== null;
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
   const revision = useRef(0);
   const mounted = useRef(false);
 
-  const runSelectionOperation = useCallback(async (operation: () => Promise<NativeSourceSelection | null | undefined>) => {
+  const runSelectionOperation = useCallback(async (
+    operation: () => Promise<NativeSourceSelection | null | undefined>, phase: OperationPhase = 'context'
+  ) => {
     if (pending.current) return;
     pending.current = true;
     revision.current++;
-    setBusy(true);
+    onBusyChange(true);
+    setPhase(phase);
     setError(null);
     try {
       const result = await operation();
-      if (mounted.current && result !== undefined) setSelected(result);
+      if (mounted.current && result !== undefined) onChange(result);
     } catch (err) {
-      if (mounted.current) setError(nativeSelectionError(err));
+      // A command can have committed natively before a malformed or lost response.
+      // Reconcile the authoritative selection before allowing either source engine to reopen.
+      let current: NativeSourceSelection | null | undefined;
+      try { current = await nativeSelection.get(); } catch { current = undefined; }
+      if (mounted.current) {
+        onChange(current);
+        setError(nativeSelectionError(err));
+      }
     } finally {
       pending.current = false;
-      if (mounted.current) setBusy(false);
+      onBusyChange(false);
+      if (mounted.current) setPhase(null);
     }
-  }, []);
+  }, [onBusyChange, onChange]);
 
-  const open = useCallback(() => runSelectionOperation(async () => {
-    const result = await nativeSelection.pick();
-    return result ?? undefined;
-  }), [runSelectionOperation]);
+  const open = useCallback(() => {
+    if (!beforeOpen()) {
+      setError('Unload the browser session and finish any pending operation before native Open.');
+      return;
+    }
+    return runSelectionOperation(async () => {
+      const result = await nativeSelection.pick();
+      return result ?? undefined;
+    }, 'file');
+  }, [beforeOpen, runSelectionOperation]);
 
   useEffect(() => {
     mounted.current = true;
@@ -49,7 +83,7 @@ export default function NativeSaveSelection() {
     let unlisten: (() => void) | undefined;
     const request = revision.current;
     void nativeSelection.get().then(result => {
-      if (!disposed && request === revision.current && !pending.current) setSelected(result);
+      if (!disposed && request === revision.current && !pending.current) onChange(result);
     }).catch(err => {
       if (!disposed && request === revision.current) setError(nativeSelectionError(err));
     });
@@ -64,7 +98,7 @@ export default function NativeSaveSelection() {
       mounted.current = false;
       unlisten?.();
     };
-  }, [open]);
+  }, [open, onChange]);
 
   const close = () => selected && runSelectionOperation(async () => {
     await nativeSelection.close(selected.id);
@@ -74,12 +108,23 @@ export default function NativeSaveSelection() {
   const attachLanguage = () => selected && runSelectionOperation(async () => {
     const result = await nativeSelection.attachLanguage(selected.id);
     if (result) {
-      if (result.id === selected.id || result.source.sha256 !== selected.source.sha256 || !result.source.languageDb) {
+      if (BigInt(result.id) <= BigInt(selected.id) || !sameCareer(selected, result) || !result.source.languageDb ||
+          result.context.mode !== selected.context.mode || result.context.managedClub?.uid !== selected.context.managedClub?.uid) {
         throw new Error('Malformed native language attachment');
       }
-      if (mounted.current) setPreviewFor(current => current === selected.id ? result.id : null);
     }
     return result ?? undefined;
+  }, 'file');
+
+  const changeContext = (mode: DecodedSaveMode, clubUid: number | null) => selected && runSelectionOperation(async () => {
+    const result = await nativeSelection.setContext(selected.id, mode, clubUid);
+    const changed = mode !== selected.context.mode || clubUid !== (selected.context.managedClub?.uid ?? null);
+    if (!result || !sameCareer(selected, result) ||
+        (changed ? BigInt(result.id) <= BigInt(selected.id) : result.id !== selected.id) ||
+        result.context.mode !== mode || (result.context.managedClub?.uid ?? null) !== clubUid) {
+      throw new Error('Malformed native session context');
+    }
+    return result;
   });
 
   const cancel = async () => {
@@ -93,21 +138,36 @@ export default function NativeSaveSelection() {
   return <Surface className="native-save-selection">
     <div className="native-save-selection__head">
       <strong>{t('Native save session')}</strong>
-      <Button variant="primary" disabled={busy} onClick={() => void open()}><Icon name="file" size={16}/>{t('Open local .fm')}</Button>
-      {busy && <Button variant="quiet" onClick={() => void cancel()}>{t('Cancel')}</Button>}
+      <Button variant="primary" disabled={busy || selected === undefined || legacyResident || legacyBusy} onClick={() => void open()}><Icon name="file" size={16}/>{t('Open local .fm')}</Button>
+      {phase === 'file' && <Button variant="quiet" onClick={() => void cancel()}>{t('Cancel')}</Button>}
       {selected && !busy && <Button variant="quiet" onClick={() => void attachLanguage()}>{t(selected.source.languageDb ? 'Replace native language database' : 'Attach native language database')}</Button>}
       {selected && !busy && <Button variant="quiet" onClick={() => void close()}>{t('Close selected file')}</Button>}
     </div>
     <p>{t('The native session supports read-only details for seven entity types. Full module integration is still in progress.')}</p>
-    {busy && <p role="status" aria-live="polite">{t('Indexing selected local file…')}</p>}
+    {legacyResident && <div>
+      <p>{t('Unload the browser session before native Open. Original files and saved library records are preserved.')}</p>
+      <Button variant="quiet" disabled={busy || legacyBusy || selected === undefined} onClick={onUnloadLegacy}>{t('Unload browser session')}</Button>
+    </div>}
+    {selected === undefined && !error && <p role="status">{t('Connecting to native session…')}</p>}
+    {selected === undefined && error && <Button variant="quiet" disabled={busy} onClick={() => void runSelectionOperation(() => nativeSelection.get(), 'connection')}>{t('Retry native connection')}</Button>}
+    {busy && <p role="status" aria-live="polite">{t(phase === 'file' ? 'Indexing selected local file…' : phase === 'connection' ? 'Connecting to native session…' : 'Updating native session…')}</p>}
     {error && <p role="alert">{t(error)}</p>}
-    {selected && <div className="native-save-selection__detail" role="status" aria-live="polite">
+    {selected && <div className="native-save-selection__detail">
       <strong>{selected.source.fileName}</strong>
       <span className="native-save-selection__path">{selected.source.path}</span>
       <span>{formatBytes(selected.source.size)} · {t('Archive members: {{count}}', { count: selected.source.memberCount })} · {selected.source.summary?.gameVersion || t('Unknown build')}</span>
       <span>{t('Indexed players: {{players}} · Staff: {{staff}} · Clubs: {{clubs}}', { players: selected.source.database.counts.players, staff: selected.source.database.counts.staff, clubs: selected.source.database.counts.clubs })}</span>
       <span>{t(selected.source.database.checksumVerified ? 'Checksum verified' : 'Structural checksum only; not cryptographically verified')}</span>
       <span>{t('Source file unchanged. Native writing is disabled.')}</span>
+      <div className="native-save-selection__head">
+        <div role="group" aria-label={t('Global display mode')}>
+          {(['realism', 'editor'] as const).map(mode => <Button key={mode} variant={selected.context.mode === mode ? 'primary' : 'quiet'}
+            disabled={busy || selected.context.mode === mode} aria-pressed={selected.context.mode === mode}
+            onClick={() => void changeContext(mode, selected.context.managedClub?.uid ?? null)}>{t(mode === 'editor' ? 'Editor mode' : 'Realism mode')}</Button>)}
+        </div>
+        <span role="status">{t('Managed club')}: {selected.context.managedClub ? selected.context.managedClub.name || selected.context.managedClub.uid : t('All clubs')}</span>
+        {selected.context.managedClub && <Button variant="quiet" disabled={busy} onClick={() => void changeContext(selected.context.mode, null)}>{t('All clubs')}</Button>}
+      </div>
       {selected.source.languageDb && <span>{t('Language DB: {{file}} · Language ID {{language}} · Version {{version}}', {
         file: selected.source.languageDb.fileName, language: selected.source.languageDb.languageId, version: selected.source.languageDb.version.toString(16)
       })}</span>}
@@ -118,8 +178,8 @@ export default function NativeSaveSelection() {
         </li>)}</ul>
       </details>}
       <div>
-        <Button variant="quiet" aria-expanded={previewFor === selected.id} onClick={() => setPreviewFor(current => current === selected.id ? null : selected.id)}>{t(previewFor === selected.id ? 'Hide identity preview' : 'Browse indexed identities')}</Button>
-        {previewFor === selected.id && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={selected.id} id={selected.id}/></Suspense>}
+        {!browse && <Button variant="quiet" disabled={busy} onClick={onBrowse}>{t('Browse indexed identities')}</Button>}
+        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={selected.sessionId} selection={selected} suspended={busy} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
       </div>
     </div>}
   </Surface>;

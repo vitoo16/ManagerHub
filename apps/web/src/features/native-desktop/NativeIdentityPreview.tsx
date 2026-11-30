@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import NativeEntityProfile from './NativeEntityProfile';
 import { Button } from '@managerhub/ui';
-import { DEFAULT_NATIVE_QUERY, NATIVE_ENTITY_KINDS, NATIVE_SORTS, signedId, type NativeEntityKind, type NativeIdentityPage, type NativeIdentityQuery, type NativeIdentitySort } from './native-contract';
+import { DEFAULT_NATIVE_QUERY, NATIVE_ENTITY_KINDS, NATIVE_SORTS, signedId, type NativeEntityKind, type NativeIdentityPage, type NativeIdentityQuery, type NativeIdentitySort, type NativeSourceSelection } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import '../../i18n/register-save-db-i18n';
 import '../save-library/save-database-explorer.css';
@@ -13,7 +13,10 @@ const LABELS: Record<NativeEntityKind, string> = {
   player: 'Players', staff: 'Staff', club: 'Clubs', team: 'Teams', stadium: 'Stadiums', nation: 'Nations', competition: 'Competitions'
 };
 
-export default function NativeIdentityPreview({ id }: { readonly id: string }) {
+export default function NativeIdentityPreview({ selection, suspended, onManageClub }: {
+  readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
+}) {
+  const { id, context } = selection;
   const { t } = useTranslation();
   const selectId = useId();
   const searchId = useId();
@@ -31,6 +34,7 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (suspended) return;
     let current = true;
     void nativeSelection.page(id, kind, offset, PAGE_SIZE, query).then(result => {
       if (current) { setPage(result); setError(null); }
@@ -38,16 +42,17 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
       if (current) { setPage(null); setError(nativeSelectionError(err)); }
     });
     return () => { current = false; };
-  }, [id, kind, offset, query]);
+  }, [id, kind, offset, query, suspended]);
 
-  const active = page?.id === id && page.kind === kind && page.offset === offset ? page : null;
-  const loading = !page && !error;
+  const active = !suspended && page?.id === id && page.kind === kind && page.offset === offset ? page : null;
+  const loading = suspended || (!active && !error);
   const clubFilter = kind === 'player' || kind === 'staff' || kind === 'team';
   const clubUid = club.trim() === '' ? null : Number(club);
   const validClub = !clubFilter || clubUid === null || (/^-?\d+$/u.test(club.trim()) && signedId(clubUid));
   const resetPage = () => { setError(null); setSelectedUid(null); setPage(null); };
   const move = (next: number) => { resetPage(); setOffset(next); };
   const submit = (next: NativeIdentityQuery) => { resetPage(); setOffset(0); setQuery(next); };
+  if (suspended) return null;
   return <div className="native-save-selection__identities">
     <form className="native-save-selection__head" onSubmit={event => {
       event.preventDefault();
@@ -87,7 +92,7 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
         <thead><tr><th scope="col">{t('UID')}</th><th scope="col">{t('Name')}</th></tr></thead>
         <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td><Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button></td></tr>)}</tbody>
       </table></div>}
-    {active && selectedUid !== null &&
-      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
+    {active && selectedUid !== null && active.records.some(row => row.uid === selectedUid) &&
+      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
   </div>;
 }

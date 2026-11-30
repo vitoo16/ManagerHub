@@ -1,5 +1,5 @@
 import type {
-  DecodedSaveClub, DecodedSaveCompetition, DecodedSaveNation, DecodedSaveStadium, DecodedSaveTeam
+  DecodedSaveMode, DecodedSaveClub, DecodedSaveCompetition, DecodedSaveNation, DecodedSaveStadium, DecodedSaveTeam
 } from '@managerhub/domain/fm2013-offline';
 import { count, exactKeys, integer, nullableId, nullableRange, parseDetailEnvelope, signedId, text, type NativeEntityKind, type NativeIdentity } from './native-contract';
 import { parseNativePerson, type NativePersonDetail, type NativePersonKind } from './native-person-contract';
@@ -20,7 +20,7 @@ interface OrganizationRecords {
   competition: NativeCompetition;
 }
 export type NativeOrganizationDetail = {
-  [K in NativeOrganizationKind]: { readonly id: string; readonly kind: K; readonly record: OrganizationRecords[K] }
+  [K in NativeOrganizationKind]: { readonly id: string; readonly mode: DecodedSaveMode; readonly kind: K; readonly record: OrganizationRecords[K] }
 }[NativeOrganizationKind];
 export type NativeEntityDetail = NativePersonDetail | NativeOrganizationDetail;
 
@@ -61,9 +61,9 @@ const validators = {
   }
 } satisfies { [K in NativeOrganizationKind]: Record<Exclude<keyof OrganizationRecords[K], 'identity'>, Validator> };
 
-export function parseNativeEntity(value: unknown, id: string, kind: NativeEntityKind, uid: number): NativeEntityDetail {
-  if (kind === 'player' || kind === 'staff') return parseNativePerson(value, id, kind, uid);
-  const row = parseDetailEnvelope(value, id, kind, uid);
+export function parseNativeEntity(value: unknown, id: string, kind: NativeEntityKind, uid: number, mode: DecodedSaveMode = 'realism'): NativeEntityDetail {
+  if (kind === 'player' || kind === 'staff') return parseNativePerson(value, id, kind, uid, mode);
+  const row = parseDetailEnvelope(value, id, kind, uid, mode);
   const fields = validators[kind];
   if (!row || !fields || !exactKeys(row, ['identity', ...Object.keys(fields)]) ||
       !Object.entries(fields).every(([key, validate]) => validate(row[key]))) {

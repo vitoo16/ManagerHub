@@ -22,6 +22,7 @@ import { useReducedMotion } from '@managerhub/motion/reduced';
 import { readableSaveInspectionError } from './i18n/save-inspection-copy';
 import { SaveDecodeProgress } from './features/save-session/SaveDecodeProgress';
 import { useDialogFocus } from './useDialogFocus';
+import type { NativeSourceSelection } from './features/native-desktop/native-contract';
 import type { OpenPlayerDataset } from './usePlayerLibrary';
 import './app.css';
 
@@ -153,6 +154,20 @@ function Rail({ current, onNavigate, onClose }: {
 
 export default function App() {
   const { t, i18n } = useTranslation();
+  const desktop = isTauri();
+  // Only the native selection metadata is held by React. Rust owns all native facts and context.
+  const [nativeSelection, setNativeSelection] = useState<NativeSourceSelection | null | undefined>(() => desktop ? undefined : null);
+  const sourceGate = useRef({ initialized: !desktop, nativeActive: false, nativeBusy: false, browserResident: false });
+  const legacyOpenAllowed = useCallback(() => {
+    const gate = sourceGate.current;
+    return gate.initialized && !gate.nativeActive && !gate.nativeBusy;
+  }, []);
+  const onNativeSelectionChange = useCallback((selection: NativeSourceSelection | null | undefined) => {
+    sourceGate.current.initialized = selection !== undefined;
+    sourceGate.current.nativeActive = !!selection;
+    setNativeSelection(selection);
+  }, []);
+  const onNativeBusyChange = useCallback((busy: boolean) => { sourceGate.current.nativeBusy = busy; }, []);
   const [view, setView] = useState<WorkspaceKey>(routeFromHash);
   const [visitedViews, setVisitedViews] = useState<ReadonlySet<WorkspaceKey>>(() => new Set([routeFromHash()]));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -189,6 +204,14 @@ export default function App() {
   const viewScope = useRef<HTMLElement>(null);
   const commandDialogRef = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
+
+  const legacyResident = session.source !== null || Object.keys(decodedSaves).length > 0 || Object.keys(rawSaveFiles).length > 0;
+  useLayoutEffect(() => { sourceGate.current.browserResident = legacyResident; }, [legacyResident]);
+
+  const beforeNativeOpen = useCallback(() => {
+    const gate = sourceGate.current;
+    return gate.initialized && !gate.nativeBusy && !gate.browserResident && !openPendingRef.current && !writePendingRef.current;
+  }, []);
 
   const saveMode = session.mode;
   const saveSource = session.source?.kind === 'save' ? session.source : null;
@@ -242,9 +265,10 @@ export default function App() {
     );
   }, [decodedSaves, activeDecodedSave]);
 
-  useEffect(() => {
-    setVisitedViews(prev => (prev.has(view) ? prev : new Set([...prev, view])));
-  }, [view]);
+  const activateView = useCallback((key: WorkspaceKey) => {
+    setVisitedViews(prev => (prev.has(key) ? prev : new Set([...prev, key])));
+    setView(key);
+  }, []);
 
   useEffect(() => {
     setTacticalScenarios(previous => {
@@ -284,11 +308,11 @@ export default function App() {
   }, []);
 
   const onPlayerDatasetChange = useCallback<OpenPlayerDataset>(async load => {
-    if (writePendingRef.current || openPendingRef.current) return false;
+    if (!legacyOpenAllowed() || writePendingRef.current || openPendingRef.current) return false;
     const revision = inspectionRevisionRef.current;
     const request = ++exportRequestRef.current;
     const next = load ? await load() : null;
-    if (request !== exportRequestRef.current || revision !== inspectionRevisionRef.current ||
+    if (!legacyOpenAllowed() || request !== exportRequestRef.current || revision !== inspectionRevisionRef.current ||
         writePendingRef.current || (load && !next) || next?.source === 'decoded_save' ||
         !confirmDiscardRef.current()) return false;
     onCancelDecode();
@@ -296,11 +320,30 @@ export default function App() {
     setRuntimeSigningKey(null);
     setEditorModalTarget(null);
     setEditorRecords(null);
+    if (next) sourceGate.current.browserResident = true;
     setSession(current => ({ ...current, source: next ? { kind: 'export', dataset: next } : null }));
     resetSquadSessionState();
     resetPlayerLabSessionState();
     return true;
-  }, [onCancelDecode, resetSquadSessionState, resetPlayerLabSessionState]);
+  }, [legacyOpenAllowed, onCancelDecode, resetSquadSessionState, resetPlayerLabSessionState]);
+
+  const unloadLegacySession = useCallback(() => {
+    if (!legacyOpenAllowed() || openPendingRef.current || writePendingRef.current || !confirmDiscardRef.current()) return;
+    onCancelDecode();
+    exportRequestRef.current += 1;
+    langRequestRef.current += 1;
+    authorizationRequestRef.current += 1;
+    setDecodedSaves({});
+    setRawSaveFiles({});
+    setLangDbLookup(null);
+    setRuntimeSigningKey(null);
+    setEditorModalTarget(null);
+    setEditorRecords(null);
+    setWriteError(null);
+    setSession({ mode: 'realism', source: null });
+    resetSquadSessionState();
+    resetPlayerLabSessionState();
+  }, [legacyOpenAllowed, onCancelDecode, resetSquadSessionState, resetPlayerLabSessionState]);
 
   const loadOfflineTools = useCallback(
     (): Promise<OfflineDomainModule> => import('@managerhub/domain/fm2013-offline'), []
@@ -312,6 +355,7 @@ export default function App() {
     inspection: SaveInspectionResult,
     rawFile?: File
   ) => {
+    sourceGate.current.browserResident = true;
     const initialClubUid = defaultClubUidForSave(db);
     langRequestRef.current += 1;
     authorizationRequestRef.current += 1;
@@ -344,7 +388,7 @@ export default function App() {
   const openDecodedSave = useCallback(async (
     saveId: string, read: (saveId: string) => Promise<DecodedSaveDatabase | null>
   ) => {
-    if (writePendingRef.current) return;
+    if (!legacyOpenAllowed() || writePendingRef.current) return;
     if (saveId === activeSaveId) { onCancelDecode(); return; }
     if (!confirmDiscardIfDirty()) return;
     onCancelDecode();
@@ -367,7 +411,7 @@ export default function App() {
         setBusy(false);
       }
     }
-  }, [activeSaveId, confirmDiscardIfDirty, onCancelDecode, loadOfflineTools, commitDecodedSave]);
+  }, [activeSaveId, confirmDiscardIfDirty, onCancelDecode, loadOfflineTools, commitDecodedSave, legacyOpenAllowed]);
 
   const onSwitchDecodedSave = useCallback((saveId: string) => {
     const target = decodedSaves[saveId];
@@ -586,10 +630,10 @@ export default function App() {
     try { localStorage.setItem('mh-glass', glass); } catch { /* blocked storage */ }
   }, [glass]);
   useEffect(() => {
-    const onHash = () => setView(routeFromHash());
+    const onHash = () => activateView(routeFromHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  }, [activateView]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -604,13 +648,12 @@ export default function App() {
   useDialogFocus(commandDialogRef, commandOpen, '.command-item');
 
   const navigate = useCallback((key: WorkspaceKey) => {
-    setVisitedViews(prev => (prev.has(key) ? prev : new Set([...prev, key])));
     const next = '#/' + key;
-    if (window.location.hash === next) setView(key);
+    if (window.location.hash === next) activateView(key);
     else window.location.hash = next;
     setCommandOpen(false); setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
+  }, [activateView]);
   const openSquad = useCallback(() => navigate('squad'), [navigate]);
   const openPlayers = useCallback(() => navigate('players'), [navigate]);
   const openSaves = useCallback(() => navigate('saves'), [navigate]);
@@ -664,7 +707,7 @@ export default function App() {
   }, []);
 
   const onInspect = useCallback(async (file: File) => {
-    if (writePendingRef.current) return;
+    if (!legacyOpenAllowed() || writePendingRef.current) return;
     openPendingRef.current = true;
     setEditorModalTarget(null);
     const revision = ++inspectionRevisionRef.current;
@@ -719,7 +762,7 @@ export default function App() {
         setDecodeProgress(null);
       }
     }
-  }, [activeSaveId, nativeDatabase, activeRawSaveFile, confirmDiscardIfDirty, loadOfflineTools, commitDecodedSave]);
+  }, [activeSaveId, nativeDatabase, activeRawSaveFile, confirmDiscardIfDirty, loadOfflineTools, commitDecodedSave, legacyOpenAllowed]);
 
   const remove = useCallback((id: string) => {
     if (writePendingRef.current) return;
@@ -836,13 +879,23 @@ export default function App() {
       )}
 
       <main ref={viewScope} className="main-area" id="main-content" tabIndex={-1}>
-        {isTauri() && <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection/></Suspense>}
+        {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor') ? 'workspace' : undefined}>
+          {nativeSelection && (view === 'saves' || view === 'editor') && <div className="page-title">
+            <h1>{t(view === 'saves' ? 'Save Library' : 'Classic Editor')}</h1>
+            {view === 'editor' && <p>{t('Native Editor records are read-only during migration. Use the shared native browser below.')}</p>}
+          </div>}
+          <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
+            selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen}
+            legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
+            browse={view === 'saves' || view === 'editor'} onBrowse={openSaves}/></Suspense>
+        </div>}
+        {nativeSelection && view !== 'saves' && view !== 'editor' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>
         )}
         <Suspense fallback={null}><WorkspaceAnimator scope={viewScope} view={view} reduced={reduced}/></Suspense>
-        {visitedViews.has('overview') && (
+        {visitedViews.has('overview') && (!nativeSelection || view === 'overview') && (
           <div hidden={view !== 'overview'} data-animate={view === 'overview' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <Overview
@@ -855,7 +908,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('players') && (
+        {visitedViews.has('players') && (!nativeSelection || view === 'players') && (
           <div hidden={view !== 'players'} data-animate={view === 'players' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <PlayerWorkspace
@@ -875,14 +928,14 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('history') && (
+        {visitedViews.has('history') && (!nativeSelection || view === 'history') && (
           <div hidden={view !== 'history'} data-animate={view === 'history' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <HistoricalWorkspace/>
             </Suspense>
           </div>
         )}
-        {visitedViews.has('squad') && (
+        {visitedViews.has('squad') && (!nativeSelection || view === 'squad') && (
           <div hidden={view !== 'squad'} data-animate={view === 'squad' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <SquadWorkspace
@@ -904,7 +957,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('saves') && (
+        {visitedViews.has('saves') && !nativeSelection && (
           <div hidden={view !== 'saves'} data-animate={view === 'saves' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <SaveInspector
@@ -934,7 +987,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {view === 'editor' && <div className="view-flow" data-animate="workspace">
+        {view === 'editor' && !nativeSelection && <div className="view-flow" data-animate="workspace">
           <div className="page-title">
             <h1>{t('Classic Editor')}</h1>
             <p>{t('Edit records from the active save without leaving your other workspaces.')}</p>
@@ -951,14 +1004,14 @@ export default function App() {
             </Suspense>
           )}
         </div>}
-        {visitedViews.has('modules') && (
+        {visitedViews.has('modules') && (!nativeSelection || view === 'modules') && (
           <div hidden={view !== 'modules'} data-animate={view === 'modules' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <Systems/>
             </Suspense>
           </div>
         )}
-        {visitedViews.has('architecture') && (
+        {visitedViews.has('architecture') && (!nativeSelection || view === 'architecture') && (
           <div hidden={view !== 'architecture'} data-animate={view === 'architecture' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <Architecture/>

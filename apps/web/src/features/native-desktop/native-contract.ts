@@ -1,5 +1,5 @@
 import { OBSERVED_FM2013_GAME_DB_VERSIONS } from '@managerhub/domain/fm2013-schema';
-import type { DecodedSaveEntityCounts, DecodedSaveHuman } from '@managerhub/domain/fm2013-offline';
+import type { DecodedSaveEntityCounts, DecodedSaveHuman, DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 export const NATIVE_ENTITY_KINDS = ['player', 'staff', 'club', 'team', 'stadium', 'nation', 'competition'] as const;
 export type NativeEntityKind = typeof NATIVE_ENTITY_KINDS[number];
@@ -21,8 +21,15 @@ interface NativeIndexSummary {
 }
 
 // The native repository includes compact indexed entity facts, not yet the complete football database.
+export interface NativeSessionContext {
+  readonly mode: DecodedSaveMode;
+  readonly managedClub: { readonly uid: number; readonly name: string; readonly playerCount: number } | null;
+}
+
 export interface NativeSourceSelection {
   readonly id: string;
+  readonly sessionId: string;
+  readonly context: NativeSessionContext;
   readonly source: {
     readonly path: string;
     readonly fileName: string;
@@ -78,7 +85,7 @@ export const integer = (value: unknown, minimum: number, maximum: number): value
 export const date = (value: unknown) => value === null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value));
 export const count = (value: unknown): value is number => integer(value, 0, 2_000_000);
 export const signedId = (value: unknown): value is number => integer(value, -0x80000000, 0x7fffffff);
-export const selectionId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,19}$/u.test(value);
+export const selectionId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,19}$/u.test(value) && BigInt(value) <= 18446744073709551615n;
 
 function validIndex(value: unknown): value is NativeIndexSummary {
   return record(value) && exactKeys(value, ['gameDbVersion', 'headerGameDate', 'counts', 'checksumVerified']) &&
@@ -87,10 +94,17 @@ function validIndex(value: unknown): value is NativeIndexSummary {
     exactKeys(value.counts, countKeys) && Object.values(value.counts).every(count);
 }
 
+function validContext(value: unknown): value is NativeSessionContext {
+  if (!record(value) || !exactKeys(value, ['mode', 'managedClub']) || (value.mode !== 'realism' && value.mode !== 'editor')) return false;
+  const club = value.managedClub;
+  return club === null || (record(club) && exactKeys(club, ['uid', 'name', 'playerCount']) &&
+    signedId(club.uid) && text(club.name, 1024) && integer(club.playerCount, 1, 2_000_000));
+}
+
 /** Reject unexpected fields, malformed payloads and any write-capable response. */
 export function parseNativeSelection(value: unknown): NativeSourceSelection | null {
   if (value === null) return null;
-  if (!record(value) || !exactKeys(value, ['id', 'source']) || !selectionId(value.id) || !record(value.source)) {
+  if (!record(value) || !exactKeys(value, ['id', 'sessionId', 'context', 'source']) || !selectionId(value.id) || !selectionId(value.sessionId) || BigInt(value.id) < BigInt(value.sessionId) || !validContext(value.context) || !record(value.source)) {
     throw new Error('Malformed native selection');
   }
   const source = value.source;
@@ -100,6 +114,9 @@ export function parseNativeSelection(value: unknown): NativeSourceSelection | nu
       !/^[a-f0-9]{64}$/u.test(source.sha256) || typeof source.compressed !== 'boolean' ||
       !integer(source.memberCount, 1, 10000) || !validIndex(source.database) || source.writeCapability !== false) {
     throw new Error('Malformed native source');
+  }
+  if (value.context.managedClub && value.context.managedClub.playerCount > source.database.counts.players) {
+    throw new Error('Malformed native managed club');
   }
   const summary = source.summary;
   if (summary !== null && (!record(summary) || !exactKeys(summary, ['databaseLabel', 'gameVersion', 'gameDate']) ||
@@ -128,9 +145,9 @@ export function validNativeIdentity(value: unknown): value is NativeIdentity {
 export const nullableId = (value: unknown) => value === null || signedId(value);
 export const nullableRange = (value: unknown, min: number, max: number) => value === null || integer(value, min, max);
 
-export function parseDetailEnvelope(value: unknown, id: string, kind: NativeEntityKind, uid: number) {
-  if (!selectionId(id) || !signedId(uid) || !record(value) || !exactKeys(value, ['id', 'kind', 'record']) ||
-      value.id !== id || value.kind !== kind || !record(value.record) ||
+export function parseDetailEnvelope(value: unknown, id: string, kind: NativeEntityKind, uid: number, mode: DecodedSaveMode) {
+  if ((mode !== 'editor' && mode !== 'realism') || !selectionId(id) || !signedId(uid) || !record(value) || !exactKeys(value, ['id', 'mode', 'kind', 'record']) ||
+      value.id !== id || value.mode !== mode || value.kind !== kind || !record(value.record) ||
       !validNativeIdentity(value.record.identity) || value.record.identity.uid !== uid) return null;
   return value.record;
 }

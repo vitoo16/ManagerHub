@@ -13,15 +13,16 @@ if (new Set(value.details.map(detail => detail.kind)).size !== 7) throw new Erro
 for (const detail of value.details) {
   const { kind } = detail;
   const uid = detail.record.identity.uid;
-  parseNativeEntity(detail, selection.id, kind, uid);
+  parseNativeEntity(detail, selection.id, kind, uid, selection.context.mode);
   for (const rejected of [
     { ...detail, id: '99999' },
+    { ...detail, mode: selection.context.mode === 'editor' ? 'realism' : 'editor' },
     { ...detail, record: { ...detail.record, private: null } },
     { ...detail, record: { ...detail.record, actualCa: 100 } },
     { ...detail, record: { ...detail.record, identity: { ...detail.record.identity, uid: uid + 1 } } }
   ]) {
     let accepted = false;
-    try { parseNativeEntity(rejected, selection.id, kind, uid); accepted = true; } catch {}
+    try { parseNativeEntity(rejected, selection.id, kind, uid, selection.context.mode); accepted = true; } catch {}
     if (accepted) throw new Error('Native entity contract accepted a stale or widened response.');
   }
 }

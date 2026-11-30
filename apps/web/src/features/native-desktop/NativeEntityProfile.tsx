@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@managerhub/ui';
 import { formatCurrencyGbp } from '../format-save-values';
 import NativePersonProfile from './NativePersonProfile';
+import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 import type { NativeEntityKind } from './native-contract';
 import type { NativeEntityDetail, NativeOrganizationDetail } from './native-entity-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
@@ -58,25 +59,28 @@ function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) =>
   }
 }
 
-export default function NativeEntityProfile({ id, kind, uid, onClose }: {
-  readonly id: string; readonly kind: NativeEntityKind; readonly uid: number; readonly onClose: () => void;
+export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUid, onManageClub, onClose }: {
+  readonly id: string; readonly kind: NativeEntityKind; readonly uid: number; readonly mode: DecodedSaveMode;
+  readonly managedClubUid: number | null; readonly onManageClub: (uid: number) => void; readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    void nativeSelection.detail(id, kind, uid).then(result => {
+    void nativeSelection.detail(id, kind, uid, mode).then(result => {
       if (current) setDetail(result);
     }).catch(err => {
       if (current) setError(nativeSelectionError(err));
     });
     return () => { current = false; };
-  }, [id, kind, uid]);
-  const active = detail?.id === id && detail.kind === kind && detail.record.identity.uid === uid ? detail : null;
-  return <section className="native-save-selection__profile" aria-label={t('Native public profile')}>
+  }, [id, kind, uid, mode]);
+  const active = detail?.id === id && detail.mode === mode && detail.kind === kind && detail.record.identity.uid === uid ? detail : null;
+  return <section className="native-save-selection__profile" aria-label={t(mode === 'editor' ? 'Native Editor profile' : 'Native public profile')}>
     <div className="native-save-selection__head">
-      <strong>{active?.record.identity.name ?? t('Native public profile')} · {uid}</strong>
+      <strong>{active?.record.identity.name ?? t(mode === 'editor' ? 'Native Editor profile' : 'Native public profile')} · {uid}</strong>
+      {active?.kind === 'club' && active.record.playerCount > 0 &&
+        <Button variant="quiet" disabled={uid === managedClubUid} onClick={() => onManageClub(uid)}>{t('Set native managed club')}</Button>}
       <Button variant="quiet" onClick={onClose}>{t('Close native profile')}</Button>
     </div>
     {error && <p role="alert">{t(error)}</p>}

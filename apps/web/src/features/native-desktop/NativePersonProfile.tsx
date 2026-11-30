@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { AttributePropertyGroup } from '@managerhub/ui';
 import { ATTRIBUTE_GROUPS, ATTRIBUTE_LABELS } from '@managerhub/domain/player-import';
-import { POSITION_KEYS } from '../player-attribute-fields';
+import { HIDDEN_KEYS, PERSONALITY_KEYS, POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
 import { formatCurrencyGbp } from '../format-save-values';
 import type { NativePersonDetail } from './native-person-contract';
@@ -10,7 +10,7 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
   const { t } = useTranslation();
   const person = active.record;
   return <>
-    <p>{t('Public details only; CA/PA and private fields remain unavailable.')}</p>
+    <p>{t(active.mode === 'editor' ? 'Decoded Editor values are read-only; native writing is disabled.' : 'Public details only; CA/PA and private fields remain unavailable.')}</p>
     <dl className="native-save-selection__facts">
       <dt>{t('Birth date')}</dt><dd>{person.birthDate ?? '—'}</dd>
       <dt>{t('Age')}</dt><dd>{person.calendarAge ?? '—'}</dd>
@@ -27,6 +27,22 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
         <dt>{t('International goals')}</dt><dd>{active.record.intGoals}</dd>
       </>}
     </dl>
+    {active.mode === 'editor' && active.record.private && <details>
+      <summary>{t('Ability & Reputation')}</summary>
+      <dl className="native-save-selection__facts">
+        <dt>{t('Actual CA')}</dt><dd>{active.kind === 'player' ? active.record.private?.actualCa : active.record.private?.staffCa}</dd>
+        <dt>{t('Actual PA')}</dt><dd>{active.kind === 'player' ? active.record.private?.potentialAbility : active.record.private?.staffPa}</dd>
+        <dt>{t('Home / Current / World Rep')}</dt><dd>{active.record.private.homeReputation} / {active.record.private.currentReputation} / {active.record.private.worldReputation}</dd>
+      </dl>
+      {active.kind === 'player' && active.record.private && <>
+        <AttributePropertyGroup title={t('Hidden Playing Traits (1–20)')} fields={HIDDEN_KEYS.map(({ key, label }) => ({
+          key, label: t(label), value: active.record.private?.hiddenPlaying[key]
+        }))}/>
+        <AttributePropertyGroup title={t('Personality (1–20)')} fields={PERSONALITY_KEYS.map(({ key, label }) => ({
+          key, label: t(label), value: active.record.private?.personality?.[key]
+        }))}/>
+      </>}
+    </details>}
     {active.kind === 'player' && <>
       {Object.entries(ATTRIBUTE_GROUPS).map(([group, keys]) => <details key={group}>
         <summary>{t(group)}</summary>

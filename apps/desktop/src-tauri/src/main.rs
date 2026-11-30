@@ -2,7 +2,7 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    IdentityQuery, Selection, SelectionSession, SessionEntityDetail, SessionError,
+    IdentityQuery, ReadMode, Selection, SelectionSession, SessionEntityDetail, SessionError,
     SessionIdentityPage, open_language_path, open_selected_path,
 };
 use std::{
@@ -190,6 +190,21 @@ fn query_native_detail(
 }
 
 #[tauri::command]
+async fn set_native_context(
+    id: String,
+    mode: ReadMode,
+    managed_club_uid: Option<i32>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Selection, SessionError> {
+    let job = state.inner().begin()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.publish(|session| session.set_context(&id, mode, managed_club_uid).cloned())
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
 fn close_selected(
     id: String,
     app: AppHandle,
@@ -269,6 +284,7 @@ fn main() {
             selected_save,
             query_native_identities,
             query_native_detail,
+            set_native_context,
             close_selected,
             cancel_selection
         ])

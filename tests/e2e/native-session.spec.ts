@@ -1,0 +1,113 @@
+import { expect, test } from '@playwright/test';
+import { buildSyntheticFm2013Save } from '../../packages/domain/src/fm2013-offline/synthetic';
+
+test('native shell shares mode and managed club, disposes private records and excludes browser sources', async ({ page }) => {
+  // This tests renderer lifecycle against the typed IPC contract, not the Windows host.
+  // Actual Rust-produced projections and stale-token rejection are covered by differential.rs.
+  await page.addInitScript(() => {
+    const club = { uid: 9001, rowId: 0, name: 'Native Club', clubUid: null };
+    const player = { uid: 1001, rowId: 1, name: 'Native Player', clubUid: club.uid };
+    const staff = { uid: 1002, rowId: 2, name: 'Native Staff', clubUid: club.uid };
+    const source = {
+      path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
+      compressed: true, memberCount: 3, summary: null, managedHumans: [], languageDb: null, writeCapability: false,
+      database: { gameDbVersion: 0x774, headerGameDate: null, checksumVerified: false,
+        counts: { players: 1, staff: 1, humans: 0, clubs: 1, teams: 0, stadiums: 0, nations: 0,
+          competitions: 0, cities: 0, awards: 0, injuries: 0, derbies: 0, currencies: 0, languages: 0, totalPersons: 2 } }
+    };
+    type Context = { mode: 'realism' | 'editor'; managedClub: { uid: number; name: string; playerCount: number } | null };
+    type Selection = { id: string; sessionId: string; context: Context; source: typeof source };
+    let selected: Selection | null = null;
+    let revision = 0;
+    let picks = 0;
+    Object.defineProperty(window, 'isTauri', { value: true });
+    Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => undefined } });
+    Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {
+      transformCallback: () => 1,
+      invoke: async (command: string, args: Record<string, unknown> = {}) => {
+        if (command === 'plugin:event|listen') return 1;
+        if (command === 'plugin:event|unlisten' || command === 'cancel_selection') return;
+        if (command === 'selected_save') return selected;
+        if (command === 'pick_save') {
+          const id = String(++revision);
+          selected = { id, sessionId: id, source, context: { mode: 'realism', managedClub: null } };
+          // Simulate the native publication succeeding but its second response being malformed.
+          return ++picks === 2 ? { ...selected, unexpected: true } : selected;
+        }
+        if (!selected || selected.id !== args.id) throw 'stale_selection';
+        if (command === 'close_selected') { selected = null; return; }
+        if (command === 'set_native_context') {
+          const mode = args.mode;
+          if ((mode !== 'editor' && mode !== 'realism') || (args.managedClubUid !== null && args.managedClubUid !== club.uid)) throw 'invalid_query';
+          selected = { ...selected, id: String(++revision), context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
+          return selected;
+        }
+        if (command === 'query_native_identities') {
+          const records = args.kind === 'player' ? [player] : args.kind === 'staff' ? [staff] : args.kind === 'club' ? [club] : [];
+          return { id: selected.id, kind: args.kind, total: records.length, offset: args.offset, query: args.query, records };
+        }
+        if (command === 'query_native_detail') {
+          const mode = selected.context.mode;
+          const record = args.kind === 'staff' ? {
+            identity: staff, birthDate: null, calendarAge: null, teamType: null,
+            primaryNationUid: null, birthCityUid: null, teamUid: null, contract: null, isHuman: false, attributes: null,
+            ...(mode === 'editor' ? { private: { staffCa: 123, staffPa: -9, homeReputation: 100, currentReputation: 200, worldReputation: 300 } } : {})
+          } : {
+            identity: club, shortName: 'Native Club', sixLetterName: 'NATIVE', nickname: '',
+            nationUid: null, nationName: null, cityUid: null, cityName: null, yearFounded: null,
+            trainingFacilities: null, youthFacilities: null, youthCoaching: null, youthRecruitment: null,
+            professionalStatus: 0, financeType: 'none', balanceGbp: null, transferBudgetGbp: null,
+            transferBudgetSeasonGbp: null, weeklyWageBillGbp: null, weeklyWageBudgetGbp: null, primaryStadiumUid: null,
+            primaryCompUid: null, firstTeamReputation: null, playerCount: 1, staffCount: 1
+          };
+          return { id: selected.id, kind: args.kind, mode, record };
+        }
+        throw new Error('Unexpected native command: ' + command);
+      }
+    } });
+  });
+  await page.goto('/#/saves');
+  const panel = page.locator('.native-save-selection');
+  await panel.getByRole('button', { name: 'Open local .fm' }).click();
+  await expect(panel).toContainText('career.fm');
+  await expect(page.locator('.file-drop')).toHaveCount(0);
+  await panel.getByLabel('Identity type').selectOption('staff');
+  await panel.getByRole('button', { name: 'Native Staff' }).click();
+  await expect(panel).toContainText('Public details only');
+  await expect(panel.getByText('Actual CA', { exact: true })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Editor mode', exact: true }).click();
+  await expect(panel.getByText('Decoded Editor values are read-only')).toBeVisible();
+  await panel.getByText('Ability & Reputation', { exact: true }).click();
+  await expect(panel.getByText('123', { exact: true })).toBeVisible();
+  await expect(panel.getByText('-9', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: 'Realism mode', exact: true }).click();
+  await expect(panel).toContainText('Public details only');
+  await expect(panel.getByText('123', { exact: true })).toHaveCount(0);
+
+  await panel.getByLabel('Identity type').selectOption('club');
+  await panel.getByRole('button', { name: 'Native Club', exact: true }).click();
+  await panel.getByRole('button', { name: 'Set native managed club' }).click();
+  await expect(panel.getByText('Managed club: Native Club')).toBeVisible();
+  await page.goto('/#/overview');
+  await expect(panel.locator('.native-save-selection__identities')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Browse indexed identities' }).click();
+  await expect(panel.locator('.native-save-selection__identities')).toBeVisible();
+  await expect(panel.getByText('Managed club: Native Club')).toBeVisible();
+  await panel.getByRole('button', { name: 'Close selected file' }).click();
+  await expect(page.locator('.file-drop')).toBeVisible();
+
+  const bytes = await buildSyntheticFm2013Save({ compressed: true });
+  await page.locator('.file-drop input[type="file"]').setInputFiles({ name: 'browser.fm', mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) });
+  await expect(panel.getByRole('button', { name: 'Unload browser session' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Open local .fm' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Save database on this browser' }).click();
+  await expect(page.getByRole('button', { name: 'Remove saved database' }).first()).toBeVisible();
+  await panel.getByRole('button', { name: 'Unload browser session' }).click();
+  await expect(panel.getByRole('button', { name: 'Open local .fm' })).toBeEnabled();
+  await panel.getByRole('button', { name: 'Open local .fm' }).click();
+  await expect(panel).toContainText('career.fm');
+  await expect(page.locator('.file-drop')).toHaveCount(0);
+  await expect(panel.getByRole('alert')).toContainText('Native file inspection failed');
+  await panel.getByRole('button', { name: 'Close selected file' }).click();
+  await expect(page.locator('.saved-decoded-library')).toContainText('browser.fm');
+});

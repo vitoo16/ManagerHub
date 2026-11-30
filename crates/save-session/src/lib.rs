@@ -7,11 +7,11 @@ use std::{
 
 use managerhub_fm_save::{
     Archive, ClubDetail, CompetitionDetail, DatabaseIndex, DatabaseIndexSummary, DecodeError,
-    EntityIdentity, LanguageDb, MAX_GAME_DB_BYTES, MAX_LANG_DB_BYTES, MAX_SAVE_BYTES, ManagedHuman,
-    NationDetail, PlayerDetail, ReadMode, SaveSummary, StadiumDetail, StaffDetail, TeamDetail,
+    EntityIdentity, LanguageDb, MAX_GAME_DB_BYTES, MAX_LANG_DB_BYTES, MAX_SAVE_BYTES, ManagedClub,
+    ManagedHuman, NationDetail, PlayerDetail, SaveSummary, StadiumDetail, StaffDetail, TeamDetail,
     parse_game_db_index, parse_humans_member, parse_summary, read_language_db,
 };
-pub use managerhub_fm_save::{EntityKind, IdentityQuery};
+pub use managerhub_fm_save::{EntityKind, IdentityQuery, ReadMode};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -80,8 +80,19 @@ pub struct OpenedLanguageDb {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Selection {
+    /// Opaque revision token scoped to every native read and context mutation.
     pub id: String,
+    /// Stable for the lifetime of the active career, including mode and language changes.
+    pub session_id: String,
+    pub context: SessionContext,
     pub source: SourceSummary,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionContext {
+    pub mode: ReadMode,
+    pub managed_club: Option<ManagedClub>,
 }
 
 #[derive(Debug)]
@@ -127,6 +138,7 @@ pub enum EntityDetail {
 #[derive(Debug, Serialize)]
 pub struct SessionEntityDetail {
     pub id: String,
+    pub mode: ReadMode,
     #[serde(flatten)]
     pub detail: EntityDetail,
 }
@@ -143,20 +155,33 @@ impl SelectionSession {
     }
 
     pub fn select(&mut self, opened: OpenedSave) -> Result<&Selection, SessionError> {
-        self.next_id = self
-            .next_id
-            .checked_add(1)
-            .ok_or(SessionError::IdExhausted)?;
+        self.next_id = self.next_revision()?;
+        let id = self.next_id.to_string();
+        let managed_club = opened
+            .source
+            .managed_humans
+            .iter()
+            .filter_map(|human| human.club_uid)
+            .find_map(|uid| opened.index.managed_club(uid));
         Ok(&self
             .active
             .insert(ActiveSelection {
                 selection: Selection {
-                    id: self.next_id.to_string(),
+                    id: id.clone(),
+                    session_id: id,
+                    context: SessionContext {
+                        mode: ReadMode::Realism,
+                        managed_club,
+                    },
                     source: opened.source,
                 },
                 index: opened.index,
             })
             .selection)
+    }
+
+    fn next_revision(&self) -> Result<u64, SessionError> {
+        self.next_id.checked_add(1).ok_or(SessionError::IdExhausted)
     }
 
     fn active(&self, id: &str) -> Result<&ActiveSelection, SessionError> {
@@ -206,10 +231,7 @@ impl SelectionSession {
         opened: OpenedLanguageDb,
     ) -> Result<&Selection, SessionError> {
         self.active(id)?;
-        let next_id = self
-            .next_id
-            .checked_add(1)
-            .ok_or(SessionError::IdExhausted)?;
+        let next_id = self.next_revision()?;
         let active = self.active.as_mut().ok_or(SessionError::StaleSelection)?;
         active.index.apply_language_db(opened.database);
         active.selection.source.language_db = Some(opened.attachment);
@@ -218,8 +240,35 @@ impl SelectionSession {
         Ok(&active.selection)
     }
 
-    /// The native renderer currently has only the public Realism read capability.
-    /// No mode or field selector is accepted from IPC.
+    /// Change display permissions and global club atomically. New careers always start in Realism.
+    /// No-op updates preserve the revision; invalid/stale updates preserve the entire session.
+    pub fn set_context(
+        &mut self,
+        id: &str,
+        mode: ReadMode,
+        managed_club_uid: Option<i32>,
+    ) -> Result<&Selection, SessionError> {
+        let active = self.active(id)?;
+        let managed_club = managed_club_uid
+            .map(|uid| {
+                active
+                    .index
+                    .managed_club(uid)
+                    .ok_or(SessionError::InvalidQuery)
+            })
+            .transpose()?;
+        let context = SessionContext { mode, managed_club };
+        if context != active.selection.context {
+            let next_id = self.next_revision()?;
+            let active = self.active.as_mut().ok_or(SessionError::StaleSelection)?;
+            active.selection.context = context;
+            active.selection.id = next_id.to_string();
+            self.next_id = next_id;
+        }
+        self.selected().ok_or(SessionError::StaleSelection)
+    }
+
+    /// Project fields according to Rust-owned session mode, never a per-record renderer override.
     pub fn entity_detail(
         &self,
         id: &str,
@@ -230,11 +279,11 @@ impl SelectionSession {
         let detail = match kind {
             EntityKind::Player => active
                 .index
-                .player_detail(uid, ReadMode::Realism)
+                .player_detail(uid, active.selection.context.mode)
                 .map(EntityDetail::Player),
             EntityKind::Staff => active
                 .index
-                .staff_detail(uid, ReadMode::Realism)
+                .staff_detail(uid, active.selection.context.mode)
                 .map(EntityDetail::Staff),
             EntityKind::Club => active.index.club_detail(uid).map(EntityDetail::Club),
             EntityKind::Team => active.index.team_detail(uid).map(EntityDetail::Team),
@@ -248,6 +297,7 @@ impl SelectionSession {
         .ok_or(SessionError::InvalidQuery)?;
         Ok(SessionEntityDetail {
             id: id.to_owned(),
+            mode: active.selection.context.mode,
             detail,
         })
     }

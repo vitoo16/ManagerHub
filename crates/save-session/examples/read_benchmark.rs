@@ -1,5 +1,5 @@
 use managerhub_fm_save::{IdentityQuery, IdentitySort};
-use managerhub_save_session::{EntityKind, SelectionSession, open_selected_path};
+use managerhub_save_session::{EntityKind, ReadMode, SelectionSession, open_selected_path};
 use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
 fn main() {
@@ -98,6 +98,26 @@ fn main() {
         );
     }
     let filter_ms = start.elapsed().as_secs_f64() * 1000.0 / 20.0;
+    let start = Instant::now();
+    let mut revision = id;
+    for step in 0..1000 {
+        let mode = if step % 2 == 0 {
+            ReadMode::Editor
+        } else {
+            ReadMode::Realism
+        };
+        revision = session
+            .set_context(&revision, mode, Some(club_uid))
+            .expect("Context update")
+            .id
+            .clone();
+        std::hint::black_box(
+            session
+                .entity_detail(&revision, EntityKind::Player, uid)
+                .expect("Mode-projected profile"),
+        );
+    }
+    let context_profile_us = start.elapsed().as_secs_f64() * 1000.0;
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status
@@ -108,6 +128,6 @@ fn main() {
         }
     }
     println!(
-        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} mean_filter_ms={filter_ms:.2} source_bytes={size} players={count}"
+        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} mean_filter_ms={filter_ms:.2} mean_context_profile_us={context_profile_us:.2} source_bytes={size} players={count}"
     );
 }

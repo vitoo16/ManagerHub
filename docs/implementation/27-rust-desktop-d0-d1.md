@@ -10,7 +10,7 @@
 |---|---|---|
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
-| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation and public entity detail IPC | Partial: synthetic identity/person/organization/enrichment differential passed; remaining person/name fields, authoritative storage, mode and module cutover pending |
+| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation, Rust-owned mode/club and revisioned detail IPC | Partial: synthetic identity/person/organization/enrichment and context differential passed; remaining person/name fields, authoritative storage and module cutover pending |
 | D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
@@ -254,3 +254,48 @@ The initial allocation-free Unicode comparator measured 885.46–1006.27 ms cold
 ### Remaining
 
 D2 still needs remaining person/metadata fields, canonical native session and mode ownership, bounded authoritative storage decision and shared module consumers. Legacy TS path retained as behavioral oracle/transitional implementation until verified cutover; no second authoritative production database is accepted. D0/D1 installed Windows verification, D3 domain/role/optimizer and drafts, D4 safe writer, D5 independent exact-build and field-specific game certification/consent, D6 Windows release and full resource acceptance remain open. Production writes disabled.
+
+## D2 — Rust-owned session context and exclusive source lifecycle (PR #137)
+
+Sixth implementation slice on candidate branch `feat/rust-desktop-d0-d1`, parent `a7c6dac4faaf350e2d04ccba4ab92f11d74309f4`. Exact published commit/tree recorded on PR #137. This is implementation progression, not production writer or module acceptance.
+
+### Scope and implementation
+
+- **MH-01/02/05/27:** `crates/save-session/src/lib.rs` now separates a stable career session ID from the monotonically increasing revision token used for all reads and mutations. The Rust-owned context contains display mode and a compact managed-club summary. New careers start in Realism. The default club matches the existing TS rule (first resolved human with linked players); explicit club selection validates UID and positive player count against the native index. Context changes are atomic, stale/invalid changes preserve the previous context, no-op changes preserve revision, and language replacement preserves session ID/mode/club. The independent Explorer query is not silently filtered by global managed club. No source reread or second retained index for context changes.
+- **MH-02/03/27:** `crates/fm-save/src/game_db/{entity_data,person_data}.rs` exposes one mode-aware detail projection and the eligible club summary. Editor displays source CA/PA, raw reputations, hidden playing/personality for players and staff ability/reputation from the existing retained facts; signed PA/zero and raw personality bytes are preserved. Realism JSON omits the private member entirely. Detail requests accept only revision, kind and UID; mode is resolved from the Rust session, not from a per-record renderer override. `apps/desktop/src-tauri/` registers a narrow `set_native_context` command, reuses the one-operation admission/cancellation/publish guard and runs context changes off the UI thread. No mode can activate actual editing or writing; `writeCapability` remains false. Structural-only source values remain labeled as unverified checksum, not newly certified by Editor mode.
+- **MH-02/27:** `apps/web/src/App.tsx` holds only native session metadata at shell level. The existing native browser is shown in Save Library and Classic Editor (read-only); it is unmounted on other routes. Explicit mode/club changes invalidate old detail views and unmount private data during the request. `features/native-desktop/` validates mode/revision/session/UID, exact Editor private keys and ranges, public rejection of any private member, and context membership bounds; it reconciles with native authority after a lost/malformed mutation response and blocks new source opening if that authority cannot be established. Shared VI/EN labels, attribute groups and seven-tier display remain in use. No new editor or parallel data path.
+- **MH-01/02/27:** During migration, the shell prevents simultaneous active legacy/imported and native sources. A browser decode/cache or exported dataset must be explicitly unloaded before native Open; no destructive storage API is called. Existing dirty-draft confirmation is retained; ephemeral workbench state is reset using the existing source-switch semantics, original source files and saved browser library records remain untouched. Initial native hydration and in-flight source operations are guarded, including asynchronous browser dataset completion. While native is active, legacy Save Library ingestion is unmounted and other browser-only workflows cannot activate a second source. User can close native to access them; they are not yet native consumers. Inactive workspace mounting is curtailed for native sessions; ordinary browser navigation retains its existing behavior. Native modal/draft/undo and domain calculations remain pending, not simulated.
+- **Storage decision for this slice:** retain the existing bounded in-memory native facts/index. Synthetic measurements do not justify an additional SQLite mirror. Disk-backed candidate and cache quotas must be revisited on complete real-career/Windows process-tree evidence, especially wider real tables and transient source replacement. No persistence schema or user-data storage migration is claimed here.
+
+### Verification
+
+`crates/save-session/tests/differential.rs` preserves all existing cases and adds default managed-club comparison across all 40 synthetic careers, mode/club/no-op/stale/invalid revision checks, independent query scope, language replacement preserving context, new career isolation and context changes after detaching the fixture file. Actual Rust-to-TS wire validation covers all seven kinds in both modes, rejects wrong-mode/stale/private/widened payloads. Original synthetic source SHA/bytes remain unchanged. `tests/e2e/native-session.spec.ts` tests renderer lifecycle with mocked native IPC: explicit mode changes and removal of old private DOM, signed PA, global managed club, route unmount, mutual exclusion, malformed response recovery and persisted browser database survival. It is not a Tauri/Windows runtime test. The previous complete offline browser save workflow was also exercised.
+
+| Command | Actual result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 5 unit + 10 integration tests, 40 synthetic differential careers |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` | PASS: 390 Vitest (59 files), 140 Node tests (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: 447.8/450 KiB initial JS/CSS raw, 138.9/150 KiB gzip, 234.4/256 KiB fonts |
+| `playwright test --grep 'native shell shares mode\|complete offline FM2013 save workflow'` (temporary Linux config, desktop/mobile, external Chromium 158.0.8127.0) | PASS: 4/4 targeted cases; final native renderer retest 2/2. Default browser unavailable and Playwright CDN blocked; used a temporary Chromium extraction outside repository, no dependency changes. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target, GNU-host/MSVC warnings |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target; not installed Windows runtime |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS |
+| `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained. Combined Release intentionally deferred until implementation completion. |
+
+### Measured resource envelope
+
+Same 10k/50k/150k synthetic career series, three runs each on Linux x64. Includes prior open/read/name-query benchmark plus 1,000 alternating Editor/Realism context revisions and corresponding single player DTO constructions. No IPC transport, renderer, GPU or language attachment workload. Fixture generation excluded; RSS/HWM sampled via /proc, CPU user + system via child getrusage. Observed minima–maxima:
+
+| Players | Open ms | Mean context + profile µs | RSS KiB | Peak KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|
+| 10,000 | 22.92–25.10 | 3.74–3.92 | 4,808–4,812 | 15,308–15,436 | 0.0427–0.0449 |
+| 50,000 | 113.05–201.67 | 3.87–3.97 | 15,492–15,496 | 67,188–67,248 | 0.1647–0.2511 |
+| 150,000 | 379.82–455.71 | 3.87–4.26 | 51,224–51,228 | 209,344–209,500 | 0.5079–0.5971 |
+
+150k: approximately 50.0 MiB resident and 204.6 MiB peak for the Rust-only synthetic process after the context-switch workload. This does not establish a full Windows budget pass, startup memory, real-career peak, p95 UI latency or memory plateau across native career switches. No optimization claim beyond measured workload.
+
+### Remaining and acceptance
+
+D2 still needs remaining observed person/name metadata and full module consumers on the native authoritative query layer; storage/career-switch/process-tree acceptance remains pending. D0/D1 actual Windows package/launch, D3 canonical domain/role/optimizer and sparse draft transaction migration, legacy artifact migration, D4 writer implementation, D5 independent exact-build/field game certification and explicit consent, and D6 full Windows Release remain open. No changes to all 27 modules/seven phases' acceptance status; no real save modified.

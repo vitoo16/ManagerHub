@@ -302,7 +302,28 @@ impl OrganizationIndex {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedClub {
+    pub uid: i32,
+    pub name: String,
+    pub player_count: usize,
+}
+
 impl DatabaseIndex {
+    /// Match the global managed-club picker: only clubs with linked players are eligible.
+    pub fn managed_club(&self, uid: i32) -> Option<ManagedClub> {
+        let (_, facts) = self.organizations.clubs.get(uid)?;
+        if facts.counts.player_count == 0 {
+            return None;
+        }
+        Some(ManagedClub {
+            uid,
+            name: self.organizations.club_name(uid).unwrap_or("").to_owned(),
+            player_count: facts.counts.player_count,
+        })
+    }
+
     pub fn club_detail(&self, uid: i32) -> Option<ClubDetail> {
         let (identity, facts) = self.organizations.clubs.get(uid)?;
         let mut facts = facts.clone();
