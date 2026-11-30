@@ -3,6 +3,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "pick_save",
             "selected_save",
+            "query_native_identities",
             "close_selected",
             "cancel_selection",
         ]),

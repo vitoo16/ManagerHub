@@ -14,7 +14,7 @@ use crate::{DecodeError, binary::Reader};
 pub const MAX_SAVE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_DIRECTORY_STORED: usize = 512 * 1024;
 const MAX_DIRECTORY_BYTES: usize = 2 * 1024 * 1024;
-const MAX_MEMBER_BYTES: usize = 200 * 1024 * 1024;
+pub(crate) const MAX_MEMBER_BYTES: usize = 200 * 1024 * 1024;
 const DATA_START: u64 = 18;
 const AFE_SIGNATURE: &[u8] = b"\x02\x01afe.";
 const FMF_SIGNATURE: &[u8] = b"\x02\x01fmf.";

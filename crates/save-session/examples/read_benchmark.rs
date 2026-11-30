@@ -1,6 +1,5 @@
-use managerhub_fm_save::Archive;
-use managerhub_save_session::inspect_selected_path;
-use std::{fs::File, io, path::PathBuf, sync::atomic::AtomicBool, time::Instant};
+use managerhub_save_session::{EntityKind, SelectionSession, open_selected_path};
+use std::{path::PathBuf, sync::atomic::AtomicBool, time::Instant};
 
 fn main() {
     let path = PathBuf::from(
@@ -11,18 +10,31 @@ fn main() {
     .canonicalize()
     .expect("Fixture path must exist");
     let start = Instant::now();
-    let source = inspect_selected_path(&path, &AtomicBool::new(false)).expect("Inspect fixture");
-    let inspection_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let opened = open_selected_path(&path, &AtomicBool::new(false)).expect("Open fixture");
+    let open_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let size = opened.source().size;
+    let count = opened.source().database.counts.players;
+    let mut session = SelectionSession::default();
+    let id = session.select(opened).expect("Select fixture").id.clone();
     let start = Instant::now();
-    let mut file = File::open(&path).expect("Open read-only fixture");
-    let archive = Archive::read(&mut file, source.size).expect("Read fixture archive");
-    let bytes = archive
-        .decode_member_into(&mut file, "game_db.dat", 200 * 1024 * 1024, io::sink())
-        .expect("Stream database member")
-        .expect("Fixture has game_db.dat");
-    let stream_ms = start.elapsed().as_secs_f64() * 1000.0;
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .page(&id, EntityKind::Player, count.saturating_sub(50), 50)
+                .expect("Identity page"),
+        );
+    }
+    let page_us = start.elapsed().as_secs_f64() * 1000.0;
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status
+            .lines()
+            .filter(|line| line.starts_with("VmRSS:") || line.starts_with("VmHWM:"))
+        {
+            println!("{line}");
+        }
+    }
     println!(
-        "inspection_ms={inspection_ms:.2} stream_ms={stream_ms:.2} source_bytes={} game_db_bytes={bytes}",
-        source.size
+        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} source_bytes={size} players={count}"
     );
 }

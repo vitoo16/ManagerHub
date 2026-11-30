@@ -10,19 +10,7 @@ pub struct SaveSummary {
     pub game_date: Option<String>,
 }
 
-fn si_string(reader: &mut Reader<'_>) -> Result<String, DecodeError> {
-    let count = reader.u32()? as usize;
-    if count > 100_000 {
-        return Err(DecodeError::CorruptMember);
-    }
-    let value = reader.utf16(count, false)?;
-    if count > 0 && reader.u16()? != 0 {
-        return Err(DecodeError::CorruptMember);
-    }
-    Ok(value)
-}
-
-fn date(day: u16, year: u16) -> Option<String> {
+pub(crate) fn date(day: u16, year: u16) -> Option<String> {
     if !(1850..=2200).contains(&year) {
         return None;
     }
@@ -58,8 +46,8 @@ pub fn parse_summary(bytes: &[u8]) -> Result<SaveSummary, DecodeError> {
         return Err(DecodeError::CorruptMember);
     }
     reader.take(3)?;
-    let database_label = si_string(&mut reader)?;
-    let game_version = si_string(&mut reader)?;
+    let database_label = reader.si_string()?;
+    let game_version = reader.si_string()?;
     if database_label.len() > 512 || game_version.len() > 128 {
         return Err(DecodeError::SizeLimitExceeded);
     }
@@ -69,8 +57,8 @@ pub fn parse_summary(bytes: &[u8]) -> Result<SaveSummary, DecodeError> {
         return Err(DecodeError::CorruptMember);
     }
     for _ in 0..humans {
-        si_string(&mut reader)?;
-        si_string(&mut reader)?;
+        reader.si_string()?;
+        reader.si_string()?;
     }
     let game_date = date(reader.u16()?, reader.u16()?);
     Ok(SaveSummary {

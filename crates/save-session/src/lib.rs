@@ -1,11 +1,15 @@
 use std::{
     fs::{self, File, Metadata, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use managerhub_fm_save::{Archive, DecodeError, MAX_SAVE_BYTES, SaveSummary, parse_summary};
+pub use managerhub_fm_save::EntityKind;
+use managerhub_fm_save::{
+    Archive, DatabaseIndex, DatabaseIndexSummary, DecodeError, EntityIdentity, MAX_GAME_DB_BYTES,
+    MAX_SAVE_BYTES, SaveSummary, parse_game_db_index, parse_summary,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -18,6 +22,7 @@ pub enum SessionError {
     SourceChanged,
     StaleSelection,
     IdExhausted,
+    InvalidQuery,
     Io,
     Decode(DecodeError),
 }
@@ -30,7 +35,11 @@ impl From<std::io::Error> for SessionError {
 
 impl From<DecodeError> for SessionError {
     fn from(error: DecodeError) -> Self {
-        Self::Decode(error)
+        if error == DecodeError::Cancelled {
+            Self::Cancelled
+        } else {
+            Self::Decode(error)
+        }
     }
 }
 
@@ -44,6 +53,7 @@ pub struct SourceSummary {
     pub compressed: bool,
     pub member_count: usize,
     pub summary: Option<SaveSummary>,
+    pub database: DatabaseIndexSummary,
     write_capability: bool,
 }
 
@@ -54,37 +64,92 @@ pub struct Selection {
     pub source: SourceSummary,
 }
 
+#[derive(Debug)]
+pub struct OpenedSave {
+    source: SourceSummary,
+    index: DatabaseIndex,
+}
+
+impl OpenedSave {
+    pub fn source(&self) -> &SourceSummary {
+        &self.source
+    }
+}
+
+struct ActiveSelection {
+    selection: Selection,
+    index: DatabaseIndex,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionIdentityPage {
+    pub id: String,
+    pub kind: EntityKind,
+    pub total: usize,
+    pub offset: usize,
+    pub records: Vec<EntityIdentity>,
+}
+
 #[derive(Default)]
 pub struct SelectionSession {
     next_id: u64,
-    selected: Option<Selection>,
+    active: Option<ActiveSelection>,
 }
 
 impl SelectionSession {
     pub fn selected(&self) -> Option<&Selection> {
-        self.selected.as_ref()
+        self.active.as_ref().map(|active| &active.selection)
     }
 
-    pub fn select(&mut self, source: SourceSummary) -> Result<&Selection, SessionError> {
+    pub fn select(&mut self, opened: OpenedSave) -> Result<&Selection, SessionError> {
         self.next_id = self
             .next_id
             .checked_add(1)
             .ok_or(SessionError::IdExhausted)?;
-        Ok(self.selected.insert(Selection {
-            id: self.next_id.to_string(),
-            source,
-        }))
+        Ok(&self
+            .active
+            .insert(ActiveSelection {
+                selection: Selection {
+                    id: self.next_id.to_string(),
+                    source: opened.source,
+                },
+                index: opened.index,
+            })
+            .selection)
+    }
+
+    fn active(&self, id: &str) -> Result<&ActiveSelection, SessionError> {
+        self.active
+            .as_ref()
+            .filter(|active| active.selection.id == id)
+            .ok_or(SessionError::StaleSelection)
+    }
+
+    pub fn page(
+        &self,
+        id: &str,
+        kind: EntityKind,
+        offset: usize,
+        limit: usize,
+    ) -> Result<SessionIdentityPage, SessionError> {
+        let active = self.active(id)?;
+        let page = active
+            .index
+            .page(kind, offset, limit)
+            .ok_or(SessionError::InvalidQuery)?;
+        Ok(SessionIdentityPage {
+            id: id.to_owned(),
+            kind,
+            total: page.total,
+            offset: page.offset,
+            records: page.records.to_vec(),
+        })
     }
 
     pub fn close(&mut self, id: &str) -> Result<(), SessionError> {
-        if self
-            .selected
-            .as_ref()
-            .is_none_or(|selection| selection.id != id)
-        {
-            return Err(SessionError::StaleSelection);
-        }
-        self.selected = None;
+        self.active(id)?;
+        self.active = None;
         Ok(())
     }
 }
@@ -188,11 +253,27 @@ fn fingerprint(file: &mut File, size: u64, cancel: &AtomicBool) -> Result<String
     Ok(format!("{:x}", hash.finalize()))
 }
 
-/// The selection is a bounded read-only inspection. It is not yet a decoded game session.
-pub fn inspect_selected_path(
-    path: &Path,
-    cancel: &AtomicBool,
-) -> Result<SourceSummary, SessionError> {
+struct CancellableBuffer<'a> {
+    bytes: Vec<u8>,
+    cancel: &'a AtomicBool,
+}
+
+impl Write for CancellableBuffer<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        // Interrupted would be retried by Write::write_all; cancellation must terminate the decode.
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Open a source read-only; the retained index is the identity projection, not yet the full domain database.
+pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave, SessionError> {
     check_cancel(cancel)?;
     let canonical = validate_path(path)?;
     let mut file = open_readonly(&canonical)?;
@@ -208,6 +289,30 @@ pub fn inspect_selected_path(
         .read_member(&mut file, "save_game_summary.dat", 1024 * 1024)?
         .map(|bytes| parse_summary(&bytes))
         .transpose()?;
+    let member = archive
+        .members()
+        .iter()
+        .find(|member| member.path == "game_db.dat")
+        .ok_or(DecodeError::MissingGameDb)?;
+    let capacity =
+        usize::try_from(member.uncompressed_bytes).map_err(|_| DecodeError::SizeLimitExceeded)?;
+    if capacity > MAX_GAME_DB_BYTES {
+        return Err(DecodeError::SizeLimitExceeded.into());
+    }
+    let mut buffer = CancellableBuffer {
+        bytes: Vec::new(),
+        cancel,
+    };
+    buffer
+        .bytes
+        .try_reserve_exact(capacity)
+        .map_err(|_| DecodeError::SizeLimitExceeded)?;
+    let decoded =
+        archive.decode_member_into(&mut file, "game_db.dat", MAX_GAME_DB_BYTES, &mut buffer);
+    check_cancel(cancel)?;
+    decoded?.ok_or(DecodeError::MissingGameDb)?;
+    let index = parse_game_db_index(&buffer.bytes, None, cancel)?;
+    drop(buffer);
     let final_metadata = file.metadata()?;
     let opened_identity = same_file::Handle::from_file(file.try_clone()?)?;
     let current_identity = same_file::Handle::from_path(&canonical)?;
@@ -219,7 +324,7 @@ pub fn inspect_selected_path(
         return Err(SessionError::SourceChanged);
     }
     check_cancel(cancel)?;
-    Ok(SourceSummary {
+    let source = SourceSummary {
         path: path.to_str().ok_or(SessionError::InvalidPath)?.to_owned(),
         file_name: path
             .file_name()
@@ -231,6 +336,8 @@ pub fn inspect_selected_path(
         compressed: archive.compressed(),
         member_count: archive.members().len(),
         summary,
+        database: index.summary().clone(),
         write_capability: false,
-    })
+    };
+    Ok(OpenedSave { source, index })
 }

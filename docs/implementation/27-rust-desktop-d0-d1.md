@@ -1,4 +1,4 @@
-# Rust desktop migration — D0/D1 implementation and D2 container foundation
+# Rust desktop migration — D0/D1 implementation and D2 reader progression
 
 **Date:** 2026-11-30  
 **Accepted source baseline:** `main@8429a92e626ce3ba7711323c9955fe431d8dffab`, merge PR #136.  
@@ -10,7 +10,7 @@
 |---|---|---|
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
-| D2 | Rust AFE v4 directory, streaming AES-128-CTR/zlib, HMAC footer contract, source fingerprint/identity and selection lifecycle | Partial: byte-level fixture differential passed; full game_db table decode, indexed native DB, paged entity access and cutover not implemented |
+| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned identity index and paginated identity IPC | Partial: synthetic container and identity differential passed; full field semantics, native domain storage, filters and module cutover pending |
 | D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
@@ -32,7 +32,7 @@ The [27-module catalogue](../product/01-full-feature-catalog.md), [acceptance le
 
 Baseline source contains **58** TypeScript test files (384 Vitest tests), **24** Node test files (138 tests: 59 AFE, 76 FM2013, 3 CI), and **4** Playwright spec files (214 registered cases). Exact paths are reproducible via `git ls-tree -r --name-only 8429a92` filtered by `.test.ts`, `.test.mjs`, and `.spec.ts`. Node 24.22.3 on Linux x86_64 ran the unmodified baseline lint/format/typecheck, all 384+138 tests, and build/budget successfully. Startup assets 445.3 KiB raw / 138.3 KiB gzip-sum; 234.4 KiB fonts. This is not Windows acceptance.
 
-## D1/D2 changed ownership
+## First implementation slice — D1/D2 changed ownership
 
 - Root Cargo workspace, pinned Rust **1.96.0**, Tauri/CLI/API **2.13.0**, locked Cargo/npm graphs. `apps/desktop/src-tauri` is a Windows host built from the existing Vite renderer. The packaged custom protocol is local; the Vite server is development only. Source includes NSIS + MSI configuration with an offline WebView2 installer mode; distribution builds/signature/installation remain unverified.
 - `crates/fm-save`: bounded recursive AFE directory, strict UTF-16, exact zlib stream consumption, non-overlap/extent guards, streaming decrypt/inflate into a caller-bounded sink, optional signing-context HMAC verification and summary metadata. No embedded game key. The reader does not infer edition support or fully decoded football records from metadata.
@@ -42,7 +42,7 @@ Baseline source contains **58** TypeScript test files (384 Vitest tests), **24**
 - `tests/native` generates synthetic inputs via the existing TS oracle, with actual Rust serializer-to-TS wire validation. `crates/save-session/tests/differential.rs` checks 21 cases (10 baseline AFE build labels × compressed/uncompressed, plus omitted summary), all root member byte SHA-256, source SHA, directory metadata, summary and HMAC against existing TS code. This is container parity only, not the seven game_db schema variants, all entity fields or independent in-game verification. Rust negative tests cover corrupt/truncated/oversized directory/member inputs, nested/overlap/unsafe labels, expansion/trailing bytes, missing summary, wrong key and byte tamper, invalid/symlink path, stale close and cancellation. No game or private save used.
 - `ci/local-pipeline.json`, `scripts/local-ci.mjs`, `local-stage-release.mjs`, `desktop-smoke.ps1`: all original 10 Release stages remain, now 16 stages. Adds Rust toolchain/fmt/clippy/test, locked Tauri package, startup/UIA and sampled full-process-tree memory/CPU smoke; fails on runtime Node/listening TCP port, unavailable WebView2, resource budget violation, or lingering isolated WebView2 processes. New provenance hashes Cargo.lock and rust-toolchain.toml and stages only the current installer version; tests reject stale/ambiguous installers. Full profile adds the four Rust stages. Quick remains development-only. Windows script and actual packager have not run here.
 
-## Actual verification
+## First-slice verification
 
 | Command (candidate, Linux unless noted) | Result |
 |---|---|
@@ -61,7 +61,7 @@ Baseline source contains **58** TypeScript test files (384 Vitest tests), **24**
 
 The initial Windows cross-check needed an actual `llvm-rc` resource compiler; after installing the Debian LLVM-19 tool locally, cross-target checks passed with GNU-host/MSVC-target warnings. No Windows executable link, installer, installed WebView2 runtime, native UI/IPC end-to-end, p95 latency, real game or release acceptance claim is made. Two Windows host unit tests are cross-target compiled, not executed.
 
-## Resource measurements (partial, not desktop acceptance)
+## First-slice resource measurements (partial, not desktop acceptance)
 
 Used the existing synthetic generation/measurement script from the [architecture performance audit](../engineering/architecture-performance-audit-2026-11-30.md#appendix-reproducible-synthetic-benchmarks) with temporary paths. Node baseline run includes full decoded graphs/projections:
 
@@ -79,8 +79,56 @@ Native benchmark command: build the release example as above, run `target/releas
 
 **Not an apples-to-apples speedup:** the Rust stream does not parse/link/materialize the football database or render a WebView2 interface. The POSIX child's RSS reading can include launch overhead. No 10k/50k/150k loaded database budget, 2 GiB ceiling compliance, 200/350 MiB startup budget, native idle CPU or Windows process-tree result is certified. The required full acceptance runs await the actual Windows product and native database. All temporary generated fixtures used for benchmarks were removed.
 
-## Debt and next dependency
+## First-slice debt and next dependency
 
 This slice removes a potential full compressed/plaintext duplication from the Rust archive primitive, validates source identity and strict stream bounds, and provides one constrained native transport. It does not pretend the legacy browser fallback is resource-compliant. The original `PERF-01..07` full-database residency/worker cloning/eager projections/hidden workspace/undo/index issues remain until the D2/D3 cutover. No additional SQLite mirror, second role engine, experimental writer, runtime Node, research registry, or empty crates introduced.
 
 Next is porting the established `game-db-parser.ts` 51-table parser and exact schema/field contracts into Rust, proving semantic parity on all observed schema versions and the authorized corpus, then an owning session + bounded paged query/draft API consumed by the existing UI. Do not turn on native direct save or unrestricted Save As. D4 synthetic transaction/recovery and D5 independent career/build+field certification must precede any actual write. Keep all 27 modules and seven phases. Do not merge as accepted or run final release solely based on these checks.
+
+
+## D2 — identity index and session query slice (PR #137)
+
+This second implementation slice follows the existing candidate on accepted baseline `main@8429a92`, branch `feat/rust-desktop-d0-d1`. It is not an acceptance or release gate promotion.
+
+### Ownership and affected modules
+
+- **MH-01/MH-05:** `crates/fm-save/src/game_db/` traverses all 51 tables and tail to the expected end using the seven observed schema versions (0x757, 0x75f, 0x763, 0x765, 0x76e, 0x773, 0x774), shared binary primitives, bounded allocations and strict lengths, counts and recursion. Unsupported versions/layouts, invalid duplicate identity keys and malformed/truncated data fail closed. Optional HMAC verification uses the existing canonical primitive; the native application does not possess a verified key and reports structural-only verification.
+- **MH-02:** `crates/save-session/src/lib.rs` retains a compact, sorted, read-only identity projection (UID, row ID, optional name/club UID) of players, staff, clubs, teams, stadiums, nations and competitions, with 15 aggregate counts. On successful open it drops the temporary raw member buffer, rechecks the source and atomically replaces the prior session. Failed or cancelled open keeps the previous successful session. Bounded UID-sorted pages (max 100) and binary-search lookup reuse the index without decoding/reopening the file. Cap the game_db member at 200 MiB, indexed records at 2 million, accountable identity text at 96 MiB and projected names at 1 KiB each.
+- **MH-27:** `apps/desktop/src-tauri/` adds one allowlisted narrow query command, guarded by the current selection token; `apps/web/src/features/native-desktop/` validates the runtime DTO and displays a lazily mounted VI/EN identity preview (50 rows/page), with stale result rejection, unmount cleanup and explicit read-only/checksum labels. Only bounded metadata and selected identity pages cross IPC. Shared formatting/schema exports no longer load the legacy decoder chunk in the native Open panel (verified Vite manifest). Existing Save Library and all workspaces remain available during migration; no actual game write, permission promotion or browser-data deletion.
+- **Shared quality:** `tests/native/`, `crates/save-session/tests/differential.rs` and test-only `packages/domain/src/fm2013-offline/synthetic.ts` reuse the TypeScript oracle. Geometric fixture buffers and insertion-ordered maps remove quadratic fixture-generation work; all 35 prior/new generated inputs have identical complete byte SHA-256 and oracle output. No runtime dependencies, experimental dumps or parallel domain engines added.
+
+### Parity and safety boundary
+
+The differential test covers **35 synthetic AFE inputs**: 21 legacy container/profile cases (including no summary), plus 14 plain/compressed cases across all seven observed game_db schemas. It compares source/member bytes by SHA-256, metadata/summary/HMAC, counts and all seven identity categories against the existing TS oracle, and validates actual Rust DTOs in TS. Negative tests cover truncated/corrupt tables, invalid footer/recursion/size/path, stale selection and bounded paging. A 10,000-player synthetic test exercises 200 paginated requests after the source has been moved, plus club navigation; verifies no source re-open and bounded JSON pages. Existing behavioral checks are retained.
+
+This is **structural reader and identity parity**, not certification of private attributes, contracts, CA/PA, all entity fields, language database joining or real independently validated careers. The native index is not yet the authoritative full football database. Legacy TS full-domain decoding remains temporarily available; do not treat simultaneously loaded fallback data as budget-compliant or remove the baseline before parity/cutover. No module status or product phase is promoted.
+
+### Current-slice verification
+
+| Command | Actual result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 3 unit + 6 integration tests, including 35 differential fixtures |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target (GNU/MSVC environment warnings) |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target compilation/typecheck |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS |
+| `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test` | PASS: 388/388 Vitest (59 files), 140/140 Node (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: 445.9/450 KiB raw, 138.5/150 KiB gzip-sum, font/chunk gates pass |
+| `node scripts/local-ci.mjs --profile release --list` | 16 stages retained; combined Release not run |
+
+### Current-slice performance measurements
+
+Linux x64, release Rust core only. Generate synthetic fixtures via `node --max-old-space-size=2500 tests/native/generate-benchmark.mjs <players> <temporary.fm>`, then execute `target/release/examples/read_benchmark <temporary.fm>` three times per size. Open includes source hashing, archive extraction, all-table structural traversal and identity linking; 1,000 50-record queries follow. VmRSS and VmHWM come from /proc/self/status; child CPU is user+system via getrusage. Input generation is excluded; temporary files removed.
+
+| Players | Compressed source bytes | Open (ms) | Mean page (µs) | Post-query RSS (KiB) | Peak RSS (KiB) | CPU (s) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 613,272 | 13.84–16.46 | 1.80–2.38 | 3,112 | 10,424–10,540 | 0.0168–0.0203 |
+| 50,000 | 3,024,892 | 64.94–72.66 | 1.77–1.96 | 7,980 | 44,692–44,804 | 0.0685–0.0765 |
+| 150,000 | 9,107,738 | 216.44–305.22 | 1.73–1.96 | 22,680–22,684 | 135,288–135,452 | 0.2213–0.2944 |
+
+These are identity-index measurements, **not full loaded football database or Windows desktop process-tree metrics**. No memory-budget acceptance, p95 UI latency, idle CPU, installer or real-save performance claim. D0/D1 Windows UI/startup verification remains pending; Playwright browser install was blocked in this environment. Run the Windows release pipeline once the implementation and independent certification are complete.
+
+### Outstanding migration work
+
+D2 still needs full semantic field/language/relationship mapping, authoritative storage choice after full-size data measurement, source revision and filtered/sorted detail and draft APIs, and consumption by existing modules. Release memory/CPU regression must measure the full process tree including WebView2. D3 domain/role/optimizer parity and cutover (then remove duplicate TS production implementations), D4 safe transactional writer, D5 independent certification/consent and D6 Windows integration remain open. No writer or source replacement is enabled.

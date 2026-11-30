@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use managerhub_save_session::{Selection, SelectionSession, SessionError, inspect_selected_path};
+use managerhub_save_session::EntityKind;
+use managerhub_save_session::{
+    Selection, SelectionSession, SessionError, SessionIdentityPage, open_selected_path,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -65,7 +68,7 @@ async fn pick_save(
             return Ok(None);
         };
         let path = chosen.into_path().map_err(|_| SessionError::InvalidPath)?;
-        let source = inspect_selected_path(&path, &job.cancelled)?;
+        let opened = open_selected_path(&path, &job.cancelled)?;
         // Check cancellation under the same operation lock as cancel_selection before publishing.
         let selection = {
             let _operation = job.picker.operation.lock().map_err(|_| SessionError::Io)?;
@@ -73,7 +76,7 @@ async fn pick_save(
                 return Err(SessionError::Cancelled);
             }
             let mut session = job.picker.session.lock().map_err(|_| SessionError::Io)?;
-            session.select(source)?.clone()
+            session.select(opened)?.clone()
         };
         update_title(&app, Some(&selection));
         Ok(Some(selection))
@@ -86,6 +89,21 @@ async fn pick_save(
 fn selected_save(state: State<'_, Arc<Picker>>) -> Result<Option<Selection>, SessionError> {
     let session = state.session.lock().map_err(|_| SessionError::Io)?;
     Ok(session.selected().cloned())
+}
+
+#[tauri::command]
+fn query_native_identities(
+    id: String,
+    kind: EntityKind,
+    offset: usize,
+    limit: usize,
+    state: State<'_, Arc<Picker>>,
+) -> Result<SessionIdentityPage, SessionError> {
+    state
+        .session
+        .lock()
+        .map_err(|_| SessionError::Io)?
+        .page(&id, kind, offset, limit)
 }
 
 #[tauri::command]
@@ -121,12 +139,7 @@ fn update_title(app: &AppHandle, selection: Option<&Selection>) {
     if let Some(window) = app.get_webview_window(MAIN) {
         let title = selection.map_or_else(
             || "ManagerHub".to_owned(),
-            |value| {
-                format!(
-                    "ManagerHub — .fm inspection / Kiểm tra: {}",
-                    value.source.file_name
-                )
-            },
+            |value| format!("ManagerHub — .fm: {}", value.source.file_name),
         );
         if let Err(error) = window.set_title(&title) {
             eprintln!("Could not update native window title: {error}");
@@ -170,6 +183,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pick_save,
             selected_save,
+            query_native_identities,
             close_selected,
             cancel_selection
         ])

@@ -1,5 +1,7 @@
-use managerhub_fm_save::{Archive, DecodeError, MAX_SAVE_BYTES, verify_game_db_hmac};
-use managerhub_save_session::{SelectionSession, SessionError, inspect_selected_path};
+use managerhub_fm_save::{
+    Archive, DecodeError, EntityKind, MAX_SAVE_BYTES, parse_game_db_index, verify_game_db_hmac,
+};
+use managerhub_save_session::{SelectionSession, SessionError, open_selected_path};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -52,7 +54,7 @@ fn hash(bytes: &[u8]) -> String {
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
     let records = fixtures.manifest["fixtures"].as_array().unwrap();
-    assert_eq!(records.len(), 21);
+    assert_eq!(records.len(), 35);
     let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
     for expected in records {
         let path = fixtures.path(expected["file"].as_str().unwrap());
@@ -77,6 +79,33 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
             assert_eq!(hash(&decoded), member["sha256"].as_str().unwrap());
             if actual.path == "game_db.dat" {
                 assert_eq!(verify_game_db_hmac(&decoded, &key), Ok(()));
+                let index = parse_game_db_index(&decoded, Some(&key), &AtomicBool::new(false))
+                    .unwrap_or_else(|e| panic!("{}: {e:?}", expected["file"]));
+                assert_eq!(
+                    serde_json::to_value(index.summary()).unwrap(),
+                    expected["database"]
+                );
+                for kind in [
+                    EntityKind::Player,
+                    EntityKind::Staff,
+                    EntityKind::Club,
+                    EntityKind::Team,
+                    EntityKind::Stadium,
+                    EntityKind::Nation,
+                    EntityKind::Competition,
+                ] {
+                    let key = serde_json::to_value(kind).unwrap();
+                    let page = index.page(kind, 0, 100).unwrap();
+                    assert_eq!(
+                        serde_json::to_value(page.records).unwrap(),
+                        expected["identities"][key.as_str().unwrap()]
+                    );
+                    for row in page.records {
+                        assert_eq!(index.find(kind, row.uid), Some(row));
+                    }
+                }
+                assert!(index.page(EntityKind::Player, 0, 101).is_none());
+                assert!(index.page(EntityKind::Player, usize::MAX, 1).is_none());
                 assert_eq!(
                     verify_game_db_hmac(&decoded, b"incorrect key"),
                     Err(DecodeError::TamperedChecksum)
@@ -89,14 +118,17 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
                 );
             }
         }
-        let summary = inspect_selected_path(&path, &AtomicBool::new(false)).unwrap();
-        let value = serde_json::to_value(summary).unwrap();
+        let opened = open_selected_path(&path, &AtomicBool::new(false)).unwrap();
+        let value = serde_json::to_value(opened.source()).unwrap();
         assert_eq!(value["sha256"], expected["sha256"]);
         assert_eq!(value["size"], expected["size"]);
         assert_eq!(value["compressed"], expected["compressed"]);
         assert_eq!(value["summary"], expected["summary"]);
         assert_eq!(value["memberCount"], members.len());
         assert_eq!(value["writeCapability"], false);
+        let mut structural = expected["database"].clone();
+        structural["checksumVerified"] = json!(false);
+        assert_eq!(value["database"], structural);
         assert_eq!(fs::read(path).unwrap(), bytes);
     }
 }
@@ -165,11 +197,23 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
     let mut session = SelectionSession::default();
     let cancel = AtomicBool::new(false);
     let selected = session
-        .select(inspect_selected_path(&path, &cancel).unwrap())
-        .unwrap();
+        .select(open_selected_path(&path, &cancel).unwrap())
+        .unwrap()
+        .clone();
     let first = selected.id.clone();
+    let page = session.page(&first, EntityKind::Player, 0, 3).unwrap();
+    assert_eq!(page.records.len(), 3);
+    assert_eq!(page.total, 14);
+    assert!(matches!(
+        session.page(&first, EntityKind::Player, 0, 101),
+        Err(SessionError::InvalidQuery)
+    ));
     let wire_path = fixtures.directory.path().join("selection.json");
-    fs::write(&wire_path, serde_json::to_vec(&selected).unwrap()).unwrap();
+    fs::write(
+        &wire_path,
+        serde_json::to_vec(&json!({ "selection": selected, "page": page })).unwrap(),
+    )
+    .unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     assert!(
         Command::new("node")
@@ -181,25 +225,33 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
             .success()
     );
     assert_eq!(
-        inspect_selected_path(&path, &AtomicBool::new(true)).unwrap_err(),
+        open_selected_path(&path, &AtomicBool::new(true)).unwrap_err(),
         SessionError::Cancelled
     );
     assert_eq!(session.selected().unwrap().id, first);
     let invalid = path.with_extension("txt");
     assert_eq!(
-        inspect_selected_path(&invalid, &cancel).unwrap_err(),
+        open_selected_path(&invalid, &cancel).unwrap_err(),
         SessionError::InvalidPath
     );
     assert_eq!(session.selected().unwrap().id, first);
     let second = session
-        .select(inspect_selected_path(&path, &cancel).unwrap())
+        .select(open_selected_path(&path, &cancel).unwrap())
         .unwrap()
         .id
         .clone();
     assert_ne!(first, second);
+    assert!(matches!(
+        session.page(&first, EntityKind::Player, 0, 3),
+        Err(SessionError::StaleSelection)
+    ));
     assert_eq!(session.close(&first), Err(SessionError::StaleSelection));
     session.close(&second).unwrap();
     assert!(session.selected().is_none());
+    assert!(matches!(
+        session.page(&second, EntityKind::Player, 0, 3),
+        Err(SessionError::StaleSelection)
+    ));
     assert_eq!(fs::read(path).unwrap(), original);
 }
 
@@ -211,7 +263,110 @@ fn symlinks_are_not_followed() {
     let fixtures = fixtures();
     std::os::unix::fs::symlink(fixtures.first(), &link).unwrap();
     assert_eq!(
-        inspect_selected_path(&link, &AtomicBool::new(false)).unwrap_err(),
+        open_selected_path(&link, &AtomicBool::new(false)).unwrap_err(),
         SessionError::InvalidPath
     );
+}
+
+#[test]
+fn full_table_traversal_rejects_invalid_database_before_publish() {
+    let fixtures = fixtures();
+    let bytes = fs::read(fixtures.first()).unwrap();
+    let mut source = Cursor::new(&bytes);
+    let archive = Archive::read(&mut source, bytes.len() as u64).unwrap();
+    let db = archive
+        .read_member(&mut source, "game_db.dat", 200 * 1024 * 1024)
+        .unwrap()
+        .unwrap();
+    let cancel = AtomicBool::new(false);
+    let structural = parse_game_db_index(&db, None, &cancel).unwrap();
+    assert!(!structural.summary().checksum_verified);
+    assert_eq!(
+        parse_game_db_index(&db, None, &AtomicBool::new(true)).unwrap_err(),
+        DecodeError::Cancelled
+    );
+    for length in [0, 6, 53, db.len() / 2, db.len() - 1] {
+        assert!(parse_game_db_index(&db[..length], None, &cancel).is_err());
+    }
+    let mut unsupported = db.clone();
+    unsupported[6..8].copy_from_slice(&0x775u16.to_le_bytes());
+    assert_eq!(
+        parse_game_db_index(&unsupported, None, &cancel).unwrap_err(),
+        DecodeError::UnsupportedDbVersion
+    );
+    let mut extra = db.clone();
+    extra.push(0);
+    assert_eq!(
+        parse_game_db_index(&extra, None, &cancel).unwrap_err(),
+        DecodeError::CorruptDatabase
+    );
+    let mut wrong_footer = db.clone();
+    let hash_length = wrong_footer.len() - 68;
+    wrong_footer[hash_length..hash_length + 4].copy_from_slice(&63i32.to_le_bytes());
+    assert_eq!(
+        parse_game_db_index(&wrong_footer, None, &cancel).unwrap_err(),
+        DecodeError::CorruptDatabase
+    );
+    // Synthetic header has zero optional lists; its first table starts immediately after 54 bytes.
+    let mut oversized = db.clone();
+    oversized[54..58].copy_from_slice(&2_000_001u32.to_le_bytes());
+    assert_eq!(
+        parse_game_db_index(&oversized, None, &cancel).unwrap_err(),
+        DecodeError::SizeLimitExceeded
+    );
+    // Exercise the nonempty fixed-width award table; retain the structural-only checksum label.
+    let mut populated = db.clone();
+    populated[54..58].copy_from_slice(&1u32.to_le_bytes());
+    let award_record = vec![0; 1 + 14 + 2 + 2 + 4 + 4 + 4 + 5 + 4 + 10 + 4 + 1 + 4 + 12];
+    populated.splice(59..59, award_record);
+    let parsed = parse_game_db_index(&populated, None, &cancel).unwrap();
+    assert_eq!(parsed.summary().counts.awards, 1);
+    assert_eq!(
+        parsed.summary().counts.players,
+        structural.summary().counts.players
+    );
+    let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
+    assert_eq!(
+        parse_game_db_index(&populated, Some(&key), &cancel).unwrap_err(),
+        DecodeError::TamperedChecksum
+    );
+}
+
+#[test]
+fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let save = dir.path().join("large.fm");
+    assert!(
+        Command::new("node")
+            .current_dir(root)
+            .args(["tests/native/generate-benchmark.mjs", "10000"])
+            .arg(&save)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let save = save.canonicalize().unwrap();
+    let before = hash(&fs::read(&save).unwrap());
+    let mut session = SelectionSession::default();
+    let opened = open_selected_path(&save, &AtomicBool::new(false)).unwrap();
+    assert_eq!(opened.source().sha256, before);
+    let id = session.select(opened).unwrap().id.clone();
+    assert_eq!(hash(&fs::read(&save).unwrap()), before);
+    // Move only this disposable synthetic fixture; queries must use the retained index.
+    fs::rename(&save, dir.path().join("detached.fm")).unwrap();
+    for offset in (0..10_000).step_by(50) {
+        let page = session.page(&id, EntityKind::Player, offset, 50).unwrap();
+        assert_eq!(page.total, 10_000);
+        assert_eq!(page.records.len(), 50);
+        assert_eq!(page.records[0].uid, 100_000 + offset as i32);
+        assert_eq!(page.records[49].uid, 100_049 + offset as i32);
+        assert!(serde_json::to_vec(&page).unwrap().len() < 16 * 1024);
+        assert_eq!(session.page(&id, EntityKind::Club, 0, 50).unwrap().total, 3);
+    }
+    session.close(&id).unwrap();
+    assert!(matches!(
+        session.page(&id, EntityKind::Player, 0, 50),
+        Err(SessionError::StaleSelection)
+    ));
 }

@@ -15,3 +15,6 @@
 .native-save-selection p { margin: 0; }
 .native-save-selection__detail { display: grid; gap: 4px; min-width: 0; }
 .native-save-selection__path { overflow-wrap: anywhere; }
+.native-save-selection__identities { display: grid; gap: 8px; margin-top: 8px; }
+.native-save-selection__table { max-height: 280px; overflow: auto; }
+.native-save-selection__table table { width: 100%; min-width: 0; }

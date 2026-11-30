@@ -22,57 +22,44 @@ export const SYNTHETIC_TEST_HMAC_KEY: Uint8Array = (() => {
  * — never containing or copying any real Sports Interactive save bytes.
  */
 class BinaryWriter {
-  private chunks: Uint8Array[] = [];
+  private buffer = new Uint8Array(4096);
+  private view = new DataView(this.buffer.buffer);
   private total = 0;
 
-  private push(arr: Uint8Array): void {
-    this.chunks.push(arr);
-    this.total += arr.byteLength;
+  private reserve(size: number): number {
+    const start = this.total;
+    const end = start + size;
+    if (end > this.buffer.length) {
+      const next = new Uint8Array(Math.max(end, this.buffer.length * 2));
+      next.set(this.buffer.subarray(0, start));
+      this.buffer = next;
+      this.view = new DataView(next.buffer);
+    }
+    this.total = end;
+    return start;
   }
 
   get length(): number { return this.total; }
 
-  u8(v: number): void { this.push(Uint8Array.of(v & 0xff)); }
-  i8(v: number): void { this.push(Uint8Array.of(v & 0xff)); }
-  u16(v: number): void {
-    const b = new Uint8Array(2);
-    new DataView(b.buffer).setUint16(0, v, true);
-    this.push(b);
-  }
-  i16(v: number): void {
-    const b = new Uint8Array(2);
-    new DataView(b.buffer).setInt16(0, v, true);
-    this.push(b);
-  }
-  u32(v: number): void {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setUint32(0, v >>> 0, true);
-    this.push(b);
-  }
-  i32(v: number): void {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setInt32(0, v | 0, true);
-    this.push(b);
-  }
-  f32(v: number): void {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setFloat32(0, v, true);
-    this.push(b);
-  }
-  zeros(n: number): void { if (n > 0) this.push(new Uint8Array(n)); }
-  raw(bytes: Uint8Array): void { this.push(bytes); }
+  u8(v: number): void { const offset = this.reserve(1); this.view.setUint8(offset, v); }
+  i8(v: number): void { const offset = this.reserve(1); this.view.setInt8(offset, v); }
+  u16(v: number): void { const offset = this.reserve(2); this.view.setUint16(offset, v, true); }
+  i16(v: number): void { const offset = this.reserve(2); this.view.setInt16(offset, v, true); }
+  u32(v: number): void { const offset = this.reserve(4); this.view.setUint32(offset, v >>> 0, true); }
+  i32(v: number): void { const offset = this.reserve(4); this.view.setInt32(offset, v | 0, true); }
+  f32(v: number): void { const offset = this.reserve(4); this.view.setFloat32(offset, v, true); }
+  zeros(n: number): void { if (n > 0) this.reserve(n); }
+  raw(bytes: Uint8Array): void { const offset = this.reserve(bytes.length); this.buffer.set(bytes, offset); }
 
   date4(doy: number, year: number): void { this.i16(doy); this.u16(year); }
   date5(flag: number, doy: number, year: number): void { this.u8(flag); this.i16(doy); this.u16(year); }
 
   siStr(text: string): void {
-    if (!text.length) { this.u32(0); return; }
     this.u32(text.length);
-    const buf = new Uint8Array(text.length * 2 + 2);
-    const dv = new DataView(buf.buffer);
-    for (let i = 0; i < text.length; i++) dv.setUint16(i * 2, text.charCodeAt(i), true);
-    dv.setUint16(text.length * 2, 0, true);
-    this.push(buf);
+    if (!text.length) return;
+    const offset = this.reserve(text.length * 2 + 2);
+    for (let i = 0; i < text.length; i++) this.view.setUint16(offset + i * 2, text.charCodeAt(i), true);
+    this.view.setUint16(offset + text.length * 2, 0, true);
   }
 
   dbRecord(rowId: number, uid: number): void {
@@ -88,15 +75,7 @@ class BinaryWriter {
     this.u32(0); this.u8(1); this.u32(nextUid);
   }
 
-  toUint8Array(): Uint8Array {
-    const out = new Uint8Array(this.total);
-    let pos = 0;
-    for (const chunk of this.chunks) {
-      out.set(chunk, pos);
-      pos += chunk.byteLength;
-    }
-    return out;
-  }
+  toUint8Array(): Uint8Array { return this.buffer.slice(0, this.total); }
 }
 
 export interface SyntheticPlayerSpec {
@@ -399,10 +378,17 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const managerParts = spec.managerName.trim().split(/\s+/);
   const managerFirst = managerParts[0] || 'Alex';
   const managerLast = managerParts.slice(1).join(' ') || 'Manager';
-  const firstList: string[] = [];
-  const lastList: string[] = [];
-  const addFirst = (s: string) => { const idx = firstList.indexOf(s); if (idx >= 0) return idx; firstList.push(s); return firstList.length - 1; };
-  const addLast = (s: string) => { const idx = lastList.indexOf(s); if (idx >= 0) return idx; lastList.push(s); return lastList.length - 1; };
+  const firstNames = new Map<string, number>();
+  const lastNames = new Map<string, number>();
+  const intern = (names: Map<string, number>, name: string) => {
+    const existing = names.get(name);
+    if (existing !== undefined) return existing;
+    const row = names.size;
+    names.set(name, row);
+    return row;
+  };
+  const addFirst = (name: string) => intern(firstNames, name);
+  const addLast = (name: string) => intern(lastNames, name);
 
   const playerNameIds = spec.players.map(p => [addFirst(p.firstName), addLast(p.lastName)] as const);
   const coachFirstId = addFirst('Carlos');
@@ -411,12 +397,12 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const mgrLastId = addLast(managerLast);
 
   // T11 NAME_FIRST
-  w.u32(firstList.length); w.u8(0);
-  firstList.forEach((s, i) => { w.u8(0); w.siStr(s); w.zeros(12); w.dbRecord(i, 30000 + i); });
+  w.u32(firstNames.size); w.u8(0);
+  firstNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 30000 + i); });
   w.tableFooter(31000);
   // T12 NAME_SECOND
-  w.u32(lastList.length); w.u8(0);
-  lastList.forEach((s, i) => { w.u8(0); w.siStr(s); w.zeros(12); w.dbRecord(i, 40000 + i); });
+  w.u32(lastNames.size); w.u8(0);
+  lastNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 40000 + i); });
   w.tableFooter(41000);
   // T13 NAME_COMMON (0)
   w.emptyTable();

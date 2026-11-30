@@ -23,6 +23,19 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
 
+    pub(crate) fn u8(&mut self) -> Result<u8, DecodeError> {
+        Ok(self.take(1)?[0])
+    }
+    pub(crate) fn i8(&mut self) -> Result<i8, DecodeError> {
+        Ok(self.u8()? as i8)
+    }
+    pub(crate) fn i16(&mut self) -> Result<i16, DecodeError> {
+        Ok(self.u16()? as i16)
+    }
+    pub(crate) fn i32(&mut self) -> Result<i32, DecodeError> {
+        Ok(self.u32()? as i32)
+    }
+
     pub(crate) fn u16(&mut self) -> Result<u16, DecodeError> {
         Ok(u16::from_le_bytes(
             self.take(2)?.try_into().map_err(|_| self.error)?,
@@ -33,6 +46,31 @@ impl<'a> Reader<'a> {
         Ok(u32::from_le_bytes(
             self.take(4)?.try_into().map_err(|_| self.error)?,
         ))
+    }
+
+    fn si_string_count(&mut self) -> Result<usize, DecodeError> {
+        let count = self.u32()? as usize;
+        if count > 100_000 {
+            return Err(DecodeError::SizeLimitExceeded);
+        }
+        Ok(count)
+    }
+    fn si_terminator(&mut self, count: usize) -> Result<(), DecodeError> {
+        if count > 0 && self.u16()? != 0 {
+            return Err(self.error);
+        }
+        Ok(())
+    }
+    pub(crate) fn si_string(&mut self) -> Result<String, DecodeError> {
+        let count = self.si_string_count()?;
+        let value = self.utf16(count, false)?;
+        self.si_terminator(count)?;
+        Ok(value)
+    }
+    pub(crate) fn skip_si_string(&mut self) -> Result<(), DecodeError> {
+        let count = self.si_string_count()?;
+        self.take(count * 2)?;
+        self.si_terminator(count)
     }
 
     pub(crate) fn utf16(&mut self, count: usize, strict: bool) -> Result<String, DecodeError> {

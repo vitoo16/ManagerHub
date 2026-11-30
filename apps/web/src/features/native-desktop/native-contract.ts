@@ -1,4 +1,18 @@
-// Bounded view of the Rust source-selection contract, not a decoded database.
+import { OBSERVED_FM2013_GAME_DB_VERSIONS } from '@managerhub/domain/fm2013-schema';
+import type { DecodedSaveEntityCounts } from '@managerhub/domain/fm2013-offline';
+
+export const NATIVE_ENTITY_KINDS = ['player', 'staff', 'club', 'team', 'stadium', 'nation', 'competition'] as const;
+export type NativeEntityKind = typeof NATIVE_ENTITY_KINDS[number];
+export const NATIVE_PAGE_LIMIT = 100;
+
+interface NativeIndexSummary {
+  readonly gameDbVersion: number;
+  readonly headerGameDate: string | null;
+  readonly counts: DecodedSaveEntityCounts;
+  readonly checksumVerified: boolean;
+}
+
+// The index is an identity projection, not the complete native football database.
 export interface NativeSourceSelection {
   readonly id: string;
   readonly source: {
@@ -13,43 +27,90 @@ export interface NativeSourceSelection {
       readonly gameVersion: string;
       readonly gameDate: string | null;
     } | null;
+    readonly database: NativeIndexSummary;
     readonly writeCapability: false;
   };
 }
 
+export interface NativeIdentity {
+  readonly uid: number;
+  readonly rowId: number;
+  readonly name: string | null;
+  readonly clubUid: number | null;
+}
+
+export interface NativeIdentityPage {
+  readonly id: string;
+  readonly kind: NativeEntityKind;
+  readonly total: number;
+  readonly offset: number;
+  readonly records: readonly NativeIdentity[];
+}
+
+const countFields = {
+  players: true, staff: true, humans: true, clubs: true, teams: true, stadiums: true, nations: true,
+  competitions: true, cities: true, awards: true, injuries: true, derbies: true, currencies: true,
+  languages: true, totalPersons: true
+} satisfies Record<keyof DecodedSaveEntityCounts, true>;
+const countKeys = Object.keys(countFields);
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-
 const text = (value: unknown, maximum: number): value is string =>
   typeof value === 'string' && value.length <= maximum;
-
 const integer = (value: unknown, minimum: number, maximum: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
+const date = (value: unknown) => value === null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value));
+const count = (value: unknown): value is number => integer(value, 0, 2_000_000);
+const signedId = (value: unknown): value is number => integer(value, -0x80000000, 0x7fffffff);
+const selectionId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,19}$/u.test(value);
+
+function validIndex(value: unknown): value is NativeIndexSummary {
+  return record(value) && exactKeys(value, ['gameDbVersion', 'headerGameDate', 'counts', 'checksumVerified']) &&
+    (OBSERVED_FM2013_GAME_DB_VERSIONS as readonly number[]).includes(value.gameDbVersion as number) &&
+    date(value.headerGameDate) && typeof value.checksumVerified === 'boolean' && record(value.counts) &&
+    exactKeys(value.counts, countKeys) && Object.values(value.counts).every(count);
+}
 
 /** Reject unexpected fields, malformed payloads and any write-capable response. */
 export function parseNativeSelection(value: unknown): NativeSourceSelection | null {
   if (value === null) return null;
-  if (!record(value) || !exactKeys(value, ['id', 'source']) || typeof value.id !== 'string' ||
-      !/^[1-9][0-9]{0,19}$/u.test(value.id) || !record(value.source)) {
+  if (!record(value) || !exactKeys(value, ['id', 'source']) || !selectionId(value.id) || !record(value.source)) {
     throw new Error('Malformed native selection');
   }
   const source = value.source;
-  if (!exactKeys(source, ['path', 'fileName', 'size', 'sha256', 'compressed', 'memberCount', 'summary', 'writeCapability']) ||
+  if (!exactKeys(source, ['path', 'fileName', 'size', 'sha256', 'compressed', 'memberCount', 'summary', 'database', 'writeCapability']) ||
       !text(source.path, 32767) || !source.path || !text(source.fileName, 255) || !source.fileName ||
       !integer(source.size, 1, 256 * 1024 * 1024) || typeof source.sha256 !== 'string' ||
       !/^[a-f0-9]{64}$/u.test(source.sha256) || typeof source.compressed !== 'boolean' ||
-      !integer(source.memberCount, 1, 10000) || source.writeCapability !== false) {
+      !integer(source.memberCount, 1, 10000) || !validIndex(source.database) || source.writeCapability !== false) {
     throw new Error('Malformed native source');
   }
   const summary = source.summary;
   if (summary !== null && (!record(summary) || !exactKeys(summary, ['databaseLabel', 'gameVersion', 'gameDate']) ||
-      !text(summary.databaseLabel, 512) || !text(summary.gameVersion, 128) ||
-      (summary.gameDate !== null && (typeof summary.gameDate !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}$/u.test(summary.gameDate))))) {
+      !text(summary.databaseLabel, 512) || !text(summary.gameVersion, 128) || !date(summary.gameDate))) {
     throw new Error('Malformed native save summary');
   }
   return value as unknown as NativeSourceSelection;
+}
+
+export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number): NativeIdentityPage {
+  if (!record(value) || !exactKeys(value, ['id', 'kind', 'total', 'offset', 'records']) ||
+      !selectionId(id) || value.id !== id || value.kind !== kind || !NATIVE_ENTITY_KINDS.includes(kind) ||
+      !count(value.total) || !count(value.offset) || value.offset !== offset || value.offset > value.total ||
+      !integer(limit, 1, NATIVE_PAGE_LIMIT) || !Array.isArray(value.records) ||
+      value.records.length !== Math.min(limit, value.total - value.offset)) {
+    throw new Error('Malformed native identity page');
+  }
+  let previousUid: number | null = null;
+  for (const row of value.records) {
+    if (!record(row) || !exactKeys(row, ['uid', 'rowId', 'name', 'clubUid']) ||
+        !signedId(row.uid) || !signedId(row.rowId) || (row.name !== null && !text(row.name, 1024)) ||
+        (row.clubUid !== null && !signedId(row.clubUid)) || (previousUid !== null && row.uid <= previousUid)) {
+      throw new Error('Malformed native identity');
+    }
+    previousUid = row.uid;
+  }
+  return value as unknown as NativeIdentityPage;
 }
