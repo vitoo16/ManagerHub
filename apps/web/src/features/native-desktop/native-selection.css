@@ -18,3 +18,7 @@
 .native-save-selection__identities { display: grid; gap: 8px; margin-top: 8px; }
 .native-save-selection__table { max-height: 280px; overflow: auto; }
 .native-save-selection__table table { width: 100%; min-width: 0; }
+
+.native-save-selection__profile { display: grid; gap: 8px; max-height: 420px; overflow: auto; }
+.native-save-selection__facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.native-save-selection__facts dd { margin: 0; overflow-wrap: anywhere; }

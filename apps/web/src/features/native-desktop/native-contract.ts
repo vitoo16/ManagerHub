@@ -12,7 +12,7 @@ interface NativeIndexSummary {
   readonly checksumVerified: boolean;
 }
 
-// The index is an identity projection, not the complete native football database.
+// The native repository includes compact person fields, not yet the complete football database.
 export interface NativeSourceSelection {
   readonly id: string;
   readonly source: {
@@ -53,18 +53,18 @@ const countFields = {
   languages: true, totalPersons: true
 } satisfies Record<keyof DecodedSaveEntityCounts, true>;
 const countKeys = Object.keys(countFields);
-const record = (value: unknown): value is Record<string, unknown> =>
+export const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
+export const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
   Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-const text = (value: unknown, maximum: number): value is string =>
+export const text = (value: unknown, maximum: number): value is string =>
   typeof value === 'string' && value.length <= maximum;
-const integer = (value: unknown, minimum: number, maximum: number): value is number =>
+export const integer = (value: unknown, minimum: number, maximum: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
-const date = (value: unknown) => value === null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value));
+export const date = (value: unknown) => value === null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value));
 const count = (value: unknown): value is number => integer(value, 0, 2_000_000);
-const signedId = (value: unknown): value is number => integer(value, -0x80000000, 0x7fffffff);
-const selectionId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,19}$/u.test(value);
+export const signedId = (value: unknown): value is number => integer(value, -0x80000000, 0x7fffffff);
+export const selectionId = (value: unknown): value is string => typeof value === 'string' && /^[1-9][0-9]{0,19}$/u.test(value);
 
 function validIndex(value: unknown): value is NativeIndexSummary {
   return record(value) && exactKeys(value, ['gameDbVersion', 'headerGameDate', 'counts', 'checksumVerified']) &&
@@ -95,6 +95,12 @@ export function parseNativeSelection(value: unknown): NativeSourceSelection | nu
   return value as unknown as NativeSourceSelection;
 }
 
+export function validNativeIdentity(value: unknown): value is NativeIdentity {
+  return record(value) && exactKeys(value, ['uid', 'rowId', 'name', 'clubUid']) &&
+    signedId(value.uid) && signedId(value.rowId) && (value.name === null || text(value.name, 1024)) &&
+    (value.clubUid === null || signedId(value.clubUid));
+}
+
 export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number): NativeIdentityPage {
   if (!record(value) || !exactKeys(value, ['id', 'kind', 'total', 'offset', 'records']) ||
       !selectionId(id) || value.id !== id || value.kind !== kind || !NATIVE_ENTITY_KINDS.includes(kind) ||
@@ -105,9 +111,7 @@ export function parseNativePage(value: unknown, id: string, kind: NativeEntityKi
   }
   let previousUid: number | null = null;
   for (const row of value.records) {
-    if (!record(row) || !exactKeys(row, ['uid', 'rowId', 'name', 'clubUid']) ||
-        !signedId(row.uid) || !signedId(row.rowId) || (row.name !== null && !text(row.name, 1024)) ||
-        (row.clubUid !== null && !signedId(row.clubUid)) || (previousUid !== null && row.uid <= previousUid)) {
+    if (!validNativeIdentity(row) || (previousUid !== null && row.uid <= previousUid)) {
       throw new Error('Malformed native identity');
     }
     previousUid = row.uid;

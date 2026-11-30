@@ -8,7 +8,8 @@ use std::{
 pub use managerhub_fm_save::EntityKind;
 use managerhub_fm_save::{
     Archive, DatabaseIndex, DatabaseIndexSummary, DecodeError, EntityIdentity, MAX_GAME_DB_BYTES,
-    MAX_SAVE_BYTES, SaveSummary, parse_game_db_index, parse_summary,
+    MAX_SAVE_BYTES, PlayerDetail, ReadMode, SaveSummary, StaffDetail, parse_game_db_index,
+    parse_summary,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -91,6 +92,20 @@ pub struct SessionIdentityPage {
     pub records: Vec<EntityIdentity>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", content = "record", rename_all = "snake_case")]
+pub enum PersonDetail {
+    Player(PlayerDetail),
+    Staff(StaffDetail),
+}
+
+#[derive(Debug, Serialize)]
+pub struct SessionPersonDetail {
+    pub id: String,
+    #[serde(flatten)]
+    pub detail: PersonDetail,
+}
+
 #[derive(Default)]
 pub struct SelectionSession {
     next_id: u64,
@@ -144,6 +159,33 @@ impl SelectionSession {
             total: page.total,
             offset: page.offset,
             records: page.records.to_vec(),
+        })
+    }
+
+    /// The native renderer currently has only the public Realism read capability.
+    /// No mode or field selector is accepted from IPC.
+    pub fn person_detail(
+        &self,
+        id: &str,
+        kind: EntityKind,
+        uid: i32,
+    ) -> Result<SessionPersonDetail, SessionError> {
+        let active = self.active(id)?;
+        let detail = match kind {
+            EntityKind::Player => active
+                .index
+                .player_detail(uid, ReadMode::Realism)
+                .map(PersonDetail::Player),
+            EntityKind::Staff => active
+                .index
+                .staff_detail(uid, ReadMode::Realism)
+                .map(PersonDetail::Staff),
+            _ => None,
+        }
+        .ok_or(SessionError::InvalidQuery)?;
+        Ok(SessionPersonDetail {
+            id: id.to_owned(),
+            detail,
         })
     }
 
@@ -272,7 +314,7 @@ impl Write for CancellableBuffer<'_> {
     }
 }
 
-/// Open a source read-only; the retained index is the identity projection, not yet the full domain database.
+/// Open a source read-only; the retained repository owns compact person facts and entity identities.
 pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave, SessionError> {
     check_cancel(cancel)?;
     let canonical = validate_path(path)?;
@@ -311,7 +353,10 @@ pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave
         archive.decode_member_into(&mut file, "game_db.dat", MAX_GAME_DB_BYTES, &mut buffer);
     check_cancel(cancel)?;
     decoded?.ok_or(DecodeError::MissingGameDb)?;
-    let index = parse_game_db_index(&buffer.bytes, None, cancel)?;
+    let mut index = parse_game_db_index(&buffer.bytes, None, cancel)?;
+    if let Some(summary) = &summary {
+        index.apply_save_summary(summary);
+    }
     drop(buffer);
     let final_metadata = file.metadata()?;
     let opened_identity = same_file::Handle::from_file(file.try_clone()?)?;

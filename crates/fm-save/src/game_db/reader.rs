@@ -65,6 +65,12 @@ impl<'a> GameReader<'a> {
         self.check_cancel()?;
         Ok(i64::from(self.input.i32()?))
     }
+    pub(super) fn date4(&mut self) -> Result<super::person_data::SaveDate, DecodeError> {
+        Ok(super::person_data::SaveDate {
+            day: self.i16()? as i16,
+            year: self.u16()? as u16,
+        })
+    }
     pub(super) fn skip_date4(&mut self) -> Result<(), DecodeError> {
         self.skip(4)
     }
@@ -73,11 +79,7 @@ impl<'a> GameReader<'a> {
     }
     pub(super) fn date5(&mut self) -> Result<Option<String>, DecodeError> {
         self.u8()?;
-        let day = self.i16()?;
-        let year = self.u16()?;
-        Ok(u16::try_from(day)
-            .ok()
-            .and_then(|day| crate::summary::date(day, year as u16)))
+        Ok(self.date4()?.iso())
     }
     pub(super) fn string(&mut self) -> Result<String, DecodeError> {
         self.check_cancel()?;

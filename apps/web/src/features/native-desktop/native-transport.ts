@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import { parseNativePage, parseNativeSelection, type NativeEntityKind } from './native-contract';
+import type { NativePersonKind } from './native-person-contract';
 export type { NativeSourceSelection } from './native-contract';
 
 export const nativeSelection = {
@@ -8,6 +9,10 @@ export const nativeSelection = {
   pick: () => invoke<unknown>('pick_save').then(parseNativeSelection),
   page: (id: string, kind: NativeEntityKind, offset: number, limit: number) =>
     invoke<unknown>('query_native_identities', { id, kind, offset, limit }).then(value => parseNativePage(value, id, kind, offset, limit)),
+  person: async (id: string, kind: NativePersonKind, uid: number) => {
+    const { parseNativePerson } = await import('./native-person-contract');
+    return parseNativePerson(await invoke<unknown>('query_native_person', { id, kind, uid }), id, kind, uid);
+  },
   close: (id: string) => invoke<void>('close_selected', { id }),
   cancel: () => invoke<void>('cancel_selection')
 };
@@ -17,7 +22,7 @@ export function nativeSelectionError(error: unknown): string {
   if (error === 'cancelled') return 'Native file selection was cancelled.';
   if (error === 'invalid_path') return 'Select a regular local .fm file without symbolic links.';
   if (error === 'source_changed') return 'The file changed during inspection. Select it again.';
-  if (error === 'invalid_query') return 'The native identity page request is invalid.';
+  if (error === 'invalid_query') return 'The native record request is invalid.';
   if (error === 'stale_selection') return 'The selected file has changed. Reopen the selection.';
   if (typeof error === 'object' && error !== null && 'decode' in error) {
     switch (error.decode) {

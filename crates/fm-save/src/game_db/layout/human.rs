@@ -1,17 +1,12 @@
 use super::{
     common::{skip_flagged_variant, skip_variant_map},
-    person::{PersonName, parse_person_job, parse_person_name, skip_non_player_body},
+    person::{parse_non_player_body, parse_person_biography, parse_person_job},
 };
 use crate::{
     DecodeError,
-    game_db::reader::{GameReader, RecordId},
+    game_db::{RawPerson, reader::GameReader},
 };
 
-pub(in crate::game_db) struct Human {
-    pub(in crate::game_db) ids: RecordId,
-    pub(in crate::game_db) name: PersonName,
-    pub(in crate::game_db) team_row_id: i64,
-}
 pub(in crate::game_db) fn skip_human_configuration(
     r: &mut GameReader<'_>,
 ) -> Result<(), DecodeError> {
@@ -131,7 +126,7 @@ pub(in crate::game_db) fn skip_human_sublist(r: &mut GameReader<'_>) -> Result<(
     }
     Ok(())
 }
-pub(in crate::game_db) fn parse_human(r: &mut GameReader<'_>) -> Result<Human, DecodeError> {
+pub(in crate::game_db) fn parse_human(r: &mut GameReader<'_>) -> Result<RawPerson, DecodeError> {
     r.skip(6)?;
     if r.ver >= 0x75a {
         r.i32()?;
@@ -287,14 +282,17 @@ pub(in crate::game_db) fn parse_human(r: &mut GameReader<'_>) -> Result<Human, D
     if r.ver >= 0x769 {
         r.skip_date4()?;
     }
-    skip_non_player_body(r)?;
+    let staff = parse_non_player_body(r)?;
     let job = parse_person_job(r)?;
-    let person = parse_person_name(r)?;
+    let person = parse_person_biography(r)?;
     r.u32()?;
     let rec = r.record()?;
-    Ok(Human {
+    Ok(RawPerson {
         ids: rec,
         name: person,
-        team_row_id: job,
+        job,
+        tag: 9,
+        player: None,
+        staff: Some(staff),
     })
 }

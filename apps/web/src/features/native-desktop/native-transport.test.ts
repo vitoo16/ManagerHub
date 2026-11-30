@@ -44,6 +44,19 @@ describe('native selection IPC boundary', () => {
     expect(() => parseNativePage(page, '7', 'player', 0, 101)).toThrow();
   });
 
+  it('requests a public person detail without a renderer-controlled visibility mode', async () => {
+    const staff = { id: '7', kind: 'staff', record: { identity: { uid: 5, rowId: 1, name: 'Staff', clubUid: null },
+      birthDate: null, calendarAge: null, teamType: null, primaryNationUid: null, birthCityUid: null, teamUid: null, isHuman: false, contract: null, attributes: null } };
+    vi.mocked(invoke).mockResolvedValueOnce(staff);
+    await expect(nativeSelection.person('7', 'staff', 5)).resolves.toEqual(staff);
+    expect(invoke).toHaveBeenCalledWith('query_native_person', { id: '7', kind: 'staff', uid: 5 });
+    for (const record of [{ ...staff.record, private: null }, { ...staff.record, staffCa: 200 },
+      { ...staff.record, attributes: { attacking: 21 } }, { ...staff.record, identity: { ...staff.record.identity, uid: 6 } }]) {
+      vi.mocked(invoke).mockResolvedValueOnce({ ...staff, record });
+      await expect(nativeSelection.person('7', 'staff', 5)).rejects.toThrow('Malformed native person detail');
+    }
+  });
+
   it('localizes every structured native failure without displaying private paths', () => {
     const errors = ['busy', 'cancelled', 'invalid_path', 'source_changed', 'stale_selection',
       'id_exhausted', 'io', 'invalid_query', { decode: 'unsupported_db_version' }, { decode: 'missing_game_db' }, { decode: 'size_limit_exceeded' }, { decode: 'invalid_signature' },

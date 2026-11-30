@@ -1,15 +1,18 @@
 mod layout;
+mod person_data;
 mod reader;
 mod tables;
 
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::{DecodeError, verify_game_db_hmac};
-use layout::{ClubBase, PersonName};
+use layout::{ClubBase, RawPersonBiography};
+use person_data::{Biography, PersonJob, PlayerBody, PlayerFacts, StaffBody, StaffFacts};
+pub use person_data::{PlayerDetail, ReadMode, StaffDetail};
 use reader::{GameReader, RecordId};
 
 const TABLE_COUNT: usize = 51;
@@ -77,12 +80,15 @@ pub struct IdentityPage<'a> {
     pub records: &'a [EntityIdentity],
 }
 
-/// A compact, read-only identity index. No binary buffers or private attributes are kept.
+/// Read-only repository of indexed identities and compact person facts. The full member buffer is not retained.
 #[derive(Debug)]
 pub struct DatabaseIndex {
     summary: DatabaseIndexSummary,
+    effective_game_date: Option<String>,
     players: Vec<EntityIdentity>,
     staff: Vec<EntityIdentity>,
+    player_facts: Vec<PlayerFacts>,
+    staff_facts: Vec<StaffFacts>,
     clubs: Vec<EntityIdentity>,
     teams: Vec<EntityIdentity>,
     stadiums: Vec<EntityIdentity>,
@@ -93,6 +99,13 @@ pub struct DatabaseIndex {
 impl DatabaseIndex {
     pub fn summary(&self) -> &DatabaseIndexSummary {
         &self.summary
+    }
+
+    /// Save summary date takes precedence over the game database header, when available.
+    pub fn apply_save_summary(&mut self, summary: &crate::SaveSummary) {
+        if let Some(date) = &summary.game_date {
+            self.effective_game_date = Some(date.clone());
+        }
     }
 
     fn rows(&self, kind: EntityKind) -> &[EntityIdentity] {
@@ -140,13 +153,15 @@ struct RawTeam {
     ids: RecordId,
     owner_club_row_id: i32,
     is_national_team: bool,
+    team_type: u8,
 }
 struct RawPerson {
     ids: RecordId,
-    name: PersonName,
-    team_row_id: i64,
+    name: RawPersonBiography,
+    job: PersonJob,
     tag: i64,
-    playing_row_id: Option<i64>,
+    player: Option<PlayerBody>,
+    staff: Option<StaffBody>,
 }
 
 #[derive(Default)]
@@ -163,7 +178,10 @@ struct IndexBuilder {
     first_names: HashMap<i32, String>,
     second_names: HashMap<i32, String>,
     common_names: HashMap<i32, String>,
-    playing_rows: HashSet<i32>,
+    cities: Vec<RecordId>,
+    playing_rows: HashMap<i32, [u8; 69]>,
+    personality_rows: HashMap<i32, [u8; 8]>,
+    staff_rows: HashMap<i32, [u8; 41]>,
 }
 
 impl IndexBuilder {
@@ -276,16 +294,25 @@ impl IndexBuilder {
         r.table_footer()
     }
 
-    fn read_playing_data(&mut self, r: &mut GameReader<'_>) -> Result<(), DecodeError> {
+    fn read_person_data<const N: usize>(
+        &mut self,
+        r: &mut GameReader<'_>,
+    ) -> Result<HashMap<i32, [u8; N]>, DecodeError> {
         let count = self.table_count(r)?;
         self.account_records(count)?;
+        let mut rows = HashMap::new();
         for _ in 0..count {
-            r.skip(70)?;
-            if !self.playing_rows.insert(r.record()?.row_id) {
+            r.u8()?;
+            let bytes = r
+                .take(N)?
+                .try_into()
+                .map_err(|_| DecodeError::CorruptDatabase)?;
+            if rows.insert(r.record()?.row_id, bytes).is_some() {
                 return Err(DecodeError::CorruptDatabase);
             }
         }
-        r.table_footer()
+        r.table_footer()?;
+        Ok(rows)
     }
 
     fn finish(
@@ -320,7 +347,10 @@ impl IndexBuilder {
                 .then(|| club_by_row.get(&team.owner_club_row_id).copied())
                 .flatten();
             let club_uid = owner.map(|club| club.ids.uid);
-            if team_by_row.insert(team.ids.row_id, club_uid).is_some() {
+            if team_by_row
+                .insert(team.ids.row_id, (team.ids.uid, club_uid, team.team_type))
+                .is_some()
+            {
                 return Err(DecodeError::CorruptDatabase);
             }
             let name = owner.and_then(|club| first_nonempty(&club.short_name, &club.full_name));
@@ -341,24 +371,80 @@ impl IndexBuilder {
         let mut players = Vec::new();
         let mut staff = Vec::new();
         let mut humans = 0;
-        // Take ownership of raw persons; release each name as soon as its identity is projected.
+        let mut nation_by_row = HashMap::new();
+        for row in &self.nations {
+            if nation_by_row.insert(row.ids.row_id, row.ids.uid).is_some() {
+                return Err(DecodeError::CorruptDatabase);
+            }
+        }
+        let mut city_by_row = HashMap::new();
+        for row in self.cities.drain(..) {
+            if city_by_row.insert(row.row_id, row.uid).is_some() {
+                return Err(DecodeError::CorruptDatabase);
+            }
+        }
+        // Join compact person facts by source row ID exactly once during open.
         for person in std::mem::take(&mut self.persons) {
             check_cancel()?;
             let name =
                 person
                     .name
                     .resolve(&self.first_names, &self.second_names, &self.common_names);
-            let club_uid = i32::try_from(person.team_row_id)
-                .ok()
-                .filter(|id| *id >= 0)
-                .and_then(|id| team_by_row.get(&id).copied().flatten());
+            let team = (person.job.team_row_id >= 0)
+                .then(|| team_by_row.get(&person.job.team_row_id))
+                .flatten();
+            let club_uid = team.and_then(|(_, club, _)| *club);
+            let bio = Biography {
+                birth_date: person.name.birth_date,
+                nation_uid: nation_by_row.get(&person.name.nation_row_id).copied(),
+                birth_city_uid: (person.name.birth_city_row_id >= 0)
+                    .then(|| city_by_row.get(&person.name.birth_city_row_id).copied())
+                    .flatten(),
+                team_uid: team.map(|(uid, _, _)| *uid),
+                team_type: team.map(|(_, _, team_type)| *team_type),
+            };
             check_identity_name(&name)?;
-            let is_player = person
-                .playing_row_id
-                .and_then(|id| i32::try_from(id).ok())
-                .is_some_and(|id| self.playing_rows.contains(&id));
-            let is_staff = matches!(person.tag, 1 | 3 | 9);
-            let added = usize::from(is_player) + usize::from(is_staff);
+            let mut player = None;
+            if let Some(body) = person.player
+                && let Some(playing) = self.playing_rows.get(&body.playing_row_id)
+            {
+                let parent_club_uid = person
+                    .job
+                    .loan
+                    .and(person.job.full)
+                    .and_then(|contract| contract.team_row_id)
+                    .and_then(|row_id| team_by_row.get(&row_id))
+                    .and_then(|(_, club, _)| *club)
+                    .filter(|uid| Some(*uid) != club_uid);
+                let personality = (person.name.person_data_row_id >= 0)
+                    .then(|| {
+                        self.personality_rows
+                            .get(&person.name.person_data_row_id)
+                            .copied()
+                    })
+                    .flatten();
+                player = Some(PlayerFacts {
+                    biography: bio,
+                    body,
+                    playing: *playing,
+                    personality,
+                    contract: person.job.loan.or(person.job.full).or(person.job.first),
+                    loaned: person.job.loan.is_some(),
+                    parent_club_uid,
+                    int_caps: person.job.int_caps,
+                    int_goals: person.job.int_goals,
+                });
+            }
+            let staff_facts = person.staff.map(|body| StaffFacts {
+                biography: bio,
+                body,
+                attributes: (body.non_playing_row_id >= 0)
+                    .then(|| self.staff_rows.get(&body.non_playing_row_id).copied())
+                    .flatten(),
+                contract: person.job.first,
+                is_human: person.tag == 9,
+            });
+            let added = usize::from(player.is_some()) + usize::from(staff_facts.is_some());
             if players.len() + staff.len() + added > MAX_INDEX_RECORDS {
                 return Err(DecodeError::SizeLimitExceeded);
             }
@@ -367,19 +453,29 @@ impl IndexBuilder {
                     .checked_mul(added)
                     .ok_or(DecodeError::SizeLimitExceeded)?,
             )?;
-            match (is_player, is_staff) {
-                (true, true) => {
-                    players.push(identity(person.ids, Some(name.clone()), club_uid));
-                    staff.push(identity(person.ids, Some(name), club_uid));
+            match (player, staff_facts) {
+                (Some(p), Some(s)) => {
+                    players.push((identity(person.ids, Some(name.clone()), club_uid), p));
+                    staff.push((identity(person.ids, Some(name), club_uid), s));
                 }
-                (true, false) => players.push(identity(person.ids, Some(name), club_uid)),
-                (false, true) => staff.push(identity(person.ids, Some(name), club_uid)),
-                (false, false) => {}
+                (Some(p), None) => players.push((identity(person.ids, Some(name), club_uid), p)),
+                (None, Some(s)) => staff.push((identity(person.ids, Some(name), club_uid), s)),
+                (None, None) => {}
             }
             if person.tag == 9 {
                 humans += 1;
             }
         }
+        // Release parse-only maps before final sorting and allocating ordered fact columns.
+        self.playing_rows = HashMap::new();
+        self.personality_rows = HashMap::new();
+        self.staff_rows = HashMap::new();
+        self.first_names = HashMap::new();
+        self.second_names = HashMap::new();
+        self.common_names = HashMap::new();
+        let (players, player_facts) = ordered_facts(players)?;
+        check_cancel()?;
+        let (staff, staff_facts) = ordered_facts(staff)?;
         for name in self
             .clubs
             .iter()
@@ -414,6 +510,7 @@ impl IndexBuilder {
             .map(to_identity)
             .collect::<Vec<_>>();
         let mut result = DatabaseIndex {
+            effective_game_date: header_game_date.clone(),
             summary: DatabaseIndexSummary {
                 game_db_version: version,
                 header_game_date,
@@ -438,6 +535,8 @@ impl IndexBuilder {
             },
             players,
             staff,
+            player_facts,
+            staff_facts,
             clubs,
             teams,
             stadiums,
@@ -445,8 +544,6 @@ impl IndexBuilder {
             competitions,
         };
         for rows in [
-            &mut result.players,
-            &mut result.staff,
             &mut result.clubs,
             &mut result.teams,
             &mut result.stadiums,
@@ -454,18 +551,39 @@ impl IndexBuilder {
             &mut result.competitions,
         ] {
             check_cancel()?;
-            rows.sort_unstable_by_key(|row| row.row_id);
-            if rows.windows(2).any(|pair| pair[0].row_id == pair[1].row_id) {
-                return Err(DecodeError::CorruptDatabase);
-            }
-            rows.sort_unstable_by_key(|row| row.uid);
-            if rows.windows(2).any(|pair| pair[0].uid == pair[1].uid) {
-                return Err(DecodeError::CorruptDatabase);
-            }
+            order_unique(rows, |row| row)?;
         }
         check_cancel()?;
         Ok(result)
     }
+}
+
+fn order_unique<T>(
+    rows: &mut [T],
+    identity: impl Fn(&T) -> &EntityIdentity,
+) -> Result<(), DecodeError> {
+    rows.sort_unstable_by_key(|row| identity(row).row_id);
+    if rows
+        .windows(2)
+        .any(|p| identity(&p[0]).row_id == identity(&p[1]).row_id)
+    {
+        return Err(DecodeError::CorruptDatabase);
+    }
+    rows.sort_unstable_by_key(|row| identity(row).uid);
+    if rows
+        .windows(2)
+        .any(|p| identity(&p[0]).uid == identity(&p[1]).uid)
+    {
+        return Err(DecodeError::CorruptDatabase);
+    }
+    Ok(())
+}
+
+fn ordered_facts<T>(
+    mut rows: Vec<(EntityIdentity, T)>,
+) -> Result<(Vec<EntityIdentity>, Vec<T>), DecodeError> {
+    order_unique(&mut rows, |row| &row.0)?;
+    Ok(rows.into_iter().unzip())
 }
 
 fn check_identity_name(name: &str) -> Result<(), DecodeError> {
@@ -490,7 +608,7 @@ fn identity(ids: RecordId, name: Option<String>, club_uid: Option<i32>) -> Entit
     }
 }
 
-impl PersonName {
+impl RawPersonBiography {
     fn resolve(
         &self,
         first_names: &HashMap<i32, String>,
@@ -523,7 +641,7 @@ impl PersonName {
     }
 }
 
-/// Parse exactly the observed FM2013 table layouts and link only the identity projection.
+/// Parse exactly the observed FM2013 table layouts and link compact identity and person facts.
 /// A verified HMAC is conditional on supplying the signing key; structural-only remains explicit.
 pub fn parse_game_db_index(
     bytes: &[u8],

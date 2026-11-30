@@ -1,5 +1,6 @@
 use managerhub_fm_save::{
-    Archive, DecodeError, EntityKind, MAX_SAVE_BYTES, parse_game_db_index, verify_game_db_hmac,
+    Archive, DecodeError, EntityKind, MAX_SAVE_BYTES, ReadMode, parse_game_db_index,
+    verify_game_db_hmac,
 };
 use managerhub_save_session::{SelectionSession, SessionError, open_selected_path};
 use serde_json::{Value, json};
@@ -54,7 +55,7 @@ fn hash(bytes: &[u8]) -> String {
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
     let records = fixtures.manifest["fixtures"].as_array().unwrap();
-    assert_eq!(records.len(), 35);
+    assert_eq!(records.len(), 36);
     let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
     for expected in records {
         let path = fixtures.path(expected["file"].as_str().unwrap());
@@ -104,6 +105,62 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
                         assert_eq!(index.find(kind, row.uid), Some(row));
                     }
                 }
+                for expected_detail in expected["personDetails"]["player"].as_array().unwrap() {
+                    let uid = expected_detail["identity"]["uid"].as_i64().unwrap() as i32;
+                    let editor =
+                        serde_json::to_value(index.player_detail(uid, ReadMode::Editor).unwrap())
+                            .unwrap();
+                    assert_eq!(
+                        &editor, expected_detail,
+                        "player {uid}, {}",
+                        expected["file"]
+                    );
+                    let realism =
+                        serde_json::to_value(index.player_detail(uid, ReadMode::Realism).unwrap())
+                            .unwrap();
+                    let mut public = editor;
+                    public.as_object_mut().unwrap().remove("private");
+                    assert_eq!(realism, public);
+                }
+                for expected_detail in expected["personDetails"]["staff"].as_array().unwrap() {
+                    let uid = expected_detail["identity"]["uid"].as_i64().unwrap() as i32;
+                    let editor =
+                        serde_json::to_value(index.staff_detail(uid, ReadMode::Editor).unwrap())
+                            .unwrap();
+                    for key in [
+                        "identity",
+                        "birthDate",
+                        "calendarAge",
+                        "primaryNationUid",
+                        "isHuman",
+                        "attributes",
+                        "private",
+                    ] {
+                        assert_eq!(
+                            editor[key], expected_detail[key],
+                            "staff {uid}: {key}, {}",
+                            expected["file"]
+                        );
+                    }
+                    for (actual_key, expected_key) in [
+                        ("weeklyWageGbp", "weeklyWageGbp"),
+                        ("expiresAt", "contractExpiresAt"),
+                        ("jobType", "jobType"),
+                    ] {
+                        assert_eq!(
+                            editor["contract"][actual_key],
+                            expected_detail[expected_key]
+                        );
+                    }
+                    let realism =
+                        serde_json::to_value(index.staff_detail(uid, ReadMode::Realism).unwrap())
+                            .unwrap();
+                    let mut public = editor;
+                    public.as_object_mut().unwrap().remove("private");
+                    assert_eq!(realism, public);
+                }
+                assert!(index.player_detail(i32::MIN, ReadMode::Editor).is_none());
+                assert!(index.staff_detail(i32::MIN, ReadMode::Realism).is_none());
                 assert!(index.page(EntityKind::Player, 0, 101).is_none());
                 assert!(index.page(EntityKind::Player, usize::MAX, 1).is_none());
                 assert_eq!(
@@ -208,10 +265,32 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         session.page(&first, EntityKind::Player, 0, 101),
         Err(SessionError::InvalidQuery)
     ));
+    let player = session
+        .person_detail(&first, EntityKind::Player, page.records[0].uid)
+        .unwrap();
+    let staff_uid = session
+        .page(&first, EntityKind::Staff, 0, 1)
+        .unwrap()
+        .records[0]
+        .uid;
+    let staff = session
+        .person_detail(&first, EntityKind::Staff, staff_uid)
+        .unwrap();
+    assert!(matches!(
+        session.person_detail(&first, EntityKind::Club, 9001),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.person_detail("999", EntityKind::Player, page.records[0].uid),
+        Err(SessionError::StaleSelection)
+    ));
     let wire_path = fixtures.directory.path().join("selection.json");
     fs::write(
         &wire_path,
-        serde_json::to_vec(&json!({ "selection": selected, "page": page })).unwrap(),
+        serde_json::to_vec(
+            &json!({ "selection": selected, "page": page, "player": player, "staff": staff }),
+        )
+        .unwrap(),
     )
     .unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -362,9 +441,19 @@ fn large_identity_pages_are_bounded_and_do_not_reopen_source() {
         assert_eq!(page.records[0].uid, 100_000 + offset as i32);
         assert_eq!(page.records[49].uid, 100_049 + offset as i32);
         assert!(serde_json::to_vec(&page).unwrap().len() < 16 * 1024);
+        let detail = session
+            .person_detail(&id, EntityKind::Player, page.records[0].uid)
+            .unwrap();
+        let detail = serde_json::to_value(detail).unwrap();
+        assert!(detail["record"].get("private").is_none());
+        assert!(serde_json::to_vec(&detail).unwrap().len() < 8 * 1024);
         assert_eq!(session.page(&id, EntityKind::Club, 0, 50).unwrap().total, 3);
     }
     session.close(&id).unwrap();
+    assert!(matches!(
+        session.person_detail(&id, EntityKind::Player, 100_000),
+        Err(SessionError::StaleSelection)
+    ));
     assert!(matches!(
         session.page(&id, EntityKind::Player, 0, 50),
         Err(SessionError::StaleSelection)

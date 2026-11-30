@@ -1,11 +1,15 @@
-use super::{IndexBuilder, NamedRecord, RawTeam, layout::*, reader::GameReader};
+use super::{
+    IndexBuilder, NamedRecord, RawTeam,
+    layout::*,
+    reader::{GameReader, RecordId},
+};
 use crate::DecodeError;
 
-fn t02_city(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
+fn t02_city(r: &mut GameReader<'_>) -> Result<RecordId, DecodeError> {
     r.skip(19)?;
     r.skip_string()?;
-    r.skip(25)?;
-    Ok(())
+    r.skip(13)?;
+    r.record()
 }
 fn t03_club(r: &mut GameReader<'_>) -> Result<ClubBase, DecodeError> {
     let tag = r.u8()?;
@@ -388,7 +392,8 @@ fn t20_team(r: &mut GameReader<'_>) -> Result<RawTeam, DecodeError> {
         r.skip(20)?;
         skip_club_history(r, true)?;
     }
-    r.skip(59)?;
+    let team_type = r.u8()? as u8;
+    r.skip(58)?;
     let mut m = r.i16()?;
     if m > 0 {
         r.skip(m * 4)?;
@@ -443,6 +448,7 @@ fn t20_team(r: &mut GameReader<'_>) -> Result<RawTeam, DecodeError> {
         ids: rec,
         owner_club_row_id: owner_club_row_id as i32,
         is_national_team,
+        team_type,
     })
 }
 fn t21_weather(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
@@ -528,7 +534,7 @@ pub(super) fn read_tables(
     index: &mut IndexBuilder,
 ) -> Result<(), DecodeError> {
     index.skip_fixed_table(r, 71)?; // T01_AWARD
-    index.skip_table(r, t02_city)?;
+    index.cities = index.read_table(r, t02_city, |_| 0)?;
     index.clubs = index.read_table(r, t03_club, |row| {
         row.full_name.len() + row.short_name.len()
     })?;
@@ -554,9 +560,9 @@ pub(super) fn read_tables(
     index.skip_table(r, t23_derby)?;
     index.skip_fixed_table(r, 13)?; // T24_AGREEMENT
     index.read_persons(r)?;
-    index.skip_fixed_table(r, 21)?; // T26_PERSON_DATA
-    index.read_playing_data(r)?;
-    index.skip_fixed_table(r, 54)?; // T28_NON_PLAYING_DATA
+    index.personality_rows = index.read_person_data(r)?; // T26
+    index.playing_rows = index.read_person_data(r)?; // T27
+    index.staff_rows = index.read_person_data(r)?; // T28
     index.skip_table(r, t29_comp_history)?;
     index.skip_fixed_table(r, 38)?; // T30_ST_LOAN
     index.skip_fixed_table(r, 33)?; // T31_ST_INJURY

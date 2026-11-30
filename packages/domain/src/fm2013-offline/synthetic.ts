@@ -98,7 +98,9 @@ export interface SyntheticPlayerSpec {
   readonly positions: Partial<DecodedPositionRatings>;
   readonly baseAttr: number; // 1..20 display value
   readonly hiddenBase?: number;
-  readonly personality?: readonly [number, number, number, number, number, number, number, number];
+  readonly playingDataBytes?: Uint8Array;
+  readonly personality?: readonly [number, number, number, number, number, number, number, number] | null;
+  readonly staffDataRow?: number;
 }
 
 export interface SyntheticClubSpec {
@@ -124,6 +126,7 @@ export interface SyntheticFm2013SaveSpec {
   readonly managerClubRow?: number;
   readonly clubs?: readonly SyntheticClubSpec[];
   readonly players?: readonly SyntheticPlayerSpec[];
+  readonly staffDataBytes?: readonly (Uint8Array | null)[];
   readonly signingKey?: Uint8Array;
   readonly omitSummary?: boolean;
 }
@@ -238,7 +241,7 @@ function defaultSyntheticPlayers(): readonly SyntheticPlayerSpec[] {
 function buildSyntheticGameDb(spec: Required<Pick<
   SyntheticFm2013SaveSpec,
   'gameDbVersion' | 'gameDateDoy' | 'gameDateYear' | 'managerName' | 'managerClubRow'
->> & { clubs: readonly SyntheticClubSpec[]; players: readonly SyntheticPlayerSpec[] }): Uint8Array {
+>> & { clubs: readonly SyntheticClubSpec[]; players: readonly SyntheticPlayerSpec[]; staffDataBytes?: readonly (Uint8Array | null)[] }): Uint8Array {
   const w = new BinaryWriter();
   const ver = spec.gameDbVersion;
   // Header: \x02\x01tad. + u16(ver) + u8(0)
@@ -516,7 +519,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const totalPersons = spec.players.length + 2;
   w.u32(totalPersons); w.u8(0);
   spec.players.forEach((p, idx) => {
-    w.u8(2); // ACTUAL_PLAYER
+    w.u8(p.staffDataRow === undefined ? 2 : 3); // player or player/staff
     w.i16(p.rep); w.i16(p.rep); w.i16(p.rep - 400); w.i16(p.ca); w.i16(p.pa);
     w.i32(idx); // playingDataRowId
     w.i32(p.marketValueGbp);
@@ -535,6 +538,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
     w.i32(0); w.i32(0);
     w.date4(0, 1900); w.date4(0, 1900); w.i32(0); w.u8(0); w.i32(0); w.u8(0); w.i32(0); w.zeros(2); w.i16(0); w.zeros(2);
 
+    if (p.staffDataRow !== undefined) writeNonPlayerBody(p.rep, p.ca, p.pa, p.staffDataRow);
     const contracts = p.loanFromClubRow !== undefined
       ? [
           { ctag: 0, wage: p.wageGbp, expYear: 2016, teamRow: p.loanFromClubRow, jobType: 1, squadNo: 255 },
@@ -543,7 +547,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
       : [{ ctag: 0, wage: p.wageGbp, expYear: 2016, teamRow: p.clubRow, jobType: 1, squadNo: p.squadNumber }];
     writePersonJob(p.clubRow, contracts, idx);
     const [fnRow, lnRow] = playerNameIds[idx]!;
-    writeActualPerson(fnRow, lnRow, `${p.firstName} ${p.lastName}`, p.birthDoy, p.birthYear, p.nationRow, idx);
+    writeActualPerson(fnRow, lnRow, `${p.firstName} ${p.lastName}`, p.birthDoy, p.birthYear, p.nationRow, p.personality === null ? -1 : idx);
     w.u32(0);
     w.dbRecord(idx, p.uid);
   });
@@ -633,14 +637,16 @@ function buildSyntheticGameDb(spec: Required<Pick<
     pd[40] = 20 * 5; // rightFoot
     const hb = Math.min(100, (p.hiddenBase ?? 14) * 5);
     pd[56] = hb; pd[59] = hb; pd[62] = hb; pd[63] = hb; pd[64] = hb;
-    w.raw(pd);
+    if (p.playingDataBytes && p.playingDataBytes.length !== pd.length) throw new Error("Invalid synthetic player attribute byte count.");
+    w.raw(p.playingDataBytes ?? pd);
     w.dbRecord(idx, p.uid);
   });
   w.tableFooter(70000);
 
   // T28 NON_PLAYING_DATA (2 records: coach + human)
-  w.u32(2); w.u8(0);
+  w.u32([0, 1].filter(i => spec.staffDataBytes?.[i] !== null).length); w.u8(0);
   for (let i = 0; i < 2; i++) {
+    if (spec.staffDataBytes?.[i] === null) continue;
     w.u8(0);
     const npd = new Uint8Array(0x29).fill(14);
     npd[2] = 15 + i; // adaptability (1..20)
@@ -648,7 +654,9 @@ function buildSyntheticGameDb(spec: Required<Pick<
     npd[12] = 17;    // workingWithYoungsters (1..20)
     npd[13] = 16 * 5; // determination (1..100)
     for (let k = 26; k <= 39; k++) npd[k] = (14 + (k % 5)) * 5;
-    w.raw(npd);
+    const staffOverride = spec.staffDataBytes?.[i];
+    if (staffOverride && staffOverride.length !== npd.length) throw new Error("Invalid synthetic staff attribute byte count.");
+    w.raw(staffOverride ?? npd);
     w.dbRecord(i, 50001 + i * 10000);
   }
   w.tableFooter(70000);
@@ -709,7 +717,7 @@ export async function buildSyntheticFm2013Save(spec: SyntheticFm2013SaveSpec = {
   const managerClubShort = clubs[managerClubRow]?.shortName ?? clubs[0]?.shortName ?? 'Northbridge';
 
   const signingKey = spec.signingKey ?? SYNTHETIC_TEST_HMAC_KEY;
-  const unsignedGameDb = buildSyntheticGameDb({ gameDbVersion, gameDateDoy, gameDateYear, managerName, managerClubRow, clubs, players });
+  const unsignedGameDb = buildSyntheticGameDb({ gameDbVersion, gameDateDoy, gameDateYear, managerName, managerClubRow, clubs, players, staffDataBytes: spec.staffDataBytes });
   const hmac = await computeGameDbHmacSha512(unsignedGameDb, signingKey);
   const signedGameDb = unsignedGameDb.slice();
   signedGameDb.set(hmac, signedGameDb.byteLength - 64);

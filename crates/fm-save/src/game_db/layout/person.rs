@@ -7,72 +7,102 @@ use super::{
 };
 use crate::{
     DecodeError,
-    game_db::{RawPerson, reader::GameReader},
+    game_db::{
+        RawPerson,
+        person_data::{Ability, PersonJob, PlayerBody, RawContract, SaveDate, StaffBody},
+        reader::GameReader,
+    },
 };
 
-pub(in crate::game_db) struct PersonName {
+pub(in crate::game_db) struct RawPersonBiography {
     pub(in crate::game_db) first_name_row_id: i64,
     pub(in crate::game_db) second_name_row_id: i64,
     pub(in crate::game_db) common_name_row_id: i64,
     pub(in crate::game_db) full_name: String,
+    pub(in crate::game_db) birth_date: SaveDate,
+    pub(in crate::game_db) nation_row_id: i32,
+    pub(in crate::game_db) person_data_row_id: i32,
+    pub(in crate::game_db) birth_city_row_id: i32,
 }
-pub(in crate::game_db) fn skip_contract_base(
-    r: &mut GameReader<'_>,
-    _ctag: i64,
-) -> Result<(), DecodeError> {
-    r.skip(8)?;
+fn parse_contract_base(r: &mut GameReader<'_>, tag: u8) -> Result<RawContract, DecodeError> {
+    let wage = r.i32()? as i32;
+    r.i32()?;
     if r.ver >= 0x753 {
         r.i32()?;
     }
-    r.skip(11)?;
+    let expires = r.date4()?;
+    r.skip(7)?;
     let nc = r.i32()?;
     if nc > 0 {
         r.skip(nc * 22)?;
     }
-    r.skip(11)?;
+    r.u8()?;
+    let joined = r.date4()?;
+    r.skip(2)?;
+    let squad = r.u8()? as u8;
+    r.skip(3)?;
     if r.ver >= 0x75b {
         r.u16()?;
     } else {
         r.u8()?;
     }
-    r.skip(12)?;
-    Ok(())
+    r.skip(6)?;
+    let team = r.i32()? as i32;
+    let job_type = r.u8()? as u8;
+    r.u8()?;
+    Ok(RawContract {
+        tag,
+        wage: (wage >= 0).then_some(wage),
+        expires,
+        joined,
+        team_row_id: (team >= 0).then_some(team),
+        job_type,
+        squad_number: (1..=99).contains(&squad).then_some(squad),
+    })
 }
-pub(in crate::game_db) fn skip_contract_object(
+fn parse_contract_object(
     r: &mut GameReader<'_>,
-    ctag: i64,
-) -> Result<(), DecodeError> {
-    if ctag == 0 {
-        r.skip(14)?;
-        let n1 = r.i8()?;
-        if n1 > 0 {
-            r.skip(n1 * 6)?;
+    tag: i64,
+) -> Result<Option<RawContract>, DecodeError> {
+    match tag {
+        0 => {
+            r.skip(14)?;
+            let n = r.i8()?;
+            if n > 0 {
+                r.skip(n * 6)?;
+            }
+            let n = r.i8()?;
+            if n > 0 {
+                r.skip(n * 5)?;
+            }
+            r.u8()?;
         }
-        let n2 = r.i8()?;
-        if n2 > 0 {
-            r.skip(n2 * 5)?;
+        1 => r.skip(18)?,
+        2 | 3 | 6 => {}
+        7 => {
+            r.i32()?;
+            let team = r.i32()? as i32;
+            let job_type = r.u8()? as u8;
+            r.u8()?;
+            return Ok(Some(RawContract {
+                tag: 7,
+                wage: None,
+                expires: SaveDate::default(),
+                joined: SaveDate::default(),
+                team_row_id: (team >= 0).then_some(team),
+                job_type,
+                squad_number: None,
+            }));
         }
-        r.u8()?;
-        return skip_contract_base(r, ctag);
+        _ => return Ok(None),
     }
-    if ctag == 1 {
-        r.skip(18)?;
-        return skip_contract_base(r, ctag);
-    }
-    if ctag == 2 || ctag == 3 || ctag == 6 {
-        return skip_contract_base(r, ctag);
-    }
-    if ctag == 7 {
-        r.skip(10)?;
-        return Ok(());
-    }
-    Ok(())
+    Ok(Some(parse_contract_base(r, tag as u8)?))
 }
 pub(in crate::game_db) fn skip_contract_history(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
     let ct = r.u8()?;
     r.skip(10)?;
     if ct != 7 {
-        skip_contract_object(r, ct)?;
+        parse_contract_object(r, ct)?;
         r.skip(12)?;
         if r.u8()? != 0 {
             r.skip(16)?;
@@ -85,9 +115,19 @@ pub(in crate::game_db) fn skip_contract_history(r: &mut GameReader<'_>) -> Resul
     r.i32()?;
     Ok(())
 }
-pub(in crate::game_db) fn parse_person_job(r: &mut GameReader<'_>) -> Result<i64, DecodeError> {
-    r.skip(18)?;
-    let current_team_row_id = r.i32()?;
+pub(in crate::game_db) fn parse_person_job(
+    r: &mut GameReader<'_>,
+) -> Result<PersonJob, DecodeError> {
+    r.skip(6)?;
+    let int_caps = r.u8()? as u8;
+    let int_goals = r.u8()? as u8;
+    r.skip(10)?;
+    let mut job = PersonJob {
+        team_row_id: r.i32()? as i32,
+        int_caps,
+        int_goals,
+        ..Default::default()
+    };
     r.skip(5)?;
     let n = r.u8()?;
     if n > 0 {
@@ -97,7 +137,9 @@ pub(in crate::game_db) fn parse_person_job(r: &mut GameReader<'_>) -> Result<i64
     let nc = r.i8()?;
     for _ in r.repeat(nc)? {
         let ct = r.u8()?;
-        skip_contract_object(r, ct)?;
+        if let Some(contract) = parse_contract_object(r, ct)? {
+            job.push(contract);
+        }
     }
     let n2 = r.i8()?;
     for _ in r.repeat(n2)? {
@@ -126,7 +168,7 @@ pub(in crate::game_db) fn parse_person_job(r: &mut GameReader<'_>) -> Result<i64
     if r.ver >= 0x73a {
         r.skip(8)?;
     }
-    Ok(current_team_row_id)
+    Ok(job)
 }
 pub(in crate::game_db) fn skip_intl_base(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
     r.skip(23)?;
@@ -181,10 +223,26 @@ pub(in crate::game_db) fn skip_intl_player(r: &mut GameReader<'_>) -> Result<(),
     skip_intl_base(r)?;
     Ok(())
 }
-pub(in crate::game_db) fn parse_player_body(r: &mut GameReader<'_>) -> Result<i64, DecodeError> {
-    r.skip(10)?;
-    let playing_data_row_id = r.i32()?;
-    r.skip(33)?;
+fn parse_ability(r: &mut GameReader<'_>) -> Result<Ability, DecodeError> {
+    Ok(Ability {
+        home: r.i16()? as i16,
+        current: r.i16()? as i16,
+        world: r.i16()? as i16,
+        ca: r.i16()? as i16,
+        pa: r.i16()? as i16,
+    })
+}
+pub(in crate::game_db) fn parse_player_body(
+    r: &mut GameReader<'_>,
+) -> Result<PlayerBody, DecodeError> {
+    let ability = parse_ability(r)?;
+    let playing_row_id = r.i32()? as i32;
+    let market_value = r.i32()? as i32;
+    let morale = r.u8()? as u8;
+    r.skip(15)?;
+    let weight = r.i16()? as i16;
+    let height = r.i16()? as i16;
+    r.skip(9)?;
     let n = r.i32()?;
     if n > 0 {
         r.skip(n)?;
@@ -331,10 +389,22 @@ pub(in crate::game_db) fn parse_player_body(r: &mut GameReader<'_>) -> Result<i6
         }
     }
     r.skip(36)?;
-    Ok(playing_data_row_id)
+    Ok(PlayerBody {
+        ability,
+        playing_row_id,
+        market_value,
+        morale,
+        weight,
+        height,
+    })
 }
-pub(in crate::game_db) fn skip_non_player_body(r: &mut GameReader<'_>) -> Result<(), DecodeError> {
-    r.skip(22)?;
+pub(in crate::game_db) fn parse_non_player_body(
+    r: &mut GameReader<'_>,
+) -> Result<StaffBody, DecodeError> {
+    let ability = parse_ability(r)?;
+    r.skip(4)?;
+    let non_playing_row_id = r.i32()? as i32;
+    r.skip(4)?;
     if r.ver >= 0x74c {
         r.i32()?;
     }
@@ -355,16 +425,23 @@ pub(in crate::game_db) fn skip_non_player_body(r: &mut GameReader<'_>) -> Result
     if r.u8()? != 0 {
         skip_intl_base(r)?;
     }
-    Ok(())
+    Ok(StaffBody {
+        ability,
+        non_playing_row_id,
+    })
 }
-pub(in crate::game_db) fn parse_person_name(
+pub(in crate::game_db) fn parse_person_biography(
     r: &mut GameReader<'_>,
-) -> Result<PersonName, DecodeError> {
+) -> Result<RawPersonBiography, DecodeError> {
     let first_name_row_id = r.i32()?;
     let second_name_row_id = r.i32()?;
     let common_name_row_id = r.i32()?;
     let full_name = r.string()?;
-    r.skip(19)?;
+    let birth_date = r.date4()?;
+    r.skip(3)?;
+    let nation_row_id = r.i32()? as i32;
+    let person_data_row_id = r.i32()? as i32;
+    let birth_city_row_id = r.i32()? as i32;
     if r.u8()? != 0 {
         let mut m = r.i8()?;
         if m > 0 {
@@ -390,11 +467,15 @@ pub(in crate::game_db) fn parse_person_name(
         r.i32()?;
     }
     r.skip(5)?;
-    Ok(PersonName {
+    Ok(RawPersonBiography {
         first_name_row_id,
         second_name_row_id,
         common_name_row_id,
         full_name,
+        birth_date,
+        nation_row_id,
+        person_data_row_id,
+        birth_city_row_id,
     })
 }
 pub(in crate::game_db) fn read_person(
@@ -402,34 +483,30 @@ pub(in crate::game_db) fn read_person(
     tag: i64,
 ) -> Result<Option<RawPerson>, DecodeError> {
     if tag == 9 {
-        let human = parse_human(r)?;
-        return Ok(Some(RawPerson {
-            ids: human.ids,
-            name: human.name,
-            team_row_id: human.team_row_id,
-            tag,
-            playing_row_id: None,
-        }));
+        return Ok(Some(parse_human(r)?));
     }
     if matches!(tag, 1..=3) {
-        let playing_row_id = if tag == 2 || tag == 3 {
+        let player = if tag == 2 || tag == 3 {
             Some(parse_player_body(r)?)
         } else {
             None
         };
-        if tag == 1 || tag == 3 {
-            skip_non_player_body(r)?;
-        }
-        let team_row_id = parse_person_job(r)?;
-        let name = parse_person_name(r)?;
+        let staff = if tag == 1 || tag == 3 {
+            Some(parse_non_player_body(r)?)
+        } else {
+            None
+        };
+        let job = parse_person_job(r)?;
+        let name = parse_person_biography(r)?;
         r.u32()?;
         let ids = r.record()?;
         return Ok(Some(RawPerson {
             ids,
             name,
-            team_row_id,
+            job,
             tag,
-            playing_row_id,
+            player,
+            staff,
         }));
     }
     skip_other_person(r, tag)?;
@@ -450,7 +527,7 @@ fn skip_other_person(r: &mut GameReader<'_>, tag: i64) -> Result<(), DecodeError
                 }
             }
             r.skip_date4()?;
-            parse_person_name(r)?;
+            parse_person_biography(r)?;
             r.skip(16)?;
         }
         5 => {
@@ -460,7 +537,7 @@ fn skip_other_person(r: &mut GameReader<'_>, tag: i64) -> Result<(), DecodeError
         }
         6 => {
             r.skip(12)?;
-            parse_person_name(r)?;
+            parse_person_biography(r)?;
             r.skip(16)?;
         }
         7 => {
@@ -473,7 +550,7 @@ fn skip_other_person(r: &mut GameReader<'_>, tag: i64) -> Result<(), DecodeError
         }
         8 => {
             r.i32()?;
-            parse_person_name(r)?;
+            parse_person_biography(r)?;
             r.skip(16)?;
         }
         16 => {
@@ -502,7 +579,7 @@ fn skip_other_person(r: &mut GameReader<'_>, tag: i64) -> Result<(), DecodeError
             if m > 0 {
                 r.skip(m * 4)?;
             }
-            parse_person_name(r)?;
+            parse_person_biography(r)?;
             r.skip(16)?;
         }
         19 => {

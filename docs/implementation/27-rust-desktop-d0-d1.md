@@ -10,7 +10,7 @@
 |---|---|---|
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
-| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned identity index and paginated identity IPC | Partial: synthetic container and identity differential passed; full field semantics, native domain storage, filters and module cutover pending |
+| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned identity/person repository, bounded identity pages and public person detail IPC | Partial: synthetic identity and person-field differential passed; remaining entity semantics, language DB, authoritative storage, filters and module cutover pending |
 | D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
@@ -132,3 +132,44 @@ These are identity-index measurements, **not full loaded football database or Wi
 ### Outstanding migration work
 
 D2 still needs full semantic field/language/relationship mapping, authoritative storage choice after full-size data measurement, source revision and filtered/sorted detail and draft APIs, and consumption by existing modules. Release memory/CPU regression must measure the full process tree including WebView2. D3 domain/role/optimizer parity and cutover (then remove duplicate TS production implementations), D4 safe transactional writer, D5 independent certification/consent and D6 Windows integration remain open. No writer or source replacement is enabled.
+
+
+## D2 — native person records and public detail query (PR #137)
+
+Third implementation slice on candidate `feat/rust-desktop-d0-d1`, parent `28c339e4`. The exact tested tree/commit is attached to PR #137. No acceptance status changes.
+
+### Code and module scope
+
+- **MH-01/02/05:** `crates/fm-save/src/game_db/{layout/person.rs,layout/human.rs,person_data.rs,reader.rs,tables.rs,mod.rs}` now reads player/staff/person data from T25–T28 in the existing single structural pass. Retains compact per-UID fact columns aligned to the sorted identity columns; temporary maps released before ordering, no second full database or retained game_db member. Existing identity ordering, bounded archive limits, strict EOF/HMAC and cancellation remain. T02 city and T20 team links resolved by row ID. Person body, international caps/goals, DOB and derived Gregorian calendar age (summary date takes precedence), nation/city/team/club UIDs, team type, market value, physical fields, positions/familiarity, 48 attribute keys (including punching alias), feet, CA/PA, reputations, five hidden playing and eight personality fields follow the TS adapter semantics. Staff includes human manager/dual player-staff tags, 18 staff coaching/scouting/medical attributes and private ability/reputation values. Signed PA and zero are retained; out-of-range dimensions, absent person/staff rows and unavailable contract values remain null. Active-loan/full/first contract precedence, loaned status, parent club UID, wage, expiry/joined dates, job type and squad number are ported from the existing reader. This is not yet the complete normalized TS player/staff DTO (e.g. full names/translated names, all linked labels and remaining metadata are pending).
+- **MH-27 / MH-02:** `crates/save-session/src/lib.rs`, `apps/desktop/src-tauri/`, `apps/web/src/features/native-desktop/` add one token-scoped, single-record command `query_native_person`. Runtime detail is a Realism projection only; IPC accepts no mode, access level, source path or arbitrary field selector. Editor projection is callable by trusted Rust core tests only in this application slice. Private fields are absent from the public DTO and TypeScript rejects widened/stale responses, including a private:null member. The preview shows public bio, contract, playing/staff attributes and positions using existing attribute groups, labels, seven-tier UI and shared currency formatter. Only one open record; closing or changing pages/kind drops it, stale updates cannot set the new record, closing returns keyboard focus to the trigger. No duplicate editor/workspace added. No actual writer or mode permission promoted.
+- **Parity:** `tests/native/generate-fixtures.mjs`, `crates/save-session/tests/differential.rs`, `tests/native/validate-ipc.mjs` compare all 35 previous synthetic inputs plus one targeted person-boundary input. Includes plain/compressed across all seven schemas, 492 player and 73 staff record comparisons under both core mode projections (staff comparison covers existing TS staff fields; additional team/city/joined/squad fields are native candidate only). Boundary fixture exercises signed PA, zero/negative values, invalid DOB and dimensions, position fallback, varying raw attribute bytes including signed staff encoding, missing personality/non-playing data, dual tag 3 and loan data from default cases. Validate actual Rust public wire in TS, reject stale/mismatched/private payloads and invalid entity kind. 10,000-player regression now reads 200 pages and public profiles after the synthetic source is moved; responses below 8 KiB for profiles and 16 KiB for pages in this fixture, original hash unchanged and closed/stale selection rejected. No test was removed; test-only fixture inputs do not add dependencies or raw game data.
+
+### Actual developer checks
+
+| Command | Result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 4 unit + 6 integration tests, 36 fixture comparisons |
+| `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test` | PASS: 389 Vitest (59 files), 140 Node (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: startup 446.0/450 KiB raw, 138.5/150 KiB gzip-sum, fonts 234.4/256 KiB; manifest confirms native startup does not import legacy decoder |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target (GNU-host/MSVC warnings) |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target; no Windows executable link |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS |
+| `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained; combined Release intentionally not run |
+
+### Resource measurements after retaining person facts
+
+Same Linux release benchmark and synthetic fixture sizes as the prior slice. Three runs per size, source open includes hash, decryption, structural traversal and compact person-fact linking; 1,000 50-record identity pages plus 1,000 public player detail DTO constructions after open. Generator excluded; process RSS/HWM from /proc/self/status, user+system CPU from getrusage, temporary files removed.
+
+| Players | Source bytes | Open (ms) | Mean page (µs) | Mean public DTO (µs) | RSS (KiB) | Peak (KiB) | CPU (s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 613,272 | 18.35–22.71 | 1.84–2.30 | 3.30–3.88 | 4,708–4,716 | 15,256–15,276 | 0.0251–0.0296 |
+| 50,000 | 3,024,892 | 101.81–120.13 | 1.77–2.48 | 2.88–4.06 | 15,392–15,396 | 66,984–67,080 | 0.1083–0.1371 |
+| 150,000 | 9,107,738 | 382.81–576.48 | 1.75–2.06 | 2.96–3.11 | 51,124–51,128 | 209,232–209,348 | 0.3938–0.5890 |
+
+The larger footprint than the identity-only slice is expected because actual person facts are retained. At 150k this is approximately 50 MiB resident, 204.4 MiB peak for the Rust-only fixture process. No IPC transport, Windows process-tree, full football database, p95 latency, independent real-save or desktop resource-budget acceptance claim.
+
+### Remaining
+
+D2 must still implement club/stadium/team/nation/competition semantic fields, optional language database/managed human reconciliation, search/filter/sort, a complete mode-owned session, and existing module consumers. No production full-database duplicate is added by this slice, but the legacy web decoder still remains available until verified cutover; opening both paths does not meet the one-authoritative-database acceptance contract. D0/D1 actual Windows install/smoke and browser UAT remain unverified here. D3 domain/role/optimizer migration, native draft/undo, D4 writer implementation, D5 independent certification/consent, and D6 release remain open; production writing remains disabled.

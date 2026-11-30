@@ -4,6 +4,7 @@ fn main() {
             "pick_save",
             "selected_save",
             "query_native_identities",
+            "query_native_person",
             "close_selected",
             "cancel_selection",
         ]),

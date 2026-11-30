@@ -1,5 +1,6 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import NativePersonProfile from './NativePersonProfile';
 import { Button } from '@managerhub/ui';
 import { NATIVE_ENTITY_KINDS, type NativeEntityKind, type NativeIdentityPage } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
@@ -17,6 +18,8 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
   const [kind, setKind] = useState<NativeEntityKind>('player');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<NativeIdentityPage | null>(null);
+  const profileTrigger = useRef<HTMLButtonElement | null>(null);
+  const [selectedUid, setSelectedUid] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -30,12 +33,12 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
   }, [id, kind, offset]);
 
   const active = page?.id === id && page.kind === kind && page.offset === offset ? page : null;
-  const move = (next: number) => { setError(null); setOffset(next); };
+  const move = (next: number) => { setError(null); setSelectedUid(null); setOffset(next); };
   return <div className="native-save-selection__identities">
     <div className="native-save-selection__head">
       <label htmlFor={selectId}>{t('Identity type')}</label>
       <select id={selectId} value={kind} onChange={event => {
-        setError(null); setKind(event.target.value as NativeEntityKind); setOffset(0);
+        setError(null); setSelectedUid(null); setKind(event.target.value as NativeEntityKind); setOffset(0);
       }}>
         {NATIVE_ENTITY_KINDS.map(value => <option key={value} value={value}>{t(LABELS[value])}</option>)}
       </select>
@@ -48,7 +51,11 @@ export default function NativeIdentityPreview({ id }: { readonly id: string }) {
     {!error && active?.total === 0 && <p>{t('No indexed records')}</p>}
     {active && active.total > 0 && <div className="native-save-selection__table"><table className="save-db-table">
         <thead><tr><th scope="col">{t('UID')}</th><th scope="col">{t('Name')}</th></tr></thead>
-        <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td>{row.name ?? '—'}</td></tr>)}</tbody>
+        <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td>{kind === 'player' || kind === 'staff'
+          ? <Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button>
+          : row.name ?? '—'}</td></tr>)}</tbody>
       </table></div>}
+    {active && selectedUid !== null && (kind === 'player' || kind === 'staff') &&
+      <NativePersonProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
   </div>;
 }

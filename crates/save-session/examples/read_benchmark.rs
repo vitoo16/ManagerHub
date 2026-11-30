@@ -25,6 +25,22 @@ fn main() {
         );
     }
     let page_us = start.elapsed().as_secs_f64() * 1000.0;
+    let uid = session
+        .page(&id, EntityKind::Player, count.saturating_sub(1), 1)
+        .expect("Final page")
+        .records
+        .first()
+        .expect("At least one player")
+        .uid;
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .person_detail(&id, EntityKind::Player, uid)
+                .expect("Public profile"),
+        );
+    }
+    let detail_us = start.elapsed().as_secs_f64() * 1000.0;
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status
@@ -35,6 +51,6 @@ fn main() {
         }
     }
     println!(
-        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} source_bytes={size} players={count}"
+        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} source_bytes={size} players={count}"
     );
 }

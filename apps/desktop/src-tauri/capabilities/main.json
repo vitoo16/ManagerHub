@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Only the local primary renderer may request a read-only source selection and bounded identity pages.",
+  "description": "Only the local primary renderer may request a read-only source selection and bounded public record queries.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -9,6 +9,7 @@
     "allow-pick-save",
     "allow-selected-save",
     "allow-query-native-identities",
+    "allow-query-native-person",
     "allow-close-selected",
     "allow-cancel-selection"
   ]

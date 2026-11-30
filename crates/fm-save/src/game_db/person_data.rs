@@ -1,0 +1,506 @@
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+use super::{DatabaseIndex, EntityIdentity, EntityKind};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct SaveDate {
+    pub day: i16,
+    pub year: u16,
+}
+
+impl SaveDate {
+    pub(super) fn iso(self) -> Option<String> {
+        crate::summary::date(u16::try_from(self.day).ok()?, self.year)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Ability {
+    pub home: i16,
+    pub current: i16,
+    pub world: i16,
+    pub ca: i16,
+    pub pa: i16,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PlayerBody {
+    pub ability: Ability,
+    pub playing_row_id: i32,
+    pub market_value: i32,
+    pub morale: u8,
+    pub weight: i16,
+    pub height: i16,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StaffBody {
+    pub ability: Ability,
+    pub non_playing_row_id: i32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct RawContract {
+    pub tag: u8,
+    pub wage: Option<i32>,
+    pub expires: SaveDate,
+    pub joined: SaveDate,
+    pub team_row_id: Option<i32>,
+    pub job_type: u8,
+    pub squad_number: Option<u8>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct PersonJob {
+    pub team_row_id: i32,
+    pub int_caps: u8,
+    pub int_goals: u8,
+    pub first: Option<RawContract>,
+    pub loan: Option<RawContract>,
+    pub full: Option<RawContract>,
+}
+
+impl PersonJob {
+    pub(super) fn push(&mut self, contract: RawContract) {
+        self.first.get_or_insert(contract);
+        match contract.tag {
+            1 => {
+                self.loan.get_or_insert(contract);
+            }
+            0 | 2 | 3 | 6 => {
+                self.full.get_or_insert(contract);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Biography {
+    pub birth_date: SaveDate,
+    pub nation_uid: Option<i32>,
+    pub birth_city_uid: Option<i32>,
+    pub team_uid: Option<i32>,
+    pub team_type: Option<u8>,
+}
+#[derive(Debug)]
+pub(super) struct PlayerFacts {
+    pub biography: Biography,
+    pub body: PlayerBody,
+    pub playing: [u8; 69],
+    pub personality: Option<[u8; 8]>,
+    pub contract: Option<RawContract>,
+    pub loaned: bool,
+    pub parent_club_uid: Option<i32>,
+    pub int_caps: u8,
+    pub int_goals: u8,
+}
+
+#[derive(Debug)]
+pub(super) struct StaffFacts {
+    pub biography: Biography,
+    pub body: StaffBody,
+    pub attributes: Option<[u8; 41]>,
+    pub contract: Option<RawContract>,
+    pub is_human: bool,
+}
+
+type Ratings = BTreeMap<&'static str, u8>;
+
+fn rating(raw: u8) -> u8 {
+    ((u16::from(raw) + 2) / 5).clamp(1, 20) as u8
+}
+fn staff_rating(raw: u8) -> u8 {
+    ((i16::from(raw as i8) + 3).div_euclid(5)).clamp(1, 20) as u8
+}
+fn position(raw: u8) -> u8 {
+    raw.clamp(1, 20)
+}
+
+fn ratings<const N: usize>(
+    data: &[u8; N],
+    fields: &[(&'static str, usize)],
+    scale: fn(u8) -> u8,
+) -> Ratings {
+    fields
+        .iter()
+        .map(|&(name, offset)| (name, scale(data[offset])))
+        .collect()
+}
+
+const POSITIONS: &[(&str, usize)] = &[
+    ("GK", 0),
+    ("SW", 1),
+    ("DL", 2),
+    ("DC", 3),
+    ("DR", 4),
+    ("DM", 5),
+    ("ML", 6),
+    ("MC", 7),
+    ("MR", 8),
+    ("AML", 9),
+    ("AMC", 10),
+    ("AMR", 11),
+    ("ST", 12),
+    ("WBL", 13),
+    ("WBR", 14),
+];
+const PLAYING: &[(&str, usize)] = &[
+    ("crossing", 15),
+    ("dribbling", 16),
+    ("finishing", 17),
+    ("heading", 18),
+    ("longShots", 19),
+    ("marking", 20),
+    ("offTheBall", 21),
+    ("passing", 22),
+    ("penaltyTaking", 23),
+    ("tackling", 24),
+    ("vision", 25),
+    ("handling", 26),
+    ("aerialReach", 27),
+    ("commandOfArea", 28),
+    ("communication", 29),
+    ("kicking", 30),
+    ("throwing", 31),
+    ("anticipation", 32),
+    ("decisions", 33),
+    ("oneOnOnes", 34),
+    ("positioning", 35),
+    ("reflexes", 36),
+    ("firstTouch", 37),
+    ("technique", 38),
+    ("flair", 41),
+    ("corners", 42),
+    ("teamwork", 43),
+    ("workRate", 44),
+    ("longThrows", 45),
+    ("eccentricity", 46),
+    ("rushingOut", 47),
+    ("tendencyToPunch", 48),
+    ("punching", 48),
+    ("acceleration", 49),
+    ("freeKickTaking", 50),
+    ("strength", 51),
+    ("stamina", 52),
+    ("pace", 53),
+    ("jumpingReach", 54),
+    ("leadership", 55),
+    ("balance", 57),
+    ("bravery", 58),
+    ("aggression", 60),
+    ("agility", 61),
+    ("naturalFitness", 65),
+    ("determination", 66),
+    ("composure", 67),
+    ("concentration", 68),
+];
+const HIDDEN_PLAYING: &[(&str, usize)] = &[
+    ("dirtiness", 56),
+    ("consistency", 59),
+    ("importantMatches", 62),
+    ("injuryProneness", 63),
+    ("versatility", 64),
+];
+const PERSONALITY: &[(&str, usize)] = &[
+    ("adaptability", 0),
+    ("ambition", 1),
+    ("loyalty", 2),
+    ("pressure", 3),
+    ("professionalism", 4),
+    ("sportsmanship", 5),
+    ("temperament", 6),
+    ("controversy", 7),
+];
+const STAFF_RAW: &[(&str, usize)] = &[
+    ("adaptability", 2),
+    ("levelOfDiscipline", 4),
+    ("workingWithYoungsters", 12),
+];
+const STAFF_SCALED: &[(&str, usize)] = &[
+    ("determination", 13),
+    ("player", 26),
+    ("goalkeepers", 27),
+    ("judgingPlayerAbility", 28),
+    ("judgingPlayerPotential", 29),
+    ("manManagement", 30),
+    ("motivating", 31),
+    ("physiotherapy", 32),
+    ("tacticalKnowledge", 33),
+    ("attacking", 34),
+    ("defending", 35),
+    ("fitness", 36),
+    ("mental", 37),
+    ("technical", 38),
+    ("tactical", 39),
+];
+
+fn position_summary(pos: &Ratings) -> String {
+    if pos["GK"] >= 15 {
+        return "GK".into();
+    }
+    let mut parts = Vec::new();
+    if pos["SW"] >= 15 {
+        parts.push("SW".to_owned());
+    }
+    let group = |prefix: &str, left: &str, center: Option<&str>, right: &str| {
+        let mut sides = String::new();
+        if pos[right] >= 15 {
+            sides.push('R');
+        }
+        if pos[left] >= 15 {
+            sides.push('L');
+        }
+        if center.is_some_and(|key| pos[key] >= 15) {
+            sides.push('C');
+        }
+        (!sides.is_empty()).then(|| format!("{prefix} ({sides})"))
+    };
+    parts.extend(group("D", "DL", Some("DC"), "DR"));
+    parts.extend(group("WB", "WBL", None, "WBR"));
+    if pos["DM"] >= 15 {
+        parts.push("DM".to_owned());
+    }
+    parts.extend(group("M", "ML", Some("MC"), "MR"));
+    parts.extend(group("AM", "AML", Some("AMC"), "AMR"));
+    if pos["ST"] >= 15 {
+        parts.push("ST (C)".to_owned());
+    }
+    if !parts.is_empty() {
+        return parts.join(", ");
+    }
+    let ranked = [
+        ("GK", "GK"),
+        ("D (C)", "DC"),
+        ("D (L)", "DL"),
+        ("D (R)", "DR"),
+        ("WB (L)", "WBL"),
+        ("WB (R)", "WBR"),
+        ("DM", "DM"),
+        ("M (C)", "MC"),
+        ("M (L)", "ML"),
+        ("M (R)", "MR"),
+        ("AM (C)", "AMC"),
+        ("AM (L)", "AML"),
+        ("AM (R)", "AMR"),
+        ("ST (C)", "ST"),
+        ("SW", "SW"),
+    ];
+    let mut best = ranked[0];
+    for candidate in ranked {
+        if pos[candidate.1] > pos[best.1] {
+            best = candidate;
+        }
+    }
+    best.0.into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadMode {
+    Realism,
+    Editor,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonBiography {
+    birth_date: Option<String>,
+    calendar_age: Option<u16>,
+    team_type: Option<u8>,
+    primary_nation_uid: Option<i32>,
+    birth_city_uid: Option<i32>,
+    team_uid: Option<i32>,
+}
+fn calendar_age(birth: &str, date: &str) -> Option<u16> {
+    // Both inputs are canonical ISO dates produced by the bounded SI date decoder.
+    if date < birth {
+        return None;
+    }
+    let years = date
+        .get(..4)?
+        .parse::<u16>()
+        .ok()?
+        .checked_sub(birth.get(..4)?.parse::<u16>().ok()?)?;
+    years.checked_sub(u16::from(date.get(5..)? < birth.get(5..)?))
+}
+
+impl PersonBiography {
+    fn project(value: Biography, effective_date: Option<&str>) -> Self {
+        let birth_date = value.birth_date.iso();
+        let calendar_age = birth_date
+            .as_deref()
+            .zip(effective_date)
+            .and_then(|(birth, date)| calendar_age(birth, date));
+        Self {
+            birth_date,
+            calendar_age,
+            team_type: value.team_type,
+            primary_nation_uid: value.nation_uid,
+            birth_city_uid: value.birth_city_uid,
+            team_uid: value.team_uid,
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractDetail {
+    weekly_wage_gbp: Option<i32>,
+    expires_at: Option<String>,
+    joined_at: Option<String>,
+    is_loan: bool,
+    job_type: u8,
+    squad_number: Option<u8>,
+}
+impl From<RawContract> for ContractDetail {
+    fn from(raw: RawContract) -> Self {
+        Self {
+            weekly_wage_gbp: raw.wage,
+            expires_at: raw.expires.iso(),
+            joined_at: raw.joined.iso(),
+            is_loan: raw.tag == 1,
+            job_type: raw.job_type,
+            squad_number: raw.squad_number,
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerPrivate {
+    actual_ca: i16,
+    potential_ability: i16,
+    home_reputation: i16,
+    current_reputation: i16,
+    world_reputation: i16,
+    hidden_playing: Ratings,
+    personality: Option<Ratings>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffPrivate {
+    staff_ca: i16,
+    staff_pa: i16,
+    home_reputation: i16,
+    current_reputation: i16,
+    world_reputation: i16,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerDetail {
+    pub identity: EntityIdentity,
+    #[serde(flatten)]
+    biography: PersonBiography,
+    positions: Ratings,
+    position_summary: String,
+    attributes: Ratings,
+    left_foot: u8,
+    right_foot: u8,
+    height_cm: Option<i16>,
+    weight_kg: Option<i16>,
+    morale: u8,
+    market_value_gbp: Option<i32>,
+    int_caps: u8,
+    int_goals: u8,
+    is_loaned_in: bool,
+    parent_club_uid: Option<i32>,
+    contract: Option<ContractDetail>,
+    // This member is absent from the native Realism response even for non-null source ability.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    private: Option<PlayerPrivate>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StaffDetail {
+    pub identity: EntityIdentity,
+    #[serde(flatten)]
+    biography: PersonBiography,
+    is_human: bool,
+    attributes: Option<Ratings>,
+    contract: Option<ContractDetail>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    private: Option<StaffPrivate>,
+}
+
+impl DatabaseIndex {
+    pub fn player_detail(&self, uid: i32, mode: ReadMode) -> Option<PlayerDetail> {
+        let index = self
+            .rows(EntityKind::Player)
+            .binary_search_by_key(&uid, |row| row.uid)
+            .ok()?;
+        let row = &self.player_facts[index];
+        let p = &row.playing;
+        let b = row.body;
+        let positions = ratings(p, POSITIONS, position);
+        let a = b.ability;
+        Some(PlayerDetail {
+            identity: self.players[index].clone(),
+            biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
+            position_summary: position_summary(&positions),
+            positions,
+            attributes: ratings(p, PLAYING, rating),
+            left_foot: rating(p[39]),
+            right_foot: rating(p[40]),
+            height_cm: (120..=230).contains(&b.height).then_some(b.height),
+            weight_kg: (40..=140).contains(&b.weight).then_some(b.weight),
+            morale: b.morale,
+            market_value_gbp: (b.market_value >= 0).then_some(b.market_value),
+            int_caps: row.int_caps,
+            int_goals: row.int_goals,
+            is_loaned_in: row.loaned,
+            parent_club_uid: row.parent_club_uid,
+            contract: row.contract.map(Into::into),
+            private: (mode == ReadMode::Editor).then(|| PlayerPrivate {
+                actual_ca: a.ca,
+                potential_ability: a.pa,
+                home_reputation: a.home,
+                current_reputation: a.current,
+                world_reputation: a.world,
+                hidden_playing: ratings(p, HIDDEN_PLAYING, rating),
+                personality: row
+                    .personality
+                    .map(|data| ratings(&data, PERSONALITY, |v| v)),
+            }),
+        })
+    }
+    pub fn staff_detail(&self, uid: i32, mode: ReadMode) -> Option<StaffDetail> {
+        let index = self
+            .rows(EntityKind::Staff)
+            .binary_search_by_key(&uid, |row| row.uid)
+            .ok()?;
+        let row = &self.staff_facts[index];
+        let a = row.body.ability;
+        Some(StaffDetail {
+            identity: self.staff[index].clone(),
+            biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
+            is_human: row.is_human,
+            attributes: row.attributes.map(|data| {
+                let mut values = ratings(&data, STAFF_RAW, position);
+                values.extend(ratings(&data, STAFF_SCALED, staff_rating));
+                values
+            }),
+            contract: row.contract.map(Into::into),
+            private: (mode == ReadMode::Editor).then_some(StaffPrivate {
+                staff_ca: a.ca,
+                staff_pa: a.pa,
+                home_reputation: a.home,
+                current_reputation: a.current,
+                world_reputation: a.world,
+            }),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::calendar_age;
+    #[test]
+    fn completed_calendar_years_follow_leap_anniversary() {
+        assert_eq!(calendar_age("1992-02-29", "2013-02-28"), Some(20));
+        assert_eq!(calendar_age("1992-02-29", "2013-03-01"), Some(21));
+        assert_eq!(calendar_age("2014-01-01", "2013-12-31"), None);
+        assert_eq!(calendar_age("2013-12-31", "2013-12-31"), Some(0));
+    }
+}
