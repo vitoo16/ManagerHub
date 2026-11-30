@@ -33,9 +33,23 @@ export interface RoleInteractionFinding {
 }
 export interface RoleInteractionReport {
   readonly model: typeof ROLE_INTERACTION_VERSION;
-  readonly source: 'imported-export-and-manager-scenario';
+  readonly source: 'imported-export-and-manager-scenario' | 'native-save-and-manager-scenario';
   readonly status: 'complete-xi' | 'incomplete-xi';
   readonly findings: readonly RoleInteractionFinding[];
+}
+
+const ROLE_RULES = {
+  'incomplete-role-evidence': { title: 'Role partnership checks need a complete XI', reason: 'There is no complete, uniquely assigned XI with the expected formation roles.', suggestion: 'Complete the XI and confirm the imported positions before reviewing partnerships.', limitation: 'No role relationship is inferred from missing lineup data.' },
+  'flank-advance-exposure': { title: 'Advancing wing-back and winger share a flank', reason: 'The wing-back advances at least four grid steps and stays within four horizontal steps of the winger in the drawn wide corridor.', suggestion: 'Review cover behind this flank or stagger the fullback and winger before committing to this pattern.', limitation: 'This is a shape/assigned-role interaction, not a measured overlap, opponent matchup or match-engine partnership.' },
+  'central-cover-partnership': { title: 'Deep central midfield cover is drawn', reason: 'A central midfielder is drawn in the deeper central grid behind at least one advancing wing-back.', suggestion: 'Consider keeping this midfielder available for cover behind an advancing flank in the proposed shape.', limitation: 'Position alone does not verify that this player will recover, defend or coordinate successfully.' },
+  'uncovered-central-pivot': { title: 'Uncovered central pivot', reason: 'All central midfielders advance into attacking depth (Y <= 8) without a holding presence in front of the centre-backs.', suggestion: 'Retain at least one central midfielder in a deeper position (Y >= 11) to maintain central balance during transitions.', limitation: 'This is a spatial guideline based on manager-authored coordinates, not an in-engine simulation of transition defensive shapes.' },
+  'central-midfield-congestion': { title: 'Central midfield spatial congestion', reason: 'Two central players occupy overlapping positions in the central attacking channel within one grid unit of each other.', suggestion: 'Stagger depth or assign different horizontal channels to provide distinct passing options and prevent space congestion.', limitation: 'Spatial proximity on the tactical board does not capture dynamic player movement or tactical free-role instructions.' }
+} as const satisfies Record<RoleInteractionId, Omit<RoleInteractionFinding, 'id' | 'slotIds' | 'playerNames'>>;
+
+export const tacticalRoleKey = (finding: Pick<RoleInteractionFinding, 'id' | 'slotIds'>) => 'role:' + finding.id + ':' + finding.slotIds.join(',');
+
+export function roleInteraction(id: RoleInteractionId, slotIds: readonly string[], playerNames: readonly string[]): RoleInteractionFinding {
+  return { id, slotIds, playerNames, ...ROLE_RULES[id] };
 }
 
 export function analyzeRoleInteractions(
@@ -45,13 +59,7 @@ export function analyzeRoleInteractions(
   const complete = hasCompleteSquadLineup(solution, scenario.formation);
   const output: RoleInteractionFinding[] = [];
   if (!complete || !solution) {
-    output.push({
-      id: 'incomplete-role-evidence', slotIds: [], playerNames: [],
-      title: 'Role partnership checks need a complete XI',
-      reason: 'There is no complete, uniquely assigned XI with the expected formation roles.',
-      suggestion: 'Complete the XI and confirm the imported positions before reviewing partnerships.',
-      limitation: 'No role relationship is inferred from missing lineup data.'
-    });
+    output.push(roleInteraction('incomplete-role-evidence', [], []));
     return {
       model: ROLE_INTERACTION_VERSION, source: 'imported-export-and-manager-scenario',
       status: 'incomplete-xi', findings: output
@@ -71,14 +79,7 @@ export function analyzeRoleInteractions(
     // A nominal winger moved into the centre is no longer drawing a wide corridor.
     if (wideId === 'lw' ? winger.x > 6 : winger.x < 14) continue;
     advancingFlanks.push(advanced.y);
-    output.push({
-      id: 'flank-advance-exposure',
-      slotIds: [backId, wideId], playerNames: [back.name, wide.name],
-      title: 'Advancing wing-back and winger share a flank',
-      reason: 'The wing-back advances at least four grid steps and stays within four horizontal steps of the winger in the drawn wide corridor.',
-      suggestion: 'Review cover behind this flank or stagger the fullback and winger before committing to this pattern.',
-      limitation: 'This is a shape/assigned-role interaction, not a measured overlap, opponent matchup or match-engine partnership.'
-    });
+    output.push(roleInteraction('flank-advance-exposure', [backId, wideId], [back.name, wide.name]));
   }
 
   const midfield = slots.filter(slot => slot.position === 'CM' || slot.position === 'DM')
@@ -90,13 +91,7 @@ export function analyzeRoleInteractions(
   if (midfield.length > 0) {
     const cover = midfield[0]!;
     const player = assigned.get(cover.id);
-    output.push({
-      id: 'central-cover-partnership', slotIds: [cover.id], playerNames: player ? [player.name] : [],
-      title: 'Deep central midfield cover is drawn',
-      reason: 'A central midfielder is drawn in the deeper central grid behind at least one advancing wing-back.',
-      suggestion: 'Consider keeping this midfielder available for cover behind an advancing flank in the proposed shape.',
-      limitation: 'Position alone does not verify that this player will recover, defend or coordinate successfully.'
-    });
+    output.push(roleInteraction('central-cover-partnership', [cover.id], player ? [player.name] : []));
   }
 
   // MH-09 Step 3: Uncovered Central Pivot
@@ -105,15 +100,7 @@ export function analyzeRoleInteractions(
   const allMidsAdvanced = centralMids.length >= 2 && midPlacements.every(item => item.point.y <= 8);
   const hasScreeningMid = midPlacements.some(item => item.point.x >= 7 && item.point.x <= 13 && item.point.y >= 11);
   if (allMidsAdvanced && !hasScreeningMid) {
-    output.push({
-      id: 'uncovered-central-pivot',
-      slotIds: centralMids.map(slot => slot.id),
-      playerNames: centralMids.map(slot => assigned.get(slot.id)?.name).filter((name): name is string => Boolean(name)),
-      title: 'Uncovered central pivot',
-      reason: 'All central midfielders advance into attacking depth (Y <= 8) without a holding presence in front of the centre-backs.',
-      suggestion: 'Retain at least one central midfielder in a deeper position (Y >= 11) to maintain central balance during transitions.',
-      limitation: 'This is a spatial guideline based on manager-authored coordinates, not an in-engine simulation of transition defensive shapes.'
-    });
+    output.push(roleInteraction('uncovered-central-pivot', centralMids.map(slot => slot.id), centralMids.map(slot => assigned.get(slot.id)?.name).filter((name): name is string => Boolean(name))));
   }
 
   // MH-09 Step 3: Central Midfield Spatial Congestion
@@ -129,15 +116,7 @@ export function analyzeRoleInteractions(
           Math.abs(p1.x - p2.x) <= 1 && Math.abs(p1.y - p2.y) <= 1) {
         const p1Name = assigned.get(s1.id)?.name ?? s1.label;
         const p2Name = assigned.get(s2.id)?.name ?? s2.label;
-        output.push({
-          id: 'central-midfield-congestion',
-          slotIds: [s1.id, s2.id],
-          playerNames: [p1Name, p2Name],
-          title: 'Central midfield spatial congestion',
-          reason: 'Two central players occupy overlapping positions in the central attacking channel within one grid unit of each other.',
-          suggestion: 'Stagger depth or assign different horizontal channels to provide distinct passing options and prevent space congestion.',
-          limitation: 'Spatial proximity on the tactical board does not capture dynamic player movement or tactical free-role instructions.'
-        });
+        output.push(roleInteraction('central-midfield-congestion', [s1.id, s2.id], [p1Name, p2Name]));
       }
     }
   }

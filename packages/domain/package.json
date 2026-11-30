@@ -10,6 +10,8 @@
     "./squad-scenarios": "./src/squad-scenarios.ts",
     "./squad-plan-state": "./src/squad-plan-state.ts",
     "./tactical-scenarios": "./src/tactical-scenarios.ts",
+    "./tactical-diagnostics": "./src/tactical-diagnostics.ts",
+    "./role-interactions": "./src/role-interactions.ts",
     "./tactical-state": "./src/tactical-state.ts",
     "./types": "./src/types.ts",
     "./historical-live-snapshot": "./src/historical-live-snapshot.ts",

@@ -23,9 +23,9 @@ pub struct Slot {
     pub id: String,
     label: String,
     pub position: String,
-    role_id: String,
-    row: i8,
-    column: u8,
+    pub(crate) role_id: String,
+    pub(crate) row: i8,
+    pub(crate) column: u8,
 }
 
 pub fn slots(formation: Formation) -> &'static [Slot; XI] {

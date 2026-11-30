@@ -1,9 +1,9 @@
 import { downloadContent } from '../../../download-content';
-import { memo, useCallback, useId, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type PointerEvent, type SetStateAction } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type PointerEvent, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  FORMATIONS, analyzeRoleInteractions, applyRoleInteractionAdjustment, applyTacticalDiagnosticAdjustment, createTacticalScenarioCsv, defaultTacticalScenario, diagnoseTacticalScenario, isRoleAdjustmentId, makeSavedTacticalScenarios, positionTacticalSlot,
-  restoreSavedTacticalScenarios, squadDatasetSha256, tacticalPosition, tacticalReportFilename, tacticalScenarioForFormation,
+  FORMATIONS, applyRoleInteractionAdjustment, applyTacticalDiagnosticAdjustment, createTacticalScenarioCsv, defaultTacticalScenario, isRoleAdjustmentId, makeSavedTacticalScenariosForDigest, nativeTacticalSourceDigest, positionTacticalSlot,
+  restoreSavedTacticalScenariosForDigest, squadDatasetSha256, tacticalPosition, tacticalReportFilename, tacticalScenarioForFormation, tacticalRoleKey, tacticalShapeKey,
   TACTICAL_STORAGE_PREFIX,
   type PlayerDataset, type RoleInteractionFinding, type SquadPlanKey, type SquadPlans, type SquadSolution,
   type TacticalInstructions, type TacticalPhase, type TacticalPoint,
@@ -12,15 +12,19 @@ import {
 import { Button, SectionTabs, Surface } from '@managerhub/ui';
 import { TacticalRoleReport, TacticalShapeReport } from './TacticalAnalysisPanels';
 import { TacticalAdvisorPanel } from './TacticalAdvisorPanel';
+import { useTacticalAnalysis } from '../hooks/useTacticalAnalysis';
+import type { NativeSourceSelection } from '../../native-desktop/native-contract';
+import type { TacticalAdjustmentHistory } from '@managerhub/domain/tactical-state';
 
 type Props = {
-  dataset: PlayerDataset;
+
   plans: SquadPlans;
   active: SquadPlanKey;
   solution: SquadSolution | null;
   scenarios: TacticalScenarios;
   setScenarios: Dispatch<SetStateAction<TacticalScenarios>>;
-};
+} & ({dataset:PlayerDataset; native?:undefined; history?:undefined; setHistory?:undefined}
+  | {dataset?:undefined; native:NativeSourceSelection; history:TacticalAdjustmentHistory; setHistory:Dispatch<SetStateAction<TacticalAdjustmentHistory>>});
 
 const ANALYSIS_SECTIONS = [{ id: 'shape', label: 'Tactical diagnostics' }, { id: 'roles', label: 'Role partnerships' }, { id: 'advisor', label: 'Tactical advisor' }] as const;
 type AnalysisSection = typeof ANALYSIS_SECTIONS[number]['id'];
@@ -28,9 +32,8 @@ type AnalysisSection = typeof ANALYSIS_SECTIONS[number]['id'];
 const PHASES: readonly TacticalPhase[] = ['possession', 'defending'];
 const LEVELS: readonly TacticalIntensity[] = ['low', 'balanced', 'high'];
 const WIDTHS: readonly TacticalWidth[] = ['narrow', 'balanced', 'wide'];
-type AdjustmentHistory = { before: TacticalScenario; after: TacticalScenario; kind: 'shape' | 'role' };
 
-function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios }: Props) {
+function TacticalLab({ dataset, native, plans, active, solution, scenarios, setScenarios, history, setHistory }: Props) {
   const { t } = useTranslation();
   const analysisId = useId();
   const [analysis, setAnalysis] = useState<AnalysisSection>('shape');
@@ -39,7 +42,9 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmForget, setConfirmForget] = useState(false);
-  const [adjustmentHistory, setAdjustmentHistory] = useState<Partial<Record<SquadPlanKey, AdjustmentHistory>>>({});
+  const [localHistory, setLocalHistory] = useState<TacticalAdjustmentHistory>({});
+  const adjustmentHistory = history ?? localHistory;
+  const setAdjustmentHistory = setHistory ?? setLocalHistory;
   const lastAdjustment = adjustmentHistory[active];
   const dragging = useRef<string | null>(null);
   const formation = plans[active].formation;
@@ -49,8 +54,15 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
   const selectedSlot = slots.find(item => item.id === selectedId) ?? slots[0]!;
   const selectedPoint = tacticalPosition(scenario, phase, selectedSlot.id);
   const changedPositions = Object.keys(scenario.placements[phase]).length;
-  const report = useMemo(() => analysis === 'shape' ? diagnoseTacticalScenario(scenario, solution) : null, [analysis, scenario, solution]);
-  const roleInteractions = useMemo(() => analysis === 'roles' ? analyzeRoleInteractions(scenario, solution) : null, [analysis, scenario, solution]);
+  const {data, pending, error, retry} = useTacticalAnalysis(native,scenario,solution);
+  const report = data?.shape;
+  const roleInteractions = data?.roles;
+  const sourceDigest = () => native ? nativeTacticalSourceDigest(native.source.sha256,native.context.managedClub?.uid ?? null) : squadDatasetSha256(dataset!);
+  const fileName = native?.source.fileName ?? dataset!.fileName;
+  const current = useRef({plans,nativeId:native?.id});
+  current.current = {plans,nativeId:native?.id};
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const updateScenario = useCallback((update: (current: TacticalScenario) => TacticalScenario) => {
     setAdjustmentHistory(previous => ({ ...previous, [active]: undefined }));
@@ -59,11 +71,12 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
       [active]: update(tacticalScenarioForFormation(previous[active], formation))
     }));
     setNotice(null);
-  }, [active, formation, setScenarios]);
+  }, [active, formation, setScenarios, setAdjustmentHistory]);
 
   const applyAdjustment = (id: TacticalDiagnosticId) => {
     if (id === 'incomplete-xi') return;
-    const adjusted = applyTacticalDiagnosticAdjustment(scenario, id);
+    const adjusted = native ? data?.adjustments?.get(tacticalShapeKey(id)) : applyTacticalDiagnosticAdjustment(scenario, id);
+    if (!adjusted) return;
     setScenarios(previous => ({ ...previous, [active]: adjusted }));
     setAdjustmentHistory(previous => ({ ...previous, [active]: { before: scenario, after: adjusted, kind: 'shape' } }));
     setNotice(null);
@@ -71,8 +84,8 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
 
   const applyRoleAdjustment = (finding: RoleInteractionFinding) => {
     if (!isRoleAdjustmentId(finding.id)) return;
-    const adjusted = applyRoleInteractionAdjustment(scenario, solution, finding);
-    if (adjusted === scenario) return;
+    const adjusted = native ? data?.adjustments?.get(tacticalRoleKey(finding)) : applyRoleInteractionAdjustment(scenario, solution, finding);
+    if (!adjusted || adjusted === scenario) return;
     setScenarios(previous => ({ ...previous, [active]: adjusted }));
     setAdjustmentHistory(previous => ({ ...previous, [active]: { before: scenario, after: adjusted, kind: 'role' } }));
     setNotice(null);
@@ -135,8 +148,9 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
   const exportTacticalReport = () => {
     setNotice(null);
     try {
-      downloadContent(createTacticalScenarioCsv(active, scenario, solution), 'text/csv;charset=utf-8',
-        tacticalReportFilename(dataset.fileName, active));
+      if (!report) return;
+      downloadContent(createTacticalScenarioCsv(active, scenario, solution, report, native ? 'native source / heuristic XI' : undefined), 'text/csv;charset=utf-8',
+        tacticalReportFilename(fileName, active));
     } catch {
       setNotice('Could not export tactical report. The plan is unchanged.');
     }
@@ -145,9 +159,9 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
   const save = async () => {
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
-      const record = await makeSavedTacticalScenarios(dataset, currentScenarios(), plans);
+      const record = makeSavedTacticalScenariosForDigest(await sourceDigest(), currentScenarios(), plans);
       localStorage.setItem(TACTICAL_STORAGE_PREFIX + record.datasetSha256, JSON.stringify(record));
-      setNotice('Tactical scenarios A and B saved on this browser.');
+      setNotice(native ? 'Tactical scenarios A and B saved on this device.' : 'Tactical scenarios A and B saved on this browser.');
     } catch {
       setNotice('Could not save tactical scenarios. Check browser storage permissions.');
     } finally { setBusy(false); }
@@ -156,9 +170,11 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
   const restore = async () => {
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
-      const saved = localStorage.getItem(TACTICAL_STORAGE_PREFIX + await squadDatasetSha256(dataset));
+      const digest = await sourceDigest();
+      if (!mounted.current || current.current.plans !== plans || current.current.nativeId !== native?.id) return;
+      const saved = localStorage.getItem(TACTICAL_STORAGE_PREFIX + digest);
       if (saved === null) { setNotice('No tactical scenarios saved for this export.'); return; }
-      const restored = await restoreSavedTacticalScenarios(saved, dataset, plans);
+      const restored = restoreSavedTacticalScenariosForDigest(saved, digest, plans);
       setScenarios(restored.scenarios);
       setAdjustmentHistory({});
       setNotice('Tactical scenarios restored for both plans.');
@@ -170,7 +186,7 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
   const forget = async () => {
     setBusy(true); setNotice(null);
     try {
-      localStorage.removeItem(TACTICAL_STORAGE_PREFIX + await squadDatasetSha256(dataset));
+      localStorage.removeItem(TACTICAL_STORAGE_PREFIX + await sourceDigest());
       setAdjustmentHistory({});
       setNotice('Saved tactical scenarios removed. Session edits remain available.');
     } catch {
@@ -182,11 +198,11 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
     <div className="tactical-lab__intro">
       <div><span className="mh-eyebrow">MH-07 / {t('Tactical projection')}</span>
         <h2>{t('Tactical Lab')} · {t('Plan')} {active}</h2>
-        <p>{t('Design your own in-possession and defending positions. These are user-authored projections for the imported XI, not native FM2013 instructions or observed player movement.')}</p>
+        <p>{t('Design your own in-possession and defending positions. These are user-authored projections for the current XI, not native FM2013 instructions or observed player movement.')}</p>
       </div>
       <div className="tactical-lab__actions">
         <Button disabled={busy} onClick={() => void save()}>{t('Save tactical scenarios')}</Button>
-        <Button variant="quiet" disabled={busy} onClick={exportTacticalReport}>{t('Export tactical plan as CSV')}</Button>
+        <Button variant="quiet" disabled={busy || !report} onClick={exportTacticalReport}>{t('Export tactical plan as CSV')}</Button>
         <Button variant="quiet" disabled={busy} onClick={() => void restore()}>{t('Restore tactical scenarios')}</Button>
         {confirmForget ? <>
           <Button variant="danger" disabled={busy} onClick={() => void forget()}>{t('Confirm forget tactics')}</Button>
@@ -269,7 +285,7 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
           </>}
         </div>
         <p className="tactical-lab__source">
-          {t(dataset.source === 'decoded_save' ? 'Source: decoded player records.' : 'Source: imported player export.')}{' '}
+          {t(native || dataset?.source === 'decoded_save' ? 'Source: decoded player records.' : 'Source: imported player export.')}{' '}
           {t('Position labels and roles come from the current lineup. Tactical coordinates and instructions are user assumptions. Changing formations resets this plan’s tactical coordinates.')}
         </p>
       </Surface>
@@ -279,12 +295,14 @@ function TacticalLab({ dataset, plans, active, solution, scenarios, setScenarios
         items={ANALYSIS_SECTIONS.map(item => ({ ...item, label: t(item.label) }))}
         active={analysis} onChange={setAnalysis}/>
       <div role="tabpanel" id={analysisId + '-panel'} aria-labelledby={analysisId + '-tab-' + analysis}>
-        {analysis === 'advisor' && <TacticalAdvisorPanel scenario={scenario} solution={solution} busy={busy}
+        {pending && <p role="status">{t('Calculating native tactical report…')}</p>}
+        {error && <><p role="alert">{t(error)}</p><Button onClick={retry}>{t('Retry')}</Button></>}
+        {analysis === 'advisor' && data && <TacticalAdvisorPanel report={data.advisor} busy={busy}
           canUndo={lastAdjustment?.after === scenario} undoAdjustment={undoAdjustment} applyAdjustment={applyAdjustment} applyRoleAdjustment={applyRoleAdjustment}/>}
-        {report && <TacticalShapeReport report={report} busy={busy}
+        {analysis === 'shape' && report && <TacticalShapeReport report={report} busy={busy}
           canUndo={lastAdjustment?.kind === 'shape' && lastAdjustment.after === scenario}
           undoAdjustment={undoAdjustment} applyAdjustment={applyAdjustment}/>}
-        {roleInteractions && <TacticalRoleReport roleInteractions={roleInteractions} busy={busy}
+        {analysis === 'roles' && roleInteractions && <TacticalRoleReport roleInteractions={roleInteractions} busy={busy}
           canUndo={lastAdjustment?.kind === 'role' && lastAdjustment.after === scenario}
           undoAdjustment={undoAdjustment} applyRoleAdjustment={applyRoleAdjustment}/>}
       </div>

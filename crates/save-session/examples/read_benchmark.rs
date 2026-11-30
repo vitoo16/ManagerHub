@@ -455,6 +455,38 @@ fn main() {
     println!(
         "squad_pair_ms={squad_ms:.2} squad_pair_bytes={squad_bytes} squad_candidates_ms={candidates_ms:.2} squad_candidates_bytes={candidates_bytes} club_squad_pair_ms={club_squad_ms:.2}"
     );
+    let squad = serde_json::to_value(session.squad(&revision, plans).unwrap()).unwrap();
+    let lineup: std::collections::BTreeMap<String, String> = squad["solutions"][0]["lineup"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["slot"]["id"].as_str().unwrap().to_owned(),
+                row["playerId"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(lineup.len(), 11);
+    let scenario: managerhub_save_session::TacticalScenario = serde_json::from_value(serde_json::json!({
+        "formation":"4-3-3",
+        "placements":{"possession":{"lb":{"x":2,"y":5},"rb":{"x":18,"y":5},"lcm":{"x":10,"y":7},"cm":{"x":10,"y":7},"rcm":{"x":10,"y":7}},"defending":{"lcb":{"x":1,"y":15},"rcb":{"x":19,"y":15}}},
+        "instructions":{"width":"balanced","tempo":"balanced","pressing":"low","defensiveLine":"high"}
+    })).unwrap();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .tactical(&revision, scenario.clone(), lineup.clone())
+                .unwrap(),
+        );
+    }
+    let tactical_us = start.elapsed().as_secs_f64() * 1000.0;
+    let tactical_bytes =
+        serde_json::to_vec(&session.tactical(&revision, scenario, lineup).unwrap())
+            .unwrap()
+            .len();
+    println!("tactical_mean_us={tactical_us:.2} tactical_bytes={tactical_bytes}");
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

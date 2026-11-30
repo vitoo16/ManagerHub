@@ -869,7 +869,7 @@ export default {
   "This is a source-bound hypothetical role-fit comparison, not confirmed club need, a transfer offer, a signing recommendation or match performance. No external player identity or native CA/PA is inferred.": "Đây là so sánh điểm phù hợp vai trò giả định trong cùng file xuất. Chưa xác nhận nhu cầu CLB, lời đề nghị chuyển nhượng, quyết định ký hợp đồng hay hiệu suất thi đấu. Không suy diễn danh tính cầu thủ ở nguồn khác hoặc CA/PA gốc.",
   "Tactical projection": "Mô hình chiến thuật giả định",
   "Plan": "Phương án",
-  "Design your own in-possession and defending positions. These are user-authored projections for the imported XI, not native FM2013 instructions or observed player movement.": "Tự thiết kế vị trí khi có bóng và khi phòng ngự. Đây là phương án giả định do bạn thiết lập cho đội hình từ dữ liệu đã nhập, không phải chỉ dẫn gốc của FM2013 hay chuyển động cầu thủ quan sát được.",
+  "Design your own in-possession and defending positions. These are user-authored projections for the current XI, not native FM2013 instructions or observed player movement.": "Tự thiết kế vị trí khi có bóng và khi phòng ngự. Đây là phương án giả định do bạn thiết lập cho đội hình hiện tại, không phải chỉ dẫn gốc của FM2013 hay chuyển động cầu thủ quan sát được.",
   "Save tactical scenarios": "Lưu phương án chiến thuật",
   "Restore tactical scenarios": "Khôi phục phương án chiến thuật",
   "Forget tactical scenarios": "Xóa phương án chiến thuật đã lưu",

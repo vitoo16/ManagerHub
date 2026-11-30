@@ -170,9 +170,18 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
             String::new(),
         )
         .unwrap();
+    let scenario = tactical_scenario();
+    let lineup = tactical_lineup(&json!(squad)["solutions"][0]);
+    let tactical = session
+        .tactical(
+            id,
+            serde_json::from_value(scenario.clone()).unwrap(),
+            lineup,
+        )
+        .unwrap();
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
-        "selection": selection, "squad":squad, "squadPlans": {"A":plans[0],"B":plans[1]}, "squadCandidates":candidates, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
+        "selection": selection, "squad":squad, "squadPlans": {"A":plans[0],"B":plans[1]}, "squadCandidates":candidates, "tactical":tactical,"tacticalScenario":scenario, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
         "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews, "ability": ability, "abilityPreview": ability_preview, "developmentSource": development_source, "development": development, "developmentPair":pair, "developmentRequest":request,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
@@ -2465,5 +2474,129 @@ fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
         session.squad(&undo, plans),
         Err(SessionError::InvalidQuery)
     ));
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+fn tactical_scenario() -> Value {
+    json!({"formation":"4-3-3","placements":{"possession":{"lb":{"x":2,"y":5},"rb":{"x":18,"y":5},"lcm":{"x":10,"y":7},"cm":{"x":10,"y":7},"rcm":{"x":10,"y":7}},"defending":{"lcb":{"x":1,"y":15},"rcb":{"x":19,"y":15}}},"instructions":{"width":"balanced","tempo":"balanced","pressing":"low","defensiveLine":"high"}})
+}
+
+fn tactical_lineup(solution: &Value) -> std::collections::BTreeMap<String, String> {
+    solution["lineup"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["slot"]["id"].as_str().unwrap().to_owned(),
+                row["playerId"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn native_tactical_rejects_invalid_xi_stale_revision_and_non_visible_player() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftEntity, DraftInput};
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&id, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let scenario = || serde_json::from_value(tactical_scenario()).unwrap();
+    let squad = json!(session.squad(&id, default_squad_plans()).unwrap());
+    let lineup = tactical_lineup(&squad["solutions"][0]);
+    assert_eq!(lineup.len(), 11);
+    let report = json!(session.tactical(&id, scenario(), lineup.clone()).unwrap());
+    assert_eq!(report["report"]["complete"], true);
+    assert!(report["report"]["alternatives"].as_array().unwrap().len() >= 3);
+    assert_eq!(
+        json!(
+            session
+                .tactical(&id, scenario(), Default::default())
+                .unwrap()
+        )["report"]["complete"],
+        false
+    );
+    let mut invalid = lineup.clone();
+    let gk = invalid["gk"].clone();
+    invalid.insert("st".into(), gk.clone());
+    assert!(matches!(
+        session.tactical(&id, scenario(), invalid),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut invalid = lineup.clone();
+    invalid.insert("st".into(), "foreign:1000".into());
+    assert!(matches!(
+        session.tactical(&id, scenario(), invalid),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut invalid = lineup.clone();
+    invalid.remove("st");
+    assert!(matches!(
+        session.tactical(&id, scenario(), invalid),
+        Err(SessionError::InvalidQuery)
+    ));
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.tactical(&id, scenario(), lineup.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let uid = gk.split_once(':').unwrap().1.parse().unwrap();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid,
+                    field: "positions.ST".into(),
+                    value: DraftValue::Number(20),
+                },
+            ],
+        )
+        .unwrap();
+    assert!(
+        session
+            .tactical(&editor, scenario(), lineup.clone())
+            .is_ok()
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.tactical(&applied, scenario(), lineup.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let after = json!(session.tactical(&realism, scenario(), lineup).unwrap());
+    assert_eq!(after["report"], report["report"]);
+    assert_wire_contract(&mut session, &fixtures);
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

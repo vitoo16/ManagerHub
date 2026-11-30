@@ -3,7 +3,7 @@ import { setAppLocale } from './i18n';
 import { useTranslation } from 'react-i18next';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultSquadPlans, type SquadPlanKey, type SquadPlans } from '@managerhub/domain/squad-plan-state';
-import { defaultTacticalScenarios, tacticalScenarioForFormation } from '@managerhub/domain/tactical-state';
+import { defaultTacticalScenarios, tacticalScenarioForFormation, type TacticalAdjustmentHistory } from '@managerhub/domain/tactical-state';
 import type { TacticalScenarios } from '@managerhub/domain/tactical-scenarios';
 import type { SaveIdentity, WorkspaceKey } from '@managerhub/domain/types';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
@@ -189,11 +189,11 @@ export default function App() {
   const [scoutShortlistIds, setScoutShortlistIds] = useState<string[]>([]);
   const nativeSquadScope = nativeSelection ? nativeSelection.sessionId + ':' + (nativeSelection.context.managedClub?.uid ?? 'all') : null;
   const [nativeSquadState, setNativeSquadState] = useState(() => ({
-    scope: nativeSquadScope, plans: createDefaultSquadPlans(), active: 'A' as SquadPlanKey
+    scope: nativeSquadScope, plans: createDefaultSquadPlans(), active: 'A' as SquadPlanKey, scenarios:defaultTacticalScenarios(), history:{} as TacticalAdjustmentHistory
   }));
   useEffect(() => {
     setNativeSquadState(previous => previous.scope === nativeSquadScope ? previous :
-      {scope:nativeSquadScope, plans:createDefaultSquadPlans(), active:'A'});
+      {scope:nativeSquadScope, plans:createDefaultSquadPlans(), active:'A', scenarios:defaultTacticalScenarios(),history:{}});
   }, [nativeSquadScope]);
   const [squadPlans, setSquadPlans] = useState<SquadPlans>(createDefaultSquadPlans);
   const [tacticalScenarios, setTacticalScenarios] = useState<TacticalScenarios>(defaultTacticalScenarios);
@@ -949,9 +949,19 @@ export default function App() {
           <div data-animate="workspace">
             <Suspense fallback={<WorkspaceLoading/>}>
               <NativeSquadWorkspace key={nativeSquadScope} selected={nativeSelection}
-                plans={nativeSquadState.plans} active={nativeSquadState.active}
-                setPlans={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
-                  {...previous,plans:typeof change === 'function' ? change(previous.plans) : change})}
+                plans={nativeSquadState.plans} active={nativeSquadState.active} scenarios={nativeSquadState.scenarios} history={nativeSquadState.history}
+                setScenarios={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,scenarios:typeof change === 'function' ? change(previous.scenarios) : change})}
+                setHistory={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,history:typeof change === 'function' ? change(previous.history) : change})}
+                setPlans={change => setNativeSquadState(previous => {
+                    if (previous.scope !== nativeSquadScope) return previous;
+                    const plans = typeof change === 'function' ? change(previous.plans) : change;
+                    return {...previous,plans,scenarios:{
+                      A:tacticalScenarioForFormation(previous.scenarios.A,plans.A.formation),
+                      B:tacticalScenarioForFormation(previous.scenarios.B,plans.B.formation)
+                    }};
+                  })}
                 setActive={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
                   {...previous,active:typeof change === 'function' ? change(previous.active) : change})}/>
             </Suspense>

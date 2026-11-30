@@ -154,7 +154,7 @@
 .tactical-lab__phases>span{margin-left:auto;font-size:10px;color:var(--text-sub)}
 .tactical-lab__layout{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(280px,1fr);gap:15px;align-items:start}
 .tactical-lab__pitch{position:relative;aspect-ratio:9/10;min-height:470px;max-height:700px;overflow:hidden;border:1px solid #587f70;border-radius:13px;background:repeating-linear-gradient(0deg,#16372d 0px,#16372d 65px,#194337 65px,#194337 130px);isolation:isolate}
-.tactical-lab__player{position:absolute;z-index:2;display:grid;gap:3px;justify-items:center;align-content:center;min-width:51px;max-width:19%;min-height:48px;transform:translate(-50%,-50%);padding:4px 7px;border:1px solid #b4e7c2ad;border-radius:9px;background:#b3e1bd;color:#143a26;box-shadow:0 4px 16px #0005;cursor:grab;touch-action:none;user-select:none}
+.tactical-lab__player{position:absolute;z-index:2;display:grid;gap:3px;justify-items:center;align-content:center;width:clamp(60px,12%,76px);max-width:19%;min-height:48px;transform:translate(-50%,-50%);padding:4px 4px;border:1px solid #b4e7c2ad;border-radius:9px;background:#b3e1bd;color:#143a26;box-shadow:0 4px 16px #0005;cursor:grab;touch-action:none;user-select:none}
 .tactical-lab__player:active{cursor:grabbing}
 .tactical-lab__player[aria-pressed="true"]{outline:3px solid #f3d48a;outline-offset:2px}
 .tactical-lab__player:focus-visible{outline:3px solid #fff;outline-offset:3px}

@@ -248,3 +248,63 @@ impl SelectionSession {
         })
     }
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionTactical {
+    id: String,
+    club_uid: Option<i32>,
+    mode: ReadMode,
+    report: managerhub_domain::tactical::Report,
+}
+
+impl SelectionSession {
+    /// Only source-bound, unique, eligible player IDs for the selected revision can
+    /// enable collective diagnostics. Empty lineup represents an infeasible XI.
+    pub fn tactical(
+        &self,
+        id: &str,
+        scenario: managerhub_domain::tactical::Scenario,
+        lineup: std::collections::BTreeMap<String, String>,
+    ) -> Result<SessionTactical, SessionError> {
+        let active = self.active(id)?;
+        let club_uid = active.squad_club();
+        if !scenario.valid() || (!lineup.is_empty() && lineup.len() != 11) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for (slot_id, player_id) in &lineup {
+            let slot = slots(scenario.formation)
+                .iter()
+                .find(|slot| &slot.id == slot_id)
+                .ok_or(SessionError::InvalidQuery)?;
+            let uid = player_id
+                .split_once(':')
+                .and_then(|(_, uid)| uid.parse::<i32>().ok())
+                .filter(|uid| active.player_id(*uid) == *player_id && seen.insert(*uid))
+                .ok_or(SessionError::InvalidQuery)?;
+            let football = active
+                .football(uid)
+                .filter(|p| club_uid.is_none() || p.source.identity.club_uid == club_uid)
+                .ok_or(SessionError::InvalidQuery)?;
+            if candidate(
+                slot,
+                player_id.clone(),
+                "",
+                &declared_positions(&football.position_summary()),
+                |key| football.attribute(key),
+            )
+            .is_none_or(|c| c.coverage < 0.65)
+            {
+                return Err(SessionError::InvalidQuery);
+            }
+        }
+        Ok(SessionTactical {
+            id: id.to_owned(),
+            club_uid,
+            mode: active.selection.context.mode,
+            report: managerhub_domain::tactical::analyze(&scenario, !lineup.is_empty())
+                .ok_or(SessionError::InvalidQuery)?,
+        })
+    }
+}

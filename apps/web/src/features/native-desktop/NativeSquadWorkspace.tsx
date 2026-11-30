@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
-import { type SquadPlanKey, type SquadPlans } from '@managerhub/domain';
+import { type SquadPlanKey, type SquadPlans, type TacticalScenarios } from '@managerhub/domain';
 import { Button, Icon, SectionTabs, Surface } from '@managerhub/ui';
+import type { TacticalAdjustmentHistory } from '@managerhub/domain/tactical-state';
 import type { NativeSourceSelection } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import type { NativeSquad } from './native-squad-contract';
@@ -15,12 +16,13 @@ import SquadReportActions from '../squad-planner/components/SquadReportActions';
 import '../../i18n/register-workbench-i18n';
 import '../../squad-workspace.css';
 
+const TacticalLab = lazy(() => import('../squad-planner/components/TacticalLab'));
 const NativeSquadConstraints = lazy(() => import('./NativeSquadConstraints'));
 const PositionCoverageTable = lazy(() => import('../squad-planner/components/PositionCoverageTable'));
 const ScenarioComparison = lazy(() => import('../squad-planner/components/ScenarioComparison'));
 const SECTIONS = [
   {id:'lineup',label:'Starting eleven'}, {id:'constraints',label:'Adjust squad'},
-  {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}
+  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}
 ] as const;
 type Section = typeof SECTIONS[number]['id'];
 
@@ -30,10 +32,14 @@ type Props = {
   active: SquadPlanKey;
   setPlans: Dispatch<SetStateAction<SquadPlans>>;
   setActive: Dispatch<SetStateAction<SquadPlanKey>>;
+  scenarios:TacticalScenarios;
+  setScenarios:Dispatch<SetStateAction<TacticalScenarios>>;
+  history:TacticalAdjustmentHistory;
+  setHistory:Dispatch<SetStateAction<TacticalAdjustmentHistory>>;
 };
 type Result = {id:string;plans:SquadPlans;data?:NativeSquad;error?:string};
 
-export default function NativeSquadWorkspace({selected,plans,active,setPlans,setActive}: Props) {
+export default function NativeSquadWorkspace({selected,plans,active,setPlans,setActive,scenarios,setScenarios,history,setHistory}: Props) {
   const {t} = useTranslation();
   const sectionId = useId();
   const [section,setSection] = useState<Section>('lineup');
@@ -96,12 +102,14 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
         {section==='lineup' && solution && <div className="squad-workspace-grid"><TacticalPitch solution={solution}/><LineupResults solution={solution}/></div>}
         {section==='constraints' && <NativeSquadConstraints selected={selected} plan={plan} solution={solution}
           busy={pending} onPin={onPin} onExclude={onExclude} onClear={reset}/>}
+        {section==='tactics' && <TacticalLab native={selected} plans={plans} active={active} solution={solution}
+          scenarios={scenarios} setScenarios={setScenarios} history={history} setHistory={setHistory}/>}
         {section==='compare' && data && <ScenarioComparison left={data.solutions.A} right={data.solutions.B} comparison={data.comparison}/>}
         {section==='coverage' && solution && <PositionCoverageTable solution={solution}/>}
       </Suspense>
     </div>
     {data && <SquadReportActions dataset={reportSource} solutions={data.solutions}/>}
     <div className="coverage-note"><Icon name="shield" size={17}/><p>{t("Plans A and B stay available while you browse this session. Role-fit estimates don't include match fitness, chemistry or hidden CA and PA.")}</p></div>
-    <p className="module-disclaimer">{t('Native tactical diagnostics, saved plan library and other squad modules are still being migrated.')}</p>
+    <p className="module-disclaimer">{t('Native saved lineup library, device storage and remaining squad modules are still being migrated.')}</p>
   </div>;
 }

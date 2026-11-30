@@ -3,9 +3,12 @@ import AxeBuilder from '@axe-core/playwright';
 import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
 import { FORMATIONS, declaredPositions, eligibleSlotCandidates, optimizeSquad, type FormationId, type SquadConstraints } from '../../packages/domain/src/squad-optimizer';
 import { compareSquadScenarios } from '../../packages/domain/src/squad-scenarios';
+import { nativeTacticalOracle } from '../native/tactical-oracle.mjs';
+import type { TacticalScenario } from '../../packages/domain/src/tactical-scenarios';
 import type { PlayerExport } from '../../packages/domain/src/player-import';
 
 test('native squad plans share the source, keep A/B separate, search bounded candidates and export', async ({page}, testInfo) => {
+  test.setTimeout(60_000);
   const sourceId = 'a'.repeat(64);
   const positions = ['GK','LB','CB','CB','RB','CM','CM','CM','LW','ST','RW','GK','DM','DM','AM (C)'];
   const roster = positions.map((position,i)=>({
@@ -14,13 +17,22 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   })) as PlayerExport[];
   type Plan = SquadConstraints & {formation:FormationId};
   const calls:string[]=[];
-  await page.exposeFunction('__mhSquadOracle', (command:string,args:{plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string},context:{id:string;mode:string;clubUid:number|null})=>{
+  await page.exposeFunction('__mhSquadOracle', (command:string,args:{plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
     calls.push(command);
     const rows=context.clubUid===null || context.clubUid===9001 ? roster : [];
     if(command==='query_native_squad') {
       const solutions=args.plans!.map(plan=>optimizeSquad(rows,plan.formation,plan));
       return {...context,total:rows.length,unknownPositions:rows.filter(p=>declaredPositions(p.position).size===0).length,solutions,
         comparison:compareSquadScenarios(solutions[0]!,solutions[1]!)};
+    }
+    if(command==='query_native_tactical') {
+      const scenario=args.scenario!;
+      const lineup=args.lineup!;
+      const complete=Object.keys(lineup).length===11;
+      const solution=complete?{formation:scenario.formation,complete,lineup:FORMATIONS[scenario.formation].map(slot=>({
+        slot,playerId:lineup[slot.id],name:rows.find(p=>p.id===lineup[slot.id])!.name,roleScore:80,coverage:1
+      })),diagnostics:[],averageRoleScore:80,reason:null,model:'role-fit-heuristic-v1'}:null;
+      return {...context,report:nativeTacticalOracle(scenario,solution)};
     }
     const slot=FORMATIONS[args.formation!].find(item=>item.id===args.slotId);
     const search=args.search??'';
@@ -53,7 +65,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
             draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
           return selected;
         }
-        if(command==='query_native_squad'||command==='query_native_squad_candidates'){
+        if(command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'){
           const query=(window as unknown as {__mhSquadOracle:(command:string,args:object,context:object)=>Promise<unknown>}).__mhSquadOracle;
           return await query(command,args,{id:selected.id,mode:selected.context.mode,clubUid:selected.context.managedClub?.uid??null});
         }
@@ -117,6 +129,50 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   expect(calls.filter(command=>command==='query_native_squad').length).toBeGreaterThan(3);
   expect(calls).toContain('query_native_squad_candidates');
 
+  await workspace.getByRole('tab',{name:'Tactical Lab',exact:true}).click();
+  const lab=workspace.getByRole('region',{name:'Tactical Lab'});
+  await lab.getByRole('button',{name:'Defending',exact:true}).click();
+  await lab.getByLabel('Proposed defensive line').selectOption('high');
+  await lab.getByLabel('Proposed pressing').selectOption('low');
+  const diagnostics=lab.getByRole('region',{name:'Tactical diagnostics'});
+  await expect(diagnostics.getByText('High line with low pressing',{exact:true})).toBeVisible();
+  await lab.getByRole('button',{name:'In possession',exact:true}).click();
+  const left=lab.locator('[data-slot="lb"]');
+  for(let i=0;i<4;i++) await left.press('ArrowUp');
+  await lab.getByRole('tab',{name:'Role partnerships',exact:true}).click();
+  const roles=lab.getByRole('region',{name:'Role partnerships'});
+  await expect(roles.getByText('Advancing wing-back and winger share a flank',{exact:true})).toBeVisible();
+  await lab.getByRole('tab',{name:'Tactical advisor',exact:true}).click();
+  const advisor=lab.getByRole('region',{name:'Tactical advisor'});
+  await advisor.getByRole('button',{name:'Apply suggested adjustment to High line with low pressing',exact:true}).click();
+  await lab.getByRole('button',{name:'Defending',exact:true}).click();
+  await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('balanced');
+  await workspace.getByRole('tab',{name:'Starting eleven'}).click();
+  await workspace.getByRole('tab',{name:'Tactical Lab',exact:true}).click();
+  await lab.getByRole('button',{name:'Defending',exact:true}).click();
+  await expect(lab.getByRole('button',{name:'Undo last tactical adjustment'})).toBeEnabled();
+  await lab.getByRole('button',{name:'Undo last tactical adjustment'}).click();
+  await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');
+  await workspace.getByRole('button',{name:'Plan B',exact:true}).click();
+  await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('balanced');
+  await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
+  await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');
+  await lab.getByRole('button',{name:'Save tactical scenarios'}).click();
+  await expect(lab.getByText('Tactical scenarios A and B saved on this device.',{exact:true})).toBeVisible();
+  await lab.getByRole('button',{name:'Reset tactical plan'}).click();
+  await lab.getByRole('button',{name:'Restore tactical scenarios'}).click();
+  await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');
+  await expect(diagnostics.getByText('High line with low pressing',{exact:true})).toBeVisible();
+  const reportDownload=page.waitForEvent('download');
+  await lab.getByRole('button',{name:'Export tactical plan as CSV'}).click();
+  const tacticalCsv=await readFile((await (await reportDownload).path())!,'utf8');
+  expect(tacticalCsv).toContain('High line with low pressing');
+  expect(tacticalCsv).toContain('native source / heuristic XI');
+  expect(calls).toContain('query_native_tactical');
+  await lab.screenshot({path:testInfo.outputPath('native-tactical-dark-en.png')});
+  const tacticalAxe=await new AxeBuilder({page}).include('.tactical-lab').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(tacticalAxe.violations.map(v=>v.id)).toEqual([]);
+
   await workspace.getByRole('tab',{name:'Adjust squad'}).click();
   await workspace.getByRole('button',{name:'Search',exact:true}).click();
   await expect(workspace.getByRole('region',{name:'Squad candidates'})).toBeVisible();
@@ -129,4 +185,9 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await workspace.screenshot({path:testInfo.outputPath('native-constraints-light-vi.png')});
   const light=await new AxeBuilder({page}).include('.native-squad-constraints').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(light.violations.map(v=>v.id)).toEqual([]);
+  await workspace.getByRole('tab',{name:'Phòng phân tích chiến thuật',exact:true}).click();
+  await expect(workspace.getByRole('region',{name:'Chẩn đoán chiến thuật'})).toBeVisible();
+  await workspace.locator('.tactical-lab').screenshot({path:testInfo.outputPath('native-tactical-light-vi.png')});
+  const tacticalLight=await new AxeBuilder({page}).include('.tactical-lab').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(tacticalLight.violations.map(v=>v.id)).toEqual([]);
 });

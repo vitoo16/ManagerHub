@@ -124,3 +124,16 @@ assert.throws(()=>parseNativeSquad({...value.squad,solutions:[{...value.squad.so
 const candidates = parseNativeSquadCandidates(value.squadCandidates,selection,'4-3-3','gk','');
 assert.equal(candidates.records.length,Math.min(60,candidates.total));
 assert.throws(()=>parseNativeSquadCandidates({...value.squadCandidates,mode:selection.context.mode==='realism'?'editor':'realism'},selection,'4-3-3','gk',''));
+
+const {parseNativeTactical} = await import('../../apps/web/src/features/native-desktop/native-tactical-contract.ts');
+const {nativeTacticalOracle} = await import('./tactical-oracle.mjs');
+const {diagnoseTacticalScenario} = await import('../../packages/domain/src/tactical-diagnostics.ts');
+const {analyzeRoleInteractions} = await import('../../packages/domain/src/role-interactions.ts');
+const {previewTacticalAlternatives} = await import('../../packages/domain/src/tactical-advisor.ts');
+const tactical = parseNativeTactical(value.tactical,selection,value.tacticalScenario,squad.solutions.A);
+assert.deepEqual(value.tactical.report,nativeTacticalOracle(value.tacticalScenario,squad.solutions.A));
+assert.deepEqual(tactical.shape,diagnoseTacticalScenario(value.tacticalScenario,squad.solutions.A));
+assert.deepEqual(tactical.roles,{...analyzeRoleInteractions(value.tacticalScenario,squad.solutions.A),source:'native-save-and-manager-scenario'});
+assert.deepEqual(tactical.advisor,previewTacticalAlternatives(value.tacticalScenario,squad.solutions.A));
+assert.throws(()=>parseNativeTactical({...value.tactical,id:'99999'},selection,value.tacticalScenario,squad.solutions.A));
+assert.throws(()=>parseNativeTactical({...value.tactical,report:{...value.tactical.report,actualCa:123}},selection,value.tacticalScenario,squad.solutions.A));

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { DevelopmentRoleTarget, DevelopmentScenario, FormationId, SquadPlans } from '@managerhub/domain';
+import type { DevelopmentRoleTarget, DevelopmentScenario, FormationId, SquadPlans, SquadSolution, TacticalScenario } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery, type NativeSourceSelection } from './native-contract';
@@ -42,6 +42,11 @@ export const nativeSelection = {
   squad: async (selected: NativeSourceSelection, plans: SquadPlans) => {
     const { parseNativeSquad } = await import('./native-squad-contract');
     return parseNativeSquad(await invoke<unknown>('query_native_squad', { id:selected.id, plans:[plans.A,plans.B] }), selected, plans);
+  },
+  tactical: async (selected: NativeSourceSelection, scenario: TacticalScenario, solution: SquadSolution) => {
+    const { parseNativeTactical } = await import('./native-tactical-contract');
+    const lineup = solution.complete ? Object.fromEntries(solution.lineup.map(item=>[item.slot.id,item.playerId])) : {};
+    return parseNativeTactical(await invoke<unknown>('query_native_tactical', {id:selected.id,scenario,lineup}), selected, scenario, solution);
   },
   squadCandidates: async (selected: NativeSourceSelection, formation: FormationId, slotId: string | null, search: string) => {
     const { parseNativeSquadCandidates } = await import('./native-squad-contract');

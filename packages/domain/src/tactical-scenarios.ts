@@ -1,3 +1,4 @@
+import { localContentSha256 } from './local-content-hash';
 import type { PlayerDataset } from './player-import';
 import { FORMATIONS, type FormationId } from './squad-optimizer';
 import { squadDatasetSha256 } from './squad-plan-library';
@@ -20,6 +21,12 @@ export interface TacticalScenario {
   readonly instructions: TacticalInstructions;
 }
 export type TacticalScenarios = Readonly<Record<SquadPlanKey, TacticalScenario>>;
+
+/** Compact, mode-independent native binding; never serializes an entire roster. */
+export function nativeTacticalSourceDigest(sourceSha256: string, clubUid: number | null): Promise<string> {
+  if (!/^[a-f0-9]{64}$/u.test(sourceSha256) || (clubUid !== null && !Number.isInteger(clubUid))) throw new Error('invalid_tactical_source');
+  return localContentSha256({source:'native-save',sourceSha256,clubUid},256);
+}
 
 export const TACTICAL_SCHEMA = 'managerhub.tactical-scenarios.v1' as const;
 export const TACTICAL_STORAGE_PREFIX = 'mh.tactical-scenarios.v1:';
@@ -57,7 +64,7 @@ function exact(value: unknown, keys: readonly string[]): value is Record<string,
   return isObject(value) && Reflect.ownKeys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
-function canonicalScenario(value: unknown, formation: FormationId): TacticalScenario {
+export function canonicalScenario(value: unknown, formation: FormationId): TacticalScenario {
   if (!exact(value, ['formation', 'placements', 'instructions']) || value.formation !== formation ||
     !exact(value.placements, ['possession', 'defending']) ||
     !exact(value.instructions, ['width', 'tempo', 'pressing', 'defensiveLine'])) throw new Error('invalid_tactical_scenario');
@@ -106,14 +113,15 @@ export interface SavedTacticalScenarios {
   readonly scenarios: TacticalScenarios;
 }
 
-export async function makeSavedTacticalScenarios(
-  dataset: PlayerDataset, scenarios: TacticalScenarios, plans: SquadPlans,
+export function makeSavedTacticalScenariosForDigest(
+  digest: string, scenarios: TacticalScenarios, plans: SquadPlans,
   savedAt = new Date().toISOString()
-): Promise<SavedTacticalScenarios> {
+): SavedTacticalScenarios {
+  if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error('invalid_tactical_digest');
   if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) throw new Error('invalid_saved_time');
   const saved: SavedTacticalScenarios = {
     schema: TACTICAL_SCHEMA,
-    datasetSha256: await squadDatasetSha256(dataset),
+    datasetSha256: digest,
     savedAt,
     scenarios: canonicalScenarios(scenarios, plans)
   };
@@ -121,9 +129,15 @@ export async function makeSavedTacticalScenarios(
   return saved;
 }
 
-export async function restoreSavedTacticalScenarios(
-  raw: string, dataset: PlayerDataset, plans: SquadPlans
+export async function makeSavedTacticalScenarios(
+  dataset: PlayerDataset, scenarios: TacticalScenarios, plans: SquadPlans, savedAt = new Date().toISOString()
 ): Promise<SavedTacticalScenarios> {
+  return makeSavedTacticalScenariosForDigest(await squadDatasetSha256(dataset), scenarios, plans, savedAt);
+}
+
+export function restoreSavedTacticalScenariosForDigest(
+  raw: string, digest: string, plans: SquadPlans
+): SavedTacticalScenarios {
   if (raw.length === 0 || raw.length > MAX_JSON) throw new Error('invalid_tactical_scenarios');
   const value: unknown = JSON.parse(raw);
   if (!exact(value, ['schema', 'datasetSha256', 'savedAt', 'scenarios']) ||
@@ -132,10 +146,15 @@ export async function restoreSavedTacticalScenarios(
     typeof value.savedAt !== 'string' || value.savedAt.length > 40 ||
     !Number.isFinite(Date.parse(value.savedAt)) ||
     new Date(value.savedAt).toISOString() !== value.savedAt) throw new Error('invalid_tactical_scenarios');
-  const digest = await squadDatasetSha256(dataset);
   if (value.datasetSha256 !== digest) throw new Error('different_player_export');
   return {
     schema: TACTICAL_SCHEMA, datasetSha256: digest, savedAt: value.savedAt,
     scenarios: canonicalScenarios(value.scenarios, plans)
   };
+}
+
+export async function restoreSavedTacticalScenarios(
+  raw: string, dataset: PlayerDataset, plans: SquadPlans
+): Promise<SavedTacticalScenarios> {
+  return restoreSavedTacticalScenariosForDigest(raw, await squadDatasetSha256(dataset), plans);
 }

@@ -15,6 +15,7 @@
     "allow-query-native-ability-budget",
     "allow-query-native-squad",
     "allow-query-native-squad-candidates",
+    "allow-query-native-tactical",
     "allow-query-native-development-source",
     "allow-query-native-development",
     "allow-query-native-detail",
