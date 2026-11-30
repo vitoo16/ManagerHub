@@ -12,14 +12,23 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
   return <>
     <p>{t(active.mode === 'editor' ? 'Decoded Editor values are read-only; native writing is disabled.' : 'Public details only; CA/PA and private fields remain unavailable.')}</p>
     <dl className="native-save-selection__facts">
+      <dt>{t('Primary nation')}</dt><dd>{person.primaryNationName ?? person.primaryNationUid ?? '—'}</dd>
+      <dt>{t('Club')}</dt><dd>{person.clubName ?? person.identity.clubUid ?? '—'}</dd>
       <dt>{t('Birth date')}</dt><dd>{person.birthDate ?? '—'}</dd>
       <dt>{t('Age')}</dt><dd>{person.calendarAge ?? '—'}</dd>
       <dt>{t('Weekly wage')}</dt><dd>{formatCurrencyGbp(person.contract?.weeklyWageGbp)}</dd>
       <dt>{t('Contract expiry')}</dt><dd>{person.contract?.expiresAt ?? '—'}</dd>
+      <dt>{t('Joined date')}</dt><dd>{person.contract?.joinedAt ?? '—'}</dd>
+      {active.kind === 'staff' && <>
+        <dt>{t('Human manager')}</dt><dd>{t(active.record.isHuman ? 'Yes' : 'No')}</dd>
+        <dt>{t('Job code')}</dt><dd>{person.contract?.jobType ?? '—'}</dd>
+      </>}
       {active.kind === 'player' && <>
         <dt>{t('Birth city')}</dt><dd>{active.record.birthCityName ?? active.record.birthCityUid ?? '—'}</dd>
+        {active.record.isLoanedIn && <><dt>{t('On loan from')}</dt><dd>{active.record.parentClubName ?? active.record.parentClubUid ?? '—'}</dd></>}
         <dt>{t('Position')}</dt><dd>{active.record.positionSummary}</dd>
         <dt>{t('Market value')}</dt><dd>{formatCurrencyGbp(active.record.marketValueGbp)}</dd>
+        <dt>{t('Morale')}</dt><dd>{active.record.morale ?? '—'}</dd>
         <dt>{t('Height / Weight')}</dt><dd>{active.record.heightCm ?? '—'} cm / {active.record.weightKg ?? '—'} kg</dd>
         <dt>{t('Preferred feet')}</dt><dd>{t('Left / Right')}: {active.record.leftFoot} / {active.record.rightFoot}</dd>
         <dt>{t('Squad number')}</dt><dd>{person.contract?.squadNumber ?? '—'}</dd>
@@ -27,6 +36,14 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
         <dt>{t('International goals')}</dt><dd>{active.record.intGoals}</dd>
       </>}
     </dl>
+    <details><summary>{t('Source names')}</summary>
+      <dl className="native-save-selection__facts">
+        <dt>{t('First name')}</dt><dd>{person.firstName || '—'}</dd>
+        <dt>{t('Last name')}</dt><dd>{person.lastName || '—'}</dd>
+        <dt>{t('Common name')}</dt><dd>{person.commonName ?? '—'}</dd>
+        {active.kind === 'player' && <><dt>{t('Full name')}</dt><dd>{active.record.fullName || '—'}</dd></>}
+      </dl>
+    </details>
     {active.mode === 'editor' && active.record.private && <details>
       <summary>{t('Ability & Reputation')}</summary>
       <dl className="native-save-selection__facts">

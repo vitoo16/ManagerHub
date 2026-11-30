@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -22,7 +22,9 @@ use entity_data::{
     OrganizationCounts, OrganizationIndex, OrganizationRows, RawClub, RawStadium, RawTeam,
 };
 use layout::{ClubBase, RawPersonBiography};
-use person_data::{Biography, PersonJob, PlayerBody, PlayerFacts, StaffBody, StaffFacts};
+use person_data::{
+    Biography, PersonJob, PersonNames, PlayerBody, PlayerFacts, StaffBody, StaffFacts,
+};
 pub use person_data::{PlayerDetail, ReadMode, StaffDetail};
 pub use query::{IdentityQuery, IdentitySort, QueryPage};
 use reader::{GameReader, RecordId};
@@ -97,6 +99,8 @@ struct IndexedFacts<T> {
     identities: Vec<EntityIdentity>,
     facts: Vec<T>,
     name_order: OnceLock<Vec<u32>>,
+    club_uid_order: OnceLock<Vec<u32>>,
+    club_name_order: OnceLock<Vec<u32>>,
 }
 
 impl<T> IndexedFacts<T> {
@@ -106,6 +110,8 @@ impl<T> IndexedFacts<T> {
             identities,
             facts,
             name_order: OnceLock::new(),
+            club_uid_order: OnceLock::new(),
+            club_name_order: OnceLock::new(),
         })
     }
 
@@ -263,9 +269,9 @@ struct IndexBuilder {
     stadiums: Vec<RawStadium>,
     teams: Vec<RawTeam>,
     persons: Vec<RawPerson>,
-    first_names: HashMap<i32, String>,
-    second_names: HashMap<i32, String>,
-    common_names: HashMap<i32, String>,
+    first_names: HashMap<i32, Arc<str>>,
+    second_names: HashMap<i32, Arc<str>>,
+    common_names: HashMap<i32, Arc<str>>,
     cities: Vec<RecordId>,
     playing_rows: HashMap<i32, [u8; 69]>,
     personality_rows: HashMap<i32, [u8; 8]>,
@@ -353,9 +359,10 @@ impl IndexBuilder {
             for _ in 0..count {
                 r.u8()?;
                 let name = r.string()?;
+                check_identity_name(&name)?;
                 self.account_text(name.len())?;
                 r.skip(12)?;
-                if names.insert(r.record()?.row_id, name).is_some() {
+                if names.insert(r.record()?.row_id, Arc::from(name)).is_some() {
                     return Err(DecodeError::CorruptDatabase);
                 }
             }
@@ -375,6 +382,7 @@ impl IndexBuilder {
             let tag = r.u8()?;
             if let Some(person) = layout::read_person(r, tag)? {
                 self.account_records(1)?;
+                check_identity_name(&person.name.full_name)?;
                 self.account_text(person.name.full_name.len())?;
                 self.persons.push(person);
             }
@@ -476,9 +484,9 @@ impl IndexBuilder {
             }
         }
         // Join compact person facts by source row ID exactly once during open.
-        for person in std::mem::take(&mut self.persons) {
+        for mut person in std::mem::take(&mut self.persons) {
             check_cancel()?;
-            let name =
+            let (name, names) =
                 person
                     .name
                     .resolve(&self.first_names, &self.second_names, &self.common_names);
@@ -487,6 +495,8 @@ impl IndexBuilder {
                 .flatten();
             let club_uid = team.and_then(|(_, club, _)| *club);
             let bio = Biography {
+                person_tag: person.tag as u8,
+                names: Arc::new(names),
                 birth_date: person.name.birth_date,
                 nation_uid: nation_by_row.get(&person.name.nation_row_id).copied(),
                 birth_city_uid: (person.name.birth_city_row_id >= 0)
@@ -516,7 +526,7 @@ impl IndexBuilder {
                     })
                     .flatten();
                 player = Some(PlayerFacts {
-                    biography: bio,
+                    biography: bio.clone(),
                     body,
                     playing: *playing,
                     personality,
@@ -528,7 +538,7 @@ impl IndexBuilder {
                 });
             }
             let staff_facts = person.staff.map(|body| StaffFacts {
-                biography: bio,
+                biography: bio.clone(),
                 body,
                 attributes: (body.non_playing_row_id >= 0)
                     .then(|| self.staff_rows.get(&body.non_playing_row_id).copied())
@@ -696,33 +706,44 @@ fn identity(ids: RecordId, name: Option<String>, club_uid: Option<i32>) -> Entit
 
 impl RawPersonBiography {
     fn resolve(
-        &self,
-        first_names: &HashMap<i32, String>,
-        second_names: &HashMap<i32, String>,
-        common_names: &HashMap<i32, String>,
-    ) -> String {
-        let first = first_names
-            .get(&(self.first_name_row_id as i32))
-            .map_or("", String::as_str);
-        let last = second_names
-            .get(&(self.second_name_row_id as i32))
-            .map_or("", String::as_str);
-        if self.common_name_row_id >= 0
-            && let Some(name) = common_names
-                .get(&(self.common_name_row_id as i32))
-                .and_then(|name| nonempty(name.trim()))
-        {
-            return name.to_owned();
-        }
-        let mut joined = String::with_capacity(first.len() + last.len() + 1);
-        joined.push_str(first);
-        if !first.is_empty() && !last.is_empty() {
-            joined.push(' ');
-        }
-        joined.push_str(last);
-        first_nonempty(joined.trim(), self.full_name.trim()).map_or_else(
-            || format!("Person #{}", self.first_name_row_id),
-            str::to_owned,
+        &mut self,
+        first_names: &HashMap<i32, Arc<str>>,
+        second_names: &HashMap<i32, Arc<str>>,
+        common_names: &HashMap<i32, Arc<str>>,
+    ) -> (String, PersonNames) {
+        let first = first_names.get(&(self.first_name_row_id as i32)).cloned();
+        let last = second_names.get(&(self.second_name_row_id as i32)).cloned();
+        let common = (self.common_name_row_id >= 0)
+            .then(|| common_names.get(&(self.common_name_row_id as i32)))
+            .flatten()
+            .filter(|name| !name.trim().is_empty())
+            .cloned();
+        let display = if let Some(name) = &common {
+            name.trim().to_owned()
+        } else {
+            let first = first.as_deref().unwrap_or("");
+            let last = last.as_deref().unwrap_or("");
+            let mut joined = String::with_capacity(first.len() + last.len() + 1);
+            joined.push_str(first);
+            if !first.is_empty() && !last.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(last);
+            first_nonempty(joined.trim(), self.full_name.trim()).map_or_else(
+                || format!("Person #{}", self.first_name_row_id),
+                str::to_owned,
+            )
+        };
+        let full = (!self.full_name.is_empty() && self.full_name != display)
+            .then(|| std::mem::take(&mut self.full_name));
+        (
+            display,
+            PersonNames {
+                first,
+                last,
+                common,
+                full,
+            },
         )
     }
 }

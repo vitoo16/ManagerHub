@@ -217,6 +217,12 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
                             .unwrap();
                     for key in [
                         "identity",
+                        "personTag",
+                        "firstName",
+                        "lastName",
+                        "commonName",
+                        "clubName",
+                        "primaryNationName",
                         "birthDate",
                         "calendarAge",
                         "primaryNationUid",
@@ -239,6 +245,13 @@ fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
                             editor["contract"][actual_key],
                             expected_detail[expected_key]
                         );
+                    }
+                    if !editor["contract"].is_null() {
+                        assert_eq!(
+                            editor["contract"]["clubUid"],
+                            expected_detail["identity"]["clubUid"]
+                        );
+                        assert_eq!(editor["contract"]["clubName"], expected_detail["clubName"]);
                     }
                     let realism =
                         serde_json::to_value(index.staff_detail(uid, ReadMode::Realism).unwrap())
@@ -744,6 +757,51 @@ fn public_queries_are_bounded_filtered_and_deterministic() {
             assert_eq!(page.query, query);
             let next = session.query(&id, kind, query, 1, 2).unwrap();
             assert_eq!(next.records, expected[1..expected.len().min(3)]);
+        }
+    }
+    for kind in [EntityKind::Player, EntityKind::Staff, EntityKind::Team] {
+        let rows = session.page(&id, kind, 0, 100).unwrap().records;
+        let mut club_uids: Vec<i32> = rows.iter().filter_map(|row| row.club_uid).collect();
+        club_uids.push(i32::MIN);
+        club_uids.sort_unstable();
+        club_uids.dedup();
+        for club_uid in club_uids {
+            for sort in [
+                IdentitySort::UidAsc,
+                IdentitySort::UidDesc,
+                IdentitySort::NameAsc,
+                IdentitySort::NameDesc,
+            ] {
+                let mut expected: Vec<_> = rows
+                    .iter()
+                    .filter(|row| row.club_uid == Some(club_uid))
+                    .cloned()
+                    .collect();
+                if matches!(sort, IdentitySort::NameAsc | IdentitySort::NameDesc) {
+                    expected.sort_by_key(|row| {
+                        (row.name.as_deref().unwrap_or("").to_lowercase(), row.uid)
+                    });
+                }
+                if matches!(sort, IdentitySort::UidDesc | IdentitySort::NameDesc) {
+                    expected.reverse();
+                }
+                let query = IdentityQuery {
+                    club_uid: Some(club_uid),
+                    sort,
+                    ..Default::default()
+                };
+                let result = session.query(&id, kind, query.clone(), 0, 2).unwrap();
+                assert_eq!(result.total, expected.len());
+                assert_eq!(result.records, expected[..expected.len().min(2)]);
+                let end = session
+                    .query(&id, kind, query.clone(), expected.len(), 2)
+                    .unwrap();
+                assert!(end.records.is_empty());
+                assert!(matches!(
+                    session.query(&id, kind, query, expected.len() + 1, 2),
+                    Err(SessionError::InvalidQuery)
+                ));
+            }
         }
     }
     let rows = session

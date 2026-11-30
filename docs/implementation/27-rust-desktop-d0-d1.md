@@ -10,7 +10,7 @@
 |---|---|---|
 | D0 | Exact accepted source, scope/test inventory, Linux baseline, pinned toolchain | Partial: Windows baseline and browser execution blocked |
 | D1 | Single-window Tauri 2 host, existing React renderer, native picker/menu, local assets, read-only metadata IPC, installer config | Implementation candidate; Windows cross-target compile passed, Windows installer and UI smoke not run |
-| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation, Rust-owned mode/club and revisioned detail IPC | Partial: synthetic identity/person/organization/enrichment and context differential passed; remaining person/name fields, authoritative storage and module cutover pending |
+| D2 | Rust AFE v4 reader, structural traversal of 51 game_db tables, session-owned repository of seven entity types, bounded filtered identity pages, language enrichment, managed-human reconciliation, Rust-owned mode/club, revisioned detail IPC, source name/contract relationships and indexed roster queries | Partial: synthetic identity/person/organization/enrichment/context and roster differential passed; real-career storage acceptance and shared domain/module cutover pending |
 | D3–D6 | Existing React and TS product retained | Pending; no native writer, independent certification, or production release |
 
 No module is promoted to Complete. The previous branch for PR #135 was left unchanged; it is not part of accepted main.
@@ -299,3 +299,46 @@ Same 10k/50k/150k synthetic career series, three runs each on Linux x64. Include
 ### Remaining and acceptance
 
 D2 still needs remaining observed person/name metadata and full module consumers on the native authoritative query layer; storage/career-switch/process-tree acceptance remains pending. D0/D1 actual Windows package/launch, D3 canonical domain/role/optimizer and sparse draft transaction migration, legacy artifact migration, D4 writer implementation, D5 independent exact-build/field game certification and explicit consent, and D6 full Windows Release remain open. No changes to all 27 modules/seven phases' acceptance status; no real save modified.
+
+## D2 — Native person metadata and indexed club rosters (PR #137)
+
+Seventh implementation slice (2026-12-01), continued on candidate branch `feat/rust-desktop-d0-d1` from `f9b296dd3a7b6219407e79e8cad4f1655c4ae078`. Exact published SHA/tree recorded on PR #137. This is implementation progress, not gate acceptance.
+
+- **MH-01/02/03/05:** `crates/fm-save/src/game_db/{mod,person_data,entity_data}.rs` now retains source person tag, first/last/common/full-name semantics (full name for players), primary nation and short/full club names, parent-club names for loaned players, and current-club identity/name in active-contract projections. Names use reference-counted immutable source dictionary entries and one shared set of name parts for dual player/staff records; raw full-name text is retained only when different from the display fallback. Parse-only dictionaries are released at open completion; name components are bounded by the existing identity text cap. Relation names are resolved from indexed organizations when projecting one entity rather than copied into every player or staff row. The active contract club follows the existing player decoder's current-club projection; this does not certify separate contract ownership or citizenship. Realism still omits all private ability/personality fields; no new writer permission. `crates/save-session/src/lib.rs` boxes the largest detail variant without changing the JSON envelope.
+- **MH-02/27:** `game_db/query.rs` makes club roster reads for players, staff and teams use at most two lazy row-index orders (UID and name, each an unsigned 32-bit index per linked row) over the existing entity columns. Lookup partitions by club then pages directly for empty searches, or scans only that club slice for name/UID search with a stable UID tie-break. Unknown clubs do not allocate per-club caches; disallowed entity kinds/offsets/limits remain rejected. No second DB, raw save buffer, query-result cache, additional IPC command or dependency. The existing off-main-thread bounded query transport is reused.
+- **MH-02/03/27:** `apps/web/src/features/native-desktop/` displays the source names, linked club/primary nation, loan parent, joining date, raw staff job code/human flag and morale in compact read-only sections. Club profile buttons browse its players, staff or teams; global managed club can open its players with one action. These actions reuse the existing paged browser/query and keep the filter independent from the Rust-owned managed club. `i18n/{vi,historical-vi,native-desktop-vi}.ts` shares the existing first/last-name strings via the common bundle instead of duplicating translations. Primary-nation link is not labelled as citizenship.
+- **Regression:** `packages/domain/src/fm2013-offline/synthetic.ts`, `tests/native/generate-fixtures.mjs`, `crates/save-session/tests/differential.rs` extend the existing 40-career differential matrix to compare new player and staff fields with the TS decoder oracle, including a dual-role player with Unicode and padded common name, distinct full name, loan relationship, missing/empty name fallback and null/zero boundaries. All four sort orders and club scopes are checked against reference-filtered identities for players, staff and teams, including missing club, empty end page and invalid offset. Native IPC tests reject inconsistent club or nation links, unknown person tags, inconsistent human flags and private fields in Realism. Existing desktop/mobile mock IPC workflow now covers related roster navigation, names, managed-club quick filter and filter reset without changing managed club. The original-file immutability and detached-source regressions remain intact.
+
+### Developer verification
+
+| Command | Actual result |
+|---|---|
+| `cargo fmt --all -- --check` | PASS |
+| `cargo test --locked -p managerhub-fm-save -p managerhub-save-session` | PASS: 5 unit + 10 integration tests; 40 synthetic career comparisons |
+| `cargo clippy --locked -p managerhub-fm-save -p managerhub-save-session --all-targets -- -D warnings` | PASS |
+| `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test` | PASS: 390 Vitest (59 files) + 140 Node (59 AFE + 76 FM2013 + 5 CI) |
+| `npm run build` | PASS: 447.8/450 KiB raw initial assets, 138.9/150 KiB gzip, 234.4/256 KiB font assets |
+| `playwright test --grep 'native shell shares mode\|complete offline FM2013 save workflow'` | PASS: 4 desktop/mobile tests on Linux, using an external temporary Chromium 131.0.6778.0 executable/config; native shell uses mocked transport, not a native Windows runtime; final native mock workflow retest 2/2 after final labels |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS cross-target after restoring Rust 1.96.0 and LLVM 19 resource tools, GNU-host/MSVC warning |
+| `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target, not a linked/installed Windows runtime |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS |
+| `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained; combined Release remains deferred to implementation completion |
+
+### Same-workload native-core performance
+
+Linux x64, Rust 1.96.0 Release. Same fixture bytes generated with the existing benchmark generator for 10k/50k/150k players split across three synthetic clubs. Baseline compiled from the exact parent commit in a temporary directory using the **same updated benchmark example**, and both binaries ran three alternating runs per size. The workload includes opening/hash/decode/linking, global identity and detail queries, global name order, first name-sorted club roster page, 1,000 repeated 50-record club roster pages, 20 search+club-filter requests, and 1,000 mode/context+detail reads. Fixture generation excluded. CPU user+system via child getrusage, RSS/HWM via /proc; ranges are observed minima/maxima, not confidence intervals.
+
+| Players | Variant | Open (ms) | First club roster (ms) | Warm 50-row roster (µs) | Search+club (ms) | RSS (KiB) | HWM (KiB) | CPU (s) |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | Parent | 20.64–23.76 | 0.02–0.04 | 20.12–21.22 | 0.14–0.16 | 4,848–4,876 | 15,344–15,424 | 0.0614–0.0697 |
+| 10,000 | Updated | 24.43–29.91 | 4.68–5.14 | 1.90–2.04 | 0.12–0.13 | 5,784–5,828 | 15,728–15,836 | 0.0534–0.0598 |
+| 50,000 | Parent | 117.54–171.26 | 0.12 | 107.16–116.16 | 0.70–0.73 | 15,508–15,512 | 67,176–67,196 | 0.2755–0.3377 |
+| 50,000 | Updated | 118.73–246.24 | 23.63–26.15 | 1.93–2.04 | 0.71–0.76 | 21,760–21,792 | 70,000–70,052 | 0.2021–0.3252 |
+| 150,000 | Parent | 482.55–583.57 | 0.36–0.55 | 356.47–393.66 | 2.21–2.59 | 51,284–51,292 | 209,396–209,400 | 0.9914–1.0842 |
+| 150,000 | Updated | 444.92–531.95 | 79.68–96.85 | 1.90–4.77 | 2.02–3.89 | 62,340–62,364 | 214,636–214,700 | 0.7196–0.7650 |
+
+Trade-off: the first club-name order incurs a bounded sort; subsequent club pages avoid full-career scans. At 150k the expanded name facts and lazy order cost approximately 11 MiB additional stable RSS and 5 MiB peak relative to the parent, reaching ~60.9 MiB stable/~209.7 MiB peak core-only. Repeated roster latency improves substantially on this workload, but search+club and opening do not demonstrate a consistent speedup on the shared host. These are not WebView2/GPU/IPC or full-process-tree measurements; no Windows resource gate or representative real-career compatibility is accepted.
+
+### Remaining boundaries
+
+D2 continues: native shared consumers (notably role intelligence, squad optimizer, recruitment, planning), real-career/language coverage, storage budget and persistent artifact migration. SQLite remains a candidate, not a duplicate mirror added on speculation; process-tree and real-career storage measurements still decide. Decoder-supported person metadata coverage progresses but native domain/transaction/parity, unsupported raw fields, and independent writer certification remain outstanding. Existing browser-only workflows still require closing native session; do not count them as migrated. D3–D6 and the seven product phases are not replaced or promoted. No actual game file write, release installer launch, or independent FM2013 certification performed.

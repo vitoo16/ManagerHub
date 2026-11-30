@@ -84,6 +84,32 @@ fn main() {
         );
     }
     let name_page_us = start.elapsed().as_secs_f64() * 1000.0;
+    let roster = IdentityQuery {
+        club_uid: Some(club_uid),
+        sort: IdentitySort::NameAsc,
+        ..Default::default()
+    };
+    let start = Instant::now();
+    let roster_count = session
+        .query(&id, EntityKind::Player, roster.clone(), 0, 50)
+        .expect("Cold roster")
+        .total;
+    let cold_roster_ms = start.elapsed().as_secs_f64() * 1000.0;
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .query(
+                    &id,
+                    EntityKind::Player,
+                    roster.clone(),
+                    roster_count.saturating_sub(50),
+                    50,
+                )
+                .expect("Warm roster page"),
+        );
+    }
+    let roster_page_us = start.elapsed().as_secs_f64() * 1000.0;
     let filter = IdentityQuery {
         search: "player42".to_owned(),
         club_uid: Some(1000),
@@ -128,6 +154,6 @@ fn main() {
         }
     }
     println!(
-        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} mean_filter_ms={filter_ms:.2} mean_context_profile_us={context_profile_us:.2} source_bytes={size} players={count}"
+        "open_ms={open_ms:.2} mean_50_record_page_us={page_us:.2} mean_public_profile_us={detail_us:.2} mean_club_profile_us={club_detail_us:.2} cold_name_ms={cold_name_ms:.2} mean_name_page_us={name_page_us:.2} cold_roster_ms={cold_roster_ms:.2} mean_roster_page_us={roster_page_us:.2} mean_filter_ms={filter_ms:.2} mean_context_profile_us={context_profile_us:.2} source_bytes={size} players={count}"
     );
 }

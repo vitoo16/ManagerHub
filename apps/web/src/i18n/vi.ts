@@ -1,4 +1,6 @@
 export default {
+  "First name": "Tên",
+  "Last name": "Họ",
   "Squad planner sections": "Các mục lập đội hình",
   "Adjust squad": "Điều chỉnh đội hình",
   "Starting eleven": "Đội hình xuất phát",

@@ -65,6 +65,7 @@ describe('native selection IPC boundary', () => {
 
   it('requests a public person detail without a renderer-controlled visibility mode', async () => {
     const staff = { id: '7', mode: 'realism', kind: 'staff', record: { identity: { uid: 5, rowId: 1, name: 'Staff', clubUid: null },
+      personTag: 1, firstName: 'Staff', lastName: '', commonName: null, primaryNationName: null, clubName: null,
       birthDate: null, calendarAge: null, teamType: null, primaryNationUid: null, birthCityUid: null, teamUid: null, isHuman: false, contract: null, attributes: null } };
     vi.mocked(invoke).mockResolvedValueOnce(staff);
     await expect(nativeSelection.detail('7', 'staff', 5)).resolves.toEqual(staff);
@@ -81,7 +82,8 @@ describe('native selection IPC boundary', () => {
     }
     vi.mocked(invoke).mockResolvedValueOnce({ ...staff, mode: 'editor' });
     await expect(nativeSelection.detail('7', 'staff', 5, 'editor')).rejects.toThrow();
-    for (const record of [{ ...staff.record, private: null }, { ...staff.record, staffCa: 200 },
+    for (const record of [{ ...staff.record, private: null }, { ...staff.record, staffCa: 200 }, { ...staff.record, personTag: 9 }, { ...staff.record, primaryNationName: 'Unknown nation' },
+      { ...staff.record, contract: { clubUid: 9, clubName: 'Wrong club', weeklyWageGbp: 0, expiresAt: null, joinedAt: null, isLoan: false, jobType: 1, squadNumber: null } },
       { ...staff.record, attributes: { attacking: 21 } }, { ...staff.record, identity: { ...staff.record.identity, uid: 6 } }]) {
       vi.mocked(invoke).mockResolvedValueOnce({ ...staff, record });
       await expect(nativeSelection.detail('7', 'staff', 5)).rejects.toThrow('Malformed native person detail');

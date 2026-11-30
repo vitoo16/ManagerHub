@@ -256,6 +256,10 @@ impl OrganizationIndex {
         }
     }
 
+    pub(super) fn team_club_order(&self, uid: i32, by_name: bool) -> &[u32] {
+        self.teams.club_order(uid, by_name)
+    }
+
     pub(super) fn referenced_cities(&self) -> HashSet<i32> {
         self.clubs
             .facts
@@ -296,6 +300,15 @@ impl OrganizationIndex {
         self.competitions.name_order.take();
     }
 
+    pub(super) fn nation_name(&self, uid: i32) -> Option<&str> {
+        let (identity, facts) = self.nations.get(uid)?;
+        first_nonempty(&facts.short_name, identity.name.as_deref().unwrap_or(""))
+    }
+
+    pub(super) fn club_full_name(&self, uid: i32) -> Option<&str> {
+        nonempty(self.clubs.get(uid)?.0.name.as_deref()?)
+    }
+
     pub(super) fn club_name(&self, uid: i32) -> Option<&str> {
         let (identity, facts) = self.clubs.get(uid)?;
         first_nonempty(&facts.short_name, identity.name.as_deref().unwrap_or(""))
@@ -330,11 +343,10 @@ impl DatabaseIndex {
         if facts.short_name.is_empty() {
             facts.short_name = identity.name.clone().unwrap_or_default();
         }
-        let nation_name = facts.nation_uid.and_then(|uid| {
-            let (identity, nation) = self.organizations.nations.get(uid)?;
-            first_nonempty(&nation.short_name, identity.name.as_deref().unwrap_or(""))
-                .map(str::to_owned)
-        });
+        let nation_name = facts
+            .nation_uid
+            .and_then(|uid| self.organizations.nation_name(uid))
+            .map(str::to_owned);
         Some(ClubDetail {
             identity: identity.clone(),
             nation_name,

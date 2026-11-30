@@ -34,8 +34,6 @@ export default {
   "Coverage is caller-declared research telemetry. It does not prove a complete roster, atomic game state or a currently loaded career.": "Phạm vi quét là telemetry nghiên cứu do bên gọi khai báo. Nó không chứng minh danh sách cầu thủ đầy đủ, trạng thái game tại một thời điểm nguyên tử hoặc career đang được nạp.",
   "Native ID": "Native ID",
   "This identity is scoped to this snapshot only.": "Định danh này chỉ có ý nghĩa trong snapshot hiện tại.",
-  "First name": "Tên",
-  "Last name": "Họ",
   "Date of birth": "Ngày sinh",
   "Derived calendar age": "Tuổi lịch được tính",
   "Primary nation link": "Liên kết quốc gia chính",

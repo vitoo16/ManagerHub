@@ -82,6 +82,8 @@ export interface SyntheticPlayerSpec {
   readonly uid: number;
   readonly firstName: string;
   readonly lastName: string;
+  readonly commonName?: string;
+  readonly fullName?: string;
   readonly birthDoy: number;
   readonly birthYear: number;
   readonly nationRow: number;
@@ -405,6 +407,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const managerLast = managerParts.slice(1).join(' ') || 'Manager';
   const firstNames = new Map<string, number>();
   const lastNames = new Map<string, number>();
+  const commonNames = new Map<string, number>();
   const intern = (names: Map<string, number>, name: string) => {
     const existing = names.get(name);
     if (existing !== undefined) return existing;
@@ -415,7 +418,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const addFirst = (name: string) => intern(firstNames, name);
   const addLast = (name: string) => intern(lastNames, name);
 
-  const playerNameIds = spec.players.map(p => [addFirst(p.firstName), addLast(p.lastName)] as const);
+  const playerNameIds = spec.players.map(p => [addFirst(p.firstName), addLast(p.lastName), p.commonName === undefined ? -1 : intern(commonNames, p.commonName)] as const);
   const coachFirstId = addFirst('Carlos');
   const coachLastId = addLast('Mendez');
   const mgrFirstId = addFirst(managerFirst);
@@ -429,8 +432,13 @@ function buildSyntheticGameDb(spec: Required<Pick<
   w.u32(lastNames.size); w.u8(0);
   lastNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 40000 + i); });
   w.tableFooter(41000);
-  // T13 NAME_COMMON (0)
-  w.emptyTable();
+  // T13 NAME_COMMON
+  if (commonNames.size === 0) w.emptyTable();
+  else {
+    w.u32(commonNames.size); w.u8(0);
+    commonNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 42000 + i); });
+    w.tableFooter(43000);
+  }
   // T14 REGION, T15 LOCAL_REGION, T16 SPONSOR
   w.emptyTable(); w.emptyTable(); w.emptyTable();
 
@@ -529,8 +537,8 @@ function buildSyntheticGameDb(spec: Required<Pick<
     if (ver >= 0x73a) w.zeros(8);
   };
 
-  const writeActualPerson = (fnRow: number, lnRow: number, fullName: string, birthDoy: number, birthYear: number, nationRow: number, personDataRow: number) => {
-    w.i32(fnRow); w.i32(lnRow); w.i32(-1);
+  const writeActualPerson = (fnRow: number, lnRow: number, fullName: string, birthDoy: number, birthYear: number, nationRow: number, personDataRow: number, commonRow = -1) => {
+    w.i32(fnRow); w.i32(lnRow); w.i32(commonRow);
     w.siStr(fullName);
     w.date4(birthDoy, birthYear); w.zeros(3);
     w.i32(nationRow); w.i32(personDataRow); w.i32(0);
@@ -578,8 +586,8 @@ function buildSyntheticGameDb(spec: Required<Pick<
         ]
       : [{ ctag: 0, wage: p.wageGbp, expYear: 2016, teamRow: p.clubRow, jobType: 1, squadNo: p.squadNumber }];
     writePersonJob(p.clubRow, contracts, idx);
-    const [fnRow, lnRow] = playerNameIds[idx]!;
-    writeActualPerson(fnRow, lnRow, `${p.firstName} ${p.lastName}`, p.birthDoy, p.birthYear, p.nationRow, p.personality === null ? -1 : idx);
+    const [fnRow, lnRow, commonRow] = playerNameIds[idx]!;
+    writeActualPerson(fnRow, lnRow, p.fullName ?? `${p.firstName} ${p.lastName}`, p.birthDoy, p.birthYear, p.nationRow, p.personality === null ? -1 : idx, commonRow);
     w.u32(0);
     w.dbRecord(idx, p.uid);
   });

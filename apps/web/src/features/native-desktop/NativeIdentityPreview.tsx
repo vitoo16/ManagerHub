@@ -17,8 +17,10 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
 }) {
   const { id, context } = selection;
+  const managedClub = context.managedClub;
   const { t } = useTranslation();
   const selectId = useId();
+  const queryForm = useRef<HTMLFormElement>(null);
   const searchId = useId();
   const clubId = useId();
   const sortId = useId();
@@ -52,9 +54,14 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   const resetPage = () => { setError(null); setSelectedUid(null); setPage(null); };
   const move = (next: number) => { resetPage(); setOffset(next); };
   const submit = (next: NativeIdentityQuery) => { resetPage(); setOffset(0); setQuery(next); };
+  const browseClub = (uid: number, nextKind: 'player' | 'staff' | 'team') => {
+    setKind(nextKind); setClub(String(uid)); setSearch(''); setSort('uid_asc');
+    submit({ ...DEFAULT_NATIVE_QUERY, clubUid: uid });
+    queryForm.current?.focus();
+  };
   if (suspended) return null;
   return <div className="native-save-selection__identities">
-    <form className="native-save-selection__head" onSubmit={event => {
+    <form ref={queryForm} tabIndex={-1} aria-label={t('Browse indexed identities')} className="native-save-selection__head" onSubmit={event => {
       event.preventDefault();
       if (validClub && !loading) submit({ search: search.trim(), clubUid: clubFilter ? clubUid : null, sort });
     }}>
@@ -76,6 +83,8 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
         {NATIVE_SORTS.map(value => <option key={value} value={value}>{t(SORT_LABELS[value])}</option>)}
       </select>
       <Button type="submit" variant="quiet" disabled={!validClub || loading}>{t('Apply native query')}</Button>
+      {managedClub && <Button type="button" variant="quiet" disabled={loading}
+        onClick={() => browseClub(managedClub.uid, 'player')}>{t('Browse managed club players')}</Button>}
       <Button type="button" variant="quiet" disabled={loading} onClick={() => {
         setSearch(''); setClub(''); setSort('uid_asc'); submit({ ...DEFAULT_NATIVE_QUERY });
       }}>{t('Reset native query')}</Button>
@@ -93,6 +102,6 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
         <tbody>{active.records.map(row => <tr key={row.uid}><td>{row.uid}</td><td><Button variant="quiet" aria-pressed={selectedUid === row.uid} onClick={event => { profileTrigger.current = event.currentTarget; setSelectedUid(row.uid); }}>{row.name ?? row.uid}</Button></td></tr>)}</tbody>
       </table></div>}
     {active && selectedUid !== null && active.records.some(row => row.uid === selectedUid) &&
-      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
+      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onBrowseClub={browseClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
   </div>;
 }

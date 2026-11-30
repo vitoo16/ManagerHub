@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use super::{DatabaseIndex, EntityIdentity};
 
@@ -76,8 +76,18 @@ impl PersonJob {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
+pub(super) struct PersonNames {
+    pub first: Option<Arc<str>>,
+    pub last: Option<Arc<str>>,
+    pub common: Option<Arc<str>>,
+    pub full: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub(super) struct Biography {
+    pub person_tag: u8,
+    pub names: Arc<PersonNames>,
     pub birth_date: SaveDate,
     pub nation_uid: Option<i32>,
     pub birth_city_uid: Option<i32>,
@@ -307,6 +317,12 @@ pub enum ReadMode {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersonBiography {
+    person_tag: u8,
+    first_name: String,
+    last_name: String,
+    common_name: Option<String>,
+    primary_nation_name: Option<String>,
+    club_name: Option<String>,
     birth_date: Option<String>,
     calendar_age: Option<u16>,
     team_type: Option<u8>,
@@ -328,13 +344,26 @@ fn calendar_age(birth: &str, date: &str) -> Option<u16> {
 }
 
 impl PersonBiography {
-    fn project(value: Biography, effective_date: Option<&str>) -> Self {
+    fn project(value: &Biography, db: &DatabaseIndex, club_name: Option<&str>) -> Self {
         let birth_date = value.birth_date.iso();
         let calendar_age = birth_date
             .as_deref()
-            .zip(effective_date)
+            .zip(db.effective_game_date.as_deref())
             .and_then(|(birth, date)| calendar_age(birth, date));
         Self {
+            person_tag: value.person_tag,
+            first_name: value.names.first.as_deref().unwrap_or("").to_owned(),
+            last_name: value.names.last.as_deref().unwrap_or("").to_owned(),
+            common_name: value
+                .names
+                .common
+                .as_deref()
+                .map(|name| name.trim().to_owned()),
+            primary_nation_name: value
+                .nation_uid
+                .and_then(|uid| db.organizations.nation_name(uid))
+                .map(str::to_owned),
+            club_name: club_name.map(str::to_owned),
             birth_date,
             calendar_age,
             team_type: value.team_type,
@@ -347,6 +376,8 @@ impl PersonBiography {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContractDetail {
+    club_uid: Option<i32>,
+    club_name: Option<String>,
     weekly_wage_gbp: Option<i32>,
     expires_at: Option<String>,
     joined_at: Option<String>,
@@ -354,9 +385,13 @@ pub struct ContractDetail {
     job_type: u8,
     squad_number: Option<u8>,
 }
-impl From<RawContract> for ContractDetail {
-    fn from(raw: RawContract) -> Self {
+impl ContractDetail {
+    fn project(raw: RawContract, db: &DatabaseIndex, club_uid: Option<i32>) -> Self {
         Self {
+            club_uid,
+            club_name: club_uid
+                .and_then(|uid| db.organizations.club_name(uid))
+                .map(str::to_owned),
             weekly_wage_gbp: raw.wage,
             expires_at: raw.expires.iso(),
             joined_at: raw.joined.iso(),
@@ -392,6 +427,9 @@ pub struct StaffPrivate {
 #[serde(rename_all = "camelCase")]
 pub struct PlayerDetail {
     pub identity: EntityIdentity,
+    full_name: String,
+    club_short_name: Option<String>,
+    parent_club_name: Option<String>,
     birth_city_name: Option<String>,
     #[serde(flatten)]
     biography: PersonBiography,
@@ -437,7 +475,29 @@ impl DatabaseIndex {
         Some(PlayerDetail {
             identity: identity.clone(),
             birth_city_name: self.city_name(row.biography.birth_city_uid),
-            biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
+            biography: PersonBiography::project(
+                &row.biography,
+                self,
+                identity
+                    .club_uid
+                    .and_then(|uid| self.organizations.club_full_name(uid)),
+            ),
+            full_name: row
+                .biography
+                .names
+                .full
+                .as_deref()
+                .or(identity.name.as_deref())
+                .unwrap_or("")
+                .to_owned(),
+            club_short_name: identity
+                .club_uid
+                .and_then(|uid| self.organizations.club_name(uid))
+                .map(str::to_owned),
+            parent_club_name: row
+                .parent_club_uid
+                .and_then(|uid| self.organizations.club_name(uid))
+                .map(str::to_owned),
             position_summary: position_summary(&positions),
             positions,
             attributes: ratings(p, PLAYING, rating),
@@ -451,7 +511,9 @@ impl DatabaseIndex {
             int_goals: row.int_goals,
             is_loaned_in: row.loaned,
             parent_club_uid: row.parent_club_uid,
-            contract: row.contract.map(Into::into),
+            contract: row
+                .contract
+                .map(|raw| ContractDetail::project(raw, self, identity.club_uid)),
             private: (mode == ReadMode::Editor).then(|| PlayerPrivate {
                 actual_ca: a.ca,
                 potential_ability: a.pa,
@@ -470,14 +532,22 @@ impl DatabaseIndex {
         let a = row.body.ability;
         Some(StaffDetail {
             identity: identity.clone(),
-            biography: PersonBiography::project(row.biography, self.effective_game_date.as_deref()),
+            biography: PersonBiography::project(
+                &row.biography,
+                self,
+                identity
+                    .club_uid
+                    .and_then(|uid| self.organizations.club_name(uid)),
+            ),
             is_human: row.is_human,
             attributes: row.attributes.map(|data| {
                 let mut values = ratings(&data, STAFF_RAW, position);
                 values.extend(ratings(&data, STAFF_SCALED, staff_rating));
                 values
             }),
-            contract: row.contract.map(Into::into),
+            contract: row
+                .contract
+                .map(|raw| ContractDetail::project(raw, self, identity.club_uid)),
             private: (mode == ReadMode::Editor).then_some(StaffPrivate {
                 staff_ca: a.ca,
                 staff_pa: a.pa,

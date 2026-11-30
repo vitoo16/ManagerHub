@@ -36,10 +36,10 @@ for (const gameDbVersion of OBSERVED_FM2013_GAME_DB_VERSIONS) {
 cases.push({ file: 'person-boundaries.fm', spec: {
   staffDataBytes: [Uint8Array.from({ length: 41 }, (_, i) => (i * 17 + 193) % 256), null],
   players: [
-  { uid: 321001, firstName: 'Zero', lastName: 'Boundary', birthDoy: -1, birthYear: 1990, nationRow: -1, clubRow: -1,
+  { uid: 321001, firstName: '', lastName: '', fullName: '', commonName: '  ', birthDoy: -1, birthYear: 1990, nationRow: -1, clubRow: -1,
     ca: 0, pa: -9, rep: 0, wageGbp: 0, marketValueGbp: -1, heightCm: 119, weightKg: 141,
     squadNumber: 255, positions: { DC: 14, DL: 14 }, baseAttr: 1, hiddenBase: 20, personality: null },
-  { uid: 321002, firstName: 'Leap', lastName: 'Boundary', birthDoy: 59, birthYear: 1992, nationRow: 1, clubRow: 0,
+  { uid: 321002, firstName: 'Lê', lastName: 'Boundary', fullName: 'Lê Phạm Boundary', commonName: '  Lê B.  ', loanFromClubRow: 1, birthDoy: 59, birthYear: 1992, nationRow: 1, clubRow: 0,
     ca: 200, pa: 200, rep: 9999, wageGbp: -1, marketValueGbp: 0, heightCm: 230, weightKg: 40,
     squadNumber: 99, positions: { DC: 20, DR: 20, DL: 20, WBR: 20, SW: 20, ST: 20 }, baseAttr: 20, hiddenBase: 1,
     playingDataBytes: Uint8Array.from({ length: 69 }, (_, i) => (i * 13 + 1) % 121),
@@ -135,20 +135,17 @@ for (const { file, spec } of cases) {
     nation: gameDb.nations.map(row => ({ uid: row.uid, rowId: row.rowId, name: row.fullName, clubUid: null })),
     competition: gameDb.competitions.map(row => ({ uid: row.uid, rowId: row.rowId, name: row.customName, clubUid: null }))
   }).map(([kind, rows]) => [kind, rows.sort((a, b) => a.uid - b.uid)]));
-  const biography = row => ({ birthDate: row.birthDate, calendarAge: row.calendarAge, primaryNationUid: row.primaryNationUid });
-  const contract = row => row.contract && ({
-    weeklyWageGbp: row.contract.weeklyWageGbp, expiresAt: row.contract.expiresAt,
-    joinedAt: row.contract.joinedAt, isLoan: row.contract.isLoan,
-    jobType: row.contract.jobType, squadNumber: row.contract.squadNumber
-  });
+  const biography = row => ({ personTag: row.personTag, firstName: row.firstName, lastName: row.lastName,
+    commonName: row.commonName, clubName: row.clubName, birthDate: row.birthDate, calendarAge: row.calendarAge,
+    primaryNationUid: row.primaryNationUid, primaryNationName: row.primaryNationName });
   const personDetails = {
     player: gameDb.players.map(row => ({
       identity: identities.player.find(identity => identity.uid === row.uid),
-      ...biography(row), birthCityUid: row.birthCityUid, birthCityName: row.birthCityName ?? null, teamUid: row.teamUid, teamType: row.teamType,
+      ...biography(row), fullName: row.fullName, clubShortName: row.clubShortName, parentClubName: row.parentClubName, birthCityUid: row.birthCityUid, birthCityName: row.birthCityName ?? null, teamUid: row.teamUid, teamType: row.teamType,
       positionSummary: row.positionSummary, positions: row.positions, attributes: row.attributes,
       leftFoot: row.leftFoot, rightFoot: row.rightFoot, heightCm: row.heightCm, weightKg: row.weightKg,
       morale: row.morale, marketValueGbp: row.marketValueGbp, intCaps: row.intCaps, intGoals: row.intGoals,
-      isLoanedIn: row.isLoanedIn, parentClubUid: row.parentClubUid, contract: contract(row),
+      isLoanedIn: row.isLoanedIn, parentClubUid: row.parentClubUid, contract: row.contract,
       private: { actualCa: row.actualCa, potentialAbility: row.potentialAbility, homeReputation: row.homeReputation,
         currentReputation: row.currentReputation, worldReputation: row.worldReputation, hiddenPlaying: row.hiddenPlaying,
         personality: row.personality }

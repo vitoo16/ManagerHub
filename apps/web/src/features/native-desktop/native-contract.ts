@@ -149,7 +149,7 @@ export function parseDetailEnvelope(value: unknown, id: string, kind: NativeEnti
   if ((mode !== 'editor' && mode !== 'realism') || !selectionId(id) || !signedId(uid) || !record(value) || !exactKeys(value, ['id', 'mode', 'kind', 'record']) ||
       value.id !== id || value.mode !== mode || value.kind !== kind || !record(value.record) ||
       !validNativeIdentity(value.record.identity) || value.record.identity.uid !== uid) return null;
-  return value.record;
+  return value.record as Record<string, unknown> & { identity: NativeIdentity };
 }
 
 export function parseNativePage(value: unknown, id: string, kind: NativeEntityKind, offset: number, limit: number,

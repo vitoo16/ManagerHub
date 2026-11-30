@@ -5,11 +5,11 @@ import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
 import { date, exactKeys, integer, record, nullableId, nullableRange, parseDetailEnvelope, text, type NativeIdentity } from './native-contract';
 
 export type NativePersonKind = 'player' | 'staff';
-type NativeBiography = Pick<DecodedSavePlayer, 'birthDate' | 'calendarAge' | 'teamType' | 'primaryNationUid' | 'birthCityUid' | 'teamUid'>;
-type NativeContract = Omit<DecodedPlayerContract, 'clubUid' | 'clubName'>;
+type NativeBiography = Pick<DecodedSavePlayer, 'firstName' | 'lastName' | 'commonName' | 'birthDate' |
+  'calendarAge' | 'teamType' | 'primaryNationUid' | 'primaryNationName' | 'clubName' | 'birthCityUid' | 'teamUid'>;
 interface NativePerson extends NativeBiography {
   readonly identity: NativeIdentity;
-  readonly contract: NativeContract | null;
+  readonly contract: DecodedPlayerContract | null;
 }
 interface PrivateReputations {
   readonly homeReputation: number;
@@ -28,8 +28,10 @@ interface NativeStaffPrivate extends PrivateReputations {
 }
 export type NativePlayerRecord = NativePerson & { readonly private?: NativePlayerPrivate } & Pick<DecodedSavePlayer,
   'positions' | 'positionSummary' | 'attributes' | 'leftFoot' | 'rightFoot' | 'heightCm' | 'weightKg' |
-  'morale' | 'marketValueGbp' | 'intCaps' | 'intGoals' | 'isLoanedIn' | 'parentClubUid' | 'birthCityName'>;
+  'morale' | 'marketValueGbp' | 'intCaps' | 'intGoals' | 'isLoanedIn' | 'parentClubUid' | 'birthCityName' |
+  'personTag' | 'fullName' | 'clubShortName' | 'parentClubName'>;
 export interface NativeStaffRecord extends NativePerson {
+  readonly personTag: 1 | 3 | 9;
   readonly isHuman: boolean;
   readonly private?: NativeStaffPrivate;
   readonly attributes: DecodedStaffAttributes | null;
@@ -39,9 +41,9 @@ export type NativePersonDetail = { readonly id: string; readonly mode: DecodedSa
   { readonly kind: 'staff'; readonly record: NativeStaffRecord }
 );
 
-const commonKeys = ['identity', 'birthDate', 'calendarAge', 'teamType', 'primaryNationUid', 'birthCityUid', 'teamUid', 'contract'];
+const commonKeys = ['identity', 'personTag', 'firstName', 'lastName', 'commonName', 'primaryNationName', 'clubName', 'birthDate', 'calendarAge', 'teamType', 'primaryNationUid', 'birthCityUid', 'teamUid', 'contract'];
 const playerKeys = [...commonKeys, 'birthCityName', 'positions', 'positionSummary', 'attributes', 'leftFoot', 'rightFoot',
-  'heightCm', 'weightKg', 'morale', 'marketValueGbp', 'intCaps', 'intGoals', 'isLoanedIn', 'parentClubUid'];
+  'heightCm', 'weightKg', 'morale', 'marketValueGbp', 'intCaps', 'intGoals', 'isLoanedIn', 'parentClubUid', 'fullName', 'clubShortName', 'parentClubName'];
 const staffKeys = [...commonKeys, 'isHuman', 'attributes'];
 const rating = (value: unknown) => integer(value, 1, 20);
 const uint8 = (value: unknown) => integer(value, 0, 255);
@@ -49,9 +51,12 @@ const money = (value: unknown) => value === null || integer(value, 0, 0x7fffffff
 const ratings = (value: unknown, keys: readonly string[], valid = rating) =>
   record(value) && exactKeys(value, keys) && Object.values(value).every(valid);
 
-function validContract(value: unknown) {
-  return value === null || (record(value) && exactKeys(value, ['weeklyWageGbp', 'expiresAt', 'joinedAt', 'isLoan', 'jobType', 'squadNumber']) &&
-    money(value.weeklyWageGbp) && date(value.expiresAt) && date(value.joinedAt) && typeof value.isLoan === 'boolean' &&
+const linkedName = (value: unknown, uid: unknown) =>
+  value === null || (uid !== null && text(value, 1024) && value.length > 0);
+
+function validContract(value: unknown, clubUid: number | null) {
+  return value === null || (record(value) && exactKeys(value, ['clubUid', 'clubName', 'weeklyWageGbp', 'expiresAt', 'joinedAt', 'isLoan', 'jobType', 'squadNumber']) &&
+    value.clubUid === clubUid && linkedName(value.clubName, clubUid) && money(value.weeklyWageGbp) && date(value.expiresAt) && date(value.joinedAt) && typeof value.isLoan === 'boolean' &&
     uint8(value.jobType) && nullableRange(value.squadNumber, 1, 99));
 }
 
@@ -74,18 +79,23 @@ export function parseNativePerson(value: unknown, id: string, kind: NativePerson
   const row = parseDetailEnvelope(value, id, kind, uid, mode);
   if (!row || !date(row.birthDate) ||
       !nullableRange(row.calendarAge, 0, 350) || !nullableRange(row.teamType, 0, 255) || !nullableId(row.primaryNationUid) || !nullableId(row.birthCityUid) || !nullableId(row.teamUid) ||
-      !validContract(row.contract)) throw error();
+      !text(row.firstName, 1024) || !text(row.lastName, 1024) ||
+      (row.commonName !== null && (!text(row.commonName, 1024) || !row.commonName.trim())) ||
+      !linkedName(row.primaryNationName, row.primaryNationUid) || !linkedName(row.clubName, row.identity.clubUid) ||
+      !validContract(row.contract, row.identity.clubUid)) throw error();
   const keys = kind === 'player' ? playerKeys : staffKeys;
   if (!exactKeys(row, mode === 'editor' ? [...keys, 'private'] : keys) ||
       (mode === 'editor' && !validPrivate(row.private, kind))) throw error();
   if (kind === 'player') {
-    if ((row.birthCityName !== null && (!text(row.birthCityName, 1024) || row.birthCityUid === null)) || !ratings(row.positions, POSITION_KEYS) || !text(row.positionSummary, 128) ||
+    if ((row.personTag !== 2 && row.personTag !== 3) || !text(row.fullName, 1024) ||
+        !linkedName(row.clubShortName, row.identity.clubUid) || !linkedName(row.parentClubName, row.parentClubUid) ||
+        (row.birthCityName !== null && (!text(row.birthCityName, 1024) || row.birthCityUid === null)) || !ratings(row.positions, POSITION_KEYS) || !text(row.positionSummary, 128) ||
         !ratings(row.attributes, Object.keys(ATTRIBUTE_LABELS)) || !rating(row.leftFoot) || !rating(row.rightFoot) ||
         !nullableRange(row.heightCm, 120, 230) || !nullableRange(row.weightKg, 40, 140) ||
         !uint8(row.morale) || !money(row.marketValueGbp) || !uint8(row.intCaps) || !uint8(row.intGoals) ||
         typeof row.isLoanedIn !== 'boolean' || !nullableId(row.parentClubUid)) throw error();
   } else if (kind === 'staff') {
-    if (typeof row.isHuman !== 'boolean' ||
+    if ((row.personTag !== 1 && row.personTag !== 3 && row.personTag !== 9) || row.isHuman !== (row.personTag === 9) ||
         (row.attributes !== null && !ratings(row.attributes, STAFF_ATTR_KEYS.map(field => field.key)))) throw error();
   } else throw error();
   return value as unknown as NativePersonDetail;

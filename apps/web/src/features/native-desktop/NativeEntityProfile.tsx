@@ -59,9 +59,9 @@ function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) =>
   }
 }
 
-export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUid, onManageClub, onClose }: {
+export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUid, onManageClub, onBrowseClub, onClose }: {
   readonly id: string; readonly kind: NativeEntityKind; readonly uid: number; readonly mode: DecodedSaveMode;
-  readonly managedClubUid: number | null; readonly onManageClub: (uid: number) => void; readonly onClose: () => void;
+  readonly managedClubUid: number | null; readonly onManageClub: (uid: number) => void; readonly onBrowseClub: (uid: number, kind: 'player' | 'staff' | 'team') => void; readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
@@ -81,6 +81,11 @@ export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUi
       <strong>{active?.record.identity.name ?? t(mode === 'editor' ? 'Native Editor profile' : 'Native public profile')} · {uid}</strong>
       {active?.kind === 'club' && active.record.playerCount > 0 &&
         <Button variant="quiet" disabled={uid === managedClubUid} onClick={() => onManageClub(uid)}>{t('Set native managed club')}</Button>}
+      {active?.kind === 'club' && <>
+        <Button variant="quiet" disabled={!active.record.playerCount} onClick={() => onBrowseClub(uid, 'player')}>{t('Browse club players')}</Button>
+        <Button variant="quiet" disabled={!active.record.staffCount} onClick={() => onBrowseClub(uid, 'staff')}>{t('Browse club staff')}</Button>
+        <Button variant="quiet" onClick={() => onBrowseClub(uid, 'team')}>{t('Browse club teams')}</Button>
+      </>}
       <Button variant="quiet" onClick={onClose}>{t('Close native profile')}</Button>
     </div>
     {error && <p role="alert">{t(error)}</p>}

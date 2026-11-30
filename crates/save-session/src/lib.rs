@@ -126,7 +126,7 @@ pub struct SessionIdentityPage {
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "record", rename_all = "snake_case")]
 pub enum EntityDetail {
-    Player(PlayerDetail),
+    Player(Box<PlayerDetail>),
     Staff(StaffDetail),
     Club(ClubDetail),
     Team(TeamDetail),
@@ -280,7 +280,7 @@ impl SelectionSession {
             EntityKind::Player => active
                 .index
                 .player_detail(uid, active.selection.context.mode)
-                .map(EntityDetail::Player),
+                .map(|detail| EntityDetail::Player(Box::new(detail))),
             EntityKind::Staff => active
                 .index
                 .staff_detail(uid, active.selection.context.mode)
