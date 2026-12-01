@@ -24,6 +24,7 @@ const { analyzeRoles, scoreRole, ROLE_PROFILES } = await import('../../packages/
 const { assessSquadContribution } = await import('../../packages/domain/src/recruitment-preview.ts');
 const { assessScoutClubScenario } = await import('../../packages/domain/src/scout-club-scenario.ts');
 const { compareScoutCandidatesForSlot } = await import('../../packages/domain/src/scout-slot-need.ts');
+const { buildClubContractRunway, evaluateTransferAssumptions, compareTransferLineup } = await import('../../packages/domain/src/club-planning.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -79,6 +80,22 @@ cases.push({ file: 'organization-aggregation.fm', spec: {
     { clubRow: 0, uid: 9901, teamType: 0, reputation: 5000 },
     { clubRow: 0, uid: 9902, teamType: 0, reputation: 6000 }
   ]
+} });
+// Larger selected roster + a capped outside search, missing wages and all finance types.
+cases.push({ file: 'club-planning-boundaries.fm', spec: {
+  gameDateDoy: 183, gameDateYear: 2016,
+  clubs: ['full','basic','none'].map((financeType,i)=>({
+    uid:9001+i,fullName:'Planning Club '+i,shortName:'Planning '+i,nationRow:i%2,yearFounded:1900,
+    balanceGbp:i===1?-1000:20_000_000,transferBudgetGbp:10_000_000,weeklyWageBudgetGbp:900_000,
+    financeType,reputation:7500
+  })),
+  players: Array.from({length:52},(_,i)=>({
+    uid:40000+i,firstName:'Planning',lastName:String(i).padStart(2,'0'),
+    birthDoy:100,birthYear:1990,nationRow:0,clubRow:i<20?0:i<50?1:2,
+    ...(i===0?{loanFromClubRow:1}:{}),ca:130,pa:150,rep:5000,wageGbp:i===1?-1:10000,
+    marketValueGbp:100000,heightCm:180,weightKg:75,squadNumber:1+i,
+    positions:{[['GK','DL','DC','DC','DR','DM','MC','MC','AML','ST','AMR'][i%11]]:20},baseAttr:15
+  }))
 } });
 // Populate the skipped tables independently of the Rust reader and put English second.
 function multiLanguageWithAllTables(first, english) {
@@ -273,7 +290,49 @@ for (const { file, spec } of cases) {
       }
     }
   }
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases,
+  const clubPlanningCases=[];
+  const financeKeys=['financeType','balanceGbp','transferBudgetGbp','transferBudgetSeasonGbp','weeklyWageBillGbp','weeklyWageBudgetGbp'];
+  for(const club of gameDb.clubs.filter(c=>c.playerCount>0)){
+    const report=buildClubContractRunway(gameDb.players,club.uid,summary?.gameDate??gameDb.headerGameDate);
+    const finance=Object.fromEntries(financeKeys.map(key=>[key,club[key]]));
+    for(let offset=0;offset<report.rows.length;offset+=15){
+      const weeks=offset===0?52:156;
+      clubPlanningCases.push({clubUid:club.uid,request:{kind:'runway',offset,weeks},expected:{
+        ...report,finance,total:report.rows.length,rows:report.rows.slice(offset,offset+15),
+        flatWageCost:club.weeklyWageBillGbp===null?null:club.weeklyWageBillGbp*weeks
+      }});
+    }
+    for(const decision of ['buy','sell','renew','loan','keep']){
+      const eligible=gameDb.players.filter(p=>decision==='buy'?p.clubUid!==club.uid&&!p.isLoanedIn:p.clubUid===club.uid&&(decision==='keep'||!p.isLoanedIn));
+      for(const chosen of [eligible[0], eligible.find(p=>p.isLoanedIn),eligible.find(p=>p.contract?.weeklyWageGbp==null)].filter(Boolean)){
+        const query=String(chosen.uid);
+        clubPlanningCases.push({clubUid:club.uid,request:{kind:'search',decision,query},expected:[{
+          uid:chosen.uid,displayName:chosen.displayName,clubUid:chosen.clubUid,clubName:chosen.clubName,
+          wage:chosen.contract?.weeklyWageGbp>=0?chosen.contract.weeklyWageGbp:null,isLoanedIn:chosen.isLoanedIn
+        }]});
+        for(const assumptions of [
+          {decision,feeGbp:1_000_000,weeklyClubWageGbp:20_000,weeks:13},
+          {decision,feeGbp:null,weeklyClubWageGbp:null,weeks:156}
+        ]){
+          const financial=evaluateTransferAssumptions(club,chosen,assumptions);
+          if(!financial)continue;
+          const formation=assumptions.weeks===13?'4-3-3':'4-2-3-1';
+          clubPlanningCases.push({clubUid:club.uid,request:{kind:'transfer',uid:chosen.uid,formation,assumptions},expected:{
+            financial,lineup:compareTransferLineup(scoutRoster.filter(p=>p.clubUid===club.uid),scoutRoster.find(p=>p.id.endsWith(':'+chosen.uid)),formation,decision)
+          }});
+        }
+      }
+    }
+    if(file==='club-planning-boundaries.fm'){
+      const decision='buy',query='planning';
+      clubPlanningCases.push({clubUid:club.uid,request:{kind:'search',decision,query},expected:gameDb.players
+        .filter(p=>p.clubUid!==club.uid&&!p.isLoanedIn).sort((a,b)=>a.uid-b.uid).slice(0,24).map(p=>({
+          uid:p.uid,displayName:p.displayName,clubUid:p.clubUid,clubName:p.clubName,
+          wage:p.contract?.weeklyWageGbp>=0?p.contract.weeklyWageGbp:null,isLoanedIn:p.isLoanedIn
+        }))});
+    }
+  }
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases, clubPlanningCases,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

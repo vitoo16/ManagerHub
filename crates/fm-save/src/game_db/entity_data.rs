@@ -11,7 +11,7 @@ use std::{
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum FinanceType {
+pub enum FinanceType {
     Basic,
     Full,
     #[default]
@@ -20,7 +20,7 @@ pub(super) enum FinanceType {
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Finance {
+pub struct Finance {
     pub finance_type: FinanceType,
     pub balance_gbp: Option<i32>,
     pub transfer_budget_gbp: Option<i32>,
@@ -354,6 +354,15 @@ impl DatabaseIndex {
             name: self.organizations.club_name(uid).unwrap_or("").to_owned(),
             player_count: facts.counts.player_count,
         })
+    }
+
+    pub fn club_full_name(&self, uid: i32) -> Option<&str> {
+        self.organizations.club_full_name(uid)
+    }
+
+    /// Compact observed finances, without constructing the full club profile.
+    pub fn club_finance(&self, uid: i32) -> Option<Finance> {
+        Some(self.organizations.clubs.get(uid)?.1.finance)
     }
 
     pub fn club_detail(&self, uid: i32) -> Option<ClubDetail> {

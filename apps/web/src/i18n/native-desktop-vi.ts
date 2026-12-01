@@ -157,6 +157,8 @@ export default {
   'Remove exclusion': 'Bỏ loại trừ',
   'Showing {{shown}} of {{total}} candidates': 'Hiển thị {{shown}} trong {{total}} ứng viên',
   'Native browsing, role analysis, player development and recruitment are available.': 'Đã hỗ trợ duyệt dữ liệu, phân tích vai trò, phát triển cầu thủ và tuyển trạch native.',
+  'Calculating native club planning…': 'Đang tính kế hoạch CLB…',
+  'Searching native transfer players…': 'Đang tìm cầu thủ chuyển nhượng…',
   'Calculating native scouting report…': 'Đang tính báo cáo tuyển trạch…',
   'Search club name or UID': 'Tìm câu lạc bộ theo tên hoặc UID',
   'Recruitment roster scope': 'Phạm vi đội hình tuyển trạch',

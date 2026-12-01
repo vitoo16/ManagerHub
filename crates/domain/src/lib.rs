@@ -10,3 +10,5 @@ pub mod recruitment;
 pub mod set_piece;
 pub mod squad;
 pub mod tactical;
+
+pub mod club_planning;

@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./save-library": "./src/save-library.ts",
+    "./club-planning": "./src/club-planning.ts",
     "./set-piece-planning": "./src/set-piece-planning.ts",
     "./squad-optimizer": "./src/squad-optimizer.ts",
     "./squad-scenarios": "./src/squad-scenarios.ts",

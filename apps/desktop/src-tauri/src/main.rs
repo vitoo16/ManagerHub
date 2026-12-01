@@ -225,6 +225,18 @@ async fn query_native_role_fits(
 }
 
 #[tauri::command]
+async fn query_native_club_planning(
+    id: String,
+    request: managerhub_save_session::ClubPlanningRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionClubPlanning, SessionError> {
+    run_query(state.inner(), move |session| {
+        session.club_planning(&id, request)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn query_native_squad(
     id: String,
     plans: [managerhub_save_session::SquadPlan; 2],
@@ -536,6 +548,7 @@ fn main() {
             query_native_role_fits,
             query_native_ability_budget,
             query_native_squad,
+            query_native_club_planning,
             validate_native_squad_plans,
             query_native_squad_candidates,
             query_native_tactical,

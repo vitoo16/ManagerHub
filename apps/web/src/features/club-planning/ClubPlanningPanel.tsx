@@ -10,6 +10,7 @@ import { YouthPipeline } from './YouthPipeline';
 import { SuccessionPanel } from './SuccessionPanel';
 import '../../i18n/register-club-planning-i18n';
 import '../save-session/save-session.css';
+import './club-planning.css';
 
 
 const SECTIONS = [{ id: 'contracts', label: 'Contract runway & finances' }, { id: 'transfer', label: 'Transfer what-if' }, { id: 'youth', label: 'Youth pipeline' }, { id: 'succession', label: 'Succession and club strategy' }] as const;
@@ -28,7 +29,7 @@ export default function ClubPlanningPanel({ database, clubUid, dataset, plan, so
   const { section, visited, changeSection } = useVisitedTabs<Section>('contracts');
   const club = database?.clubs.find(item => item.uid === clubUid);
   if (!club || !database) return <Surface><p role="status">{t('Select one club in an active FM2013 save to plan contracts and finances.')}</p></Surface>;
-  return <Surface className="editor-section">
+  return <Surface className="editor-section club-planning-panel">
     <h3>{club.fullName}</h3>
     <p className="module-disclaimer">{database.source.edition} · {database.source.build} · {database.source.gameDate ?? '—'} · {t('Current save and local drafts')}</p>
     <SectionTabs<Section> id={id} label={t('Club planning sections')} items={SECTIONS.map(item => ({ ...item, label: t(item.label) }))}

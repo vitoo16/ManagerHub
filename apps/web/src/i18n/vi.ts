@@ -135,6 +135,7 @@ export default {
   "Size": "Dung lượng",
   "Header bytes": "Mã định dạng",
   "SHA-256": "Mã kiểm tra file",
+  "Player": "Cầu thủ",
   "Player / CA / PA": "Cầu thủ / CA / PA",
   "Not decoded": "Chưa đọc được",
   "Reader compatibility": "Tình trạng tương thích",

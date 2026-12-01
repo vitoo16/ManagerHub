@@ -19,13 +19,14 @@ import '../../i18n/register-workbench-i18n';
 import '../../squad-workspace.css';
 
 const SetPiecePlanner = lazy(() => import('../squad-planner/components/SetPiecePlanner'));
+const NativeClubPlanningPanel = lazy(() => import('../club-planning/NativeClubPlanningPanel'));
 const TacticalLab = lazy(() => import('../squad-planner/components/TacticalLab'));
 const NativeSquadConstraints = lazy(() => import('./NativeSquadConstraints'));
 const PositionCoverageTable = lazy(() => import('../squad-planner/components/PositionCoverageTable'));
 const ScenarioComparison = lazy(() => import('../squad-planner/components/ScenarioComparison'));
 const SECTIONS = [
   {id:'lineup',label:'Starting eleven'}, {id:'constraints',label:'Adjust squad'},
-  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}, {id:'set-pieces',label:'Set pieces'}
+  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}, {id:'set-pieces',label:'Set pieces'}, {id:'planning',label:'Club planning'}
 ] as const;
 type Section = typeof SECTIONS[number]['id'];
 
@@ -112,6 +113,10 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
           scenarios={scenarios} setScenarios={setScenarios} history={history} setHistory={setHistory}/>}
         {visited.has('set-pieces') && <div hidden={section!=='set-pieces'}>
           <SetPiecePlanner key={lineupKey} native={selected} visible={section==='set-pieces'} solution={solution}/>
+        </div>}
+        {visited.has('planning') && <div hidden={section!=='planning'}>
+          <NativeClubPlanningPanel key={selected.sessionId+':'+(selected.context.managedClub?.uid??'all')}
+            selected={selected} formation={plan.formation} visible={section==='planning'}/>
         </div>}
         {section==='compare' && data && <ScenarioComparison left={data.solutions.A} right={data.solutions.B} comparison={data.comparison}/>}
         {section==='coverage' && solution && <PositionCoverageTable solution={solution}/>}

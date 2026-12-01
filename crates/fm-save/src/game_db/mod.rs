@@ -16,7 +16,8 @@ use std::{
 
 use crate::{DecodeError, LanguageDb, ManagedHuman, verify_game_db_hmac};
 pub use entity_data::{
-    ClubDetail, CompetitionDetail, ManagedClub, NationDetail, StadiumDetail, TeamDetail,
+    ClubDetail, CompetitionDetail, Finance, FinanceType, ManagedClub, NationDetail, StadiumDetail,
+    TeamDetail,
 };
 use entity_data::{
     OrganizationCounts, OrganizationIndex, OrganizationRows, RawClub, RawStadium, RawTeam,
@@ -26,7 +27,8 @@ use person_data::{
     Biography, PersonJob, PersonNames, PlayerBody, PlayerFacts, StaffBody, StaffFacts,
 };
 pub use person_data::{
-    PersonListRow, PlayerDetail, PublicFootball, ReadMode, StaffDetail, position_summary,
+    PersonListRow, PlayerDetail, PublicContract, PublicFootball, ReadMode, StaffDetail,
+    position_summary,
 };
 pub use query::{IdentityQuery, IdentitySort, QueryPage};
 use reader::{GameReader, RecordId};

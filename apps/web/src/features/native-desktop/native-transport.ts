@@ -66,6 +66,12 @@ export const nativeSelection = {
     const {parseNativeScout}=await import('./native-scout-contract');
     return parseNativeScout<K>(await invoke<unknown>('query_native_scout',{id:selected.id,request}),selected,request);
   },
+  clubPlanning: async <K extends import('./native-club-planning-contract').ClubPlanningRequest['kind']>(
+    selected: NativeSourceSelection, request: Extract<import('./native-club-planning-contract').ClubPlanningRequest,{kind:K}>
+  ) => {
+    const {parseNativeClubPlanning}=await import('./native-club-planning-contract');
+    return parseNativeClubPlanning<K>(await invoke<unknown>('query_native_club_planning',{id:selected.id,request}),selected,request);
+  },
   squadCandidates: async (selected: NativeSourceSelection, formation: FormationId, slotId: string | null, search: string) => {
     const { parseNativeSquadCandidates } = await import('./native-squad-contract');
     return parseNativeSquadCandidates(await invoke<unknown>('query_native_squad_candidates', { id:selected.id, formation, slotId, search }), selected, formation, slotId, search);

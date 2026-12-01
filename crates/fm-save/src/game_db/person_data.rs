@@ -703,7 +703,28 @@ impl PublicFootball<'_> {
     }
 }
 
+/// Compact contract projection from the indexed active player record.
+pub struct PublicContract {
+    pub wage: Option<i32>,
+    pub expiry: Option<String>,
+    pub loaned: bool,
+}
+
 impl DatabaseIndex {
+    pub fn public_player_contract(&self, uid: i32) -> Option<PublicContract> {
+        let (_, row) = self.players.get(uid)?;
+        Some(PublicContract {
+            wage: row.contract.and_then(|c| c.wage),
+            expiry: row.contract.and_then(|c| c.expires.iso()),
+            loaned: row.loaned,
+        })
+    }
+
+    /// Does not decode or allocate a contract date during an indexed search.
+    pub fn public_player_loaned(&self, uid: i32) -> Option<bool> {
+        Some(self.players.get(uid)?.1.loaned)
+    }
+
     pub fn public_player_attributes(&self, uid: i32) -> Option<BTreeMap<&'static str, u8>> {
         self.players
             .get(uid)

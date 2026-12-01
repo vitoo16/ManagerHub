@@ -96,7 +96,6 @@ export default {
   "Browse captured players": "Duyệt cầu thủ trong capture",
   "Search name, observed club or native ID…": "Tìm tên, CLB được quan sát hoặc native ID…",
   "Search captured players": "Tìm cầu thủ trong capture",
-  "Player": "Cầu thủ",
   "Kind": "Loại bản ghi",
   "Observed club link": "Liên kết CLB được quan sát",
   "Derived age": "Tuổi tính toán",

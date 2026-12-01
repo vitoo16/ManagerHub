@@ -212,7 +212,7 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
     let records = fixtures.manifest["fixtures"].as_array().unwrap();
-    assert_eq!(records.len(), 40);
+    assert_eq!(records.len(), 41);
     let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
     for expected in records {
         let path = fixtures.path(expected["file"].as_str().unwrap());
@@ -2997,5 +2997,231 @@ fn saved_native_squad_plans_validate_reference_membership_without_solving() {
     }
     assert!(rejected);
     assert!(!session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
+fn native_club_planning_matches_decoded_browser_oracle_and_bounds() {
+    use managerhub_save_session::ClubPlanningRequest;
+    let fixtures = fixtures();
+    let mut wire = Vec::new();
+    for fixture in fixtures.manifest["fixtures"].as_array().unwrap() {
+        let path = fixtures.path(fixture["file"].as_str().unwrap());
+        let original = hash(&fs::read(&path).unwrap());
+        let mut session = SelectionSession::default();
+        let mut selection = session
+            .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+            .unwrap()
+            .clone();
+        for case in fixture["clubPlanningCases"].as_array().unwrap() {
+            let uid = case["clubUid"].as_i64().unwrap() as i32;
+            selection = session
+                .set_context(&selection.id, ReadMode::Realism, Some(uid))
+                .unwrap()
+                .clone();
+            let request = case["request"].clone();
+            let response = session
+                .club_planning(
+                    &selection.id,
+                    serde_json::from_value(request.clone()).unwrap(),
+                )
+                .unwrap();
+            wire.push(json!({"selection":selection,"request":request,"response":response,"expected":case["expected"]}));
+        }
+        for request in [
+            json!({"kind":"runway","offset":1,"weeks":52}),
+            json!({"kind":"runway","offset":0,"weeks":53}),
+            json!({"kind":"runway","offset":999990,"weeks":52}),
+            json!({"kind":"search","decision":"buy","query":"a"}),
+            json!({"kind":"search","decision":"buy","query":"a".repeat(129)}),
+            json!({"kind":"transfer","uid":i32::MAX,"formation":"4-3-3","assumptions":{"decision":"buy","feeGbp":0,"weeklyClubWageGbp":0,"weeks":52}}),
+        ] {
+            assert!(matches!(
+                session.club_planning(&selection.id, serde_json::from_value(request).unwrap()),
+                Err(SessionError::InvalidQuery)
+            ));
+        }
+        let request = ClubPlanningRequest::Runway {
+            offset: 0,
+            weeks: 52,
+        };
+        assert!(matches!(
+            session.club_planning("999999", request.clone()),
+            Err(SessionError::StaleSelection)
+        ));
+        let all = session
+            .set_context(&selection.id, ReadMode::Realism, None)
+            .unwrap()
+            .id
+            .clone();
+        assert!(matches!(
+            session.club_planning(&all, request),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(!session.has_pending_drafts());
+        assert_eq!(hash(&fs::read(&path).unwrap()), original);
+    }
+    let wire_path = fixtures.directory.path().join("club-planning-wire.json");
+    fs::write(&wire_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-club-planning-ipc.mjs")
+            .arg(&wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn native_club_planning_staged_contract_and_finance_are_editor_only() {
+    use managerhub_domain::{
+        club_planning::{Assumptions, Decision},
+        drafts::DraftValue,
+    };
+    use managerhub_save_session::{
+        ClubPlanningRequest, DraftAction, DraftEntity, DraftInput, Formation,
+    };
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    let runway = ClubPlanningRequest::Runway {
+        offset: 0,
+        weeks: 52,
+    };
+    let transfer = ClubPlanningRequest::Transfer {
+        uid: 10001,
+        formation: Formation::FourThreeThree,
+        assumptions: Assumptions {
+            decision: Decision::Renew,
+            fee_gbp: Some(1000),
+            weekly_club_wage_gbp: Some(100000),
+            weeks: 52,
+        },
+    };
+    let baseline = json!(session.club_planning(&id, runway.clone()).unwrap())["data"].clone();
+    let baseline_transfer =
+        json!(session.club_planning(&id, transfer.clone()).unwrap())["data"].clone();
+    let editor = session
+        .set_context(&id, ReadMode::Editor, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 10001,
+                    field: "weeklyWageGbp".into(),
+                    value: DraftValue::Number(123456),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 10001,
+                    field: "contractExpiresAt".into(),
+                    value: DraftValue::Date("2013-06-30".into()),
+                },
+                DraftInput {
+                    kind: DraftEntity::Club,
+                    uid: 9001,
+                    field: "balanceGbp".into(),
+                    value: DraftValue::Number(321000),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(session.club_planning(&editor, runway.clone()).unwrap())["data"],
+        baseline
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let staged = json!(session.club_planning(&applied, runway.clone()).unwrap())["data"].clone();
+    let player = staged["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["uid"] == 10001)
+        .unwrap();
+    assert_eq!(player["wage"], 123456);
+    assert_eq!(player["expiry"], "2013-06-30");
+    assert_eq!(staged["finance"]["balanceGbp"], 321000);
+    let scenario =
+        json!(session.club_planning(&applied, transfer.clone()).unwrap())["data"].clone();
+    assert_eq!(scenario["financial"]["wageBefore"], 123456);
+    assert_eq!(scenario["financial"]["immediateCash"], 320000);
+    assert_eq!(scenario["lineup"], baseline_transfer["lineup"]);
+    assert!(matches!(
+        session.club_planning(&editor, runway.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    // Loan-in cannot be bought/sold/renewed/loaned again; keep is allowed.
+    for decision in [
+        Decision::Buy,
+        Decision::Sell,
+        Decision::Renew,
+        Decision::Loan,
+    ] {
+        assert!(matches!(
+            session.club_planning(
+                &applied,
+                ClubPlanningRequest::Transfer {
+                    uid: 10012,
+                    formation: Formation::FourThreeThree,
+                    assumptions: Assumptions {
+                        decision,
+                        fee_gbp: Some(0),
+                        weekly_club_wage_gbp: Some(0),
+                        weeks: 52
+                    }
+                }
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.club_planning(&realism, runway.clone()).unwrap())["data"],
+        baseline
+    );
+    assert_eq!(
+        json!(session.club_planning(&realism, transfer.clone()).unwrap())["data"],
+        baseline_transfer
+    );
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    let undo = session
+        .draft_action(&editor, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.club_planning(&undo, runway.clone()).unwrap())["data"],
+        baseline
+    );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

@@ -606,6 +606,59 @@ fn main() {
             .len();
         println!("scout_{label}_ms={ms:.3} scout_{label}_bytes={bytes}");
     }
+    use managerhub_domain::club_planning::{Assumptions, Decision};
+    use managerhub_save_session::ClubPlanningRequest;
+    let outside_uid = candidate.split_once(':').unwrap().1.parse().unwrap();
+    for (label, request, repeats) in [
+        (
+            "runway",
+            ClubPlanningRequest::Runway {
+                offset: 0,
+                weeks: 52,
+            },
+            20,
+        ),
+        (
+            "search",
+            ClubPlanningRequest::Search {
+                decision: Decision::Buy,
+                query: "synthetic".into(),
+            },
+            20,
+        ),
+        (
+            "search_miss",
+            ClubPlanningRequest::Search {
+                decision: Decision::Buy,
+                query: "not-an-observed-player".into(),
+            },
+            20,
+        ),
+        (
+            "buy",
+            ClubPlanningRequest::Transfer {
+                uid: outside_uid,
+                formation: Formation::FourThreeThree,
+                assumptions: Assumptions {
+                    decision: Decision::Buy,
+                    fee_gbp: Some(50_000),
+                    weekly_club_wage_gbp: Some(3_000),
+                    weeks: 52,
+                },
+            },
+            3,
+        ),
+    ] {
+        let start = Instant::now();
+        for _ in 0..repeats {
+            std::hint::black_box(session.club_planning(&revision, request.clone()).unwrap());
+        }
+        let mean_ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(repeats);
+        let bytes = serde_json::to_vec(&session.club_planning(&revision, request).unwrap())
+            .unwrap()
+            .len();
+        println!("club_planning_{label}_ms={mean_ms:.3} club_planning_{label}_bytes={bytes}");
+    }
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

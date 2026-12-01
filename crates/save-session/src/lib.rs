@@ -1,3 +1,5 @@
+mod club_planning;
+pub use club_planning::{ClubPlanningRequest, SessionClubPlanning};
 mod recruitment;
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
