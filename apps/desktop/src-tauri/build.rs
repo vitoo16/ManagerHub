@@ -9,6 +9,7 @@ fn main() {
             "query_native_role_fits",
             "query_native_ability_budget",
             "query_native_squad",
+            "validate_native_squad_plans",
             "query_native_squad_candidates",
             "query_native_tactical",
             "query_native_set_piece",

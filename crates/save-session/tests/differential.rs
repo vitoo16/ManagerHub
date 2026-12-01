@@ -2367,6 +2367,9 @@ fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
     let gk = baseline["solutions"][0]["lineup"][0]["playerId"]
         .as_str()
         .unwrap();
+    let mut saved = default_squad_plans();
+    saved[0].locked_slots.insert("gk".into(), gk.to_owned());
+    assert!(session.validate_squad_plans(&id, saved.clone()).is_ok());
     let uid: i32 = gk.split_once(':').unwrap().1.parse().unwrap();
     let candidates = json!(
         session
@@ -2422,6 +2425,10 @@ fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
         session.squad(&editor, default_squad_plans()),
         Err(SessionError::StaleSelection)
     ));
+    assert!(matches!(
+        session.validate_squad_plans(&applied, saved.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
     let working = json!(
         session
             .squad_candidates(
@@ -2450,6 +2457,7 @@ fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
         json!(session.squad(&realism, default_squad_plans()).unwrap())["solutions"],
         baseline["solutions"]
     );
+    assert!(session.validate_squad_plans(&realism, saved).is_ok());
     let editor = session
         .set_context(&realism, ReadMode::Editor, None)
         .unwrap()
@@ -2907,4 +2915,87 @@ fn native_scout_uses_staged_public_attributes_with_realism_isolation() {
     );
     assert!(session.has_pending_drafts());
     assert_eq!(hash(&fs::read(&path).unwrap()), hash_before);
+}
+
+#[test]
+fn saved_native_squad_plans_validate_reference_membership_without_solving() {
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let selection = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .clone();
+    let mut id = session
+        .set_context(&selection.id, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let baseline = json!(session.squad(&id, default_squad_plans()).unwrap());
+    let gk = baseline["solutions"][0]["lineup"][0]["playerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let outfield = baseline["solutions"][0]["lineup"][1]["playerId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut valid = default_squad_plans();
+    valid[0].locked_slots.insert("gk".into(), gk.clone());
+    valid[0].excluded_player_ids.push(outfield.clone());
+    valid[1].excluded_player_ids.push(gk.clone()); // independent Plan B, possible infeasibility is valid
+    let response = session.validate_squad_plans(&id, valid.clone()).unwrap();
+    assert_eq!(json!(response)["plans"], json!(valid));
+    let cases = json!({"selection":session.selected().unwrap(),"plans":valid,"response":response});
+    let temporary = tempfile::tempdir().unwrap();
+    let wire = temporary.path().join("plan-wire.json");
+    fs::write(&wire, serde_json::to_vec(&cases).unwrap()).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    assert!(
+        std::process::Command::new("node")
+            .arg(root.join("tests/native/validate-plan-ipc.mjs"))
+            .arg(&wire)
+            .status()
+            .unwrap()
+            .success()
+    );
+    for invalid in [
+        json!({"formation":"4-3-3","lockedSlots":{"gk":outfield},"excludedPlayerIds":[]}),
+        json!({"formation":"4-3-3","lockedSlots":{"unknown":gk},"excludedPlayerIds":[]}),
+        json!({"formation":"4-3-3","lockedSlots":{"gk":gk},"excludedPlayerIds":[gk]}),
+        json!({"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[outfield,outfield]}),
+        json!({"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":["foreign:1"]}),
+        json!({"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":vec![&gk;1001]}),
+        json!({"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[format!("{}:2147483647", &selection.source.sha256[..12])]}),
+    ] {
+        assert!(matches!(
+            session.validate_squad_plans(
+                &id,
+                [serde_json::from_value(invalid).unwrap(), valid[1].clone()]
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let clubs = session.page(&id, EntityKind::Club, 0, 50).unwrap();
+    let mut rejected = false;
+    for club in clubs.records {
+        let next = session
+            .set_context(&id, ReadMode::Realism, Some(club.uid))
+            .unwrap()
+            .id
+            .clone();
+        assert!(matches!(
+            session.validate_squad_plans(&id, valid.clone()),
+            Err(SessionError::StaleSelection)
+        ));
+        rejected |= matches!(
+            session.validate_squad_plans(&next, valid.clone()),
+            Err(SessionError::InvalidQuery)
+        );
+        id = next;
+    }
+    assert!(rejected);
+    assert!(!session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

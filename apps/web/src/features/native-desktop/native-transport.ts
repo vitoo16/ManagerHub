@@ -43,6 +43,10 @@ export const nativeSelection = {
     const { parseNativeSquad } = await import('./native-squad-contract');
     return parseNativeSquad(await invoke<unknown>('query_native_squad', { id:selected.id, plans:[plans.A,plans.B] }), selected, plans);
   },
+  validateSquadPlans: async (selected: NativeSourceSelection, plans: SquadPlans) => {
+    const { validateNativeSquadPlansResponse } = await import('./native-squad-contract');
+    validateNativeSquadPlansResponse(await invoke<unknown>('validate_native_squad_plans', { id:selected.id, plans:[plans.A,plans.B] }), selected, plans);
+  },
   tactical: async (selected: NativeSourceSelection, scenario: TacticalScenario, solution: SquadSolution) => {
     const { parseNativeTactical } = await import('./native-tactical-contract');
     const lineup = solution.complete ? Object.fromEntries(solution.lineup.map(item=>[item.slot.id,item.playerId])) : {};

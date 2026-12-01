@@ -10,7 +10,7 @@ import type { TacticalScenario } from '../../packages/domain/src/tactical-scenar
 import type { PlayerExport } from '../../packages/domain/src/player-import';
 
 test('native squad plans share the source, keep A/B separate, search bounded candidates and export', async ({page}, testInfo) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const sourceId = 'a'.repeat(64);
   const positions = ['GK','LB','CB','CB','RB','CM','CM','CM','LW','ST','RW','GK','DM','DM','AM (C)'];
   const roster = positions.map((position,i)=>({
@@ -22,6 +22,15 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await page.exposeFunction('__mhSquadOracle', async (command:string,args:{routine?:SetPieceRoutine;preferences?:Record<string,string>;plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
     calls.push(command);
     const rows=context.clubUid===null || context.clubUid===9001 ? roster : [];
+    if(command==='validate_native_squad_plans') {
+      for(const plan of args.plans!){
+        for(const [slot,id] of Object.entries(plan.lockedSlots??{})){
+          if(!rows.some(p=>p.id===id&&declaredPositions(p.position).has(FORMATIONS[plan.formation].find(s=>s.id===slot)!.position)))throw new Error('invalid_query');
+        }
+        if(plan.excludedPlayerIds?.some(id=>!rows.some(p=>p.id===id)))throw new Error('invalid_query');
+      }
+      return {...context,plans:args.plans};
+    }
     if(command==='query_native_squad') {
       const solutions=args.plans!.map(plan=>optimizeSquad(rows,plan.formation,plan));
       return {...context,total:rows.length,unknownPositions:rows.filter(p=>declaredPositions(p.position).size===0).length,solutions,
@@ -78,7 +87,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
             draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
           return selected;
         }
-        if(command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
+        if(command==='validate_native_squad_plans'||command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
           const query=(window as unknown as {__mhSquadOracle:(command:string,args:object,context:object)=>Promise<unknown>}).__mhSquadOracle;
           return await query(command,args,{id:selected.id,mode:selected.context.mode,clubUid:selected.context.managedClub?.uid??null});
         }
@@ -115,6 +124,27 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await expect(workspace.getByText('Starting eleven ready',{exact:true})).toBeVisible();
   await workspace.getByRole('tab',{name:'Plan comparison'}).click();
   await expect(workspace.getByText('Not directly comparable')).toBeVisible();
+  const library=workspace.getByRole('region',{name:'Saved squad plans'});
+  await library.getByRole('button',{name:'Save plans locally'}).click();
+  await expect(library).toContainText('Plans A and B saved on this device for this exact save and club.');
+  const stored=await page.evaluate(()=>{const key=Object.keys(localStorage).find(k=>k.startsWith('mh.squad-plans-native.v1:'))!;return {key,raw:localStorage.getItem(key)!};});
+  const record=JSON.parse(stored.raw);
+  expect(Object.keys(record).sort()).toEqual(['active','datasetSha256','plans','savedAt','schema']);
+  expect(record.active).toBe('B');expect(record.plans.A.lockedSlots.gk).toBe(roster[11]!.id);
+  expect(record.plans.B.formation).toBe('4-2-3-1');expect(stored.raw).not.toContain('Player 12');
+  await workspace.getByLabel('Formation',{exact:true}).selectOption('4-3-3');
+  await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
+  await library.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(library).toContainText('Plans A and B restored from this device.');
+  await expect(workspace.getByRole('button',{name:'Plan B',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(workspace.getByLabel('Formation',{exact:true})).toHaveValue('4-2-3-1');
+  await page.evaluate(({key,record})=>{record.plans.A.lockedSlots.gk='a'.repeat(12)+':999999';localStorage.setItem(key,JSON.stringify(record));},{key:stored.key,record});
+  await library.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(library).toContainText('Saved plans could not be validated. Your current plans were not changed.');
+  await expect(workspace.getByLabel('Formation',{exact:true})).toHaveValue('4-2-3-1');
+  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),stored);
+  await library.screenshot({path:testInfo.outputPath('native-saved-lineups.png')});
+
   await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
   await workspace.getByRole('tab',{name:'Adjust squad'}).click();
   await workspace.getByLabel('Selection task').selectOption('');
@@ -127,6 +157,16 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await workspace.getByRole('tab',{name:'Starting eleven'}).click();
   await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Editor mode',exact:true}).click();
+  await library.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(library).toContainText('Plans A and B restored from this device.');
+  await expect(workspace.getByRole('button',{name:'Plan B',exact:true})).toHaveAttribute('aria-pressed','true');
+  await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
+  await library.getByRole('button',{name:'Forget saved plans'}).click();
+  await library.getByRole('button',{name:'Confirm forget plans'}).click();
+  await expect(library).toContainText('Saved plans for this save and club were removed. Current session plans remain unchanged.');
+  await library.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(library).toContainText('No saved plans found for this exact save and club.');
+
   await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
   await workspace.getByRole('tab',{name:'Position coverage and blockers'}).click();
   await expect(workspace.locator('.squad-coverage-row')).toHaveCount(11);

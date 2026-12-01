@@ -677,6 +677,7 @@ The preceding interrupted worktree was not published and was removed by the tran
 | `cargo fmt --all -- --check`; core Clippy `--all-targets -- -D warnings` | PASS. |
 | `npm run check`; `npm run lint`; `npm run format:check` | PASS 399 Vitest, 140 Node, typecheck/build, lint and formatting. Initial static assets 424.4/450 KiB raw, 130.9/150 KiB gzip-sum. |
 | Targeted Playwright native session desktop/mobile and three browser shortlist regression cases | PASS 5/5, Linux Chromium 131 extracted fallback, native renderer mock with independent actual Rust/TS parity. Includes contribution scope, shortlist save/restore/CSV, reference comparison, existing-member trial rejection, legacy outside-candidate trial and old-source disposal. Desktop/mobile screenshots reviewed. Installed Windows/WebView2 is not established. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS after publishing the exact reconstruction tree `521198838b8451e7132d28655ed114d89626056d`; cross-target only, not a linked/installed Windows build. |
 | `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
 | `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained. Combined release remains deferred. |
 
@@ -691,3 +692,34 @@ One Linux x64 Release run for each synthetic career size. 100 repetitions of 50-
 | 150,000 | 0.221 | 0.140 | 337.048 | 185.157 | 106,428 | 215,324 | 5.683 |
 
 150k serialized responses: shortlist 10,745 bytes, roles 31,506, contribution 7,762, club 33,700. Real-career and native storage acceptance (D2), saved lineup library/remaining D3 consumers, safe writer (D4), exact-build certification and explicit consent (D5), installed Windows/resource/package acceptance (D6) remain pending.
+
+## D3 — native saved lineup library (PR #137)
+
+- MH-11/27: shared Save/Restore/Forget controls now support native Plan A/B and active tab using the existing `managerhub.squad-plans.v1` record and 12,000-character bound. Compact SHA-256 binding of exact source digest + managed club UID (or all clubs) is mode independent and shared with Tactical Lab. No extraction, serialization or hashing of the full native roster. Existing browser export keys and tactical binding remain compatible. Separate native WebView key; only constraints, active plan, binding and saved time stored.
+- `SelectionSession::validate_squad_plans` checks the current revision, canonical source-prefixed players, current club membership, canonical formation slots, current public declared positions, conflicting/duplicate references and instruction bounds directly against the existing index. Both plans are validated independently as one request without executing the lineup optimizer; a valid but infeasible lineup is still saveable. Applied Editor position edits are considered only in Editor; pending drafts and Realism use source. Read-only Tauri capability and exact request echo validation ensure the renderer cannot restore a partial, malformed, stale or mismatched response.
+- Shared UI retains explicit save/restore/confirmed forget, mode-independent save identity and localized responsive actions. Restore discarded if the source revision or active plan changed while validation was pending; controls disabled during lineup recalculation. No silent load, deletion of legacy records, persisted roster or save writing. Native on-disk storage, migration of existing browser user data and file dialogs are still pending; this is the transitional desktop WebView adapter.
+
+### Verification (implementation, not combined Release CI)
+
+The preceding plan-library commit `8982d26` was not synchronized and the transient worktree was pruned. Reconstructed from implementation context on published parent `ffecff6` after owner approval to push this slice to draft PR #137. Fresh checks below are for the reconstructed source tree, not inherited claims.
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 42 Rust tests including 25 decoded session differential tests; native plan validation accepts independent A/B constraints and rejects unknown source/player/slot, incompatible position, duplicate/excluded pin, oversized and cross-club/revision requests; staged positions vs Realism and immutable source. Actual Rust validation echo passed TS parser; seven malformed echoes rejected. Prior 670 scouting, optimizer/tactical/set-piece and draft checks retained. |
+| `cargo fmt --all -- --check`; strict core Clippy all targets | PASS. |
+| `npm run check`; `npm run lint`; `npm run format:check` | PASS 400 Vitest, 140 Node, typecheck/build/lint/format and bundle budgets. Initial static assets 424.5/450 KiB raw, 130.9/150 KiB gzip-sum. |
+| Targeted native Squad Planner desktop/mobile and existing browser Plan A/B persistence | PASS 3/3 Linux Chromium 131 fallback; native save/restore both plans, active B, lock and formation, mode switch, invalid player rejection without partial update, confirmed forget and missing record; legacy reload, export, foreign source and forget retained. Screenshots reviewed. Existing scoped Axe checks for constraints, tactics and set pieces pass. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS on reconstructed tree. Windows release cross-check started; installed desktop acceptance remains pending. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. Combined Release deferred; all 16 stages retained. |
+
+### Rust-only benchmark
+
+1,000 repeated validations of two plans with 11 pinned club members each (22 references), in the existing synthetic career benchmark. No disk/WebView/IPC roundtrip included. One observation per size; total end RSS/HWM given for the full shared benchmark. The current tests and cross-target build ran concurrently, so timings below are not controlled before/after comparisons.
+
+| Players | Mean validation µs | Response bytes | RSS KiB | HWM KiB |
+|---:|---:|---:|---:|---:|
+| 10,000 | 24.68 | 779 | 13,544 | 16,352 |
+| 50,000 | 28.94 | 779 | 59,956 | 70,576 |
+| 150,000 | 56.92 | 779 | 106,440 | 215,284 |
+
+No installed Windows or independent real-career acceptance inferred. Remaining D3 finance/contracts, club continuity, matchday/training/staff and storage work remains open. D4–D6 safety and release gates unchanged; all 27 modules remain tracked.

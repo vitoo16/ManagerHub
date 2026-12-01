@@ -14,6 +14,7 @@
     "allow-query-native-role-fits",
     "allow-query-native-ability-budget",
     "allow-query-native-squad",
+    "allow-validate-native-squad-plans",
     "allow-query-native-squad-candidates",
     "allow-query-native-tactical",
     "allow-query-native-set-piece",

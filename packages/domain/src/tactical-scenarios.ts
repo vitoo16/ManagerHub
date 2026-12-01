@@ -1,4 +1,4 @@
-import { localContentSha256 } from './local-content-hash';
+import { nativeSaveScopeDigest } from './local-content-hash';
 import type { PlayerDataset } from './player-import';
 import { FORMATIONS, type FormationId } from './squad-optimizer';
 import { squadDatasetSha256 } from './squad-plan-library';
@@ -23,10 +23,7 @@ export interface TacticalScenario {
 export type TacticalScenarios = Readonly<Record<SquadPlanKey, TacticalScenario>>;
 
 /** Compact, mode-independent native binding; never serializes an entire roster. */
-export function nativeTacticalSourceDigest(sourceSha256: string, clubUid: number | null): Promise<string> {
-  if (!/^[a-f0-9]{64}$/u.test(sourceSha256) || (clubUid !== null && !Number.isInteger(clubUid))) throw new Error('invalid_tactical_source');
-  return localContentSha256({source:'native-save',sourceSha256,clubUid},256);
-}
+export const nativeTacticalSourceDigest = nativeSaveScopeDigest;
 
 export const TACTICAL_SCHEMA = 'managerhub.tactical-scenarios.v1' as const;
 export const TACTICAL_STORAGE_PREFIX = 'mh.tactical-scenarios.v1:';

@@ -101,3 +101,18 @@ export function parseNativeSquadCandidates(value: unknown, selected: NativeSourc
   }
   return {total:value.total,records};
 }
+
+/** Validate exact canonical Rust echo, independent of object property order. */
+export function validateNativeSquadPlansResponse(value:unknown, selected:NativeSourceSelection, plans:SquadPlans):void {
+  function matchesPlan(value:unknown,plan:SquadPlanConfig):boolean {
+    return record(value)&&exactKeys(value,['formation','lockedSlots','excludedPlayerIds'])&&value.formation===plan.formation&&
+      record(value.lockedSlots)&&exactKeys(value.lockedSlots,Object.keys(plan.lockedSlots))&&
+      Object.entries(value.lockedSlots).every(([slot,id])=>id===plan.lockedSlots[slot])&&
+      Array.isArray(value.excludedPlayerIds)&&value.excludedPlayerIds.length===plan.excludedPlayerIds.length&&
+      value.excludedPlayerIds.every((id,i)=>id===plan.excludedPlayerIds[i]);
+  }
+  if(!record(value)||!exactKeys(value,['id','clubUid','mode','plans'])||!matchesContext(value,selected)||
+    !Array.isArray(value.plans)||value.plans.length!==2||!matchesPlan(value.plans[0],plans.A)||!matchesPlan(value.plans[1],plans.B)) {
+      throw new Error('Malformed native plan validation response');
+  }
+}

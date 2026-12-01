@@ -197,7 +197,83 @@ impl ActiveSelection {
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValidatedSquadPlans {
+    id: String,
+    club_uid: Option<i32>,
+    mode: ReadMode,
+    plans: [Plan; 2],
+}
+
 impl SelectionSession {
+    /// Validate persisted constraints without solving or materializing the roster.
+    /// Infeasible but well-formed plans remain saveable; corrupt references do not.
+    pub fn validate_squad_plans(
+        &self,
+        id: &str,
+        plans: [Plan; 2],
+    ) -> Result<ValidatedSquadPlans, SessionError> {
+        let active = self.active(id)?;
+        let club_uid = active.squad_club();
+        // The persisted v1 record is limited to 12,000 characters including metadata.
+        // Validate input bounds before serialization or lookup.
+        if plans.iter().any(|plan| {
+            plan.locked_slots.len() > 11
+                || plan.excluded_player_ids.len() > 1_000
+                || plan
+                    .locked_slots
+                    .iter()
+                    .any(|(slot, id)| slot.len() > 16 || id.len() > 24)
+                || plan.excluded_player_ids.iter().any(|id| id.len() > 24)
+        }) || serde_json::to_vec(&plans)
+            .map_err(|_| SessionError::InvalidQuery)?
+            .len()
+            > 12_000
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        for plan in &plans {
+            let mut seen = std::collections::BTreeSet::new();
+            let member = |player_id: &str| {
+                player_id
+                    .split_once(':')
+                    .and_then(|(_, uid)| uid.parse::<i32>().ok())
+                    .filter(|uid| active.player_id(*uid) == player_id)
+                    .and_then(|uid| active.football(uid))
+                    .filter(|player| {
+                        club_uid.is_none() || player.source.identity.club_uid == club_uid
+                    })
+                    .ok_or(SessionError::InvalidQuery)
+            };
+            for (slot_id, player_id) in &plan.locked_slots {
+                let slot = slots(plan.formation)
+                    .iter()
+                    .find(|slot| &slot.id == slot_id)
+                    .ok_or(SessionError::InvalidQuery)?;
+                let player = member(player_id)?;
+                if !seen.insert(player_id)
+                    || !declared_positions(&player.position_summary())
+                        .contains(slot.position.as_str())
+                {
+                    return Err(SessionError::InvalidQuery);
+                }
+            }
+            for player_id in &plan.excluded_player_ids {
+                member(player_id)?;
+                if !seen.insert(player_id) {
+                    return Err(SessionError::InvalidQuery);
+                }
+            }
+        }
+        Ok(ValidatedSquadPlans {
+            id: id.to_owned(),
+            club_uid,
+            mode: active.selection.context.mode,
+            plans,
+        })
+    }
+
     pub fn squad(&self, id: &str, plans: [Plan; 2]) -> Result<SessionSquad, SessionError> {
         let active = self.active(id)?;
         // Limit serialized instructions independently of the size of the career.

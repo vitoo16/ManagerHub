@@ -13,6 +13,7 @@ import LineupResults from '../squad-planner/components/LineupResults';
 import SquadScenarioHeader from '../squad-planner/components/SquadScenarioHeader';
 import SquadSummaryCards from '../squad-planner/components/SquadSummaryCards';
 import SquadControlBar from '../squad-planner/components/SquadControlBar';
+import SquadPlanLibraryControls from '../squad-planner/components/SquadPlanLibraryControls';
 import SquadReportActions from '../squad-planner/components/SquadReportActions';
 import '../../i18n/register-workbench-i18n';
 import '../../squad-workspace.css';
@@ -91,6 +92,8 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
       <span>{(selected.context.managedClub?.playerCount ?? selected.source.database.counts.players).toLocaleString()} {t('players')}</span>
     </Surface>
     <SquadScenarioHeader active={active} onSetActive={setActive} onCopyPlanAtoB={onCopyPlanAtoB}/>
+    <SquadPlanLibraryControls key={selected.id} native={selected} plans={plans} active={active} disabled={pending}
+      onRestore={(nextPlans,nextActive)=>{setPlans(nextPlans);setActive(nextActive);}}/>
     <SquadControlBar formation={plan.formation} sourceName={selected.source.fileName}
       playerCount={selected.context.managedClub?.playerCount ?? selected.source.database.counts.players}
       solution={solution} onChangeFormation={changeFormation} native busy={pending}/>
@@ -116,6 +119,6 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
     </div>
     {data && <SquadReportActions dataset={reportSource} solutions={data.solutions}/>}
     <div className="coverage-note"><Icon name="shield" size={17}/><p>{t("Plans A and B stay available while you browse this session. Role-fit estimates don't include match fitness, chemistry or hidden CA and PA.")}</p></div>
-    <p className="module-disclaimer">{t('Native saved lineup library, device storage and remaining squad modules are still being migrated.')}</p>
+    <p className="module-disclaimer">{t('Native device storage and remaining squad modules are still being migrated.')}</p>
   </div>;
 }

@@ -468,6 +468,32 @@ fn main() {
         })
         .collect();
     assert_eq!(lineup.len(), 11);
+    let pinned = managerhub_save_session::SquadPlan {
+        formation: managerhub_save_session::Formation::FourThreeThree,
+        locked_slots: lineup.clone(),
+        excluded_player_ids: Vec::new(),
+    };
+    let pinned_plans = [pinned.clone(), pinned];
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(
+            session
+                .validate_squad_plans(&revision, pinned_plans.clone())
+                .unwrap(),
+        );
+    }
+    let validate_us = start.elapsed().as_secs_f64() * 1000.0;
+    let validate_bytes = serde_json::to_vec(
+        &session
+            .validate_squad_plans(&revision, pinned_plans)
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
+    println!(
+        "saved_plan_validation_us={validate_us:.2} saved_plan_validation_bytes={validate_bytes}"
+    );
+
     let scenario: managerhub_save_session::TacticalScenario = serde_json::from_value(serde_json::json!({
         "formation":"4-3-3",
         "placements":{"possession":{"lb":{"x":2,"y":5},"rb":{"x":18,"y":5},"lcm":{"x":10,"y":7},"cm":{"x":10,"y":7},"rcm":{"x":10,"y":7}},"defending":{"lcb":{"x":1,"y":15},"rcb":{"x":19,"y":15}}},

@@ -1,6 +1,6 @@
 import { localContentSha256 } from './local-content-hash';
-import { FORMATIONS, declaredPositions } from './squad-optimizer';
-import type { PlayerDataset, PlayerExport } from './player-import';
+import { FORMATIONS, declaredPositions, type LineupSlot } from './squad-optimizer';
+import type { PlayerDataset } from './player-import';
 import type { SquadPlanConfig, SquadPlanKey, SquadPlans } from './squad-scenarios';
 
 /** Local-only user plan preferences: no source file, player names or attributes are persisted. */
@@ -28,7 +28,21 @@ function exact(value: unknown, keys: readonly string[]): value is Record<string,
     keys.every(key => Object.hasOwn(value, key));
 }
 
-function canonicalPlan(value: unknown, dataset: PlayerDataset): SquadPlanConfig {
+export interface SquadPlanScope {
+  readonly size: number;
+  readonly permits: (id: string, position?: LineupSlot['position']) => boolean;
+}
+
+function datasetScope(dataset: PlayerDataset): SquadPlanScope {
+  const roster = new Map(dataset.players.map(player => [player.id, player] as const));
+  if (roster.size !== dataset.players.length || roster.size === 0) throw new Error('invalid_roster');
+  return {size:roster.size,permits:(id,position)=>{
+    const player=roster.get(id);
+    return !!player && (position===undefined || declaredPositions(player.position).has(position));
+  }};
+}
+
+function canonicalPlan(value: unknown, scope: SquadPlanScope): SquadPlanConfig {
   if (!exact(value, ['formation', 'lockedSlots', 'excludedPlayerIds']) ||
       (value.formation !== '4-3-3' && value.formation !== '4-2-3-1') ||
       !plain(value.lockedSlots) || !Array.isArray(value.excludedPlayerIds)) {
@@ -36,26 +50,22 @@ function canonicalPlan(value: unknown, dataset: PlayerDataset): SquadPlanConfig 
   }
 
   const formation = value.formation;
-  const roster = new Map<string, PlayerExport>(dataset.players.map(player => [player.id, player] as const));
-  if (roster.size !== dataset.players.length || roster.size === 0) throw new Error('invalid_roster');
   const slots = new Map(FORMATIONS[formation].map(slot => [slot.id, slot] as const));
   const lockedSlots: Record<string, string> = {};
   const pinnedIds = new Set<string>();
   if (Object.keys(value.lockedSlots).length > slots.size) throw new Error('invalid_squad_plan');
   for (const [slotId, id] of Object.entries(value.lockedSlots)) {
-    if (typeof id !== 'string' || !roster.has(id) || !slots.has(slotId) || pinnedIds.has(id)) {
+    if (typeof id !== 'string' || !slots.has(slotId) || !scope.permits(id,slots.get(slotId)!.position) || pinnedIds.has(id)) {
       throw new Error('invalid_squad_plan');
     }
-    const player = roster.get(id)!;
-    if (!declaredPositions(player.position).has(slots.get(slotId)!.position)) throw new Error('invalid_squad_plan');
     pinnedIds.add(id);
     lockedSlots[slotId] = id;
   }
 
-  if (value.excludedPlayerIds.length > roster.size) throw new Error('invalid_squad_plan');
+  if (value.excludedPlayerIds.length > scope.size) throw new Error('invalid_squad_plan');
   const excludedIds = new Set<string>();
   for (const id of value.excludedPlayerIds) {
-    if (typeof id !== 'string' || !roster.has(id) || excludedIds.has(id) || pinnedIds.has(id)) {
+    if (typeof id !== 'string' || !scope.permits(id) || excludedIds.has(id) || pinnedIds.has(id)) {
       throw new Error('invalid_squad_plan');
     }
     excludedIds.add(id);
@@ -63,9 +73,9 @@ function canonicalPlan(value: unknown, dataset: PlayerDataset): SquadPlanConfig 
   return { formation, lockedSlots, excludedPlayerIds: [...excludedIds] };
 }
 
-function canonicalPlans(value: unknown, dataset: PlayerDataset): SquadPlans {
+function canonicalPlans(value: unknown, scope: SquadPlanScope): SquadPlans {
   if (!exact(value, ['A', 'B'])) throw new Error('invalid_squad_plans');
-  return { A: canonicalPlan(value.A, dataset), B: canonicalPlan(value.B, dataset) };
+  return { A: canonicalPlan(value.A, scope), B: canonicalPlan(value.B, scope) };
 }
 
 /**
@@ -128,14 +138,22 @@ export async function squadPlanStorageKey(dataset: PlayerDataset): Promise<strin
 export async function makeSavedSquadPlans(
   dataset: PlayerDataset, plans: SquadPlans, active: SquadPlanKey, savedAt = new Date().toISOString()
 ): Promise<SavedSquadPlans> {
+  return makeSavedSquadPlansForDigest(await squadDatasetSha256(dataset),datasetScope(dataset),plans,active,savedAt);
+}
+
+/** Canonical v1 record; native membership is additionally validated by the Rust session. */
+export function makeSavedSquadPlansForDigest(
+  digest: string, scope: SquadPlanScope, plans: SquadPlans, active: SquadPlanKey, savedAt = new Date().toISOString()
+): SavedSquadPlans {
+  if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error('invalid_roster');
   if (active !== 'A' && active !== 'B') throw new Error('invalid_squad_plan');
   if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) {
     throw new Error('invalid_saved_time');
   }
-  const validatedPlans = canonicalPlans(plans, dataset);
+  const validatedPlans = canonicalPlans(plans, scope);
   const snapshot: SavedSquadPlans = {
     schema: SAVED_SQUAD_PLAN_SCHEMA,
-    datasetSha256: await squadDatasetSha256(dataset),
+    datasetSha256: digest,
     savedAt,
     active,
     plans: validatedPlans
@@ -148,6 +166,10 @@ export async function makeSavedSquadPlans(
 export async function restoreSavedSquadPlans(
   value: unknown, dataset: PlayerDataset
 ): Promise<SavedSquadPlans> {
+  return restoreSavedSquadPlansForDigest(value,await squadDatasetSha256(dataset),datasetScope(dataset));
+}
+
+export function restoreSavedSquadPlansForDigest(value: unknown,digest: string,scope: SquadPlanScope): SavedSquadPlans {
   if (!exact(value, ['schema', 'datasetSha256', 'savedAt', 'active', 'plans']) ||
       value.schema !== SAVED_SQUAD_PLAN_SCHEMA ||
       typeof value.datasetSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(value.datasetSha256) ||
@@ -156,9 +178,8 @@ export async function restoreSavedSquadPlans(
       new Date(value.savedAt).toISOString() !== value.savedAt ||
       (value.active !== 'A' && value.active !== 'B')) throw new Error('invalid_squad_plans');
 
-  const digest = await squadDatasetSha256(dataset);
   if (digest !== value.datasetSha256) throw new Error('different_player_export');
-  const plans = canonicalPlans(value.plans, dataset);
+  const plans = canonicalPlans(value.plans, scope);
   return {
     schema: SAVED_SQUAD_PLAN_SCHEMA,
     datasetSha256: digest,
@@ -172,3 +193,5 @@ export function decodeSavedSquadPlans(raw: string): unknown {
   if (raw.length === 0 || raw.length > MAX_PLAN_JSON_CHARS) throw new Error('invalid_squad_plans');
   return JSON.parse(raw) as unknown;
 }
+
+export { nativeSaveScopeDigest } from './local-content-hash';
