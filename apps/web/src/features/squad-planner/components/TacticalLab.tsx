@@ -13,6 +13,7 @@ import { Button, SectionTabs, Surface } from '@managerhub/ui';
 import { TacticalRoleReport, TacticalShapeReport } from './TacticalAnalysisPanels';
 import { TacticalAdvisorPanel } from './TacticalAdvisorPanel';
 import { useTacticalAnalysis } from '../hooks/useTacticalAnalysis';
+import {artifactRestoreNotice,forgetNativeArtifact,LEGACY_ARTIFACT_CONFIRM,restoreNativeArtifact,saveNativeArtifact} from '../../native-desktop/native-artifact-storage';
 import type { NativeSourceSelection } from '../../native-desktop/native-contract';
 import type { TacticalAdjustmentHistory } from '@managerhub/domain/tactical-state';
 
@@ -59,8 +60,9 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
   const roleInteractions = data?.roles;
   const sourceDigest = () => native ? nativeTacticalSourceDigest(native.source.sha256,native.context.managedClub?.uid ?? null) : squadDatasetSha256(dataset!);
   const fileName = native?.source.fileName ?? dataset!.fileName;
-  const current = useRef({plans,nativeId:native?.id});
-  current.current = {plans,nativeId:native?.id};
+  const current = useRef({plans,scenarios,nativeId:native?.id});
+  current.current = {plans,scenarios,nativeId:native?.id};
+  const isCurrent=()=>mounted.current&&current.current.nativeId===native?.id;
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -160,10 +162,11 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
       const record = makeSavedTacticalScenariosForDigest(await sourceDigest(), currentScenarios(), plans);
-      localStorage.setItem(TACTICAL_STORAGE_PREFIX + record.datasetSha256, JSON.stringify(record));
+      if(native)await saveNativeArtifact(native,'tactical_scenarios',JSON.stringify(record),isCurrent);
+      else localStorage.setItem(TACTICAL_STORAGE_PREFIX + record.datasetSha256, JSON.stringify(record));
       setNotice(native ? 'Tactical scenarios A and B saved on this device.' : 'Tactical scenarios A and B saved on this browser.');
     } catch {
-      setNotice('Could not save tactical scenarios. Check browser storage permissions.');
+      setNotice(native?'Could not save tactical scenarios. Check device storage.':'Could not save tactical scenarios. Check browser storage permissions.');
     } finally { setBusy(false); }
   };
 
@@ -172,21 +175,28 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
     try {
       const digest = await sourceDigest();
       if (!mounted.current || current.current.plans !== plans || current.current.nativeId !== native?.id) return;
-      const saved = localStorage.getItem(TACTICAL_STORAGE_PREFIX + digest);
-      if (saved === null) { setNotice('No tactical scenarios saved for this export.'); return; }
-      const restored = restoreSavedTacticalScenariosForDigest(saved, digest, plans);
+      const validate=(raw:string)=>restoreSavedTacticalScenariosForDigest(raw,digest,plans);
+      const raw=native?null:localStorage.getItem(TACTICAL_STORAGE_PREFIX+digest);
+      const restored=native
+        ? await restoreNativeArtifact(native,'tactical_scenarios',TACTICAL_STORAGE_PREFIX+digest,validate,
+          ()=>isCurrent()&&current.current.plans===plans&&current.current.scenarios===scenarios,
+          ()=>window.confirm(t(LEGACY_ARTIFACT_CONFIRM)))
+        : raw===null?null:validate(raw);
+      if(!isCurrent()||current.current.plans!==plans||current.current.scenarios!==scenarios)return;
+      if (restored === null) { setNotice('No tactical scenarios saved for this export.'); return; }
       setScenarios(restored.scenarios);
       setAdjustmentHistory({});
       setNotice('Tactical scenarios restored for both plans.');
-    } catch {
-      setNotice('Tactical scenarios could not be validated. Restore matching lineup formations first.');
+    } catch(error) {
+      if(isCurrent())setNotice(artifactRestoreNotice(error,'Tactical scenarios could not be validated. Restore matching lineup formations first.'));
     } finally { setBusy(false); }
   };
 
   const forget = async () => {
     setBusy(true); setNotice(null);
     try {
-      localStorage.removeItem(TACTICAL_STORAGE_PREFIX + await sourceDigest());
+      if(native)await forgetNativeArtifact(native,'tactical_scenarios',isCurrent);
+      else localStorage.removeItem(TACTICAL_STORAGE_PREFIX + await sourceDigest());
       setAdjustmentHistory({});
       setNotice('Saved tactical scenarios removed. Session edits remain available.');
     } catch {

@@ -134,7 +134,7 @@ impl ActiveSelection {
             .filter(|uid| self.player_id(*uid) == id && self.football(*uid).is_some())
             .ok_or(SessionError::InvalidQuery)
     }
-    fn scout_ids(&self, ids: &[String]) -> Result<Vec<i32>, SessionError> {
+    pub(super) fn scout_ids(&self, ids: &[String]) -> Result<Vec<i32>, SessionError> {
         if ids.len() > MAX_SHORTLIST || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
             return Err(SessionError::InvalidQuery);
         }

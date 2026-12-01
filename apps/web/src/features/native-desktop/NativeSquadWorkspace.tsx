@@ -132,6 +132,6 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
     </div>
     {data && <SquadReportActions dataset={reportSource} solutions={data.solutions}/>}
     <div className="coverage-note"><Icon name="shield" size={17}/><p>{t("Plans A and B stay available while you browse this session. Role-fit estimates don't include match fitness, chemistry or hidden CA and PA.")}</p></div>
-    <p className="module-disclaimer">{t('Native device storage and remaining squad modules are still being migrated.')}</p>
+    <p className="module-disclaimer">{t('Saved squad plans and tactical scenarios use native device storage. Report file dialogs are still being migrated.')}</p>
   </div>;
 }

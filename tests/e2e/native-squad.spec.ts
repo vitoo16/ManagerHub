@@ -19,17 +19,34 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   })) as PlayerExport[];
   type Plan = SquadConstraints & {formation:FormationId};
   const calls:string[]=[];
-  await page.exposeFunction('__mhSquadOracle', async (command:string,args:{routine?:SetPieceRoutine;preferences?:Record<string,string>;plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
+  const nativeArtifacts=new Map<string,string>();
+  const keyFor=(kind:string,clubUid:number|null)=>kind+':'+clubUid;
+  await page.exposeFunction('__mhSquadOracle', async (command:string,args:{kind?:string;raw?:string;importOnly?:boolean;routine?:SetPieceRoutine;preferences?:Record<string,string>;plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
     calls.push(command);
     const rows=context.clubUid===null || context.clubUid===9001 ? roster : [];
-    if(command==='validate_native_squad_plans') {
-      for(const plan of args.plans!){
+    const validatePlans=(plans:Plan[])=>{
+      for(const plan of plans){
         for(const [slot,id] of Object.entries(plan.lockedSlots??{})){
           if(!rows.some(p=>p.id===id&&declaredPositions(p.position).has(FORMATIONS[plan.formation].find(s=>s.id===slot)!.position)))throw new Error('invalid_query');
         }
         if(plan.excludedPlayerIds?.some(id=>!rows.some(p=>p.id===id)))throw new Error('invalid_query');
       }
-      return {...context,plans:args.plans};
+    };
+    if(command==='validate_native_squad_plans'){
+      validatePlans(args.plans!);return {...context,plans:args.plans};
+    }
+    if(command.endsWith('_native_artifact')){
+      const key=keyFor(args.kind!,context.clubUid);
+      if(command==='forget_native_artifact'){nativeArtifacts.delete(key);return;}
+      const raw=command==='read_native_artifact'?nativeArtifacts.get(key):args.raw;
+      if(raw===undefined)return null;
+      const record=JSON.parse(raw);
+      if(args.kind==='squad_plans')validatePlans([record.plans.A,record.plans.B]);
+      if(command==='write_native_artifact'){
+        if(args.importOnly&&nativeArtifacts.has(key))throw new Error('storage_conflict');
+        nativeArtifacts.set(key,raw);return;
+      }
+      return raw;
     }
     if(command==='query_native_squad') {
       const solutions=args.plans!.map(plan=>optimizeSquad(rows,plan.formation,plan));
@@ -87,7 +104,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
             draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
           return selected;
         }
-        if(command==='validate_native_squad_plans'||command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
+        if(command.endsWith('_native_artifact')||command==='validate_native_squad_plans'||command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
           const query=(window as unknown as {__mhSquadOracle:(command:string,args:object,context:object)=>Promise<unknown>}).__mhSquadOracle;
           return await query(command,args,{id:selected.id,mode:selected.context.mode,clubUid:selected.context.managedClub?.uid??null});
         }
@@ -127,22 +144,26 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   const library=workspace.getByRole('region',{name:'Saved squad plans'});
   await library.getByRole('button',{name:'Save plans locally'}).click();
   await expect(library).toContainText('Plans A and B saved on this device for this exact save and club.');
-  const stored=await page.evaluate(()=>{const key=Object.keys(localStorage).find(k=>k.startsWith('mh.squad-plans-native.v1:'))!;return {key,raw:localStorage.getItem(key)!};});
-  const record=JSON.parse(stored.raw);
+  const squadKey=keyFor('squad_plans',9001);
+  const raw=nativeArtifacts.get(squadKey)!;
+  const record=JSON.parse(raw);
+  const legacyKey='mh.squad-plans-native.v1:'+record.datasetSha256;
+  expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBeNull();
   expect(Object.keys(record).sort()).toEqual(['active','datasetSha256','plans','savedAt','schema']);
   expect(record.active).toBe('B');expect(record.plans.A.lockedSlots.gk).toBe(roster[11]!.id);
-  expect(record.plans.B.formation).toBe('4-2-3-1');expect(stored.raw).not.toContain('Player 12');
+  expect(record.plans.B.formation).toBe('4-2-3-1');expect(raw).not.toContain('Player 12');
   await workspace.getByLabel('Formation',{exact:true}).selectOption('4-3-3');
   await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
   await library.getByRole('button',{name:'Restore saved plans'}).click();
   await expect(library).toContainText('Plans A and B restored from this device.');
   await expect(workspace.getByRole('button',{name:'Plan B',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(workspace.getByLabel('Formation',{exact:true})).toHaveValue('4-2-3-1');
-  await page.evaluate(({key,record})=>{record.plans.A.lockedSlots.gk='a'.repeat(12)+':999999';localStorage.setItem(key,JSON.stringify(record));},{key:stored.key,record});
+  const forged=JSON.parse(raw);forged.plans.A.lockedSlots.gk='a'.repeat(12)+':999999';
+  nativeArtifacts.set(squadKey,JSON.stringify(forged));
   await library.getByRole('button',{name:'Restore saved plans'}).click();
   await expect(library).toContainText('Saved plans could not be validated. Your current plans were not changed.');
   await expect(workspace.getByLabel('Formation',{exact:true})).toHaveValue('4-2-3-1');
-  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),stored);
+  nativeArtifacts.set(squadKey,raw);
   await library.screenshot({path:testInfo.outputPath('native-saved-lineups.png')});
 
   await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
@@ -166,6 +187,18 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await expect(library).toContainText('Saved plans for this save and club were removed. Current session plans remain unchanged.');
   await library.getByRole('button',{name:'Restore saved plans'}).click();
   await expect(library).toContainText('No saved plans found for this exact save and club.');
+  // Only an explicit Restore + confirmation can copy a same-origin legacy record.
+  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:legacyKey,raw});
+  page.once('dialog',dialog=>dialog.dismiss());
+  await library.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(library).toContainText('Previous browser data was not imported. Your current selections are unchanged.');
+  expect(nativeArtifacts.has(squadKey)).toBeFalsy();
+  page.once('dialog',dialog=>{expect(dialog.message()).toContain('Copy it to native device storage');return dialog.accept();});
+  await library.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(library).toContainText('Plans A and B restored from this device.');
+  expect(nativeArtifacts.get(squadKey)).toBe(raw);
+  expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(raw);
+  await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
 
   await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
   await workspace.getByRole('tab',{name:'Position coverage and blockers'}).click();
@@ -212,6 +245,9 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');
   await lab.getByRole('button',{name:'Save tactical scenarios'}).click();
   await expect(lab.getByText('Tactical scenarios A and B saved on this device.',{exact:true})).toBeVisible();
+  const savedTactics=JSON.parse(nativeArtifacts.get(keyFor('tactical_scenarios',9001))!);
+  expect(Object.keys(savedTactics).sort()).toEqual(['datasetSha256','savedAt','scenarios','schema']);
+  expect(await page.evaluate(key=>localStorage.getItem(key),'mh.tactical-scenarios.v1:'+savedTactics.datasetSha256)).toBeNull();
   await lab.getByRole('button',{name:'Reset tactical plan'}).click();
   await lab.getByRole('button',{name:'Restore tactical scenarios'}).click();
   await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');

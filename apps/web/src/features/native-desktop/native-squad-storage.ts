@@ -2,7 +2,7 @@ import { decodeSavedSquadPlans, makeSavedSquadPlansForDigest, nativeSaveScopeDig
   type SquadPlanKey, type SquadPlans, type SquadPlanScope } from '@managerhub/domain';
 import type { NativeSourceSelection } from './native-contract';
 import { validPlayerId } from './native-squad-contract';
-import { nativeSelection } from './native-transport';
+import {forgetNativeArtifact,restoreNativeArtifact,saveNativeArtifact} from './native-artifact-storage';
 
 const PREFIX = 'mh.squad-plans-native.v1:';
 const digest = (selected:NativeSourceSelection) => nativeSaveScopeDigest(selected.source.sha256,selected.context.managedClub?.uid ?? null);
@@ -12,20 +12,13 @@ function scope(selected:NativeSourceSelection):SquadPlanScope {
 }
 export async function saveNativeSquadPlans(selected:NativeSourceSelection,plans:SquadPlans,active:SquadPlanKey,current:()=>boolean) {
   const saved=makeSavedSquadPlansForDigest(await digest(selected),scope(selected),plans,active);
-  await nativeSelection.validateSquadPlans(selected,saved.plans);
-  if (!current()) throw new Error('stale_selection');
-  localStorage.setItem(PREFIX+saved.datasetSha256,JSON.stringify(saved));
+  await saveNativeArtifact(selected,'squad_plans',JSON.stringify(saved),current);
 }
-export async function restoreNativeSquadPlans(selected:NativeSourceSelection) {
+export async function restoreNativeSquadPlans(selected:NativeSourceSelection,current:()=>boolean,confirmImport:()=>boolean) {
   const binding=await digest(selected);
-  const raw=localStorage.getItem(PREFIX+binding);
-  if(raw===null)return null;
-  const saved=restoreSavedSquadPlansForDigest(decodeSavedSquadPlans(raw),binding,scope(selected));
-  await nativeSelection.validateSquadPlans(selected,saved.plans);
-  return saved;
+  return restoreNativeArtifact(selected,'squad_plans',PREFIX+binding,
+    raw=>restoreSavedSquadPlansForDigest(decodeSavedSquadPlans(raw),binding,scope(selected)),current,confirmImport);
 }
-export async function forgetNativeSquadPlans(selected:NativeSourceSelection,current:()=>boolean) {
-  const binding=await digest(selected);
-  if(!current())throw new Error('stale_selection');
-  localStorage.removeItem(PREFIX+binding);
+export function forgetNativeSquadPlans(selected:NativeSourceSelection,current:()=>boolean) {
+  return forgetNativeArtifact(selected,'squad_plans',current);
 }

@@ -1,0 +1,401 @@
+//! Small, explicitly saved user artifacts. No save/cache bytes or arbitrary paths.
+use super::{SelectionSession, SessionError};
+use managerhub_domain::{calendar::calendar_day, squad::Plan, tactical::Scenario};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, Metadata},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::NamedTempFile;
+
+const MAX_RECORD_BYTES: usize = 12_000;
+const MAX_RECORDS: usize = 2048;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactKind {
+    SquadPlans,
+    TacticalScenarios,
+    ScoutShortlist,
+}
+
+impl ArtifactKind {
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::SquadPlans => "squad",
+            Self::TacticalScenarios => "tactical",
+            Self::ScoutShortlist => "scout",
+        }
+    }
+
+    fn maximum(self) -> usize {
+        match self {
+            Self::ScoutShortlist => 5_000,
+            _ => MAX_RECORD_BYTES,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Pair<T> {
+    #[serde(rename = "A")]
+    a: T,
+    #[serde(rename = "B")]
+    b: T,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SquadRecord {
+    schema: String,
+    dataset_sha256: String,
+    saved_at: String,
+    active: super::MatchdayPlanKey,
+    plans: Pair<Plan>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TacticalRecord {
+    schema: String,
+    dataset_sha256: String,
+    saved_at: String,
+    scenarios: Pair<Scenario>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ScoutRecord {
+    schema: String,
+    roster_sha256: String,
+    saved_at: String,
+    player_ids: Vec<String>,
+}
+
+// Keep the existing v1 JS binding byte-for-byte: property order is significant.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Scope<'a> {
+    source: &'static str,
+    source_sha256: &'a str,
+    club_uid: Option<i32>,
+}
+
+fn scope_digest(sha: &str, club_uid: Option<i32>) -> Result<String, SessionError> {
+    let bytes = serde_json::to_vec(&Scope {
+        source: "native-save",
+        source_sha256: sha,
+        club_uid,
+    })
+    .map_err(|_| SessionError::InvalidQuery)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn timestamp(value: &str) -> bool {
+    if value.len() != 24 || !value.is_ascii() {
+        return false;
+    }
+    let digits = |s: &str, maximum: u16| {
+        s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u16>().is_ok_and(|n| n <= maximum)
+    };
+    calendar_day(&value[..10]).is_some()
+        && &value[10..11] == "T"
+        && digits(&value[11..13], 23)
+        && &value[13..14] == ":"
+        && digits(&value[14..16], 59)
+        && &value[16..17] == ":"
+        && digits(&value[17..19], 59)
+        && &value[19..20] == "."
+        && digits(&value[20..23], 999)
+        && &value[23..] == "Z"
+}
+
+fn reparse(metadata: &Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn safe_root(root: &Path, create: bool) -> Result<bool, SessionError> {
+    if create {
+        fs::create_dir_all(root)?;
+    }
+    match fs::symlink_metadata(root) {
+        Ok(meta) if meta.is_dir() && !reparse(&meta) => Ok(true),
+        Ok(_) => Err(SessionError::InvalidPath),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn regular_file(path: &Path) -> Result<Option<Metadata>, SessionError> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && !reparse(&meta) => Ok(Some(meta)),
+        Ok(_) => Err(SessionError::InvalidPath),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn read_record(root: &Path, path: &Path, limit: usize) -> Result<Option<String>, SessionError> {
+    if !safe_root(root, false)? {
+        return Ok(None);
+    }
+    let Some(meta) = regular_file(path)? else {
+        return Ok(None);
+    };
+    if meta.len() > limit as u64 {
+        return Err(SessionError::InvalidQuery);
+    }
+    let mut raw = String::new();
+    File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_string(&mut raw)?;
+    if raw.is_empty() || raw.len() > limit {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(Some(raw))
+}
+
+fn persist_record(
+    root: &Path,
+    path: &Path,
+    raw: &str,
+    import_only: bool,
+) -> Result<(), SessionError> {
+    safe_root(root, true)?;
+    let existing = regular_file(path)?.is_some();
+    if import_only && existing {
+        return Err(SessionError::StorageConflict);
+    }
+    // Bound storage growth. Never evict an existing user artifact or touch other directories.
+    if !existing {
+        let mut count = 0;
+        for entry in fs::read_dir(root)? {
+            entry?;
+            count += 1;
+            if count >= MAX_RECORDS {
+                return Err(SessionError::StorageLimit);
+            }
+        }
+    }
+    let mut temp = NamedTempFile::new_in(root)?;
+    temp.write_all(raw.as_bytes())?;
+    temp.as_file().sync_all()?;
+    // Same-directory temporary + replacement; import cannot clobber an existing record.
+    if import_only {
+        temp.persist_noclobber(path).map_err(|err| {
+            if err.error.kind() == std::io::ErrorKind::AlreadyExists {
+                SessionError::StorageConflict
+            } else {
+                SessionError::Io
+            }
+        })?;
+    } else {
+        temp.persist(path).map_err(|_| SessionError::Io)?;
+    }
+    #[cfg(unix)]
+    File::open(root)?.sync_all()?;
+    if read_record(root, path, MAX_RECORD_BYTES)?.as_deref() != Some(raw) {
+        return Err(SessionError::Io);
+    }
+    Ok(())
+}
+
+impl SelectionSession {
+    fn artifact_binding(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+    ) -> Result<(String, PathBuf), SessionError> {
+        let selection = &self.active(id)?.selection;
+        let sha = &selection.source.sha256;
+        let digest = match kind {
+            ArtifactKind::ScoutShortlist => sha.clone(),
+            _ => scope_digest(
+                sha,
+                selection.context.managed_club.as_ref().map(|club| club.uid),
+            )?,
+        };
+        let path = root.join(format!("{}-{digest}.json", kind.prefix()));
+        Ok((digest, path))
+    }
+
+    fn validated_artifact(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        digest: &str,
+        raw: &str,
+    ) -> Result<String, SessionError> {
+        if raw.is_empty() || raw.len() > kind.maximum() {
+            return Err(SessionError::InvalidQuery);
+        }
+        let invalid = |_| SessionError::InvalidQuery;
+        let record = match kind {
+            ArtifactKind::SquadPlans => {
+                let record: SquadRecord = serde_json::from_str(raw).map_err(invalid)?;
+                if record.schema != "managerhub.squad-plans.v1"
+                    || record.dataset_sha256 != digest
+                    || !timestamp(&record.saved_at)
+                {
+                    return Err(SessionError::InvalidQuery);
+                }
+                self.validate_squad_plans(id, [record.plans.a.clone(), record.plans.b.clone()])?;
+                serde_json::to_string(&record)
+            }
+            ArtifactKind::TacticalScenarios => {
+                let record: TacticalRecord = serde_json::from_str(raw).map_err(invalid)?;
+                if record.schema != "managerhub.tactical-scenarios.v1"
+                    || record.dataset_sha256 != digest
+                    || !timestamp(&record.saved_at)
+                    || !record.scenarios.a.valid()
+                    || !record.scenarios.b.valid()
+                {
+                    return Err(SessionError::InvalidQuery);
+                }
+                serde_json::to_string(&record)
+            }
+            ArtifactKind::ScoutShortlist => {
+                let record: ScoutRecord = serde_json::from_str(raw).map_err(invalid)?;
+                if record.schema != "managerhub.scout-shortlist.v1"
+                    || record.roster_sha256 != digest
+                    || !timestamp(&record.saved_at)
+                {
+                    return Err(SessionError::InvalidQuery);
+                }
+                self.active(id)?.scout_ids(&record.player_ids)?;
+                serde_json::to_string(&record)
+            }
+        }
+        .map_err(invalid)?;
+        if record.len() > kind.maximum() {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(record)
+    }
+
+    /// A selected revision determines both scope and storage path; no renderer key or path.
+    pub fn read_artifact(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+    ) -> Result<Option<String>, SessionError> {
+        let (digest, path) = self.artifact_binding(id, kind, root)?;
+        read_record(root, &path, kind.maximum())?
+            .map(|raw| self.validated_artifact(id, kind, &digest, &raw))
+            .transpose()
+    }
+
+    pub fn write_artifact(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        raw: &str,
+        import_only: bool,
+    ) -> Result<(), SessionError> {
+        let (digest, path) = self.artifact_binding(id, kind, root)?;
+        let canonical = self.validated_artifact(id, kind, &digest, raw)?;
+        if !import_only {
+            // Fail closed on corrupt or incompatible old records. Explicit Forget is separate.
+            self.read_artifact(id, kind, root)?;
+        }
+        persist_record(root, &path, &canonical, import_only)
+    }
+
+    pub fn forget_artifact(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+    ) -> Result<(), SessionError> {
+        let (_, path) = self.artifact_binding(id, kind, root)?;
+        if safe_root(root, false)? && regular_file(&path)?.is_some() {
+            fs::remove_file(path)?;
+            #[cfg(unix)]
+            File::open(root)?.sync_all()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_timestamps_and_byte_bounds() {
+        assert!(timestamp("2024-02-29T23:59:59.999Z"));
+        for value in [
+            "2023-02-29T00:00:00.000Z",
+            "2024-01-01T24:00:00.000Z",
+            "2024-01-01T00:60:00.000Z",
+            "2024-01-01T00:00:00.00AZ",
+            "2024-01-01T00:00:00.000+00:00",
+        ] {
+            assert!(!timestamp(value));
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("artifacts");
+        let path = root.join("record.json");
+        assert!(read_record(&root, &path, 10).unwrap().is_none());
+        persist_record(&root, &path, "first", true).unwrap();
+        assert_eq!(
+            read_record(&root, &path, 10).unwrap().as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            persist_record(&root, &path, "second", true),
+            Err(SessionError::StorageConflict)
+        );
+        persist_record(&root, &path, "second", false).unwrap();
+        assert_eq!(
+            read_record(&root, &path, 10).unwrap().as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            read_record(&root, &path, 5),
+            Err(SessionError::InvalidQuery)
+        );
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_links_without_modifying_target() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.fm");
+        fs::write(&original, "original").unwrap();
+        let root = dir.path().join("artifacts");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("record.json");
+        symlink(&original, &path).unwrap();
+        assert_eq!(
+            read_record(&root, &path, 100),
+            Err(SessionError::InvalidPath)
+        );
+        assert_eq!(
+            persist_record(&root, &path, "replacement", false),
+            Err(SessionError::InvalidPath)
+        );
+        assert_eq!(fs::read_to_string(original).unwrap(), "original");
+        let indirect = dir.path().join("indirect");
+        symlink(&root, &indirect).unwrap();
+        assert_eq!(safe_root(&indirect, false), Err(SessionError::InvalidPath));
+    }
+}

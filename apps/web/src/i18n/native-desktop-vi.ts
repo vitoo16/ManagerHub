@@ -138,7 +138,7 @@ export default {
   'Based on the shared native session': 'Dựa trên phiên native dùng chung',
   'Shared native session · Planning only': 'Phiên native dùng chung · Chỉ lập kế hoạch',
   'Calculating native starting elevens…': 'Đang tính đội hình xuất phát…',
-  'Native device storage and remaining squad modules are still being migrated.': 'Lưu trữ native và các module đội hình còn lại đang được chuyển đổi.',
+  'Saved squad plans and tactical scenarios use native device storage. Report file dialogs are still being migrated.': 'Đội hình và phương án chiến thuật đã dùng bộ lưu trữ native trên thiết bị. Hộp thoại xuất báo cáo đang được chuyển đổi.',
   'Keep both plans on this device, tied to this exact save and club. Only constraints are stored. Nothing is uploaded or saved automatically.': 'Giữ cả hai kế hoạch trên thiết bị này, gắn với đúng bản save và CLB. Chỉ lưu các ràng buộc; không tải lên hoặc lưu tự động.',
   'Plans A and B saved on this device for this exact save and club.': 'Đã lưu kế hoạch A và B trên thiết bị này cho đúng bản save và CLB.',
   'No saved plans found for this exact save and club.': 'Không có kế hoạch đã lưu cho bản save và CLB này.',

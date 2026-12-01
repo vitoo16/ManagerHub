@@ -8,6 +8,7 @@ import {
 import { Button, Icon } from '@managerhub/ui';
 
 import type { NativeSourceSelection } from '../../native-desktop/native-contract';
+import { artifactRestoreNotice,LEGACY_ARTIFACT_CONFIRM } from '../../native-desktop/native-artifact-storage';
 import { forgetNativeSquadPlans, restoreNativeSquadPlans, saveNativeSquadPlans } from '../../native-desktop/native-squad-storage';
 
 type Props = ({dataset:PlayerDataset;native?:never}|{native:NativeSourceSelection;dataset?:never}) & {
@@ -49,7 +50,7 @@ function SquadPlanLibraryControls({ dataset, native, plans, active, onRestore, d
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
       if(native) {
-        const restored=await restoreNativeSquadPlans(native);
+        const restored=await restoreNativeSquadPlans(native,isCurrent,()=>window.confirm(t(LEGACY_ARTIFACT_CONFIRM)));
         if(!isCurrent()||current.current.plans!==plans||current.current.active!==active)return;
         if(!restored){setNotice('No saved plans found for this exact save and club.');return;}
         onRestore(restored.plans,restored.active);
@@ -65,10 +66,10 @@ function SquadPlanLibraryControls({ dataset, native, plans, active, onRestore, d
       const restored = await restoreSavedSquadPlans(decodeSavedSquadPlans(saved), dataset!);
       onRestore(restored.plans, restored.active);
       setNotice('Plans A and B restored from this browser.');
-    } catch {
-      setNotice('Saved plans could not be validated. Your current plans were not changed.');
+    } catch(error) {
+      if(isCurrent())setNotice(artifactRestoreNotice(error,'Saved plans could not be validated. Your current plans were not changed.'));
     } finally { setBusy(false); }
-  }, [dataset,native,onRestore,plans,active,isCurrent]);
+  }, [dataset,native,onRestore,plans,active,isCurrent,t]);
 
   const forget = useCallback(async () => {
     setBusy(true); setNotice(null);

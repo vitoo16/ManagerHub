@@ -3692,3 +3692,251 @@ fn native_staff_briefing_uses_shared_tactics_and_applied_contracts_only() {
     );
     assert_eq!(hash(&fs::read(path).unwrap()), original);
 }
+
+#[test]
+fn native_artifacts_preserve_scope_and_survive_session_restart() {
+    use managerhub_save_session::ArtifactKind::{ScoutShortlist, SquadPlans, TacticalScenarios};
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let selection = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .clone();
+    let id = session
+        .set_context(&selection.id, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let selection = session.selected().unwrap().clone();
+    let digest = hash(
+        format!(
+            r#"{{"source":"native-save","sourceSha256":"{}","clubUid":null}}"#,
+            original
+        )
+        .as_bytes(),
+    );
+    let baseline = json!(session.squad(&id, default_squad_plans()).unwrap());
+    let gk = baseline["solutions"][0]["lineup"][0]["playerId"]
+        .as_str()
+        .unwrap();
+    let outfield = baseline["solutions"][0]["lineup"][1]["playerId"]
+        .as_str()
+        .unwrap();
+    let timestamp = "2026-12-01T12:34:56.789Z";
+    let plan = json!({"schema":"managerhub.squad-plans.v1","datasetSha256":digest,"savedAt":timestamp,"active":"B",
+        "plans":{"A":{"formation":"4-3-3","lockedSlots":{"gk":gk},"excludedPlayerIds":[outfield]},
+            "B":{"formation":"4-2-3-1","lockedSlots":{},"excludedPlayerIds":[]}}});
+    let scenario = |formation| {
+        json!({"formation":formation,"placements":{"possession":{"gk":{"x":10,"y":2}},"defending":{}},
+        "instructions":{"width":"balanced","tempo":"balanced","pressing":"low","defensiveLine":"high"}})
+    };
+    let tactical = json!({"schema":"managerhub.tactical-scenarios.v1","datasetSha256":digest,"savedAt":timestamp,
+        "scenarios":{"A":scenario("4-3-3"),"B":scenario("4-2-3-1")}});
+    let scout = json!({"schema":"managerhub.scout-shortlist.v1","rosterSha256":original,"savedAt":timestamp,"playerIds":[gk,outfield]});
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("artifacts-v1");
+    let records = [
+        (SquadPlans, plan.clone()),
+        (TacticalScenarios, tactical.clone()),
+        (ScoutShortlist, scout.clone()),
+    ];
+    for (kind, record) in &records {
+        assert!(session.read_artifact(&id, *kind, &root).unwrap().is_none());
+        let raw = serde_json::to_string(record).unwrap();
+        session
+            .write_artifact(&id, *kind, &root, &raw, true)
+            .unwrap();
+        assert_eq!(
+            session.write_artifact(&id, *kind, &root, &raw, true),
+            Err(SessionError::StorageConflict)
+        );
+        let restored = session.read_artifact(&id, *kind, &root).unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&restored).unwrap(), *record);
+        let mut invalid = record.clone();
+        invalid["privateCa"] = json!(200);
+        assert_eq!(
+            session.write_artifact(&id, *kind, &root, &invalid.to_string(), false),
+            Err(SessionError::InvalidQuery)
+        );
+        assert_eq!(
+            session.read_artifact(&id, *kind, &root).unwrap().as_deref(),
+            Some(restored.as_str())
+        );
+    }
+    let wire = json!({"selection":selection,"squad":session.read_artifact(&id,SquadPlans,&root).unwrap().unwrap(),
+        "tactical":session.read_artifact(&id,TacticalScenarios,&root).unwrap().unwrap(),
+        "scout":session.read_artifact(&id,ScoutShortlist,&root).unwrap().unwrap()});
+    let wire_path = temp.path().join("artifact-wire.json");
+    fs::write(&wire_path, wire.to_string()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-artifact-ipc.mjs")
+            .arg(&wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut invalid = plan.clone();
+    invalid["plans"]["A"]["lockedSlots"]["gk"] = json!(outfield);
+    assert_eq!(
+        session.write_artifact(&id, SquadPlans, &root, &invalid.to_string(), false),
+        Err(SessionError::InvalidQuery)
+    );
+    let mut invalid = tactical.clone();
+    invalid["scenarios"]["A"]["placements"]["possession"]["gk"]["x"] = json!(0);
+    assert_eq!(
+        session.write_artifact(&id, TacticalScenarios, &root, &invalid.to_string(), false),
+        Err(SessionError::InvalidQuery)
+    );
+    let mut invalid = scout.clone();
+    invalid["playerIds"] = json!([gk, gk]);
+    assert_eq!(
+        session.write_artifact(&id, ScoutShortlist, &root, &invalid.to_string(), false),
+        Err(SessionError::InvalidQuery)
+    );
+    invalid["playerIds"] = json!([format!("{}:99999999", &original[..12])]);
+    assert_eq!(
+        session.write_artifact(&id, ScoutShortlist, &root, &invalid.to_string(), false),
+        Err(SessionError::InvalidQuery)
+    );
+
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        session.read_artifact(&id, SquadPlans, &root),
+        Err(SessionError::StaleSelection)
+    );
+    assert_eq!(
+        session.forget_artifact(&id, SquadPlans, &root),
+        Err(SessionError::StaleSelection)
+    );
+    for (kind, record) in &records {
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                &session
+                    .read_artifact(&editor, *kind, &root)
+                    .unwrap()
+                    .unwrap()
+            )
+            .unwrap(),
+            *record
+        );
+    }
+    let club = session
+        .page(&editor, EntityKind::Club, 0, 1)
+        .unwrap()
+        .records[0]
+        .uid;
+    let club_revision = session
+        .set_context(&editor, ReadMode::Realism, Some(club))
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        session
+            .read_artifact(&club_revision, SquadPlans, &root)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        session
+            .read_artifact(&club_revision, TacticalScenarios, &root)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        session
+            .read_artifact(&club_revision, ScoutShortlist, &root)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        session.write_artifact(&club_revision, SquadPlans, &root, &plan.to_string(), true),
+        Err(SessionError::InvalidQuery)
+    );
+
+    // An interrupted temp file is not a published artifact; reopening a session
+    // with the same exact save uses the existing records without a browser cache.
+    fs::write(root.join(".orphaned-temp"), "partial").unwrap();
+    drop(session);
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&id, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    for (kind, record) in &records {
+        assert_eq!(
+            serde_json::from_str::<Value>(
+                &session.read_artifact(&id, *kind, &root).unwrap().unwrap()
+            )
+            .unwrap(),
+            *record
+        );
+    }
+    let mut updated = plan.clone();
+    updated["active"] = json!("A");
+    session
+        .write_artifact(&id, SquadPlans, &root, &updated.to_string(), false)
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(
+            &session
+                .read_artifact(&id, SquadPlans, &root)
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap(),
+        updated
+    );
+    let corrupt_path = root.join(format!("squad-{digest}.json"));
+    fs::write(&corrupt_path, "{broken").unwrap();
+    assert_eq!(
+        session.read_artifact(&id, SquadPlans, &root),
+        Err(SessionError::InvalidQuery)
+    );
+    assert_eq!(
+        session.write_artifact(&id, SquadPlans, &root, &plan.to_string(), false),
+        Err(SessionError::InvalidQuery)
+    );
+    assert_eq!(fs::read_to_string(&corrupt_path).unwrap(), "{broken");
+    session.forget_artifact(&id, SquadPlans, &root).unwrap();
+    assert!(
+        session
+            .read_artifact(&id, SquadPlans, &root)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        session
+            .read_artifact(&id, TacticalScenarios, &root)
+            .unwrap()
+            .is_some()
+    );
+    assert!(root.join(".orphaned-temp").exists());
+    let other_path = fixtures.path("13.3.3f359652-compressed.fm");
+    let other = session
+        .select(open_selected_path(&other_path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        session
+            .read_artifact(&other, ScoutShortlist, &root)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+    assert!(!session.has_pending_drafts());
+}

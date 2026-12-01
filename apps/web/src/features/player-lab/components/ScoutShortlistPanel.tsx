@@ -9,8 +9,10 @@ import {
 } from '@managerhub/domain';
 import { Button, Icon, SectionTabs, Surface } from '@managerhub/ui';
 import { downloadContent } from '../../../download-content';
+import '../../../i18n/register-workbench-i18n';
 import type { NativeSourceSelection } from '../../native-desktop/native-contract';
-import { nativeScoutCsv, nativeScoutStorageKey, restoreNativeScout, saveNativeScout } from '../../native-desktop/native-scout-storage';
+import { forgetNativeScout, nativeScoutCsv, restoreNativeScout, saveNativeScout } from '../../native-desktop/native-scout-storage';
+import { artifactRestoreNotice,LEGACY_ARTIFACT_CONFIRM } from '../../native-desktop/native-artifact-storage';
 import { useNativeScout } from '../../native-desktop/useNativeScout';
 import NativeScoutStatus from '../../native-desktop/NativeScoutStatus';
 const ScoutRoleComparison = lazy(() => import('./ScoutRoleComparison'));
@@ -42,6 +44,8 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmForget, setConfirmForget] = useState(false);
   const mountedRef = useRef(true);
+  const nativeId=useRef(native?.id);nativeId.current=native?.id;
+  const isCurrent=useCallback(()=>mountedRef.current&&nativeId.current===native?.id,[native?.id]);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -82,50 +86,52 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
   const save = useCallback(async () => {
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
-      if(native) await saveNativeScout(native,candidateIds);
+      if(native) await saveNativeScout(native,candidateIds,isCurrent);
       else if(dataset){
         const record=await createSavedScoutShortlist(dataset,candidateIds);
         localStorage.setItem(SCOUT_SHORTLIST_STORAGE_PREFIX+record.rosterSha256,JSON.stringify(record));
       }
-      if (mountedRef.current) setNotice(native?'Shortlist saved on this device for this exact save.':'Shortlist saved on this browser for this exact player export.');
+      if (isCurrent()) setNotice(native?'Shortlist saved on this device for this exact save.':'Shortlist saved on this browser for this exact player export.');
     } catch {
-      if (mountedRef.current) setNotice('Could not save shortlist. Check browser storage permissions.');
+      if (isCurrent()) setNotice(native?'Could not save shortlist. Check device storage.':'Could not save shortlist. Check browser storage permissions.');
     } finally { if (mountedRef.current) setBusy(false); }
-  }, [dataset,native,candidateIds]);
+  }, [dataset,native,candidateIds,isCurrent]);
 
   const restore = useCallback(async () => {
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
-      const key = native ? nativeScoutStorageKey(native) : await scoutShortlistStorageKey(dataset!);
-      const raw = localStorage.getItem(key);
-      if (raw === null) {
-        if (mountedRef.current) setNotice('No saved shortlist exists for this player export.');
+      const raw = native ? null : localStorage.getItem(await scoutShortlistStorageKey(dataset!));
+      const saved = native
+        ? await restoreNativeScout(native,isCurrent,()=>window.confirm(t(LEGACY_ARTIFACT_CONFIRM)))
+        : raw===null ? null : await restoreSavedScoutShortlist(raw,dataset!);
+      if (!saved) {
+        if (isCurrent()) setNotice('No saved shortlist exists for this player export.');
         return;
       }
-      const saved = native ? await restoreNativeScout(native,raw) : await restoreSavedScoutShortlist(raw,dataset!);
-      if (mountedRef.current) {
+      if (isCurrent()) {
         setCandidateIds([...saved.playerIds]);
         setNotice('Saved shortlist restored.');
       }
-    } catch {
-      if (mountedRef.current) setNotice('Saved shortlist is invalid or unavailable. Current selections were not changed.');
+    } catch(error) {
+      if(isCurrent())setNotice(artifactRestoreNotice(error,'Saved shortlist is invalid or unavailable. Current selections were not changed.'));
     } finally { if (mountedRef.current) setBusy(false); }
-  }, [dataset,native,setCandidateIds]);
+  }, [dataset,native,setCandidateIds,isCurrent,t]);
 
   const forget = useCallback(async () => {
     setBusy(true); setNotice(null);
     try {
-      localStorage.removeItem(native?nativeScoutStorageKey(native):await scoutShortlistStorageKey(dataset!));
-      if (mountedRef.current) setNotice('Saved shortlist removed. Current selections remain available in this session.');
+      if(native)await forgetNativeScout(native,isCurrent);
+      else localStorage.removeItem(await scoutShortlistStorageKey(dataset!));
+      if (isCurrent()) setNotice('Saved shortlist removed. Current selections remain available in this session.');
     } catch {
-      if (mountedRef.current) setNotice('Could not remove saved shortlist from browser storage.');
+      if (isCurrent()) setNotice(native?'Could not remove saved shortlist from device storage.':'Could not remove saved shortlist from browser storage.');
     } finally {
       if (mountedRef.current) {
         setBusy(false);
         setConfirmForget(false);
       }
     }
-  }, [dataset,native]);
+  }, [dataset,native,isCurrent]);
 
   const exportCsv = useCallback(() => {
     if (!candidateIds.length) return;

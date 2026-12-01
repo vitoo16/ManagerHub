@@ -31,6 +31,15 @@ test('native shell shares mode and managed club, disposes private records and ex
   }));
   const scoutPlayer={id:'a'.repeat(12)+':1001',name:'Native Player',position:'ST (C)',club:'Native Club',clubUid:9001,age:24};
   const scoutRoster=[{...scoutPlayer,attributes}] as PlayerExport[];
+  let storedShortlist:string|null=null;
+  await page.exposeFunction('__mhShortlistStore',(command:string,args:{kind:string;raw?:string;importOnly?:boolean})=>{
+    expect(args.kind).toBe('scout_shortlist');
+    if(command==='read_native_artifact')return storedShortlist;
+    if(command==='forget_native_artifact'){storedShortlist=null;return;}
+    if(args.importOnly&&storedShortlist!==null)throw new Error('storage_conflict');
+    expect(JSON.parse(args.raw!).playerIds).toEqual([scoutPlayer.id]);
+    storedShortlist=args.raw!;
+  });
   await page.exposeFunction('__mhScoutOracle',(request:ScoutRequest)=>{
     if(request.kind==='shortlist')return {rows:request.ids.map(()=>({player:scoutPlayer,bestRole:{id:ranking[0]!.id,score:ranking[0]!.score,coverage:ranking[0]!.coverage}}))};
     if(request.kind==='roles'){const result=scoreRole(scoutRoster[0]!,ROLE_PROFILES.find(role=>role.id===request.roleId)!);return {rows:request.ids.map(()=>({player:scoutPlayer,result})),reference:request.referenceId?{player:scoutPlayer,result}:null};}
@@ -88,6 +97,7 @@ test('native shell shares mode and managed club, disposes private records and ex
           selected = { ...selected, id: String(++revision), draft: mode === 'editor' ? draftStatus() : null, context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
           return selected;
         }
+        if (command.endsWith('_native_artifact')) return (window as unknown as {__mhShortlistStore:(command:string,args:object)=>Promise<unknown>}).__mhShortlistStore(command,args);
         if (command === 'query_native_scout') {
           const oracle=(window as unknown as {__mhScoutOracle:(request:unknown)=>Promise<unknown>}).__mhScoutOracle;
           return {id:selected.id,mode:selected.context.mode,request:args.request,data:await oracle(args.request)};
@@ -291,7 +301,8 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(shortlist.locator('.scout-shortlist__candidates li')).toHaveCount(1);
   await shortlist.getByRole('button',{name:'Save shortlist locally'}).click();
   await expect(shortlist).toContainText('Shortlist saved on this device for this exact save.');
-  const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('mh.scout-shortlist-native.v1:'+'a'.repeat(64))!));
+  const stored=JSON.parse(storedShortlist!);
+  expect(await page.evaluate(()=>localStorage.getItem('mh.scout-shortlist-native.v1:'+'a'.repeat(64)))).toBeNull();
   expect(stored.playerIds).toEqual([scoutPlayer.id]); expect(Object.keys(stored).sort()).toEqual(['playerIds','rosterSha256','savedAt','schema']);
   await shortlist.getByRole('tab',{name:'Candidate role comparison'}).click();
   const roleCompare=shortlist.getByRole('region',{name:'Shortlist role comparison'});

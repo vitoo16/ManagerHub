@@ -1,3 +1,5 @@
+mod artifacts;
+pub use artifacts::ArtifactKind;
 mod matchday;
 mod staff_briefing;
 pub use matchday::{MatchdayRequest, PlanKey as MatchdayPlanKey, SessionMatchday};
@@ -56,6 +58,8 @@ pub enum SessionError {
     EditorRequired,
     PendingDrafts,
     StalePreview,
+    StorageConflict,
+    StorageLimit,
     Draft(DraftError),
     Io,
     Decode(DecodeError),

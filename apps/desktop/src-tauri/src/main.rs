@@ -2,8 +2,8 @@
 
 use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
-    BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage,
-    DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
+    ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput,
+    DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
     SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage,
     SessionPersonPage, SessionRoleFits, open_language_path, open_selected_path,
 };
@@ -179,6 +179,58 @@ async fn run_query<T: Send + 'static>(
     })
     .await
     .map_err(|_| SessionError::Io)?
+}
+
+// The application, never the renderer, chooses the private artifact directory.
+fn artifact_root(app: &AppHandle) -> Result<PathBuf, SessionError> {
+    app.path()
+        .app_local_data_dir()
+        .map(|path| path.join("artifacts-v1"))
+        .map_err(|_| SessionError::Io)
+}
+
+#[tauri::command]
+async fn read_native_artifact(
+    app: AppHandle,
+    id: String,
+    kind: ArtifactKind,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<String>, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.read_artifact(&id, kind, &root)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn write_native_artifact(
+    app: AppHandle,
+    id: String,
+    kind: ArtifactKind,
+    raw: String,
+    import_only: bool,
+    state: State<'_, Arc<Picker>>,
+) -> Result<(), SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.write_artifact(&id, kind, &root, &raw, import_only)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn forget_native_artifact(
+    app: AppHandle,
+    id: String,
+    kind: ArtifactKind,
+    state: State<'_, Arc<Picker>>,
+) -> Result<(), SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.forget_artifact(&id, kind, &root)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -552,6 +604,9 @@ fn main() {
             pick_save,
             pick_language_db,
             selected_save,
+            read_native_artifact,
+            write_native_artifact,
+            forget_native_artifact,
             query_native_identities,
             query_native_people,
             query_native_role_fits,
