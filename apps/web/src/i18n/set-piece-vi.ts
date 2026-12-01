@@ -1,4 +1,5 @@
 export default {
+  'Calculating native set piece assignments…': 'Đang tính phân công tình huống cố định…',
   'Set piece planning': 'Kế hoạch tình huống cố định',
   'Set piece routine': 'Loại tình huống cố định',
   'Specialist roles for the current XI, based on fully observed visible attributes. These are suggested assignments, not native instructions or match outcome predictions. Opponent matchups need match data.': 'Phân công chuyên biệt cho đội hình hiện tại từ chỉ số hiển thị đầy đủ. Đây là gợi ý, không phải chỉ dẫn trong game hay dự đoán kết quả. Cần dữ liệu trận đấu để đánh giá đối thủ.',

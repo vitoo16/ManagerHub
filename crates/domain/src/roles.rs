@@ -41,7 +41,7 @@ pub struct ScoredRole<'a> {
     slot: &'a str,
     pub score: Option<u8>,
     pub coverage: f64,
-    evidence: Vec<RoleEvidence<'a>>,
+    pub(crate) evidence: Vec<RoleEvidence<'a>>,
     missing: Vec<&'a str>,
 }
 
@@ -78,7 +78,7 @@ fn measure<'a>(
     RoleFit { score, coverage }
 }
 
-fn score<'a>(
+pub(crate) fn score<'a>(
     id: &'a str,
     title: &'a str,
     slot: &'a str,

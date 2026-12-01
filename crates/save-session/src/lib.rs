@@ -1,7 +1,7 @@
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
 pub use managerhub_domain::tactical::Scenario as TacticalScenario;
-pub use squad::{SessionSquad, SessionSquadCandidates, SessionTactical};
+pub use squad::{SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical};
 mod ability;
 pub use ability::SessionAbilityBudget;
 mod development;

@@ -1,0 +1,231 @@
+{
+  "roles": {
+    "corner-taker": {
+      "title": "Corner taker",
+      "demands": [
+        [
+          "corners",
+          5
+        ],
+        [
+          "technique",
+          2
+        ],
+        [
+          "crossing",
+          2
+        ]
+      ]
+    },
+    "free-kick-taker": {
+      "title": "Free-kick taker",
+      "demands": [
+        [
+          "freeKickTaking",
+          5
+        ],
+        [
+          "technique",
+          2
+        ],
+        [
+          "composure",
+          2
+        ]
+      ]
+    },
+    "throw-in-taker": {
+      "title": "Throw-in taker",
+      "demands": [
+        [
+          "longThrows",
+          5
+        ],
+        [
+          "technique",
+          2
+        ],
+        [
+          "decisions",
+          2
+        ]
+      ]
+    },
+    "aerial-target": {
+      "title": "Aerial target",
+      "demands": [
+        [
+          "jumpingReach",
+          4
+        ],
+        [
+          "heading",
+          4
+        ],
+        [
+          "strength",
+          2
+        ],
+        [
+          "offTheBall",
+          2
+        ]
+      ]
+    },
+    "counter-cover": {
+      "title": "Counterattack cover",
+      "demands": [
+        [
+          "positioning",
+          4
+        ],
+        [
+          "anticipation",
+          3
+        ],
+        [
+          "pace",
+          2
+        ],
+        [
+          "tackling",
+          2
+        ]
+      ]
+    },
+    "aerial-marker": {
+      "title": "Aerial marker",
+      "demands": [
+        [
+          "jumpingReach",
+          4
+        ],
+        [
+          "marking",
+          4
+        ],
+        [
+          "heading",
+          3
+        ],
+        [
+          "concentration",
+          2
+        ]
+      ]
+    },
+    "defensive-screen": {
+      "title": "Defensive screen",
+      "demands": [
+        [
+          "positioning",
+          4
+        ],
+        [
+          "decisions",
+          3
+        ],
+        [
+          "anticipation",
+          3
+        ],
+        [
+          "concentration",
+          2
+        ]
+      ]
+    },
+    "counter-outlet": {
+      "title": "Counterattack outlet",
+      "demands": [
+        [
+          "pace",
+          4
+        ],
+        [
+          "firstTouch",
+          3
+        ],
+        [
+          "offTheBall",
+          2
+        ],
+        [
+          "acceleration",
+          2
+        ]
+      ]
+    },
+    "short-receiver": {
+      "title": "Short receiver",
+      "demands": [
+        [
+          "firstTouch",
+          4
+        ],
+        [
+          "passing",
+          3
+        ],
+        [
+          "decisions",
+          3
+        ],
+        [
+          "balance",
+          2
+        ]
+      ]
+    }
+  },
+  "routines": {
+    "corner-attack": {
+      "label": "Attacking corner",
+      "roles": [
+        "corner-taker",
+        "aerial-target",
+        "counter-cover"
+      ]
+    },
+    "free-kick-attack": {
+      "label": "Attacking free kick",
+      "roles": [
+        "free-kick-taker",
+        "aerial-target",
+        "counter-cover"
+      ]
+    },
+    "throw-in-attack": {
+      "label": "Attacking throw-in",
+      "roles": [
+        "throw-in-taker",
+        "short-receiver",
+        "counter-cover"
+      ]
+    },
+    "corner-defend": {
+      "label": "Defending corner",
+      "roles": [
+        "aerial-marker",
+        "defensive-screen",
+        "counter-outlet"
+      ]
+    },
+    "free-kick-defend": {
+      "label": "Defending free kick",
+      "roles": [
+        "aerial-marker",
+        "defensive-screen",
+        "counter-outlet"
+      ]
+    },
+    "throw-in-defend": {
+      "label": "Defending throw-in",
+      "roles": [
+        "aerial-marker",
+        "defensive-screen",
+        "counter-outlet"
+      ]
+    }
+  }
+}

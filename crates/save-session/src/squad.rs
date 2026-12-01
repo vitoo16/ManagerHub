@@ -41,6 +41,12 @@ pub struct SessionSquadCandidates {
     total: usize,
 }
 
+type LineupPlayer<'a> = (
+    &'static managerhub_domain::squad::Slot,
+    &'a str,
+    WorkingFootball<'a>,
+);
+
 struct WorkingFootball<'a> {
     source: PublicFootball<'a>,
     draft: Option<&'a ActiveSelection>,
@@ -88,6 +94,47 @@ impl ActiveSelection {
 
     fn player_id(&self, uid: i32) -> String {
         format!("{}:{uid}", &self.selection.source.sha256[..12])
+    }
+    /// Validate the same revision/club/slot facts for every XI consumer.
+    fn validated_lineup<'a>(
+        &'a self,
+        formation: Formation,
+        lineup: &'a std::collections::BTreeMap<String, String>,
+    ) -> Result<Vec<LineupPlayer<'a>>, SessionError> {
+        if !lineup.is_empty() && lineup.len() != 11 {
+            return Err(SessionError::InvalidQuery);
+        }
+        let club_uid = self.squad_club();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut players = Vec::with_capacity(lineup.len());
+        for (slot_id, player_id) in lineup {
+            let slot = slots(formation)
+                .iter()
+                .find(|slot| &slot.id == slot_id)
+                .ok_or(SessionError::InvalidQuery)?;
+            let uid = player_id
+                .split_once(':')
+                .and_then(|(_, uid)| uid.parse::<i32>().ok())
+                .filter(|uid| self.player_id(*uid) == *player_id && seen.insert(*uid))
+                .ok_or(SessionError::InvalidQuery)?;
+            let football = self
+                .football(uid)
+                .filter(|p| club_uid.is_none() || p.source.identity.club_uid == club_uid)
+                .ok_or(SessionError::InvalidQuery)?;
+            if candidate(
+                slot,
+                player_id.clone(),
+                "",
+                &declared_positions(&football.position_summary()),
+                |key| football.attribute(key),
+            )
+            .is_none_or(|c| c.coverage < 0.65)
+            {
+                return Err(SessionError::InvalidQuery);
+            }
+            players.push((slot, player_id.as_str(), football));
+        }
+        Ok(players)
     }
 }
 
@@ -269,42 +316,81 @@ impl SelectionSession {
     ) -> Result<SessionTactical, SessionError> {
         let active = self.active(id)?;
         let club_uid = active.squad_club();
-        if !scenario.valid() || (!lineup.is_empty() && lineup.len() != 11) {
+        if !scenario.valid() {
             return Err(SessionError::InvalidQuery);
         }
-        let mut seen = std::collections::BTreeSet::new();
-        for (slot_id, player_id) in &lineup {
-            let slot = slots(scenario.formation)
-                .iter()
-                .find(|slot| &slot.id == slot_id)
-                .ok_or(SessionError::InvalidQuery)?;
-            let uid = player_id
-                .split_once(':')
-                .and_then(|(_, uid)| uid.parse::<i32>().ok())
-                .filter(|uid| active.player_id(*uid) == *player_id && seen.insert(*uid))
-                .ok_or(SessionError::InvalidQuery)?;
-            let football = active
-                .football(uid)
-                .filter(|p| club_uid.is_none() || p.source.identity.club_uid == club_uid)
-                .ok_or(SessionError::InvalidQuery)?;
-            if candidate(
-                slot,
-                player_id.clone(),
-                "",
-                &declared_positions(&football.position_summary()),
-                |key| football.attribute(key),
-            )
-            .is_none_or(|c| c.coverage < 0.65)
-            {
-                return Err(SessionError::InvalidQuery);
-            }
-        }
+        active.validated_lineup(scenario.formation, &lineup)?;
         Ok(SessionTactical {
             id: id.to_owned(),
             club_uid,
             mode: active.selection.context.mode,
             report: managerhub_domain::tactical::analyze(&scenario, !lineup.is_empty())
                 .ok_or(SessionError::InvalidQuery)?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSetPiece {
+    id: String,
+    club_uid: Option<i32>,
+    mode: ReadMode,
+    formation: Formation,
+    routine: String,
+    preferences: std::collections::BTreeMap<String, String>,
+    plan: Option<managerhub_domain::set_piece::Report>,
+}
+
+impl SelectionSession {
+    pub fn set_piece(
+        &self,
+        id: &str,
+        formation: Formation,
+        lineup: std::collections::BTreeMap<String, String>,
+        routine: String,
+        preferences: std::collections::BTreeMap<String, String>,
+    ) -> Result<SessionSetPiece, SessionError> {
+        let active = self.active(id)?;
+        let ids =
+            managerhub_domain::set_piece::role_ids(&routine).ok_or(SessionError::InvalidQuery)?;
+        if preferences.len() > ids.len() || preferences.keys().any(|id| !ids.contains(id)) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let players = active.validated_lineup(formation, &lineup)?;
+        let plan = if players.is_empty() {
+            if !preferences.is_empty() {
+                return Err(SessionError::InvalidQuery);
+            }
+            None
+        } else {
+            let outfield: Vec<_> = players
+                .iter()
+                .filter(|(slot, _, _)| slot.position != "GK")
+                .map(|(_, id, football)| {
+                    let name = football
+                        .source
+                        .identity
+                        .name
+                        .as_deref()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or(id);
+                    (*id, name, |key: &str| football.attribute(key))
+                })
+                .collect();
+            Some(
+                managerhub_domain::set_piece::plan(&routine, &preferences, &outfield)
+                    .ok_or(SessionError::InvalidQuery)?,
+            )
+        };
+        Ok(SessionSetPiece {
+            id: id.to_owned(),
+            club_uid: active.squad_club(),
+            mode: active.selection.context.mode,
+            formation,
+            routine,
+            preferences,
+            plan,
         })
     }
 }

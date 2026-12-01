@@ -507,6 +507,9 @@ test('browser cache stores immutable source rather than dirty editor projection 
   await expect(toolbar).toBeVisible();
   await toolbar.getByRole('group', { name: 'Global display mode' }).getByRole('button', { name: 'Editor mode' }).click();
   await expect(row).toHaveText(originalText, { useInnerText: true });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: /Squad Planner/ }).click();
+  const tabs = page.getByRole('tablist', { name: 'Squad planner sections' });
   await tabs.getByRole('tab', { name: 'Set pieces' }).click();
   await expect(page.getByRole('heading', { name: 'Set piece planning' })).toBeVisible();
   await page.getByLabel('Set piece routine').selectOption('corner-defend');
@@ -1136,7 +1139,7 @@ test('club planning uses the active save for runway and single-transfer scenario
   const planning = page.getByRole('tablist', { name: 'Club planning sections' });
   await planning.getByRole('tab', { name: 'Transfer what-if' }).click();
   await page.getByLabel('Find transfer player').fill('Mateo Silva');
-  await page.getByLabel('Player', { exact: true }).selectOption('20001');
+  await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption('20001');
   await page.getByLabel('Upfront cost (£)').fill('1000000');
   await page.getByLabel('New weekly club wage (£)').fill('20000');
   await page.getByRole('button', { name: 'Evaluate transfer scenario' }).click();

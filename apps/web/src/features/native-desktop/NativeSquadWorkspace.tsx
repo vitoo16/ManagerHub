@@ -6,6 +6,7 @@ import type { TacticalAdjustmentHistory } from '@managerhub/domain/tactical-stat
 import type { NativeSourceSelection } from './native-contract';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 import type { NativeSquad } from './native-squad-contract';
+import { useVisitedTabs } from '../useVisitedTabs';
 import { useSquadPlanActions } from '../squad-planner/hooks/useSquadPlanActions';
 import TacticalPitch from '../squad-planner/components/TacticalPitch';
 import LineupResults from '../squad-planner/components/LineupResults';
@@ -16,13 +17,14 @@ import SquadReportActions from '../squad-planner/components/SquadReportActions';
 import '../../i18n/register-workbench-i18n';
 import '../../squad-workspace.css';
 
+const SetPiecePlanner = lazy(() => import('../squad-planner/components/SetPiecePlanner'));
 const TacticalLab = lazy(() => import('../squad-planner/components/TacticalLab'));
 const NativeSquadConstraints = lazy(() => import('./NativeSquadConstraints'));
 const PositionCoverageTable = lazy(() => import('../squad-planner/components/PositionCoverageTable'));
 const ScenarioComparison = lazy(() => import('../squad-planner/components/ScenarioComparison'));
 const SECTIONS = [
   {id:'lineup',label:'Starting eleven'}, {id:'constraints',label:'Adjust squad'},
-  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}
+  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}, {id:'set-pieces',label:'Set pieces'}
 ] as const;
 type Section = typeof SECTIONS[number]['id'];
 
@@ -42,7 +44,7 @@ type Result = {id:string;plans:SquadPlans;data?:NativeSquad;error?:string};
 export default function NativeSquadWorkspace({selected,plans,active,setPlans,setActive,scenarios,setScenarios,history,setHistory}: Props) {
   const {t} = useTranslation();
   const sectionId = useId();
-  const [section,setSection] = useState<Section>('lineup');
+  const {section,visited,changeSection} = useVisitedTabs<Section>('lineup');
   const [result,setResult] = useState<Result | null>(null);
   const [retry,setRetry] = useState(0);
   const {changeFormation,onPin,onExclude,reset,onCopyPlanAtoB} = useSquadPlanActions({setPlans,active,setActive});
@@ -69,6 +71,7 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
   const plan = plans[active];
   const solution = data?.solutions[active] ?? null;
   const pending = current === null;
+  const lineupKey = [selected.id,active,plan.formation,...(solution?.lineup.map(item=>item.playerId)??[])].join(':');
   const reportSource = useMemo(() => ({
     fileName:selected.source.fileName, source:'decoded_save' as const,
     actualCaAvailable:false, potentialAbilityAvailable:false, saveId:selected.source.sha256,
@@ -93,7 +96,7 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
       solution={solution} onChangeFormation={changeFormation} native busy={pending}/>
     <SquadSummaryCards solution={solution} plan={plan} unknownPositions={data?.unknownPositions ?? null}/>
     <SectionTabs<Section> id={sectionId} label={t('Squad planner sections')}
-      items={SECTIONS.map(item=>({...item,label:t(item.label)}))} active={section} onChange={setSection}/>
+      items={SECTIONS.map(item=>({...item,label:t(item.label)}))} active={section} onChange={changeSection}/>
     <div role="tabpanel" id={sectionId+'-panel'} aria-labelledby={sectionId+'-tab-'+section} className="squad-section-panel" aria-busy={pending}>
       {pending && <Surface className="native-squad-message"><p role="status">{t('Calculating native starting elevens…')}</p></Surface>}
       {current?.error && <Surface className="native-squad-message"><p role="alert">{t(current.error)}</p>
@@ -104,6 +107,9 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
           busy={pending} onPin={onPin} onExclude={onExclude} onClear={reset}/>}
         {section==='tactics' && <TacticalLab native={selected} plans={plans} active={active} solution={solution}
           scenarios={scenarios} setScenarios={setScenarios} history={history} setHistory={setHistory}/>}
+        {visited.has('set-pieces') && <div hidden={section!=='set-pieces'}>
+          <SetPiecePlanner key={lineupKey} native={selected} visible={section==='set-pieces'} solution={solution}/>
+        </div>}
         {section==='compare' && data && <ScenarioComparison left={data.solutions.A} right={data.solutions.B} comparison={data.comparison}/>}
         {section==='coverage' && solution && <PositionCoverageTable solution={solution}/>}
       </Suspense>

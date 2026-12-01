@@ -179,9 +179,18 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
             lineup,
         )
         .unwrap();
+    let set_piece = session
+        .set_piece(
+            id,
+            managerhub_save_session::Formation::FourThreeThree,
+            tactical_lineup(&json!(squad)["solutions"][0]),
+            "corner-attack".to_owned(),
+            Default::default(),
+        )
+        .unwrap();
     let wire_path = fixtures.directory.path().join("wire.json");
     fs::write(&wire_path, serde_json::to_vec(&json!({
-        "selection": selection, "squad":squad, "squadPlans": {"A":plans[0],"B":plans[1]}, "squadCandidates":candidates, "tactical":tactical,"tacticalScenario":scenario, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
+        "selection": selection, "squad":squad, "squadPlans": {"A":plans[0],"B":plans[1]}, "squadCandidates":candidates, "tactical":tactical,"tacticalScenario":scenario,"setPiece":set_piece, "page": session.page(id, EntityKind::Player, 0, 3).unwrap(), "details": details,
         "roleFits": roles, "draftFields": draft_fields, "batchPreviews": batch_previews, "ability": ability, "abilityPreview": ability_preview, "developmentSource": development_source, "development": development, "developmentPair":pair, "developmentRequest":request,
         "people": [
             session.query_people(id, EntityKind::Player, Default::default(), 0, 3).unwrap(),
@@ -2598,5 +2607,159 @@ fn native_tactical_rejects_invalid_xi_stale_revision_and_non_visible_player() {
     let after = json!(session.tactical(&realism, scenario(), lineup).unwrap());
     assert_eq!(after["report"], report["report"]);
     assert_wire_contract(&mut session, &fixtures);
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
+fn native_set_piece_projects_applied_public_attributes_and_rejects_invalid_preferences() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftEntity, DraftInput, Formation};
+    use std::collections::BTreeMap;
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&id, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    let squad = json!(session.squad(&id, default_squad_plans()).unwrap());
+    let lineup = tactical_lineup(&squad["solutions"][0]);
+    assert_eq!(lineup.len(), 11);
+    let query = |session: &SelectionSession,
+                 revision: &str,
+                 lineup: BTreeMap<String, String>,
+                 preferences: BTreeMap<String, String>| {
+        session.set_piece(
+            revision,
+            Formation::FourThreeThree,
+            lineup,
+            "corner-attack".into(),
+            preferences,
+        )
+    };
+    let baseline = json!(query(&session, &id, lineup.clone(), Default::default()).unwrap());
+    let taker = &baseline["plan"]["roles"][0]["candidates"][0];
+    let player = taker["playerId"].as_str().unwrap().to_owned();
+    let corners = taker["evidence"][0]["value"].as_u64().unwrap();
+    let preferences = BTreeMap::from([("corner-taker".to_owned(), player.clone())]);
+    let pinned = json!(query(&session, &id, lineup.clone(), preferences.clone()).unwrap());
+    assert_eq!(pinned["plan"]["roles"][0]["assignmentId"], player);
+    for invalid in [
+        BTreeMap::from([("invalid-role".into(), player.clone())]),
+        BTreeMap::from([("corner-taker".into(), lineup["gk"].clone())]),
+        BTreeMap::from([
+            ("corner-taker".into(), player.clone()),
+            ("aerial-target".into(), player.clone()),
+        ]),
+    ] {
+        assert!(matches!(
+            query(&session, &id, lineup.clone(), invalid),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let mut invalid = lineup.clone();
+    invalid.insert("st".into(), lineup["gk"].clone());
+    assert!(matches!(
+        query(&session, &id, invalid, Default::default()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut invalid = lineup.clone();
+    invalid.insert("st".into(), "foreign:1000".into());
+    assert!(matches!(
+        query(&session, &id, invalid, Default::default()),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(
+        json!(query(&session, &id, Default::default(), Default::default()).unwrap())["plan"]
+            .is_null()
+    );
+
+    assert!(matches!(
+        session.set_piece(
+            &id,
+            Formation::FourThreeThree,
+            lineup.clone(),
+            "unknown".into(),
+            Default::default()
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        query(&session, &id, Default::default(), preferences.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        query(&session, &id, lineup.clone(), preferences.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let uid = player.split_once(':').unwrap().1.parse().unwrap();
+    let replacement = if corners == 20 { 1 } else { 20 };
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid,
+                field: "attributes.corners".into(),
+                value: DraftValue::Number(replacement),
+            }],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(query(&session, &editor, lineup.clone(), preferences.clone()).unwrap())["plan"],
+        pinned["plan"]
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let after = json!(query(&session, &applied, lineup.clone(), preferences.clone()).unwrap());
+    let specialist = after["plan"]["roles"][0]["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["playerId"] == player)
+        .unwrap();
+    assert_eq!(specialist["evidence"][0]["value"], replacement);
+    assert_ne!(after["plan"], pinned["plan"]);
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(query(&session, &realism, lineup.clone(), preferences.clone()).unwrap())["plan"],
+        pinned["plan"]
+    );
+    // An all-career XI cannot be reused in a different managed club.
+    let clubs = session.page(&realism, EntityKind::Club, 0, 50).unwrap();
+    let mut revision = realism;
+    let mut rejected = false;
+    for club in clubs.records {
+        revision = session
+            .set_context(&revision, ReadMode::Realism, Some(club.uid))
+            .unwrap()
+            .id
+            .clone();
+        rejected |= matches!(
+            query(&session, &revision, lineup.clone(), preferences.clone()),
+            Err(SessionError::InvalidQuery)
+        );
+    }
+    assert!(rejected);
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

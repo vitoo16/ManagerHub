@@ -626,3 +626,36 @@ Synthetic 10k/50k/150k careers with existing benchmark. 1,000 tactical reports i
 | 150,000 | 51.77 | 5,603 | 98.41 | 102,288 | 215,020 | 4.420 |
 
 150k core-only end RSS 99.89 MiB, HWM 209.98 MiB. Includes previous optimizer/reader/session operations, not WebView2/GPU, installed Windows startup, IPC round-trip or entire process-tree acceptance. D2 independent real-career/storage, D3 set pieces, recruitment, contracts/finance, opposition, matchday/training, other remaining native workbench consumers and persisted user-data migration; D4 safe writer, D5 independent exact-build/field game validation and consent and D6 installed Windows package/process-tree gates remain outstanding. The native original-file writer remains disabled.
+
+## D3 — Native Set Piece Planning (PR #137)
+
+Continuation from remote `23433245b51efa0a0d405885abeaa96644d4f528` (exact local tree `b9a590a784ff1d1902bb8aa0c17bd81fb268eb95`), accepted main `8429a92e626ce3ba7711323c9955fe431d8dffab`. Primary MH-10, reusing MH-06/07/11. No scope or acceptance status promotion.
+
+- `packages/domain/src/set-piece-roles.json` is the sole specialist catalogue (nine roles, six routines, ordered weights). Both the Rust domain and transitional browser reference use it. Rust reuses the public role-fit calculation in `roles.rs`; full observed role weight coverage is mandatory (1–20 values, no imputation). Exact bounded three-role assignment maximizes filled roles, then combined 0–100 attribute-fit index with deterministic source-ID tie order. Explicit eligible preferences reserve their players; ineligible preferences stay unfilled. No goalkeeper, duplicate assignment, hidden ability, game outcome probability or match instruction claim.
+- `save-session/src/squad.rs` now shares one validated XI projection with Tactical Lab. Checks include live revision, source-prefixed player ID, managed club, uniqueness, canonical slot, position suitability and minimum 65% visible lineup role coverage; specialist scoring requires 100% observed specialist demands. Read-only planning uses only applied public Editor drafts, Realism reads source. Empty XI produces no plan; partial malformed XI, unknown routine/role, out-of-XI/goalkeeper/duplicate preferences fail closed. Original file hash stays unchanged.
+- One read-only Tauri command with narrow manifest/capability and strict TS response parser checks revision/mode/club/formation/routine/preferences, bounded 3 × 10 public candidates, evidence attributes/weights/ranges/order, XI identities, unique assignments and completion. Only candidate evidence plus assignment IDs cross IPC, not a roster, hidden data or extra DB. No additional decode or runtime dependency.
+- The existing Set Piece Planner is shared (no second workspace). Responsive three-card specialist UI, scores and evidence rows, automatic/manual selection, reset, six routines, VI/EN and dark/light. Native queries are debounced, ignore stale results and only execute while the tab is visible. Stable candidates for the same revision/XI/routine keep controls usable while new assignment results are pending; stale assignments are suppressed. Temporary choices persist across section navigation, reset on routine/Plan A/B/formation/XI/revision changes. Browser reference remains available; no persistent set-piece library previously existed. Opponent-specific matchup data, actual placements and native routine instructions remain unimplemented and are not claimed.
+
+### Verification (implementation, not combined Release CI)
+
+| Command | Result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 39 tests (864 exact set-piece reports including 204 incomplete, both formations, 6 routines, ties, missing facts, explicit selections; 22 decoded session differential tests including malformed XI/role/preferences, wrong club/source, stale revision, source vs pending/applied Editor changes vs Realism, immutable source, actual IPC parser). Previous optimizer/tactical and other parity retained. |
+| `cargo fmt --all -- --check`; strict core Clippy all targets with warnings denied | PASS. |
+| `npm run check`; `npm run lint`; `npm run format:check` | PASS 399 Vitest, 140 Node, TS typecheck/build/lint/JSON formatting and bundle budgets. Initial assets 424.3/450 KiB raw, 130.8/150 KiB gzip-sum. |
+| Targeted Playwright native squad/set pieces + browser immutable-cache and club-planning regression, desktop/mobile | PASS 6/6 targeted unique cases across separate runs using Linux Chromium 131 fallback (system launcher had no binary; temporary extracted browser needed system fontconfig and single-process flags; browser context reuse failed, affected cases reran separately). Native renderer mock independently validated by actual Rust IPC/parity; manual selection, navigation, A/B reset, late routine response ignored, VI/EN and both themes; scoped Axe WCAG A/AA 0 violations. Desktop/mobile screenshots reviewed after padding/long-label polish. Fixed existing cache test missing navigation/tabs declaration and exact transfer-player locator by accessible role; no test removed. Not installed Windows/WebView2. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS cross-target; restored pinned Rust/toolchain and temporary LLVM 19.1.7 resource utilities outside repo. Not a linked/installed Windows application. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+| `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained; combined Release deferred. |
+
+### Rust-only benchmark
+
+One Linux x64 Release run per synthetic career size, extending the existing reader/session/optimizer/tactical benchmark by 1,000 set-piece plans cycling six routines, including XI validation and visible role evidence. Max bytes is largest serialized response among six routines; CPU = user + system for the entire Rust benchmark. Concurrent build/browser work means these are point observations, not controlled before/after or IPC/whole-app latency. Fixture generation excluded.
+
+| Players | Set piece mean µs | Max response bytes | RSS KiB | HWM KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|
+| 10,000 | 33.79 | 8,919 | 13,452 | 16,372 | 0.980 |
+| 50,000 | 33.43 | 8,919 | 57,080 | 70,520 | 1.712 |
+| 150,000 | 34.20 | 8,919 | 102,428 | 215,216 | 4.009 |
+
+150k Rust-only end RSS 100.03 MiB, HWM 210.17 MiB. No WebView2/GPU, startup or whole-process-tree measurement. Independent real careers and storage (D2), recruitment/scouting and remaining native workbench consumers/storage (D3), safe writer (D4), independent exact-build certification/consent (D5) and installed Windows resource/package acceptance (D6) remain pending. Direct writer remains disabled.

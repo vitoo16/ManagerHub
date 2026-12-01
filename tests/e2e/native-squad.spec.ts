@@ -3,12 +3,14 @@ import AxeBuilder from '@axe-core/playwright';
 import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
 import { FORMATIONS, declaredPositions, eligibleSlotCandidates, optimizeSquad, type FormationId, type SquadConstraints } from '../../packages/domain/src/squad-optimizer';
 import { compareSquadScenarios } from '../../packages/domain/src/squad-scenarios';
+import { nativeSetPieceOracle } from '../native/set-piece-oracle.mjs';
+import type { SetPieceRoutine } from '../../packages/domain/src/set-piece-planning';
 import { nativeTacticalOracle } from '../native/tactical-oracle.mjs';
 import type { TacticalScenario } from '../../packages/domain/src/tactical-scenarios';
 import type { PlayerExport } from '../../packages/domain/src/player-import';
 
 test('native squad plans share the source, keep A/B separate, search bounded candidates and export', async ({page}, testInfo) => {
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const sourceId = 'a'.repeat(64);
   const positions = ['GK','LB','CB','CB','RB','CM','CM','CM','LW','ST','RW','GK','DM','DM','AM (C)'];
   const roster = positions.map((position,i)=>({
@@ -17,13 +19,24 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   })) as PlayerExport[];
   type Plan = SquadConstraints & {formation:FormationId};
   const calls:string[]=[];
-  await page.exposeFunction('__mhSquadOracle', (command:string,args:{plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
+  await page.exposeFunction('__mhSquadOracle', async (command:string,args:{routine?:SetPieceRoutine;preferences?:Record<string,string>;plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
     calls.push(command);
     const rows=context.clubUid===null || context.clubUid===9001 ? roster : [];
     if(command==='query_native_squad') {
       const solutions=args.plans!.map(plan=>optimizeSquad(rows,plan.formation,plan));
       return {...context,total:rows.length,unknownPositions:rows.filter(p=>declaredPositions(p.position).size===0).length,solutions,
         comparison:compareSquadScenarios(solutions[0]!,solutions[1]!)};
+    }
+    if(command==='query_native_set_piece') {
+      const formation=args.formation!;
+      const lineup=args.lineup!;
+      const complete=Object.keys(lineup).length===11;
+      const solution=complete?{formation,complete,lineup:FORMATIONS[formation].map(slot=>({
+        slot,playerId:lineup[slot.id],name:rows.find(p=>p.id===lineup[slot.id])!.name,roleScore:80,coverage:1
+      })),diagnostics:[],averageRoleScore:80,reason:null,model:'role-fit-heuristic-v1'}:null;
+      // Deliberately allow a slower, previous routine response to arrive late.
+      if(args.routine==='free-kick-attack') await new Promise(resolve=>setTimeout(resolve,300));
+      return {...context,formation,routine:args.routine,preferences:args.preferences,plan:nativeSetPieceOracle(rows,solution,args.routine,args.preferences)};
     }
     if(command==='query_native_tactical') {
       const scenario=args.scenario!;
@@ -65,7 +78,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
             draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
           return selected;
         }
-        if(command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'){
+        if(command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
           const query=(window as unknown as {__mhSquadOracle:(command:string,args:object,context:object)=>Promise<unknown>}).__mhSquadOracle;
           return await query(command,args,{id:selected.id,mode:selected.context.mode,clubUid:selected.context.managedClub?.uid??null});
         }
@@ -173,6 +186,37 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   const tacticalAxe=await new AxeBuilder({page}).include('.tactical-lab').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(tacticalAxe.violations.map(v=>v.id)).toEqual([]);
 
+  await workspace.getByRole('tab',{name:'Set pieces',exact:true}).click();
+  const setPieces=workspace.locator('.set-piece-planner');
+  await expect(setPieces.getByText('Specialists assigned',{exact:true})).toBeVisible();
+  const taker=setPieces.getByRole('combobox',{name:'Choose specialist · Corner taker',exact:true});
+  await expect(taker.locator('option')).toHaveCount(11);
+  const fixed=await taker.locator('option').last().getAttribute('value');
+  await taker.selectOption(fixed!);
+  await expect(setPieces.getByText('Specialists assigned',{exact:true})).toBeVisible();
+  await expect(taker).toHaveValue(fixed!);
+  const fixedName=await taker.locator('option:checked').textContent();
+  await expect(setPieces.locator('.set-piece-planner__role').first().locator('.set-piece-planner__assignment strong')).toHaveText(fixedName!.split(' · ')[0]!);
+  await workspace.getByRole('tab',{name:'Starting eleven',exact:true}).click();
+  await workspace.getByRole('tab',{name:'Set pieces',exact:true}).click();
+  await expect(taker).toHaveValue(fixed!);
+  const routine=setPieces.getByRole('combobox',{name:'Set piece routine',exact:true});
+  const beforeSlow=calls.filter(c=>c==='query_native_set_piece').length;
+  await routine.selectOption('free-kick-attack');
+  await expect.poll(()=>calls.filter(c=>c==='query_native_set_piece').length).toBeGreaterThan(beforeSlow);
+  await routine.selectOption('throw-in-defend');
+  await expect(setPieces.getByRole('combobox',{name:'Choose specialist · Aerial marker',exact:true})).toBeVisible();
+  await expect(setPieces.getByText('Specialists assigned',{exact:true})).toBeVisible();
+  await expect(setPieces.getByRole('combobox',{name:'Choose specialist · Free-kick taker',exact:true})).toHaveCount(0);
+  await setPieces.screenshot({path:testInfo.outputPath('native-set-piece-dark-en.png')});
+  const piecesDark=await new AxeBuilder({page}).include('.set-piece-planner').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(piecesDark.violations.map(v=>v.id)).toEqual([]);
+  await workspace.getByRole('button',{name:'Plan B',exact:true}).click();
+  await expect(routine).toHaveValue('corner-attack');
+  await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
+  await expect(routine).toHaveValue('corner-attack');
+  await expect(setPieces.getByText('Specialists assigned',{exact:true})).toBeVisible();
+
   await workspace.getByRole('tab',{name:'Adjust squad'}).click();
   await workspace.getByRole('button',{name:'Search',exact:true}).click();
   await expect(workspace.getByRole('region',{name:'Squad candidates'})).toBeVisible();
@@ -190,4 +234,9 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await workspace.locator('.tactical-lab').screenshot({path:testInfo.outputPath('native-tactical-light-vi.png')});
   const tacticalLight=await new AxeBuilder({page}).include('.tactical-lab').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(tacticalLight.violations.map(v=>v.id)).toEqual([]);
+  await workspace.getByRole('tab',{name:'Tình huống cố định',exact:true}).click();
+  await expect(setPieces.getByText('Đã phân công chuyên biệt',{exact:true})).toBeVisible();
+  await setPieces.screenshot({path:testInfo.outputPath('native-set-piece-light-vi.png')});
+  const piecesLight=await new AxeBuilder({page}).include('.set-piece-planner').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(piecesLight.violations.map(v=>v.id)).toEqual([]);
 });

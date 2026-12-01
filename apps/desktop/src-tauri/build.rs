@@ -11,6 +11,7 @@ fn main() {
             "query_native_squad",
             "query_native_squad_candidates",
             "query_native_tactical",
+            "query_native_set_piece",
             "query_native_development_source",
             "query_native_development",
             "query_native_detail",

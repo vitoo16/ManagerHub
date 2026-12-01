@@ -247,6 +247,21 @@ async fn query_native_tactical(
 }
 
 #[tauri::command]
+async fn query_native_set_piece(
+    id: String,
+    formation: managerhub_save_session::Formation,
+    lineup: std::collections::BTreeMap<String, String>,
+    routine: String,
+    preferences: std::collections::BTreeMap<String, String>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionSetPiece, SessionError> {
+    run_query(state.inner(), move |session| {
+        session.set_piece(&id, formation, lineup, routine, preferences)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn query_native_squad_candidates(
     id: String,
     formation: managerhub_save_session::Formation,
@@ -502,6 +517,7 @@ fn main() {
             query_native_squad,
             query_native_squad_candidates,
             query_native_tactical,
+            query_native_set_piece,
             query_native_development_source,
             query_native_development,
             query_native_detail,

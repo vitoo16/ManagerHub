@@ -137,3 +137,18 @@ assert.deepEqual(tactical.roles,{...analyzeRoleInteractions(value.tacticalScenar
 assert.deepEqual(tactical.advisor,previewTacticalAlternatives(value.tacticalScenario,squad.solutions.A));
 assert.throws(()=>parseNativeTactical({...value.tactical,id:'99999'},selection,value.tacticalScenario,squad.solutions.A));
 assert.throws(()=>parseNativeTactical({...value.tactical,report:{...value.tactical.report,actualCa:123}},selection,value.tacticalScenario,squad.solutions.A));
+
+const {parseNativeSetPiece} = await import('../../apps/web/src/features/native-desktop/native-set-piece-contract.ts');
+const setPiece=parseNativeSetPiece(value.setPiece,selection,squad.solutions.A,'corner-attack',{});
+assert.equal(setPiece===null,!squad.solutions.A.complete);
+assert.throws(()=>parseNativeSetPiece({...value.setPiece,id:'99999'},selection,squad.solutions.A,'corner-attack',{}));
+assert.throws(()=>parseNativeSetPiece({...value.setPiece,routine:'corner-defend'},selection,squad.solutions.A,'corner-attack',{}));
+assert.throws(()=>parseNativeSetPiece({...value.setPiece,actualCa:123},selection,squad.solutions.A,'corner-attack',{}));
+if(setPiece){
+  const plan=structuredClone(value.setPiece.plan);
+  const row=plan.roles.find(r=>r.candidates.length>0);
+  if(row){
+    row.candidates[0].evidence[0].weight=99;
+    assert.throws(()=>parseNativeSetPiece({...value.setPiece,plan},selection,squad.solutions.A,'corner-attack',{}));
+  }
+}

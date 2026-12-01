@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { DevelopmentRoleTarget, DevelopmentScenario, FormationId, SquadPlans, SquadSolution, TacticalScenario } from '@managerhub/domain';
+import type { DevelopmentRoleTarget, DevelopmentScenario, FormationId, SetPieceRoutine, SquadPlans, SquadSolution, TacticalScenario } from '@managerhub/domain';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
 
 import { DEFAULT_NATIVE_QUERY, parseNativePage, parseNativeSelection, type NativeEntityKind, type NativeIdentityQuery, type NativeSourceSelection } from './native-contract';
@@ -47,6 +47,14 @@ export const nativeSelection = {
     const { parseNativeTactical } = await import('./native-tactical-contract');
     const lineup = solution.complete ? Object.fromEntries(solution.lineup.map(item=>[item.slot.id,item.playerId])) : {};
     return parseNativeTactical(await invoke<unknown>('query_native_tactical', {id:selected.id,scenario,lineup}), selected, scenario, solution);
+  },
+  setPiece: async (selected: NativeSourceSelection, solution: SquadSolution, routine: SetPieceRoutine,
+    preferences: Readonly<Record<string,string>>) => {
+    const { parseNativeSetPiece } = await import('./native-set-piece-contract');
+    const lineup = solution.complete ? Object.fromEntries(solution.lineup.map(item=>[item.slot.id,item.playerId])) : {};
+    return parseNativeSetPiece(await invoke<unknown>('query_native_set_piece', {
+      id:selected.id,formation:solution.formation,lineup,routine,preferences
+    }), selected, solution, routine, preferences);
   },
   squadCandidates: async (selected: NativeSourceSelection, formation: FormationId, slotId: string | null, search: string) => {
     const { parseNativeSquadCandidates } = await import('./native-squad-contract');

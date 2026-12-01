@@ -482,11 +482,57 @@ fn main() {
         );
     }
     let tactical_us = start.elapsed().as_secs_f64() * 1000.0;
-    let tactical_bytes =
-        serde_json::to_vec(&session.tactical(&revision, scenario, lineup).unwrap())
-            .unwrap()
-            .len();
+    let tactical_bytes = serde_json::to_vec(
+        &session
+            .tactical(&revision, scenario, lineup.clone())
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
     println!("tactical_mean_us={tactical_us:.2} tactical_bytes={tactical_bytes}");
+    let routines = [
+        "corner-attack",
+        "free-kick-attack",
+        "throw-in-attack",
+        "corner-defend",
+        "free-kick-defend",
+        "throw-in-defend",
+    ];
+    let start = Instant::now();
+    for i in 0..1000 {
+        std::hint::black_box(
+            session
+                .set_piece(
+                    &revision,
+                    managerhub_save_session::Formation::FourThreeThree,
+                    lineup.clone(),
+                    routines[i % routines.len()].into(),
+                    Default::default(),
+                )
+                .unwrap(),
+        );
+    }
+    let set_piece_us = start.elapsed().as_secs_f64() * 1000.0;
+    let set_piece_bytes = routines
+        .iter()
+        .map(|routine| {
+            serde_json::to_vec(
+                &session
+                    .set_piece(
+                        &revision,
+                        managerhub_save_session::Formation::FourThreeThree,
+                        lineup.clone(),
+                        (*routine).into(),
+                        Default::default(),
+                    )
+                    .unwrap(),
+            )
+            .unwrap()
+            .len()
+        })
+        .max()
+        .unwrap();
+    println!("set_piece_mean_us={set_piece_us:.2} set_piece_max_bytes={set_piece_bytes}");
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

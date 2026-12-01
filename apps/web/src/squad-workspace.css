@@ -224,3 +224,27 @@
 .native-squad-workspace .squad-roster li{padding-block:10px}
 .native-squad-workspace > .module-disclaimer{font-size:11px;color:var(--text-sub)}
 @media(max-width:550px){.native-squad-workspace .squad-pitch{min-height:360px;max-height:440px}}
+
+.set-piece-planner{display:grid;gap:16px;min-width:0;padding:18px}
+.set-piece-planner__header{display:grid;grid-template-columns:minmax(0,1fr) minmax(180px,240px);gap:16px;align-items:start}
+.set-piece-planner__header h3{margin:0 0 6px;font-size:16px;text-transform:none;letter-spacing:0;color:var(--text)}
+.set-piece-planner__header p{margin:0;font-size:13px;line-height:1.6;color:var(--text-sub)}
+.set-piece-planner .editor-field>span{white-space:normal;overflow:visible;text-overflow:clip}
+.set-piece-planner__status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.set-piece-planner__status>span{color:var(--text-sub);font-size:12px}
+.set-piece-planner__cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:12px}
+.set-piece-planner__role{border:1px solid var(--line);border-radius:12px;min-width:0;padding:14px;display:grid;gap:10px;align-content:start;background:var(--surface-up)}
+.set-piece-planner__role-heading,.set-piece-planner__assignment{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.set-piece-planner__role-heading h4{font-size:13px;margin:0;color:var(--text)}
+.set-piece-planner__role-heading svg,.set-piece-planner__role>small{color:var(--text-sub)}
+.set-piece-planner__assignment strong{font-size:15px;overflow-wrap:anywhere}
+.set-piece-planner__assignment>span{font-weight:700;font-size:22px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.set-piece-planner__assignment small{color:var(--text-sub);font-size:11px;font-weight:500}
+.set-piece-planner__role select{min-width:0;width:100%;text-overflow:ellipsis}
+.set-piece-planner__evidence{margin:0;border-top:1px solid var(--line);padding-top:8px;display:grid;gap:6px;font-size:12px}
+.set-piece-planner__evidence>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.set-piece-planner__evidence dt{color:var(--text-sub)}
+.set-piece-planner__evidence dd{margin:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+.set-piece-planner__evidence dd span{color:var(--text-sub)}
+.set-piece-planner>.mh-button{justify-self:start}
+@media(max-width:600px){.set-piece-planner{padding:14px}.set-piece-planner__header{grid-template-columns:1fr;gap:12px}}
