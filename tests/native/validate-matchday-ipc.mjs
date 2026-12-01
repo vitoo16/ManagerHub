@@ -13,13 +13,37 @@ for(const {selection,request,baseline,response,expected} of cases){
     const bad=structuredClone(response);
     if(request.kind==='contingency')bad.data.releasedPins.push('forged-slot');
     if(request.kind==='leadership')bad.data.rows[0].actualPa=200;
+    if(request.kind==='training')bad.data.rows[0].nativeId+=1;
+    if(request.kind==='review')bad.data.intendedLineup[0].name='forged';
     if(request.kind==='opponent')bad.data.club.playerCount=0;
     if(request.kind==='opponent_search')bad.data.push({uid:selection.context.managedClub.uid,fullName:'fake',shortName:'fake',playerCount:1});
     assert.throws(()=>parseNativeMatchday(bad,selection,read));
   }
 }
 console.log(`${cases.length} decoded native Matchday results matched TypeScript oracle and strict wire parser`);
-console.log(Object.fromEntries(['contingency','leadership','opponent','opponent_search'].map(kind=>[kind,cases.filter(row=>row.request.kind===kind).length])));
+console.log(Object.fromEntries(['contingency','leadership','opponent','opponent_search','training','review'].map(kind=>[kind,cases.filter(row=>row.request.kind===kind).length])));
 assert(cases.some(row=>row.request.kind==='contingency'&&row.expected.solution.complete));
 assert(cases.some(row=>row.request.kind==='contingency'&&!row.expected.solution.complete));
 assert(cases.some(row=>row.request.kind==='opponent_search'&&row.expected.length===24));
+
+for(const {selection,request,baseline,response} of cases.filter(c=>c.response.data!==null)){
+  if(request.kind==='training'){
+    for(const corrupt of [data=>data.team[0].priority+=1,data=>data.rows[0].missing+=1,data=>data.benchmark=21,
+      data=>data.rows[0].privateCa=200,data=>data.team.reverse()]){
+      const bad=structuredClone(response);
+      corrupt(bad.data);
+      assert.throws(()=>parseNativeMatchday(bad,selection,{request,baseline}));
+    }
+  }
+  if(request.kind==='review'){
+    for(const corrupt of [data=>data.verification='verified',data=>data.fileName='other.fm',data=>data.clubName='forged',
+      data=>data.observations={goalsFor:2},data=>data.intendedLineup.reverse()]){
+      const bad=structuredClone(response);corrupt(bad.data);
+      assert.throws(()=>parseNativeMatchday(bad,selection,{request,baseline}));
+    }
+  }
+}
+assert(cases.some(row=>row.request.kind==='training'&&row.expected?.rows.length===11));
+assert(cases.some(row=>row.request.kind==='training'&&row.expected===null));
+assert(cases.some(row=>row.request.kind==='review'&&row.expected?.intendedLineup.length===11));
+assert(cases.some(row=>row.request.kind==='review'&&row.expected===null));

@@ -29,9 +29,9 @@ fn catalogue() -> &'static [Role] {
 
 #[derive(Debug, Serialize)]
 pub struct RoleEvidence<'a> {
-    attribute: &'a str,
-    value: u8,
-    weight: u8,
+    pub(crate) attribute: &'a str,
+    pub(crate) value: u8,
+    pub(crate) weight: u8,
 }
 
 #[derive(Debug, Serialize)]

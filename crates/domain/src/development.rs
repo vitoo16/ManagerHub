@@ -81,7 +81,7 @@ fn rating(value: Option<&f64>, minimum: u8) -> Option<u8> {
         .map(|v| *v as u8)
 }
 
-fn priority(value: u8, benchmark: u8, weight: u8) -> u16 {
+pub(crate) fn priority(value: u8, benchmark: u8, weight: u8) -> u16 {
     u16::from(benchmark.saturating_sub(value)) * u16::from(weight)
 }
 

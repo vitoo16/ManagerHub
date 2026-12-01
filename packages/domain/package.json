@@ -8,6 +8,8 @@
     "./save-library": "./src/save-library.ts",
     "./fm2013-calendar-age": "./src/fm2013-calendar-age.ts",
     "./club-continuity": "./src/club-continuity.ts",
+    "./training-focus": "./src/training-focus.ts",
+    "./match-review": "./src/match-review.ts",
     "./matchday": "./src/matchday.ts",
     "./club-planning": "./src/club-planning.ts",
     "./set-piece-planning": "./src/set-piece-planning.ts",

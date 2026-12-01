@@ -687,7 +687,7 @@ fn main() {
         println!("club_planning_{label}_ms={mean_ms:.3} club_planning_{label}_bytes={bytes}");
     }
     use managerhub_domain::matchday::Strategy;
-    use managerhub_save_session::MatchdayRequest;
+    use managerhub_save_session::{MatchdayPlanKey, MatchdayRequest};
     let matchday_plan = managerhub_save_session::SquadPlan {
         formation: Formation::FourThreeThree,
         locked_slots: Default::default(),
@@ -707,7 +707,23 @@ fn main() {
         (
             "leadership",
             MatchdayRequest::Leadership {
+                plan: matchday_plan.clone(),
+            },
+            3,
+        ),
+        (
+            "training",
+            MatchdayRequest::Training {
+                plan: matchday_plan.clone(),
+                benchmark: 20,
+            },
+            3,
+        ),
+        (
+            "review",
+            MatchdayRequest::Review {
                 plan: matchday_plan,
+                active: MatchdayPlanKey::A,
             },
             3,
         ),

@@ -26,6 +26,8 @@ const { assessScoutClubScenario } = await import('../../packages/domain/src/scou
 const { compareScoutCandidatesForSlot } = await import('../../packages/domain/src/scout-slot-need.ts');
 const { buildClubContractRunway, buildYouthPipeline, evaluateTransferAssumptions, compareTransferLineup } = await import('../../packages/domain/src/club-planning.ts');
 const { buildClubContinuity } = await import('../../packages/domain/src/club-continuity.ts');
+const {buildTrainingFocus}=await import('../../packages/domain/src/training-focus.ts');
+const {buildMatchReviewContext}=await import('../../packages/domain/src/match-review.ts');
 const { buildMatchdayContingency, buildLeadershipCandidates, searchOpponentClubs } = await import('../../packages/domain/src/matchday.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
@@ -348,6 +350,17 @@ for (const { file, spec } of cases) {
         const current=optimizeSquad(roster,formation,config);
         matchdayCases.push({clubUid:club.uid,request:{kind:'leadership',plan:config},baseline:current,
           expected:buildLeadershipCandidates(roster,current)});
+        for(const benchmark of [1,8,15,20]){
+          matchdayCases.push({clubUid:club.uid,request:{kind:'training',plan:config,benchmark},baseline:current,
+            expected:buildTrainingFocus(roster,current,benchmark)});
+        }
+        for(const active of ['A','B']){
+          const dataset={source:'decoded_save',fileName:file,saveId:sha(bytes),clubFilterUid:club.uid,clubFilterName:club.shortName||club.fullName,
+            saveEdition:'FM2013',saveBuild:summary?.gameVersion?.trim()||`game_db-0x${gameDb.gameDbVersion.toString(16)}`,
+            saveGameDate:summary?.gameDate??gameDb.headerGameDate,saveVerification:'provisional',players:roster};
+          matchdayCases.push({clubUid:club.uid,request:{kind:'review',plan:config,active},baseline:current,
+            expected:buildMatchReviewContext(dataset,config,active,current)});
+        }
         if(current.complete){
           for(const count of [1,2,3]){
             for(const strategy of ['preserve-slots','reorganize']){

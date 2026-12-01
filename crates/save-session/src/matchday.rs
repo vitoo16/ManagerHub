@@ -6,6 +6,7 @@ use managerhub_domain::{
         contingency_report, leadership_report,
     },
     squad::{Formation, Plan, Solution, slots},
+    training::TrainingFocus,
 };
 use managerhub_fm_save::OpponentClub;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,14 @@ pub enum MatchdayRequest {
     Leadership {
         plan: Plan,
     },
+    Training {
+        plan: Plan,
+        benchmark: u8,
+    },
+    Review {
+        plan: Plan,
+        active: PlanKey,
+    },
     OpponentSearch {
         query: String,
     },
@@ -34,6 +43,34 @@ pub enum MatchdayRequest {
         uid: i32,
         formation: Formation,
     },
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+pub enum PlanKey {
+    A,
+    B,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IntendedStarter {
+    slot: String,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewContext {
+    source: &'static str,
+    file_name: String,
+    verification: &'static str,
+    edition: &'static str,
+    build: String,
+    save_date: Option<String>,
+    club_name: String,
+    plan: PlanKey,
+    formation: Formation,
+    intended_lineup: Vec<IntendedStarter>,
 }
 
 #[derive(Debug, Serialize)]
@@ -48,6 +85,8 @@ struct Opposition {
 enum MatchdayData {
     Contingency(Option<Box<Contingency>>),
     Leadership(Option<Leadership>),
+    Training(Option<TrainingFocus>),
+    Review(Option<ReviewContext>),
     OpponentSearch(Vec<OpponentClub>),
     Opponent(Box<Opposition>),
 }
@@ -139,6 +178,83 @@ impl ActiveSelection {
         }
         Ok(Some(leadership_report(rows)))
     }
+    fn matchday_training(
+        &self,
+        club: i32,
+        plan: &Plan,
+        benchmark: u8,
+    ) -> Result<Option<TrainingFocus>, SessionError> {
+        if !(1..=20).contains(&benchmark) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let players = baseline
+            .lineup
+            .iter()
+            .map(|assignment| {
+                let uid = self.club_player_uid(club, &assignment.player_id)?;
+                let football = self.football(uid)?;
+                Some((assignment, uid, move |key: &str| football.attribute(key)))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(SessionError::InvalidQuery)?;
+        TrainingFocus::build(benchmark, players)
+            .map(Some)
+            .ok_or(SessionError::InvalidQuery)
+    }
+
+    fn matchday_review(
+        &self,
+        club: i32,
+        plan: &Plan,
+        active: PlanKey,
+    ) -> Result<Option<ReviewContext>, SessionError> {
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let source = &self.selection.source;
+        let club_name = self
+            .selection
+            .context
+            .managed_club
+            .as_ref()
+            .ok_or(SessionError::InvalidQuery)?
+            .name
+            .clone();
+        Ok(Some(ReviewContext {
+            source: "decoded_save",
+            file_name: source.file_name.clone(),
+            verification: "provisional",
+            edition: "FM2013",
+            build: source
+                .summary
+                .as_ref()
+                .map(|summary| summary.game_version.trim())
+                .filter(|version| !version.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("game_db-0x{:x}", source.database.game_db_version)),
+            save_date: source
+                .summary
+                .as_ref()
+                .and_then(|summary| summary.game_date.clone())
+                .or_else(|| source.database.header_game_date.clone()),
+            club_name,
+            plan: active,
+            formation: plan.formation,
+            intended_lineup: baseline
+                .lineup
+                .iter()
+                .map(|row| IntendedStarter {
+                    slot: row.slot.label().to_owned(),
+                    name: row.name.clone(),
+                })
+                .collect(),
+        }))
+    }
 }
 
 impl SelectionSession {
@@ -165,6 +281,12 @@ impl SelectionSession {
             ),
             MatchdayRequest::Leadership { plan } => {
                 MatchdayData::Leadership(active.matchday_leadership(club, plan)?)
+            }
+            MatchdayRequest::Training { plan, benchmark } => {
+                MatchdayData::Training(active.matchday_training(club, plan, *benchmark)?)
+            }
+            MatchdayRequest::Review { plan, active: key } => {
+                MatchdayData::Review(active.matchday_review(club, plan, *key)?)
             }
             MatchdayRequest::OpponentSearch { query } => {
                 if !(2..=128).contains(&query.trim().chars().count()) || query.chars().count() > 128

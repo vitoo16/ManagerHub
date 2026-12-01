@@ -121,7 +121,7 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
             native={selected} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer} visible={section==='planning'}/>
         </div>}
         {visited.has('matchday') && <div hidden={section!=='matchday'}>
-          <MatchdayWorkspace key={lineupKey} native={selected} visible={section==='matchday'} plan={plan} active={active} solution={solution}/>
+          <MatchdayWorkspace key={lineupKey} native={selected} visible={section==='matchday'} plan={plan} active={active} solution={solution} onOpenPlayer={onOpenPlayer}/>
         </div>}
         {section==='compare' && data && <ScenarioComparison left={data.solutions.A} right={data.solutions.B} comparison={data.comparison}/>}
         {section==='coverage' && solution && <PositionCoverageTable solution={solution}/>}

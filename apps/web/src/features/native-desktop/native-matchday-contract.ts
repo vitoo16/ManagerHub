@@ -1,17 +1,24 @@
 import { MAX_MATCHDAY_ABSENCES, OPPONENT_LIMIT, type ContingencyStrategy, type OpponentClub, type buildLeadershipCandidates, type buildMatchdayContingency } from '@managerhub/domain/matchday';
 import type { FormationId, SquadSolution } from '@managerhub/domain/squad-optimizer';
-import { compareSquadScenarios, type SquadPlanConfig } from '@managerhub/domain/squad-scenarios';
+import { compareSquadScenarios, type SquadPlanKey, type SquadPlanConfig } from '@managerhub/domain/squad-scenarios';
 import { exactKeys, integer, record, sameJson, signedId, text, type NativeSourceSelection } from './native-contract';
 import { validSolution } from './native-squad-contract';
+import {validTrainingFocus} from './native-training-contract';
+import type {buildTrainingFocus} from '@managerhub/domain/training-focus';
+import type {MatchReviewContext} from '@managerhub/domain/match-review';
 
 export type MatchdayRequest=
   |{kind:'contingency';plan:SquadPlanConfig;absentIds:readonly string[];strategy:ContingencyStrategy}
   |{kind:'leadership';plan:SquadPlanConfig}
+  |{kind:'training';plan:SquadPlanConfig;benchmark:number}
+  |{kind:'review';plan:SquadPlanConfig;active:SquadPlanKey}
   |{kind:'opponent_search';query:string}
   |{kind:'opponent';uid:number;formation:FormationId};
 export interface MatchdayResults {
   contingency:NonNullable<ReturnType<typeof buildMatchdayContingency>>|null;
   leadership:ReturnType<typeof buildLeadershipCandidates>;
+  training:ReturnType<typeof buildTrainingFocus>;
+  review:MatchReviewContext|null;
   opponent_search:OpponentClub[];
   opponent:{club:OpponentClub;solution:SquadSolution};
 }
@@ -46,7 +53,23 @@ export function parseNativeMatchday(value:unknown,selected:NativeSourceSelection
     return {club:data.club,solution:data.solution};
   }
   if(!validSolution(baseline,selected,request.plan,club.playerCount))return fail();
+  if(request.kind==='training'&&!integer(request.benchmark,1,20))return fail();
+  if(request.kind==='review'&&!['A','B'].includes(request.active))return fail();
   if(!baseline.complete){if(data===null)return null;return fail();}
+  if(request.kind==='training'){
+    if(!validTrainingFocus(data,baseline,request.benchmark))return fail();
+    return data;
+  }
+  if(request.kind==='review'){
+    const source=selected.source;
+    const expected:MatchReviewContext={source:'decoded_save',fileName:source.fileName,verification:'provisional',edition:'FM2013',
+      build:source.summary?.gameVersion.trim()||`game_db-0x${source.database.gameDbVersion.toString(16)}`,
+      saveDate:source.summary?.gameDate??source.database.headerGameDate,
+      clubName:club.name,plan:request.active,formation:request.plan.formation,
+      intendedLineup:baseline.lineup.map(row=>({slot:row.slot.label,name:row.name}))};
+    if(!['A','B'].includes(request.active)||!sameJson(data,expected))return fail();
+    return expected;
+  }
   if(request.kind==='leadership'){
     if(!record(data)||!exactKeys(data,['rows','candidates','missing'])||!Array.isArray(data.rows)||data.rows.length!==11||
       !data.rows.every((row,i)=>record(row)&&exactKeys(row,['id','name','slot','age','leadership','teamwork'])&&

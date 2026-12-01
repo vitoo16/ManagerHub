@@ -821,3 +821,35 @@ Synthetic careers with one-third of all players in each of three clubs, warmed s
 | 150,000 | 244.174 / 4,592 | 117.519 / 2,603 | 0.001 / 279 | 107.508 / 3,943 | 101,908 | 215,240 |
 
 Remaining D3: native training focus, post-match review and staff briefing, remaining workbench consumers, native user-data/storage/file dialogs. D2 independent real-career/storage, D4 safe writer, D5 independent exact-build certification and consent, D6 installed Windows packaging/process-tree/resource acceptance remain open. All 16 combined Release stages retained and deferred. Original save writer and Auto Match remain disabled.
+
+## D3 — native Training Focus and Post-match Review (PR #137)
+
+Implementation slice from `3fd4c63ab6204093a634bed598bd6bcd12b9eb03`. MH-15/18/27 now consume the existing native career and MH-11/17 selected Plan A/B; all five Matchday tabs are available for native and browser sources. No acceptance promotion.
+
+- Training recomputes the exact authoritative plan with the shared formation optimizer, then obtains public role observations for its eleven assigned players. It reuses the Rust baseline role catalogue and Player Development's weighted gap function for explicit integer reference 1–20. Team and individual reports include only demanded observed attributes, positive weighted gaps, affected/observed/missing counts and bounded native UID links; missing values remain unknown. Ranking ties use deterministic attribute-key order in both implementations. No invented fatigue, injury, condition, workload, schedule, CA/PA or improvement.
+- Same revision/mode/managed-club-bound Matchday IPC now supports `training` and `review` variants. Invalid reference, forged constraint or active plan key, additional private/request fields, stale selection, and missing managed-club scope are rejected; incomplete XI returns no report. Applied supported Editor drafts alter observed training gaps, Preview alone and Realism do not, and Undo restores baseline. The frontend checks exact XI, source UID, known role/weights, positive priority calculation, ordering, team aggregates and total missing counts before displaying content.
+- Post-match Review uses Rust's exact XI with current filename, edition/build, game date and managed-club name. Native reader verification is conservatively `provisional` (checksum or synthetic parity is not independent semantic certification). The request contains only plan/active key, not notes or metrics. The strict renderer parser checks every source field and intended slot/name against the already validated selection and baseline. The existing browser context builder and native context use the same manual-input validator and CSV encoder: valid Gregorian date, required opponent/at least one actual user observation, paired scores, bounded optional metrics/notes, null unknown values, formula-injection protection and path-safe names. No match events, actual XI, xG or PPDA claimed. Manual notes never cross IPC, remain session-local, are not silently persisted, and cannot carry over to another XI/plan/revision. Export remains an explicit local CSV action (existing WebView download adapter; native file-dialog/storage migration pending).
+- Shared five-subtab UI retains visible context, VI/EN and dark/light themes, compact horizontally scrollable keyboard-focusable tables, a responsive notes grid and per-player accessible Player Lab navigation. No full roster DTO, second decode/database, new dependency, new permission, draft transaction or save writer.
+
+### Verification (implementation, not combined Release CI)
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked --workspace --exclude managerhub-desktop` | PASS 51 Rust tests (29 decoded session differential), 3,678 exact Matchday Rust/TS reports via actual strict IPC parser across 42 synthetic careers: 1,232 training and 616 review newly added, 1,830 prior Matchday retained. Both formations, Plan A/B, pinned/excluded/incomplete XIs, references 1/8/15/20, missing/known inputs, malformed/private fields, bad aggregates and source echoes, invalid bounds/plan keys/forged UIDs, source immutability, applied Editor vs preview/Realism/Undo. 3,547 Club Planning and 830 scouting comparisons retained. |
+| `cargo fmt --all -- --check`; strict core Clippy all targets | PASS. |
+| `npm run check`; `npm run lint`; `npm run format:check` | PASS 400 Vitest, 140 Node, typecheck, build/bundle, lint/format. Initial assets 424.9/450 KiB raw, 131.0/150 KiB gzip-sum. |
+| Strict MSVC cross-target Clippy all targets; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS source/type checks on Linux; cross-toolchain build script warned GNU compiler is unsupported for MSVC, so not an installed Windows or linker/package acceptance. |
+| Native Matchday desktop/mobile and existing browser Matchday desktop/mobile | PASS 4/4 on Linux Chromium 131 fallback. Renderer mock separate from actual native wire tests. Delayed training response rejected, reference reset, team/individual rows, scoped Axe 0 A/AA violations (including training dark EN, review light VI), screenshots reviewed. CSV content/filename/11 intended players, formula escaping and provenance checked; user notes do not cross IPC and survive tab changes but not Plan A/B changes; exact native UID opens Player Lab. Re-ran both native cases after adding Plan B isolation. Existing five-tab browser behavior and training/review/staff CSV unchanged. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+
+### Rust-only benchmark
+
+Synthetic careers, selected club one-third of all players, warmed native session, three repetitions per report (training benchmark 20 and review plan A). Mean latency includes the baseline plan optimization. Serialized result bytes include revision/request envelope. End RSS/HWM include the whole benchmark process. Browser/compiler/test jobs shared the environment; these are point measurements rather than an independently controlled before/after trend or installed Windows whole-process-tree measurements.
+
+| Career players | Training ms / bytes | Review ms / bytes | End RSS KiB | HWM KiB |
+|---:|---:|---:|---:|---:|
+| 10,000 | 8.915 / 8,745 | 8.767 / 856 | 13,748 | 16,484 |
+| 50,000 | 47.594 / 8,745 | 50.107 / 856 | 57,992 | 70,840 |
+| 150,000 | 49.491 / 8,745 | 51.671 / 857 | 101,936 | 215,440 |
+
+Remaining D3: native Staff Advisor/briefing, remaining workbench consumers, user-data migration/native storage/file dialogs. D2 independent real-career/storage, D4 safe writer, D5 independent exact-build certification and consent, D6 installed Windows packaging/process-tree/resource acceptance remain open. All 16 combined Release stages remain intact and deferred. Original save writer and Auto Match remain disabled.

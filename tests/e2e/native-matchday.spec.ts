@@ -3,6 +3,10 @@ import AxeBuilder from '@axe-core/playwright';
 import {buildSyntheticFm2013Save} from '../../packages/domain/src/fm2013-offline/synthetic';
 import {parseFm2013Container,extractFm2013Member} from '../../packages/domain/src/fm2013-offline/afe-container';
 import {parseFm2013GameDb} from '../../packages/domain/src/fm2013-offline/game-db-parser';
+import {buildTrainingFocus} from '../../packages/domain/src/training-focus';
+import {buildMatchReviewContext} from '../../packages/domain/src/match-review';
+import {analyzeRoles} from '../../packages/domain/src/player-analysis';
+import {readFile} from 'node:fs/promises';
 import {buildMatchdayContingency,buildLeadershipCandidates,searchOpponentClubs} from '../../packages/domain/src/matchday';
 import {optimizeSquad,declaredPositions} from '../../packages/domain/src/squad-optimizer';
 import {compareSquadScenarios,type SquadPlanConfig} from '../../packages/domain/src/squad-scenarios';
@@ -19,16 +23,43 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   const db=parseFm2013GameDb((await extractFm2013Member(bytes,await parseFm2013Container(bytes),'game_db.dat'))!);
   const sourceId='c'.repeat(64),club=db.clubs[0]!,other=db.clubs[1]!;
   const roster=db.players.map(p=>({id:sourceId.slice(0,12)+':'+p.uid,name:p.displayName,position:p.positionSummary,
-    attributes:p.attributes,age:p.calendarAge,clubUid:p.clubUid}));
+    attributes:p.attributes,age:p.calendarAge,clubUid:p.clubUid,nativeId:p.uid}));
   const members=roster.filter(p=>p.clubUid===club.uid),requests:MatchdayRequest[]=[];
   const initialPlan={formation:'4-3-3' as const,lockedSlots:{},excludedPlayerIds:[]};
   const base=optimizeSquad(members,initialPlan.formation,initialPlan);
-  let slowCompleted=false;
-  await page.exposeFunction('__mhMatchdayOracle',async(command:string,args:{plans?:SquadPlanConfig[];request?:MatchdayRequest},context:{id:string;mode:string;clubUid:number})=>{
+  let slowCompleted=false,slowTrainingCompleted=false;
+  const profileQueries:number[]=[];
+  const dataset={source:'decoded_save' as const,fileName:'career.fm',saveId:sourceId,clubFilterUid:club.uid,clubFilterName:club.shortName||club.fullName,
+    saveEdition:'FM2013',saveBuild:'13.3.3f359652',saveGameDate:db.headerGameDate,saveVerification:'provisional' as const,players:members};
+
+  await page.exposeFunction('__mhMatchdayOracle',async(command:string,args:{plans?:SquadPlanConfig[];request?:MatchdayRequest;uid?:number;kind?:string;target?:unknown;offset?:number;query?:{search:string;clubUid:number|null}},context:{id:string;mode:string;clubUid:number})=>{
     if(command==='query_native_squad'){
       const solutions=args.plans!.map(plan=>optimizeSquad(members,plan.formation,plan));
       return {...context,total:members.length,unknownPositions:members.filter(p=>declaredPositions(p.position).size===0).length,
         solutions,comparison:compareSquadScenarios(solutions[0]!,solutions[1]!)};
+    }
+    const identity=(p:typeof db.players[number])=>({uid:p.uid,rowId:p.rowId,name:p.displayName,clubUid:p.clubUid});
+    if(command==='query_native_people'){
+      const query=args.query!;
+      const found=db.players.filter(p=>String(p.uid)===query.search&&(query.clubUid===null||query.clubUid===p.clubUid));
+      return {id:context.id,kind:'player',query,offset:args.offset,total:found.length,records:found.map(p=>({
+        identity:identity(p),personKind:'player',calendarAge:p.calendarAge,primaryNationUid:p.primaryNationUid,
+        primaryNationName:p.primaryNationName,clubName:p.clubShortName??p.clubName,
+        weeklyWageGbp:p.contract?.weeklyWageGbp??null,contractExpiresAt:p.contract?.expiresAt??null,
+        positionSummary:p.positionSummary,marketValueGbp:p.marketValueGbp,isLoanedIn:p.isLoanedIn,
+        parentClubUid:p.parentClubUid,parentClubName:p.parentClubName,squadNumber:p.squadNumber
+      }))};
+    }
+    if(command==='query_native_detail'){
+      const p=db.players.find(p=>p.uid===args.uid)!;
+      profileQueries.push(p.uid);
+      const keys=['personTag','firstName','lastName','commonName','clubName','birthDate','calendarAge','primaryNationUid','primaryNationName',
+        'fullName','clubShortName','parentClubName','birthCityUid','teamUid','teamType','positionSummary','positions','attributes',
+        'leftFoot','rightFoot','heightCm','weightKg','morale','marketValueGbp','intCaps','intGoals','isLoanedIn','parentClubUid','contract'] as const;
+      return {id:context.id,mode:context.mode,kind:'player',record:{identity:identity(p),...Object.fromEntries(keys.map(k=>[k,p[k]])),birthCityName:p.birthCityName??null}};
+    }
+    if(command==='query_native_role_fits'){
+      return {id:context.id,uid:args.uid,target:args.target,roles:analyzeRoles(roster.find(p=>p.nativeId===args.uid)!)};
     }
     const request=args.request!;
     requests.push(request);
@@ -39,6 +70,11 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
       if(data)data.releasedPins.sort();
     }else if(request.kind==='leadership'){
       data=buildLeadershipCandidates(members,optimizeSquad(members,request.plan.formation,request.plan));
+    }else if(request.kind==='training'){
+      if(request.benchmark===20&&!slowTrainingCompleted){await new Promise(resolve=>setTimeout(resolve,700));slowTrainingCompleted=true;}
+      data=buildTrainingFocus(members,optimizeSquad(members,request.plan.formation,request.plan),request.benchmark);
+    }else if(request.kind==='review'){
+      data=buildMatchReviewContext(dataset,request.plan,request.active,optimizeSquad(members,request.plan.formation,request.plan));
     }else if(request.kind==='opponent_search'){
       data=searchOpponentClubs(db.clubs,club.uid,request.query);
     }else{
@@ -59,7 +95,7 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
         if(command==='selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
-        if(['query_native_squad','query_native_matchday'].includes(command)){
+        if(['query_native_squad','query_native_matchday','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
           if(args.id!==selected.id)throw 'stale_selection';
           return (window as unknown as {__mhMatchdayOracle:(command:string,args:object,context:object)=>Promise<unknown>})
             .__mhMatchdayOracle(command,args,{id:selected.id,mode:selected.context.mode,clubUid:club.uid});
@@ -69,7 +105,7 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
     }});
     localStorage.setItem('mh-theme','dark');
     localStorage.setItem('mh-language','en');
-  },{sourceId,club:{uid:club.uid,name:club.fullName,playerCount:club.playerCount},counts:db.counts,headerGameDate:db.headerGameDate});
+  },{sourceId,club:{uid:club.uid,name:club.shortName||club.fullName,playerCount:club.playerCount},counts:db.counts,headerGameDate:db.headerGameDate});
   await page.goto('/#/squad');
   const workspace=page.locator('.native-squad-workspace');
   await workspace.getByRole('tab',{name:'Matchday Manager',exact:true}).click();
@@ -113,6 +149,51 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   await workspace.getByRole('tab',{name:'Starting eleven',exact:true}).click();
   await workspace.getByRole('tab',{name:'Matchday Manager',exact:true}).click();
   await expect(absent.nth(2)).toBeChecked();
+  await sections.getByRole('tab',{name:'Training focus'}).click();
+  const training=panel.getByRole('table',{name:'Individual training priorities'});
+  await expect(training.getByRole('row')).toHaveCount(12);
+  const benchmark=panel.getByRole('combobox',{name:'Training reference attribute',exact:true});
+  await benchmark.selectOption('20');
+  await expect.poll(()=>requests.some(r=>r.kind==='training'&&r.benchmark===20)).toBeTruthy();
+  await benchmark.selectOption('1');
+  await expect(training.getByRole('row').nth(1).getByRole('cell').nth(1)).toHaveText('—');
+  await expect.poll(()=>slowTrainingCompleted).toBeTruthy();
+  await expect(training.getByRole('row').nth(1).getByRole('cell').nth(1)).toHaveText('—');
+  await benchmark.selectOption('20');
+  await expect(training.getByRole('row').nth(1).getByRole('cell').nth(1)).not.toHaveText('—');
+  await panel.screenshot({path:testInfo.outputPath('native-training-dark-en.png')});
+  const trainingAxe=await new AxeBuilder({page}).include('.matchday-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(trainingAxe.violations.map(v=>v.id)).toEqual([]);
+  await sections.getByRole('tab',{name:'Post-match review'}).click();
+  const exportReview=panel.getByRole('button',{name:'Export match review as CSV'});
+  await expect.poll(()=>requests.some(r=>r.kind==='review'&&r.active==='A')).toBeTruthy();
+  const countBeforeTyping=requests.length;
+  await panel.getByLabel('Opponent name').fill('Harbor City');
+  await panel.getByLabel('Observed match date').fill('2013-03-01');
+  await panel.getByLabel('Goals for',{exact:true}).fill('2');
+  await expect(exportReview).toBeDisabled();
+  await panel.getByLabel('Goals against',{exact:true}).fill('1');
+  await panel.getByLabel('Observed match notes').fill('=SUM(1,2)');
+  await expect(exportReview).toBeEnabled();
+  expect(requests.length).toBe(countBeforeTyping);
+  const download=page.waitForEvent('download');
+  await exportReview.click();
+  const artifact=await download;
+  expect(artifact.suggestedFilename()).toBe('ManagerHub-career-match-review.csv');
+  const csv=await readFile((await artifact.path())!,'utf8');
+  expect(csv).toContain('"decoded_save","career.fm","provisional","FM2013","13.3.3f359652"');
+  expect(csv).toContain("'=SUM(1,2)");
+  expect(csv).toContain('Manager-authored lineup; not actual match selection');
+  expect(csv).toContain('Manual user observation; not verified match data');
+  for(const player of base.lineup)expect(csv).toContain(player.name);
+  expect(csv.match(/,"Intended XI",/g)?.length).toBe(11);
+  await panel.screenshot({path:testInfo.outputPath('native-review-dark-en.png')});
+  await sections.getByRole('tab',{name:'Plan C'}).click();
+  await expect(absent.nth(2)).toBeChecked();
+  await sections.getByRole('tab',{name:'Post-match review'}).click();
+  await expect(panel.getByLabel('Observed match notes')).toHaveValue('=SUM(1,2)');
+  await expect(exportReview).toBeEnabled();
+  await sections.getByRole('tab',{name:'Plan C'}).click();
   await page.getByRole('button',{name:'Switch to light mode'}).click();
   await page.getByRole('button',{name:'VI Switch language to Vietnamese',exact:true}).click();
   await expect(panel.getByRole('table',{name:'Lựa chọn trước trận'})).toBeVisible();
@@ -122,5 +203,27 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   const viAxe=await new AxeBuilder({page}).include('.matchday-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(viAxe.violations.map(v=>v.id)).toEqual([]);
   await panel.screenshot({path:testInfo.outputPath('native-leadership-light-vi.png')});
+  await sections.getByRole('tab',{name:'Đánh giá sau trận'}).click();
+  await expect(panel.getByLabel('Ghi chú quan sát trận đấu')).toHaveValue('=SUM(1,2)');
+  await expect(panel.getByRole('button',{name:'Xuất đánh giá sau trận CSV'})).toBeEnabled();
+  await panel.screenshot({path:testInfo.outputPath('native-review-light-vi.png')});
+  const reviewAxe=await new AxeBuilder({page}).include('.matchday-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(reviewAxe.violations.map(v=>v.id)).toEqual([]);
+  await sections.getByRole('tab',{name:'Trọng tâm huấn luyện'}).click();
+  const viTraining=panel.getByRole('table',{name:'Ưu tiên huấn luyện cá nhân'});
+  await expect(viTraining.getByRole('row')).toHaveCount(12);
+  await panel.screenshot({path:testInfo.outputPath('native-training-light-vi.png')});
   expect(requests.some(r=>r.kind==='opponent'&&r.uid===other.uid)).toBeTruthy();
+  // Manual notes are retained across tabs, but must never follow a different Plan.
+  await workspace.getByRole('button',{name:'Phương án B',exact:true}).click();
+  await sections.getByRole('tab',{name:'Đánh giá sau trận'}).click();
+  await expect(panel.getByLabel('Ghi chú quan sát trận đấu')).toHaveValue('');
+  await expect(panel.getByRole('button',{name:'Xuất đánh giá sau trận CSV'})).toBeDisabled();
+  await expect.poll(()=>requests.some(r=>r.kind==='review'&&r.active==='B')).toBeTruthy();
+  await workspace.getByRole('button',{name:'Phương án A',exact:true}).click();
+  await sections.getByRole('tab',{name:'Trọng tâm huấn luyện'}).click();
+  await expect(viTraining.getByRole('row')).toHaveCount(12);
+  const firstPlayer=base.lineup[0]!;
+  await viTraining.getByRole('row').nth(1).getByRole('button').click();
+  await expect.poll(()=>profileQueries.includes(Number(firstPlayer.playerId.slice(13)))).toBeTruthy();
 });

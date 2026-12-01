@@ -30,7 +30,7 @@ export default function MatchdayWorkspace(props:Props) {
   const {t}=useTranslation();
   const id=useId();
   const {section,visited,changeSection}=useVisitedTabs<Section>('contingency');
-  const displaySections=native?sections.slice(0,3):sections;
+  const displaySections=sections;
   const shown=(tab:Section)=>visible&&section===tab;
   if((native&&!native.context.managedClub)||(web?.dataset.source==='decoded_save'&&web.dataset.clubFilterUid==null))
     return <Surface><p role="status">{t('Select one club to prepare a matchday plan.')}</p></Surface>;
@@ -41,8 +41,8 @@ export default function MatchdayWorkspace(props:Props) {
       <div hidden={section!=='contingency'}>{native?<MatchdayContingency native={native} visible={shown('contingency')} plan={plan} solution={solution}/>:web&&<MatchdayContingency roster={web.dataset.players} plan={plan} solution={solution}/>}</div>
       {visited.has('leadership')&&<div hidden={section!=='leadership'}>{native?<LeadershipPanel native={native} visible={shown('leadership')} plan={plan} solution={solution}/>:web&&<LeadershipPanel roster={web.dataset.players} solution={solution}/>}</div>}
       {visited.has('opposition')&&<div hidden={section!=='opposition'}>{native?<OppositionDossier native={native} visible={shown('opposition')} formation={plan.formation}/>:web&&<OppositionDossier database={web.database} clubUid={web.dataset.clubFilterUid??null} formation={plan.formation}/>}</div>}
-      {web&&visited.has('training')&&<div hidden={section!=='training'}><TrainingFocusPanel roster={web.dataset.players} solution={solution} onOpenPlayer={onOpenPlayer}/></div>}
-      {web&&visited.has('review')&&<div hidden={section!=='review'}><MatchReviewPanel dataset={web.dataset} plan={plan} active={active} solution={solution}/></div>}
+      {visited.has('training')&&<div hidden={section!=='training'}>{native?<TrainingFocusPanel native={native} visible={shown('training')} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer}/>:web&&<TrainingFocusPanel roster={web.dataset.players} solution={solution} onOpenPlayer={onOpenPlayer}/>}</div>}
+      {visited.has('review')&&<div hidden={section!=='review'}>{native?<MatchReviewPanel native={native} visible={shown('review')} plan={plan} active={active} solution={solution}/>:web&&<MatchReviewPanel dataset={web.dataset} plan={plan} active={active} solution={solution}/>}</div>}
     </div>
   </Surface>;
 }
