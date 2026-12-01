@@ -9,6 +9,7 @@ use managerhub_save_session::{
 use managerhub_save_session::{
     EntityKind,
     inspection_library::{self, Snapshot as InspectionSnapshot},
+    player_library::{self, Control as PlayerLibraryControl, Snapshot as PlayerLibrarySnapshot},
     preferences::{self, Preferences},
 };
 use std::{
@@ -33,6 +34,7 @@ struct Picker {
     session: Mutex<SelectionSession>,
     preferences: Mutex<()>,
     inspections: Mutex<()>,
+    player_library: Mutex<()>,
     operation: Mutex<Option<Arc<AtomicBool>>>,
     query_in_flight: AtomicBool,
 }
@@ -192,6 +194,7 @@ async fn run_query<T: Send + 'static>(
 enum AppStore {
     Preferences,
     Inspections,
+    PlayerLibrary,
 }
 
 async fn run_app_store<T: Send + 'static>(
@@ -203,6 +206,7 @@ async fn run_app_store<T: Send + 'static>(
     let directory = match store {
         AppStore::Preferences => "settings-v1",
         AppStore::Inspections => "library-v1",
+        AppStore::PlayerLibrary => "player-library-v1",
     };
     let root = app
         .path()
@@ -214,6 +218,7 @@ async fn run_app_store<T: Send + 'static>(
         let lock = match store {
             AppStore::Preferences => &picker.preferences,
             AppStore::Inspections => &picker.inspections,
+            AppStore::PlayerLibrary => &picker.player_library,
         };
         let _guard = lock.lock().map_err(|_| SessionError::Io)?;
         action(&root)
@@ -266,6 +271,59 @@ async fn change_native_inspections(
 ) -> Result<InspectionSnapshot, SessionError> {
     run_app_store(app, state.inner(), AppStore::Inspections, move |root| {
         inspection_library::change(root, expected.as_deref(), &raw)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_native_player_library(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<PlayerLibrarySnapshot>, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::PlayerLibrary,
+        player_library::read,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn open_native_player_export(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    id: String,
+) -> Result<String, SessionError> {
+    run_app_store(app, state.inner(), AppStore::PlayerLibrary, move |root| {
+        player_library::open(root, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn change_native_player_library(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    expected: Option<String>,
+    action: PlayerLibraryControl,
+) -> Result<PlayerLibrarySnapshot, SessionError> {
+    run_app_store(app, state.inner(), AppStore::PlayerLibrary, move |root| {
+        player_library::control(root, expected.as_deref(), action)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_native_player_export(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    expected: Option<String>,
+    raw: String,
+    legacy: bool,
+) -> Result<PlayerLibrarySnapshot, SessionError> {
+    run_app_store(app, state.inner(), AppStore::PlayerLibrary, move |root| {
+        player_library::save(root, expected.as_deref(), &raw, legacy)
     })
     .await
 }
@@ -728,6 +786,10 @@ fn main() {
             write_native_preferences,
             read_native_inspections,
             change_native_inspections,
+            read_native_player_library,
+            open_native_player_export,
+            change_native_player_library,
+            save_native_player_export,
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from '
 import { useTranslation } from 'react-i18next';
 import type { PlayerDataset, WorkspaceKey } from '@managerhub/domain';
 import { Button, Icon, SectionHeading, Status, Surface } from '@managerhub/ui';
+import PlayerLibraryMigration from '../player-lab/components/PlayerLibraryMigration';
 import { usePlayerLibrary, type OpenPlayerDataset } from '../../usePlayerLibrary';
 
 type Props = {
@@ -62,9 +63,11 @@ function ContinueWorkspace({ current, onDataset, go }: Props) {
   if (library.loading) {
     savedListContent = <p role="status">{t('Checking saved player exports…')}</p>;
   } else if (library.error) {
-    savedListContent = <p role="alert">{t('Saved player lists are unavailable. Check browser storage permissions.')}</p>;
+    savedListContent = <><p role="alert">{t(library.desktop?library.error:'Saved player lists are unavailable. Check browser storage permissions.')}</p>{library.desktop&&<Button onClick={()=>void library.retry()}>{t('Retry')}</Button>}</>;
+  } else if (library.desktop && !library.ready) {
+    savedListContent = <PlayerLibraryMigration library={library}/>;
   } else if (library.items.length === 0) {
-    savedListContent = <p>{t('No saved lists yet. Import a list in Player Lab and choose Save on this browser.')}</p>;
+    savedListContent = <p>{t(library.desktop?'No saved lists yet. Import a list in Player Lab and choose Save on this device.':'No saved lists yet. Import a list in Player Lab and choose Save on this browser.')}</p>;
   } else {
     savedListContent = <ul className="overview-resume__list">
       {library.items.slice(0, 3).map(item => <li key={item.id}>
@@ -72,7 +75,7 @@ function ContinueWorkspace({ current, onDataset, go }: Props) {
           <span className="overview-resume__item-name" title={item.fileName}>{item.fileName}</span>
           <small>{item.playerCount.toLocaleString()} {t('players')}</small>
         </div>
-        <Button disabled={openingId !== null} onClick={() => chooseSaved(item.id)}>
+        <Button disabled={openingId !== null || (library.desktop && (!library.ready || library.activity!==null))} onClick={() => chooseSaved(item.id)}>
           {t(openingId === item.id ? 'Opening saved list…' : 'Open in Squad Planner')}
         </Button>
       </li>)}
@@ -99,7 +102,7 @@ function ContinueWorkspace({ current, onDataset, go }: Props) {
             {t('Continue in Squad Planner')} <Icon name="arrow" size={15}/>
           </Button>
         </> : <>
-          <p>{t('Start by importing an HTML/CSV/TSV player list, or open one you previously saved in this browser.')}</p>
+          <p>{t(library.desktop?'Start by importing a player list, or open one saved on this device.':'Start by importing an HTML/CSV/TSV player list, or open one you previously saved in this browser.')}</p>
           <Button variant="primary" onClick={() => go('players')}>
             <Icon name="plus" size={15}/> {t('Import player list')}
           </Button>
@@ -124,7 +127,7 @@ function ContinueWorkspace({ current, onDataset, go }: Props) {
         </div>}
       </Surface>
     </div>
-    <p className="overview-resume__privacy"><Icon name="shield" size={14}/> {t('Player lists and plans stay in this browser unless you explicitly export a CSV. No game save is modified.')}</p>
+    <p className="overview-resume__privacy"><Icon name="shield" size={14}/> {t(library.desktop?'Player exports stay on this device. No game save is modified.':'Player lists and plans stay in this browser unless you explicitly export a CSV. No game save is modified.')}</p>
   </section>;
 }
 

@@ -3,18 +3,20 @@ import { useTranslation } from 'react-i18next';
 import type { PlayerDataset } from '@managerhub/domain';
 import { Button, Icon, Status } from '@managerhub/ui';
 
-type Activity = 'saving' | 'opening' | 'deleting' | null;
+import type { PlayerLibraryActivity as Activity } from '../../native-desktop/native-player-library';
 type Props = {
   dataset: PlayerDataset | null;
   importing: boolean;
   savedCurrent: boolean;
   activity: Activity;
+  desktop: boolean;
+  ready: boolean;
   onFile: (event: ChangeEvent<HTMLInputElement>) => void;
   onSave: () => void;
   onClear: () => void;
 };
 
-function PlayerImportToolbar({ dataset, importing, savedCurrent, activity, onFile, onSave, onClear }: Props) {
+function PlayerImportToolbar({ dataset, importing, savedCurrent, activity, desktop, ready, onFile, onSave, onClear }: Props) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputId = useId();
@@ -29,8 +31,8 @@ function PlayerImportToolbar({ dataset, importing, savedCurrent, activity, onFil
       <Button variant={isDecoded ? 'default' : 'primary'} disabled={importing} onClick={() => inputRef.current?.click()}>
         <Icon name="plus" size={16}/>{t(importing ? 'Importing player data…' : isDecoded ? 'Optional: import HTML / CSV export' : dataset ? 'Replace player export' : 'Import player CSV / HTML')}
       </Button>
-      {dataset && !isDecoded && <Button disabled={savedCurrent || activity !== null} onClick={onSave}>
-        <Icon name="download" size={16}/>{t(savedCurrent ? 'Saved to this browser' : activity === 'saving' ? 'Saving…' : 'Save on this browser')}
+      {dataset && !isDecoded && <Button disabled={savedCurrent || activity !== null || (desktop && !ready)} onClick={onSave}>
+        <Icon name="download" size={16}/>{t(savedCurrent ? (desktop?'Saved on this device':'Saved to this browser') : activity === 'saving' ? 'Saving…' : desktop?'Save on this device':'Save on this browser')}
       </Button>}
       {dataset && <Button variant="quiet" onClick={onClear}>
         <Icon name="trash" size={16}/> {t("Clear session")}

@@ -1,5 +1,6 @@
 mod artifacts;
 pub mod inspection_library;
+pub mod player_library;
 pub mod preferences;
 pub use artifacts::ArtifactKind;
 mod matchday;

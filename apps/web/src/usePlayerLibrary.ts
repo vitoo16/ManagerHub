@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { useNativePlayerLibrary, type PlayerLibraryActivity } from './features/native-desktop/native-player-library';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PlayerDataset, SavedPlayerExportSummary } from '@managerhub/domain';
 import {
@@ -9,10 +11,10 @@ export type OpenPlayerDataset = (
   load: (() => Promise<PlayerDataset | null>) | null
 ) => Promise<boolean>;
 
-type Activity = 'saving' | 'opening' | 'deleting' | null;
+type Activity = PlayerLibraryActivity;
 
 /** IndexedDB is opt-in: importing a player file never persists anything automatically. */
-export function usePlayerLibrary() {
+function useBrowserPlayerLibrary(enabled:boolean) {
   const [items, setItems] = useState<SavedPlayerExportSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [activity, setActivity] = useState<Activity>(null);
@@ -24,6 +26,7 @@ export function usePlayerLibrary() {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     listSavedPlayerExports().then(results => {
       if (active) setItems(results);
@@ -33,7 +36,7 @@ export function usePlayerLibrary() {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, []);
+  }, [enabled]);
 
   const save = useCallback(async (dataset: PlayerDataset): Promise<boolean> => {
     setActivity('saving');
@@ -81,8 +84,17 @@ export function usePlayerLibrary() {
   const clearError = useCallback(() => setError(null), []);
 
   return useMemo(() => ({
-    items, loading, activity, error, clearError, save, open, remove
+    items, loading, activity, error, clearError, save, open, remove,
+    desktop:false, ready:!loading, legacy:null, migrationPending:[] as SavedPlayerExportSummary[],
+    migrate:async (_copy:boolean)=>false, retry:clearError
   }), [items, loading, activity, error, clearError, save, open, remove]);
+}
+
+export function usePlayerLibrary() {
+  const desktop=isTauri();
+  const native=useNativePlayerLibrary(desktop);
+  const browser=useBrowserPlayerLibrary(!desktop);
+  return desktop?native:browser;
 }
 
 function message(cause: unknown): string {

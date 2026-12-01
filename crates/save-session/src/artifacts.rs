@@ -139,7 +139,7 @@ fn safe_root(root: &Path, create: bool) -> Result<bool, SessionError> {
     }
 }
 
-fn regular_file(path: &Path) -> Result<Option<Metadata>, SessionError> {
+pub(super) fn regular_file(path: &Path) -> Result<Option<Metadata>, SessionError> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && !reparse(&meta) => Ok(Some(meta)),
         Ok(_) => Err(SessionError::InvalidPath),

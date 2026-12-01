@@ -92,6 +92,7 @@ async function host(page:Page, initial:Snapshot|null, options:{readFailure?:bool
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
     Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
       transformCallback:()=>1,invoke:async(command:string,args:object={})=>{
+        if(command==='read_native_player_library')return {token:'0'.repeat(64),items:[],pending:[]};
         if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if(command==='write_native_preferences')return (args as {value:unknown}).value;
         if(command==='selected_save')return null;

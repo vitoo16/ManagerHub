@@ -1,8 +1,8 @@
 import {
-  MAX_SAVED_PLAYER_EXPORTS, isSavedPlayerExport, makeSavedPlayerExport, summarizeSavedExport,
+  MAX_SAVED_PLAYER_EXPORTS, isSavedPlayerExport, makeSavedPlayerExport, summarizeSavedExport, sameSavedPlayerExportSummary,
   type PlayerDataset, type SavedPlayerExport, type SavedPlayerExportSummary
 } from '@managerhub/domain';
-import { EXPORTS, SUMMARIES, openDatabase, readRequest, transactionCompleted } from './database';
+import { EXPORTS, SUMMARIES, openDatabase, openExistingDatabase, readRequest, transactionCompleted } from './database';
 
 function isSummary(value: unknown): value is SavedPlayerExportSummary {
   if (!value || typeof value !== 'object') return false;
@@ -72,3 +72,43 @@ export async function deleteSavedPlayerExport(id: string): Promise<void> {
 }
 
 export * from './historical-live-snapshots';
+
+/** Same-origin migration probe. No data creation, schema upgrade, or roster bulk read. */
+export async function listLegacyPlayerExports(): Promise<SavedPlayerExportSummary[]> {
+  const db = await openExistingDatabase();
+  if (!db) return [];
+  try {
+    const exports = db.objectStoreNames.contains(EXPORTS);
+    const summaries = db.objectStoreNames.contains(SUMMARIES);
+    if (!exports && !summaries) return [];
+    if (!exports || !summaries) throw new Error('Previous player library has an incomplete schema.');
+    const tx = db.transaction([EXPORTS, SUMMARIES], 'readonly');
+    const [rows, keys] = await Promise.all([
+      readRequest<unknown[]>(tx.objectStore(SUMMARIES).getAll(undefined, MAX_SAVED_PLAYER_EXPORTS + 1)),
+      readRequest(tx.objectStore(EXPORTS).getAllKeys(undefined, MAX_SAVED_PLAYER_EXPORTS + 1))
+    ]);
+    if (rows.length > MAX_SAVED_PLAYER_EXPORTS || !rows.every(isSummary) ||
+        rows.length !== keys.length || !rows.every(row => keys.includes(row.id)) ||
+        new Set(rows.map(row => row.id)).size !== rows.length) {
+      throw new Error('Previous player library metadata is not compatible with this version.');
+    }
+    return rows.sort((a,b) => b.savedAt.localeCompare(a.savedAt));
+  } finally { db.close(); }
+}
+
+export async function readLegacyPlayerExport(id: string): Promise<SavedPlayerExport> {
+  const db = await openExistingDatabase();
+  if (!db) throw new Error('Previous player library is unavailable.');
+  try {
+    const tx = db.transaction([EXPORTS,SUMMARIES], 'readonly');
+    const [record,summary] = await Promise.all([
+      readRequest<unknown>(tx.objectStore(EXPORTS).get(id)),
+      readRequest<unknown>(tx.objectStore(SUMMARIES).get(id))
+    ]);
+    if (!isSavedPlayerExport(record) || !isSummary(summary) || record.id !== id ||
+        !sameSavedPlayerExportSummary(summary,summarizeSavedExport(record))) {
+      throw new Error('Previous player export does not match its metadata.');
+    }
+    return record;
+  } finally { db.close(); }
+}

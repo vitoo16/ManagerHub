@@ -60,6 +60,7 @@ test('native staff briefing is scoped to the active plan, exports compact eviden
       transformCallback:()=>1,invoke:async(command:string,args:Record<string,unknown>={})=>{
         if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if (command === 'write_native_preferences') return args.value;
+        if (command === 'read_native_player_library') return {token:'0'.repeat(64),items:[],pending:[]};
         if (command === 'read_native_inspections') return {token:'0'.repeat(64),records:[]};
         if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
