@@ -1,4 +1,6 @@
 mod artifacts;
+pub mod historical_library;
+mod historical_validation;
 pub mod inspection_library;
 pub mod player_library;
 pub mod preferences;
