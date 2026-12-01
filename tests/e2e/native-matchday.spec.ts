@@ -77,10 +77,11 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
       data=buildMatchReviewContext(dataset,request.plan,request.active,optimizeSquad(members,request.plan.formation,request.plan));
     }else if(request.kind==='opponent_search'){
       data=searchOpponentClubs(db.clubs,club.uid,request.query);
-    }else{
+    }else if(request.kind==='opponent'){
       const {uid,fullName,shortName,playerCount}=db.clubs.find(c=>c.uid===request.uid)!;
       data={club:{uid,fullName,shortName,playerCount},solution:optimizeSquad(roster.filter(p=>p.clubUid===uid),request.formation)};
     }
+    if(data===undefined)throw new Error('Unexpected matchday request '+request.kind);
     return {...context,request,data};
   });
   await page.addInitScript(({sourceId,club,counts,headerGameDate})=>{

@@ -70,6 +70,12 @@ pub struct Coverage {
     scored_candidates: usize,
 }
 
+impl Coverage {
+    pub fn scored_candidates(&self) -> usize {
+        self.scored_candidates
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Solution {

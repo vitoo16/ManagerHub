@@ -10,6 +10,7 @@
     "./club-continuity": "./src/club-continuity.ts",
     "./training-focus": "./src/training-focus.ts",
     "./match-review": "./src/match-review.ts",
+    "./staff-briefing": "./src/staff-briefing.ts",
     "./matchday": "./src/matchday.ts",
     "./club-planning": "./src/club-planning.ts",
     "./set-piece-planning": "./src/set-piece-planning.ts",

@@ -722,8 +722,23 @@ fn main() {
         (
             "review",
             MatchdayRequest::Review {
+                plan: matchday_plan.clone(),
+                active: MatchdayPlanKey::A,
+            },
+            3,
+        ),
+        (
+            "briefing",
+            MatchdayRequest::Briefing {
                 plan: matchday_plan,
                 active: MatchdayPlanKey::A,
+                scenario: serde_json::from_value(serde_json::json!({
+                    "formation": "4-3-3",
+                    "placements": {"possession": {}, "defending": {}},
+                    "instructions": {"width": "balanced", "tempo": "balanced",
+                        "pressing": "balanced", "defensiveLine": "balanced"}
+                }))
+                .unwrap(),
             },
             3,
         ),

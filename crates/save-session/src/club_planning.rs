@@ -3,8 +3,8 @@ use super::{ActiveSelection, DraftEntity, EntityKind, ReadMode, SelectionSession
 use managerhub_domain::{
     calendar::calendar_day,
     club_planning::{
-        Assumptions, Decision, FinanceInputs, FinancialResult, HORIZONS, evaluate_transfer,
-        nonnegative,
+        Assumptions, ContractTotals, Decision, FinanceInputs, FinancialResult, HORIZONS,
+        days_remaining, evaluate_transfer, nonnegative,
     },
     club_strategy::ContinuityCriteria,
     drafts::{DraftKey, DraftValue},
@@ -67,12 +67,9 @@ pub struct Runway {
     finance: Finance,
     total: usize,
     rows: Vec<ContractRow>,
-    known_wage: i64,
-    missing_wage: usize,
-    missing_expiry: usize,
+    #[serde(flatten)]
+    totals: ContractTotals,
     total_player_wage: Option<i64>,
-    expiring_within_year: usize,
-    expired: usize,
     flat_wage_cost: Option<i64>,
 }
 
@@ -183,23 +180,11 @@ impl ActiveSelection {
             .planning_finance(club)
             .ok_or(SessionError::InvalidQuery)?;
         let today = self.index.game_date().and_then(calendar_day);
-        let remaining = |contract: &PublicContract| {
-            contract
-                .expiry
-                .as_deref()
-                .and_then(calendar_day)
-                .zip(today)
-                .map(|(end, start)| end - start)
-        };
+        let remaining =
+            |contract: &PublicContract| days_remaining(contract.expiry.as_deref(), today);
         // Scan this club only. Retain compact sort keys, never full player/profile DTOs.
         let mut order = Vec::new();
-        let (
-            mut known_wage,
-            mut missing_wage,
-            mut missing_expiry,
-            mut expiring_within_year,
-            mut expired,
-        ) = (0, 0, 0, 0, 0);
+        let mut totals = ContractTotals::default();
         for uid in self
             .index
             .edit_candidates(EntityKind::Player, String::new(), Some(club), None)
@@ -207,17 +192,8 @@ impl ActiveSelection {
             let contract = self
                 .planning_contract(uid)
                 .ok_or(SessionError::InvalidQuery)?;
-            match nonnegative(contract.wage) {
-                Some(wage) => known_wage += wage,
-                None => missing_wage += 1,
-            }
             let days = remaining(&contract);
-            match days {
-                None => missing_expiry += 1,
-                Some(n) if n < 0 => expired += 1,
-                Some(0..=365) => expiring_within_year += 1,
-                _ => {}
-            }
+            totals.observe(contract.wage, days);
             order.push((days.unwrap_or(i32::MAX), uid));
         }
         let total = order.len();
@@ -250,12 +226,8 @@ impl ActiveSelection {
             finance,
             total,
             rows,
-            known_wage,
-            missing_wage,
-            missing_expiry,
-            total_player_wage: (missing_wage == 0 && total > 0).then_some(known_wage),
-            expiring_within_year,
-            expired,
+            total_player_wage: (totals.missing_wage == 0 && total > 0).then_some(totals.known_wage),
+            totals,
             flat_wage_cost: finance
                 .weekly_wage_bill_gbp
                 .map(|bill| i64::from(bill) * i64::from(weeks)),

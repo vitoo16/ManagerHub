@@ -85,6 +85,39 @@ pub fn nonnegative(value: Option<i32>) -> Option<i64> {
     value.filter(|&n| n >= 0).map(i64::from)
 }
 
+/// Shared contract totals for the paged runway and the compact staff report.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContractTotals {
+    pub known_wage: i64,
+    pub missing_wage: usize,
+    pub missing_expiry: usize,
+    pub expiring_within_year: usize,
+    pub expired: usize,
+}
+
+pub fn days_remaining(expiry: Option<&str>, today: Option<i32>) -> Option<i32> {
+    expiry
+        .and_then(crate::calendar::calendar_day)
+        .zip(today)
+        .map(|(end, start)| end - start)
+}
+
+impl ContractTotals {
+    pub fn observe(&mut self, wage: Option<i32>, days: Option<i32>) {
+        match nonnegative(wage) {
+            Some(n) => self.known_wage += n,
+            None => self.missing_wage += 1,
+        }
+        match days {
+            None => self.missing_expiry += 1,
+            Some(n) if n < 0 => self.expired += 1,
+            Some(0..=365) => self.expiring_within_year += 1,
+            _ => {}
+        }
+    }
+}
+
 /// Evaluate one transaction relative to keeping the roster; all amounts are GBP.
 pub fn evaluate_transfer(
     finance: FinanceInputs,

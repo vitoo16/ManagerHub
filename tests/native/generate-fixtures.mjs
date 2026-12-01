@@ -26,6 +26,8 @@ const { assessScoutClubScenario } = await import('../../packages/domain/src/scou
 const { compareScoutCandidatesForSlot } = await import('../../packages/domain/src/scout-slot-need.ts');
 const { buildClubContractRunway, buildYouthPipeline, evaluateTransferAssumptions, compareTransferLineup } = await import('../../packages/domain/src/club-planning.ts');
 const { buildClubContinuity } = await import('../../packages/domain/src/club-continuity.ts');
+const {buildStaffBriefing}=await import('../../packages/domain/src/staff-briefing.ts');
+const {defaultTacticalScenario}=await import('../../packages/domain/src/tactical-state.ts');
 const {buildTrainingFocus}=await import('../../packages/domain/src/training-focus.ts');
 const {buildMatchReviewContext}=await import('../../packages/domain/src/match-review.ts');
 const { buildMatchdayContingency, buildLeadershipCandidates, searchOpponentClubs } = await import('../../packages/domain/src/matchday.ts');
@@ -360,6 +362,15 @@ for (const { file, spec } of cases) {
             saveGameDate:summary?.gameDate??gameDb.headerGameDate,saveVerification:'provisional',players:roster};
           matchdayCases.push({clubUid:club.uid,request:{kind:'review',plan:config,active},baseline:current,
             expected:buildMatchReviewContext(dataset,config,active,current)});
+          const scenario=defaultTacticalScenario(formation);
+          if(active==='B'){
+            scenario.instructions={...scenario.instructions,defensiveLine:'high',pressing:'low'};
+            scenario.placements={possession:{lb:{x:2,y:5},rb:{x:18,y:5}},
+              defending:{lb:{x:2,y:15},rb:{x:18,y:15},lcb:{x:3,y:14},rcb:{x:17,y:14}}};
+          }
+          const database={...gameDb,source:{saveId:sha(bytes),gameDate:dataset.saveGameDate}};
+          matchdayCases.push({clubUid:club.uid,request:{kind:'briefing',plan:config,active,scenario},baseline:current,
+            expected:buildStaffBriefing(dataset,config,active,current,scenario,database)});
         }
         if(current.complete){
           for(const count of [1,2,3]){

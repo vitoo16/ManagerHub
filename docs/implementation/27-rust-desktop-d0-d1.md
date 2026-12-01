@@ -853,3 +853,37 @@ Synthetic careers, selected club one-third of all players, warmed native session
 | 150,000 | 49.491 / 8,745 | 51.671 / 857 | 101,936 | 215,440 |
 
 Remaining D3: native Staff Advisor/briefing, remaining workbench consumers, user-data migration/native storage/file dialogs. D2 independent real-career/storage, D4 safe writer, D5 independent exact-build certification and consent, D6 installed Windows packaging/process-tree/resource acceptance remain open. All 16 combined Release stages remain intact and deferred. Original save writer and Auto Match remain disabled.
+
+## D3 — native Staff Advisor and briefing (PR #137)
+
+Implementation slice based on `e2b006fe94f85c7dfe8572accf9377d8d5b2b3d5`. MH-08/24/26/27 advance the four offline staff perspectives on the existing selected career and managed-club Plan A/B. All five Matchday sections and Staff Briefing are native-connected. No acceptance-status promotion.
+
+- Native Staff Briefing recomputes the exact active formation and constraints, validates source/club membership, and observes the managed-club roster as part of the same optimizer scan. It reuses tactical shape/instruction caution rules without generating counterfactual alternatives, actual slot coverage counts, the existing youth age (21 or younger, inclusive) and visible role-fit predicate, and the shared Gregorian contract totals accumulator. Contract runway now uses this same accumulator without changing its public report schema. No second database, roster DTO, duplicate decode, AI service or new inference model.
+- The twelve existing metrics retain their definitions: current cautions and assigned XI (unknown when the lineup is incomplete); zero/one scored-candidate slots; prospects, prospects with visible fit, and unknown age; expiring within 365 days (inclusive), expired, missing expiry, known weekly GBP wage sum, and missing wages. Unknown wage/expiry/age are counted explicitly rather than imputed. Missing or incomplete XI does not suppress the other three perspectives. The selected club's source full name and provisional native reader provenance are retained in CSV.
+- Existing read-only `query_native_matchday` permission carries a bounded `briefing` request containing the exact Plan A/B key, plan and canonical tactical scenario. Rust rejects invalid scope, plan constraints, placements, active key and stale revisions. Applied Editor fields affect only that mode; Preview, Realism and Undo preserve/restore source evidence. Strict client validation checks exact envelope and metrics, baseline coverage, count partitions, wage bounds, date/expiry consistency and prohibits extra/private fields. Late/malformed responses cannot render or export an unrelated report.
+- The native and browser surfaces share a report composer, compact four-card responsive layout, translated labels, limitations and existing path-safe formula-safe CSV. Each staff perspective links to the existing supporting Tactical Lab, Coverage or Club Planning module, rather than duplicating an engine or route. Source is read-only; no native writer, real-world prediction, external AI, new dependency or permission. CSV remains an explicit local WebView download pending the native storage/file-dialog slice.
+
+### Verification (implementation, not combined Release CI)
+
+| Command | Actual result |
+|---|---|
+| `npm run check`; `npm run lint`; `npm run format:check` | PASS 400 Vitest, 140 Node, typecheck, build/bundle, lint and format. Initial static assets 424.9/450 KiB raw, 131.0/150 KiB gzip-sum. |
+| 52 Rust tests | PASS across core workspace and session differential runs (22 core tests, 30 differential). Focused staff test used a permitted known-wage draft and switched GK to unsupported SW rather than relying on position-summary fallback. Repeated the differential run serially after one concurrent run was resource-killed. |
+| Decoded native differential and strict IPC parser | 4,294 exact Matchday reports across 42 synthetic careers, including 616 new briefing cases (308 plans × two tactical scenarios); 3,547 Club Planning and 830 scouting comparisons retained. Complete/incomplete and A/B, youth/missing ages and wages, applied Editor vs Preview/Realism/Undo, forged constraints/invalid scope, malformed/private data, stale revisions and immutable original checked. |
+| Native Staff Briefing renderer desktop/mobile | PASS 2/2 Chromium 131 fallback. Separate from actual Rust wire tests. Four perspectives, stale/malformed result rejection and Retry, exact CSV content/filename, Coverage navigation, incomplete XI, dark EN/light VI, scoped Axe 0 A/AA violations, screenshots reviewed. |
+| Native Matchday and existing browser Matchday desktop/mobile | PASS 4/4 Chromium 131 fallback, retained training/review/opposition/leadership/Plan C and Staff Briefing CSV. Browser regression was rerun in separate processes after fallback-browser context initialization timed out. |
+| Strict core Clippy all targets; `cargo fmt --all -- --check` | PASS. |
+| Strict MSVC cross-target Clippy all targets; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS Linux cross-target source/type checks. Build script warns GNU compiler unsupported for MSVC; not Windows linker, installer or installed-runtime acceptance. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+
+### Rust-only benchmark
+
+Synthetic careers, selected club one-third of all players, warmed native session, three repetitions per report. Latency includes exact-plan optimization, youth-role observation and contract aggregation; serialized response includes revision/request envelope. End RSS/HWM include the entire benchmark process, not merely this report. Shared environment point observations, not an independent controlled before/after trend or installed Windows whole-process-tree measurements.
+
+| Career players | Staff Briefing mean ms | Response bytes | End RSS KiB | HWM KiB |
+|---:|---:|---:|---:|---:|
+| 10,000 | 4.284 | 591 | 13,756 | 16,668 |
+| 50,000 | 24.366 | 591 | 58,008 | 70,676 |
+| 150,000 | 95.921 | 592 | 107,700 | 215,448 |
+
+Remaining D3: native user-data migration/storage/file dialogs and remaining workbench consumers. D2 independent real-career/storage, D4 safe writer, D5 independent exact-build certification and consent, D6 installed Windows packaging/process-tree/resource acceptance remain open. All 16 combined Release stages remain intact and deferred. Original save writer and Auto Match remain disabled.

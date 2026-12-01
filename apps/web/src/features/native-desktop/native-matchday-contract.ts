@@ -4,10 +4,13 @@ import { compareSquadScenarios, type SquadPlanKey, type SquadPlanConfig } from '
 import { exactKeys, integer, record, sameJson, signedId, text, type NativeSourceSelection } from './native-contract';
 import { validSolution } from './native-squad-contract';
 import {validTrainingFocus} from './native-training-contract';
+import {parseStaffBriefing,type StaffBriefingRequest} from './native-staff-briefing-contract';
+import type {Briefing} from '@managerhub/domain/staff-briefing';
 import type {buildTrainingFocus} from '@managerhub/domain/training-focus';
 import type {MatchReviewContext} from '@managerhub/domain/match-review';
 
 export type MatchdayRequest=
+  |StaffBriefingRequest
   |{kind:'contingency';plan:SquadPlanConfig;absentIds:readonly string[];strategy:ContingencyStrategy}
   |{kind:'leadership';plan:SquadPlanConfig}
   |{kind:'training';plan:SquadPlanConfig;benchmark:number}
@@ -15,6 +18,7 @@ export type MatchdayRequest=
   |{kind:'opponent_search';query:string}
   |{kind:'opponent';uid:number;formation:FormationId};
 export interface MatchdayResults {
+  briefing:Briefing;
   contingency:NonNullable<ReturnType<typeof buildMatchdayContingency>>|null;
   leadership:ReturnType<typeof buildLeadershipCandidates>;
   training:ReturnType<typeof buildTrainingFocus>;
@@ -53,6 +57,7 @@ export function parseNativeMatchday(value:unknown,selected:NativeSourceSelection
     return {club:data.club,solution:data.solution};
   }
   if(!validSolution(baseline,selected,request.plan,club.playerCount))return fail();
+  if(request.kind==='briefing')return parseStaffBriefing(data,selected,request,baseline);
   if(request.kind==='training'&&!integer(request.benchmark,1,20))return fail();
   if(request.kind==='review'&&!['A','B'].includes(request.active))return fail();
   if(!baseline.complete){if(data===null)return null;return fail();}

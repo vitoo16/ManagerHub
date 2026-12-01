@@ -351,6 +351,11 @@ fn adjust(s: &Scenario, finding: &Finding) -> Scenario {
     out
 }
 
+/// Count the very same cautions without simulating each alternative adjustment.
+pub fn caution_count(s: &Scenario, complete: bool) -> Option<usize> {
+    (complete && s.valid()).then(|| cautions(&shape(s), &roles(s)).len())
+}
+
 /// Only an independently validated complete XI permits geometry and role warnings.
 pub fn analyze(s: &Scenario, complete: bool) -> Option<Report> {
     if !s.valid() {

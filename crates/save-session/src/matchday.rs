@@ -5,7 +5,7 @@ use managerhub_domain::{
         Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
         contingency_report, leadership_report,
     },
-    squad::{Formation, Plan, Solution, slots},
+    squad::{Formation, Plan, Solution},
     training::TrainingFocus,
 };
 use managerhub_fm_save::OpponentClub;
@@ -35,6 +35,11 @@ pub enum MatchdayRequest {
     Review {
         plan: Plan,
         active: PlanKey,
+    },
+    Briefing {
+        plan: Plan,
+        active: PlanKey,
+        scenario: managerhub_domain::tactical::Scenario,
     },
     OpponentSearch {
         query: String,
@@ -87,6 +92,7 @@ enum MatchdayData {
     Leadership(Option<Leadership>),
     Training(Option<TrainingFocus>),
     Review(Option<ReviewContext>),
+    Briefing(super::staff_briefing::StaffBriefing),
     OpponentSearch(Vec<OpponentClub>),
     Opponent(Box<Opposition>),
 }
@@ -103,23 +109,7 @@ pub struct SessionMatchday {
 
 impl ActiveSelection {
     fn matchday_baseline(&self, club: i32, plan: &Plan) -> Result<Solution, SessionError> {
-        if !super::squad::valid_plan_shape(plan) {
-            return Err(SessionError::InvalidQuery);
-        }
-        let mut ids = BTreeSet::new();
-        for (slot, id) in &plan.locked_slots {
-            if !slots(plan.formation).iter().any(|entry| &entry.id == slot)
-                || !ids.insert(id)
-                || self.club_player_uid(club, id).is_none()
-            {
-                return Err(SessionError::InvalidQuery);
-            }
-        }
-        for id in &plan.excluded_player_ids {
-            if !ids.insert(id) || self.club_player_uid(club, id).is_none() {
-                return Err(SessionError::InvalidQuery);
-            }
-        }
+        self.validate_club_plan(club, plan)?;
         let (_, _, mut solutions) =
             self.evaluate_plans(Some(club), std::slice::from_ref(plan), &[])?;
         solutions.pop().ok_or(SessionError::InvalidQuery)
@@ -287,6 +277,9 @@ impl SelectionSession {
             }
             MatchdayRequest::Review { plan, active: key } => {
                 MatchdayData::Review(active.matchday_review(club, plan, *key)?)
+            }
+            MatchdayRequest::Briefing { plan, scenario, .. } => {
+                MatchdayData::Briefing(active.staff_briefing(club, plan, scenario)?)
             }
             MatchdayRequest::OpponentSearch { query } => {
                 if !(2..=128).contains(&query.trim().chars().count()) || query.chars().count() > 128

@@ -5,6 +5,7 @@ use managerhub_domain::squad::{
 };
 use managerhub_fm_save::{PublicFootball, position_summary};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 /// Same bounded instruction shape for every native optimizer consumer.
 pub(super) fn valid_plan_shape(plan: &Plan) -> bool {
@@ -107,6 +108,27 @@ impl ActiveSelection {
     pub(super) fn player_id(&self, uid: i32) -> String {
         format!("{}:{uid}", &self.selection.source.sha256[..12])
     }
+    pub(super) fn validate_club_plan(&self, club: i32, plan: &Plan) -> Result<(), SessionError> {
+        if !valid_plan_shape(plan) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let mut ids = BTreeSet::new();
+        for (slot, id) in &plan.locked_slots {
+            if !slots(plan.formation).iter().any(|entry| &entry.id == slot)
+                || !ids.insert(id)
+                || self.club_player_uid(club, id).is_none()
+            {
+                return Err(SessionError::InvalidQuery);
+            }
+        }
+        for id in &plan.excluded_player_ids {
+            if !ids.insert(id) || self.club_player_uid(club, id).is_none() {
+                return Err(SessionError::InvalidQuery);
+            }
+        }
+        Ok(())
+    }
+
     /// Evaluate bounded plans in one shared player scan, with optional outside candidates.
     pub(super) fn evaluate_plans(
         &self,
@@ -123,6 +145,21 @@ impl ActiveSelection {
         plans: &[Plan],
         additions: &[Option<i32>],
         source_only: bool,
+    ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
+        self.evaluate_plans_observed(club_uid, plans, additions, source_only, |_, _, _| Ok(()))
+    }
+
+    pub(super) fn evaluate_plans_observed(
+        &self,
+        club_uid: Option<i32>,
+        plans: &[Plan],
+        additions: &[Option<i32>],
+        source_only: bool,
+        mut observe: impl FnMut(
+            i32,
+            &WorkingFootball<'_>,
+            &BTreeSet<&'static str>,
+        ) -> Result<(), SessionError>,
     ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
         let project = |uid| {
             if source_only {
@@ -151,6 +188,7 @@ impl ActiveSelection {
                 .filter(|name| !name.is_empty())
                 .unwrap_or(&player_id);
             let positions = declared_positions(&football.position_summary());
+            observe(uid, &football, &positions)?;
             for solver in &mut solvers {
                 solver.add(player_id.clone(), name, &positions, |key| {
                     football.attribute(key)

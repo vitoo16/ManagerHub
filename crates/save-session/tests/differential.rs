@@ -3521,3 +3521,174 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
     );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }
+
+#[test]
+fn native_staff_briefing_uses_shared_tactics_and_applied_contracts_only() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{
+        ClubPlanningRequest, DraftAction, DraftEntity, DraftInput, MatchdayRequest,
+    };
+    let fixtures = fixtures();
+    let path = fixtures.path("club-planning-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let realism = session
+        .set_context(&initial, ReadMode::Realism, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    let plan = json!({"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]});
+    let scenario = json!({"formation":"4-3-3","placements":{"possession":{},"defending":{}},
+        "instructions":{"width":"balanced","tempo":"balanced","pressing":"low","defensiveLine":"high"}});
+    let request_value = json!({"kind":"briefing","plan":plan,"active":"A","scenario":scenario});
+    let request: MatchdayRequest = serde_json::from_value(request_value.clone()).unwrap();
+    let baseline = json!(session.matchday(&realism, request.clone()).unwrap())["data"].clone();
+    assert!(baseline["cautions"].as_u64().unwrap() >= 1);
+    assert!(baseline["prospects"].as_u64().unwrap() > 0);
+    assert!(baseline["prospectsWithFit"].as_u64().unwrap() > 0);
+    let runway = ClubPlanningRequest::Runway {
+        offset: 0,
+        weeks: 52,
+    };
+    let same_contracts = |session: &SelectionSession, id: &str, report: &serde_json::Value| {
+        let runway = json!(session.club_planning(id, runway.clone()).unwrap())["data"].clone();
+        for key in [
+            "knownWage",
+            "missingWage",
+            "missingExpiry",
+            "expiringWithinYear",
+            "expired",
+        ] {
+            assert_eq!(report["contracts"][key], runway[key]);
+        }
+    };
+    same_contracts(&session, &realism, &baseline);
+    let invalid = [
+        json!({"kind":"briefing","plan":plan,"active":"B","scenario":{ "formation":"4-2-3-1","placements":{"possession":{},"defending":{}},"instructions":scenario["instructions"]}}),
+        json!({"kind":"briefing","plan":plan,"active":"A","scenario":{ "formation":"4-3-3","placements":{"possession":{"gk":{"x":0,"y":2}},"defending":{}},"instructions":scenario["instructions"]}}),
+        json!({"kind":"briefing","plan":{"formation":"4-3-3","lockedSlots":{"gk":format!("{}:40020",&original[..12])},"excludedPlayerIds":[]},"active":"A","scenario":scenario}),
+    ];
+    for bad in invalid {
+        assert!(matches!(
+            session.matchday(&realism, serde_json::from_value(bad).unwrap()),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let mut bad = request_value.clone();
+    bad["active"] = json!("C");
+    assert!(serde_json::from_value::<MatchdayRequest>(bad).is_err());
+    let mut bad = request_value;
+    bad["private"] = json!(200);
+    assert!(serde_json::from_value::<MatchdayRequest>(bad).is_err());
+
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 40002,
+                    field: "weeklyWageGbp".into(),
+                    value: DraftValue::Number(12345),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 40002,
+                    field: "contractExpiresAt".into(),
+                    value: DraftValue::Date("2013-06-30".into()),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 40000,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 40000,
+                    field: "positions.SW".into(),
+                    value: DraftValue::Number(20),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(session.matchday(&editor, request.clone()).unwrap())["data"],
+        baseline
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let staged = json!(session.matchday(&applied, request.clone()).unwrap())["data"].clone();
+    assert_eq!(
+        staged["contracts"]["knownWage"].as_i64().unwrap(),
+        baseline["contracts"]["knownWage"].as_i64().unwrap() + 2345
+    );
+    assert_eq!(
+        staged["contracts"]["missingWage"].as_u64().unwrap(),
+        baseline["contracts"]["missingWage"].as_u64().unwrap()
+    );
+    assert_eq!(
+        staged["prospectsWithFit"].as_u64().unwrap() + 1,
+        baseline["prospectsWithFit"].as_u64().unwrap()
+    );
+    same_contracts(&session, &applied, &staged);
+    assert!(matches!(
+        session.matchday(&editor, request.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&realism, request.clone()).unwrap())["data"],
+        baseline
+    );
+    let other = session
+        .set_context(&realism, ReadMode::Realism, Some(9002))
+        .unwrap()
+        .id
+        .clone();
+    assert_ne!(
+        json!(session.matchday(&other, request.clone()).unwrap())["data"]["clubName"],
+        baseline["clubName"]
+    );
+    let all = session
+        .set_context(&other, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.matchday(&all, request.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let editor = session
+        .set_context(&all, ReadMode::Editor, Some(9001))
+        .unwrap()
+        .id
+        .clone();
+    let undone = session
+        .draft_action(&editor, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&undone, request).unwrap())["data"],
+        baseline
+    );
+    assert_eq!(hash(&fs::read(path).unwrap()), original);
+}
