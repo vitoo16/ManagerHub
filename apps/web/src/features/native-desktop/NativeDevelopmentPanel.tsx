@@ -7,6 +7,7 @@ import PlayerDevelopmentPanel from '../PlayerDevelopmentPanel';
 import type { DevelopmentBackend } from '../development-view-model';
 import type { NativePlayerRecord } from './native-person-contract';
 import type { NativeDevelopmentSource } from './native-development-contract';
+import { nativeDevelopmentStorage } from './native-development-storage';
 import { nativeSelection, nativeSelectionError } from './native-transport';
 
 export default function NativeDevelopmentPanel({id, mode, player}: { id: string; mode: DecodedSaveMode; player: NativePlayerRecord }) {
@@ -23,6 +24,7 @@ export default function NativeDevelopmentPanel({id, mode, player}: { id: string;
   },[id,uid,mode,attempt]);
   const source = loaded?.source?.id === id && loaded.source.uid === uid && loaded.source.mode === mode ? loaded.source : null;
   const backend = useMemo<DevelopmentBackend | null>(() => source ? ({
+    library: nativeDevelopmentStorage(source.id, source.uid),
     evaluate: async pair => (await nativeSelection.development(source,pair)).results,
     prioritize: async (scenario, points) => (await nativeSelection.development(source,{A:scenario,B:scenario},{scenario,points})).allocation
   }) : null,[source]);

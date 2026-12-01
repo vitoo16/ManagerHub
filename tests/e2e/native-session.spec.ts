@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { bindDevelopmentSource, emptyDevelopmentLibrary, type DevelopmentLibrary } from '../../packages/domain/src/development-scenario-library';
 import { ATTRIBUTE_LABELS, type PlayerExport } from '../../packages/domain/src/player-import';
 import { analyzeRoles, scoreRole, ROLE_PROFILES } from '../../packages/domain/src/player-analysis';
 import { getRoleDutyProfile } from '../../packages/domain/src/football-role-registry';
@@ -31,6 +33,27 @@ test('native shell shares mode and managed club, disposes private records and ex
   }));
   const scoutPlayer={id:'a'.repeat(12)+':1001',name:'Native Player',position:'ST (C)',club:'Native Club',clubUid:9001,age:24};
   const scoutRoster=[{...scoutPlayer,attributes}] as PlayerExport[];
+  const developmentBinding=await bindDevelopmentSource({
+    id:scoutPlayer.id,source:'decoded_save',nativeId:1001,age:24,attributes,positions,leftFoot:10,rightFoot:10
+  },'a'.repeat(64),'FM2013','13.3.3f359652');
+  const oldLibrary:DevelopmentLibrary={...emptyDevelopmentLibrary(developmentBinding),records:[{
+    id:'legacy-1',name:'Old development plan',savedAt:'2026-12-01T12:34:56.789Z',revision:'b'.repeat(64),
+    scenario:{target,benchmark:16,overrides:{passing:8},locked:[]}
+  }]};
+  const legacyRaw=JSON.stringify(oldLibrary);
+  const legacyKey='mh.development.v1:'+developmentBinding.scope;
+  let storedDevelopment:string|null=null;
+  const token=()=>storedDevelopment===null?null:createHash('sha256').update(storedDevelopment).digest('hex');
+  await page.exposeFunction('__mhDevelopmentStore',(command:string,args:{uid:number;revision?:string;expected?:string|null;raw?:string})=>{
+    expect(args.uid).toBe(1001);
+    if(command==='write_native_development_library'){
+      expect(args.revision).toBe(developmentBinding.revision);
+      expect(args.expected).toBe(token());
+      storedDevelopment=args.raw!;
+      expect(JSON.parse(storedDevelopment).scope).toBe(developmentBinding.scope);
+    }
+    return {...developmentBinding,raw:storedDevelopment,token:token()};
+  });
   let storedShortlist:string|null=null;
   await page.exposeFunction('__mhShortlistStore',(command:string,args:{kind:string;raw?:string;importOnly?:boolean})=>{
     expect(args.kind).toBe('scout_shortlist');
@@ -97,6 +120,7 @@ test('native shell shares mode and managed club, disposes private records and ex
           selected = { ...selected, id: String(++revision), draft: mode === 'editor' ? draftStatus() : null, context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
           return selected;
         }
+        if (command.endsWith('_native_development_library')) return (window as unknown as {__mhDevelopmentStore:(command:string,args:object)=>Promise<unknown>}).__mhDevelopmentStore(command,args);
         if (command.endsWith('_native_artifact')) return (window as unknown as {__mhShortlistStore:(command:string,args:object)=>Promise<unknown>}).__mhShortlistStore(command,args);
         if (command === 'query_native_scout') {
           const oracle=(window as unknown as {__mhScoutOracle:(request:unknown)=>Promise<unknown>}).__mhScoutOracle;
@@ -337,7 +361,21 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(development.getByLabel('Proposed Passing')).toHaveValue('10');
   await development.getByLabel('Lock Passing').check();
   await expect(development.getByLabel('Proposed Passing')).toBeDisabled();
+  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:legacyKey,raw:legacyRaw});
   await development.locator('summary').filter({hasText:'Saved development scenarios'}).click();
+  const library=development.getByRole('region',{name:'Saved development scenarios'});
+  await expect(library.getByRole('button',{name:'Copy previous browser scenarios'})).toBeVisible();
+  await expect(library.getByRole('button',{name:'Save scenario B'})).toBeDisabled();
+  page.once('dialog',dialog=>dialog.dismiss());
+  await library.getByRole('button',{name:'Copy previous browser scenarios'}).click();
+  await expect(library.getByRole('button',{name:'Copy previous browser scenarios'})).toBeEnabled();
+  expect(storedDevelopment).toBeNull();
+  page.once('dialog',dialog=>dialog.accept());
+  await library.getByRole('button',{name:'Copy previous browser scenarios'}).click();
+  await expect(library.getByRole('button',{name:'Old development plan'})).toBeVisible();
+  await expect(library.getByText('Source changed',{exact:true})).toBeVisible();
+  await expect(development.getByLabel('Lock Passing')).toBeChecked();
+  expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(legacyRaw);
   await development.getByLabel('Scenario name').fill('Native plan B');
   await development.getByRole('button',{name:'Save scenario B'}).click();
   await expect(development.getByRole('button',{name:'Native plan B'})).toBeVisible();
@@ -356,6 +394,36 @@ test('native shell shares mode and managed club, disposes private records and ex
   const json=JSON.parse(Buffer.concat(jsonChunks).toString('utf8'));
   expect(json.records[0].scenario.locked).toEqual(['passing']);
   expect(JSON.stringify(json)).not.toMatch(/actualCa|potentialAbility|hiddenPlaying/);
+  await library.getByRole('button',{name:'Old development plan'}).click();
+  await expect(library.getByRole('button',{name:'Restore into scenario B'})).toBeDisabled();
+  await library.getByRole('button',{name:'Review scenario rebase'}).click();
+  await expect(library.getByRole('region',{name:'Scenario rebase preview'})).toContainText('Target already met');
+  await library.getByLabel('Scenario name').fill('Rebased native plan');
+  await library.getByRole('button',{name:'Save rebased copy'}).click();
+  await expect(library.getByRole('button',{name:'Rebased native plan'})).toBeVisible();
+  await expect(library.getByRole('button',{name:'Old development plan'})).toBeVisible();
+  await expect(development.getByLabel('Lock Passing')).toBeChecked();
+  await library.getByLabel('Scenario name').fill('Duplicate native plan');
+  await library.getByRole('button',{name:'Duplicate saved scenario'}).click();
+  await expect(library.getByRole('button',{name:'Duplicate native plan'})).toBeVisible();
+  await library.getByLabel('Scenario name').fill('Renamed native plan');
+  await library.getByRole('button',{name:'Rename saved scenario'}).click();
+  await expect(library.getByRole('button',{name:'Renamed native plan'})).toBeVisible();
+  page.once('dialog',dialog=>dialog.accept());
+  await library.getByRole('button',{name:'Delete saved scenario'}).click();
+  await expect(library.getByRole('button',{name:'Renamed native plan'})).toHaveCount(0);
+  const imported={...json,records:[{...json.records[0],id:'native-import-1',name:'Imported native plan'}]};
+  await library.getByLabel('Import scenario JSON').setInputFiles({name:'scenario.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(imported))});
+  await expect(library.getByRole('button',{name:'Confirm scenario import'})).toBeVisible();
+  await expect(library.getByRole('button',{name:'Imported native plan'})).toHaveCount(0);
+  await library.getByRole('button',{name:'Confirm scenario import'}).click();
+  await expect(library.getByRole('button',{name:'Imported native plan'})).toBeVisible();
+  await expect(development.getByLabel('Lock Passing')).toBeChecked();
+  expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(legacyRaw);
+  await library.getByRole('button',{name:'Native plan B'}).click();
+  await library.screenshot({path:testInfo.outputPath('native-development-library.png')});
+  const libraryAxe=await new AxeBuilder({page}).include('.development-library').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(libraryAxe.violations.map(item=>({id:item.id,nodes:item.nodes.map(node=>node.target)}))).toEqual([]);
 
   await development.locator('summary').filter({hasText:'Saved development scenarios'}).click();
   const csvDownload=page.waitForEvent('download');
@@ -375,8 +443,14 @@ test('native shell shares mode and managed club, disposes private records and ex
   await page.getByRole('button',{name:'Switch language to Vietnamese'}).click();
   await expect(development.getByText('Phát triển theo vai trò',{exact:true})).toBeVisible();
   await expect(development.getByText('Phương án giả định',{exact:true})).toBeVisible();
+  const vietnameseLibrary=development.locator('summary').filter({hasText:'Kịch bản phát triển đã lưu'});
+  await vietnameseLibrary.click();
+  await expect(development.getByRole('button',{name:'Native plan B'})).toBeVisible();
+  await expect(development.locator('.development-library')).toContainText('trên thiết bị này');
+  await development.locator('.development-library').screenshot({path:testInfo.outputPath('native-development-library-light-vi.png')});
   const lightAxe = await new AxeBuilder({page}).include('.development-panel').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
   expect(lightAxe.violations.map(item=>({id:item.id,nodes:item.nodes.map(node=>node.target)}))).toEqual([]);
+  await vietnameseLibrary.click();
   await page.getByRole('button',{name:/English|tiếng Anh/i}).click();
   await page.getByRole('button',{name:'Switch to dark mode'}).click();
 
@@ -406,6 +480,11 @@ test('native shell shares mode and managed club, disposes private records and ex
   await development.locator('summary').filter({hasText:'Ability & Reputation'}).click();
   await expect(development.getByText('Draft CA',{exact:true})).toBeVisible();
   await expect(development.getByText('180',{exact:true})).toBeVisible();
+  await development.locator('summary').filter({hasText:'Saved development scenarios'}).click();
+  await expect(development.getByRole('button',{name:'Native plan B'})).toBeVisible();
+  await expect(development.getByRole('button',{name:'Rebased native plan'})).toBeVisible();
+  await expect(development.getByRole('button',{name:'Copy previous browser scenarios'})).toHaveCount(0);
+
   await panel.getByRole('button', { name: 'Realism mode', exact: true }).click();
   await expect(ability).toHaveCount(0);
   await expect(panel.getByText('180', { exact: true })).toHaveCount(0);

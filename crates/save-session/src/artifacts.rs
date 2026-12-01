@@ -94,7 +94,7 @@ fn scope_digest(sha: &str, club_uid: Option<i32>) -> Result<String, SessionError
     Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
-fn timestamp(value: &str) -> bool {
+pub(super) fn timestamp(value: &str) -> bool {
     if value.len() != 24 || !value.is_ascii() {
         return false;
     }
@@ -148,7 +148,11 @@ fn regular_file(path: &Path) -> Result<Option<Metadata>, SessionError> {
     }
 }
 
-fn read_record(root: &Path, path: &Path, limit: usize) -> Result<Option<String>, SessionError> {
+pub(super) fn read_record(
+    root: &Path,
+    path: &Path,
+    limit: usize,
+) -> Result<Option<String>, SessionError> {
     if !safe_root(root, false)? {
         return Ok(None);
     }
@@ -168,7 +172,7 @@ fn read_record(root: &Path, path: &Path, limit: usize) -> Result<Option<String>,
     Ok(Some(raw))
 }
 
-fn persist_record(
+pub(super) fn persist_record(
     root: &Path,
     path: &Path,
     raw: &str,
@@ -207,7 +211,7 @@ fn persist_record(
     }
     #[cfg(unix)]
     File::open(root)?.sync_all()?;
-    if read_record(root, path, MAX_RECORD_BYTES)?.as_deref() != Some(raw) {
+    if read_record(root, path, raw.len())?.as_deref() != Some(raw) {
         return Err(SessionError::Io);
     }
     Ok(())

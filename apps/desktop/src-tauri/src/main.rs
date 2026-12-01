@@ -234,6 +234,37 @@ async fn forget_native_artifact(
 }
 
 #[tauri::command]
+async fn read_native_development_library(
+    app: AppHandle,
+    id: String,
+    uid: i32,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::DevelopmentLibrarySnapshot, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.read_development_library(&id, uid, &root)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn write_native_development_library(
+    app: AppHandle,
+    id: String,
+    uid: i32,
+    revision: String,
+    expected: Option<String>,
+    raw: String,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::DevelopmentLibrarySnapshot, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.write_development_library(&id, uid, &root, &revision, expected.as_deref(), &raw)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn query_native_identities(
     id: String,
     kind: EntityKind,
@@ -607,6 +638,8 @@ fn main() {
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,
+            read_native_development_library,
+            write_native_development_library,
             query_native_identities,
             query_native_people,
             query_native_role_fits,

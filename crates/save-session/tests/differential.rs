@@ -3940,3 +3940,317 @@ fn native_artifacts_preserve_scope_and_survive_session_restart() {
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
     assert!(!session.has_pending_drafts());
 }
+
+#[test]
+fn native_development_library_matches_v1_binding_and_preserves_explicit_revisions() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftAction, DraftEntity, DraftInput};
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("artifacts");
+    let mut session = SelectionSession::default();
+    let id = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let players = session.page(&id, EntityKind::Player, 0, 2).unwrap().records;
+    let uid = players[0].uid;
+    let other = players[1].uid;
+    let empty = session.read_development_library(&id, uid, &root).unwrap();
+    assert!(empty.raw.is_none() && empty.token.is_none());
+    let source = session.development_source(&id, uid).unwrap();
+    let age = json!(session.entity_detail(&id, EntityKind::Player, uid).unwrap())["record"]["calendarAge"].clone();
+    let old_passing = source.attributes["passing"] as u8;
+    let target = (old_passing + 1).min(20);
+    let record = json!({"id":"plan-one","name":"Phương án số 1 ⚽","savedAt":"2026-12-01T12:34:56.789Z",
+        "revision":empty.revision,"scenario":{"target":{"position":"MC","roleId":"central-midfielder","duty":"support"},
+        "benchmark":16,"overrides":{"passing":target},"locked":[]}});
+    let library = |records: Vec<Value>| {
+        json!({"schema":"managerhub.development-library.v1","model":"manual-role-what-if-v1",
+        "importanceModel":"managerhub-role-importance-v1","scope":empty.scope,"records":records})
+    };
+    let initial = library(vec![record.clone()]);
+    let saved = session
+        .write_development_library(&id, uid, &root, &empty.revision, None, &initial.to_string())
+        .unwrap();
+    let read = session.read_development_library(&id, uid, &root).unwrap();
+    assert_eq!(json!(read), json!(saved));
+    assert_eq!(
+        saved.token.as_deref(),
+        Some(hash(saved.raw.as_ref().unwrap().as_bytes()).as_str())
+    );
+    assert!(
+        session
+            .read_development_library(&id, other, &root)
+            .unwrap()
+            .raw
+            .is_none()
+    );
+    assert!(matches!(
+        session.read_development_library(&id, i32::MAX, &root),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.write_development_library(
+            &id,
+            other,
+            &root,
+            &empty.revision,
+            None,
+            &initial.to_string()
+        ),
+        Err(SessionError::StaleSelection | SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.write_development_library(
+            &id,
+            uid,
+            &root,
+            &empty.revision,
+            None,
+            &initial.to_string()
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+    let mut renamed = record.clone();
+    renamed["name"] = json!("Renamed");
+    let renamed_library = library(vec![renamed.clone()]);
+    let current = session
+        .write_development_library(
+            &id,
+            uid,
+            &root,
+            &empty.revision,
+            saved.token.as_deref(),
+            &renamed_library.to_string(),
+        )
+        .unwrap();
+    assert_ne!(saved.token, current.token);
+    assert!(matches!(
+        session.write_development_library(
+            &id,
+            uid,
+            &root,
+            &empty.revision,
+            saved.token.as_deref(),
+            &initial.to_string()
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+    let mut invalid_records = Vec::new();
+    for (key, value) in [
+        ("name", json!("\u{0000}invalid")),
+        ("name", json!("⚽".repeat(81))),
+        ("savedAt", json!("2026-02-30T00:00:00.000Z")),
+        ("revision", json!("fake")),
+        ("actualCa", json!(200)),
+    ] {
+        let mut invalid = record.clone();
+        invalid[key] = value;
+        invalid_records.push(invalid);
+    }
+    for (key, value) in [
+        ("locked", json!(["passing", "passing"])),
+        ("locked", json!(["passing"])),
+        ("overrides", json!({"passing":0})),
+        ("overrides", json!({"hiddenTrait":20})),
+        ("benchmark", json!(21)),
+        (
+            "target",
+            json!({"roleId":"unknown","position":"MC","duty":"support"}),
+        ),
+    ] {
+        let mut invalid = record.clone();
+        invalid["scenario"][key] = value;
+        invalid_records.push(invalid);
+    }
+    for invalid in invalid_records {
+        assert!(matches!(
+            session.write_development_library(
+                &id,
+                uid,
+                &root,
+                &empty.revision,
+                current.token.as_deref(),
+                &library(vec![invalid]).to_string()
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    for invalid in [
+        library(vec![record.clone(), record.clone()]),
+        library(
+            (0..21)
+                .map(|i| {
+                    let mut r = record.clone();
+                    r["id"] = json!(format!("plan-{i}"));
+                    r
+                })
+                .collect(),
+        ),
+    ] {
+        assert!(matches!(
+            session.write_development_library(
+                &id,
+                uid,
+                &root,
+                &empty.revision,
+                current.token.as_deref(),
+                &invalid.to_string()
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    assert!(matches!(
+        session.write_development_library(
+            &id,
+            uid,
+            &root,
+            &empty.revision,
+            current.token.as_deref(),
+            &" ".repeat(192_001)
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(
+        json!(session.read_development_library(&id, uid, &root).unwrap()),
+        json!(current)
+    );
+    assert!(!session.has_pending_drafts());
+
+    let editor = session
+        .set_context(&id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.read_development_library(&id, uid, &root),
+        Err(SessionError::StaleSelection)
+    ));
+    let editor_snapshot = session
+        .read_development_library(&editor, uid, &root)
+        .unwrap();
+    assert_eq!(json!(editor_snapshot), json!(current));
+    let next = if old_passing == 20 { 19 } else { 20 };
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid,
+                field: "attributes.passing".into(),
+                value: DraftValue::Number(next),
+            }],
+        )
+        .unwrap();
+    let staged = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let changed = session
+        .read_development_library(&staged, uid, &root)
+        .unwrap();
+    let changed_source = session.development_source(&staged, uid).unwrap();
+    assert_eq!(changed.scope, current.scope);
+    assert_ne!(changed.revision, current.revision);
+    assert_eq!(changed.raw, current.raw);
+    assert!(matches!(
+        session.write_development_library(
+            &staged,
+            uid,
+            &root,
+            &current.revision,
+            current.token.as_deref(),
+            &initial.to_string()
+        ),
+        Err(SessionError::StaleSelection)
+    ));
+    let mut rebased = renamed.clone();
+    rebased["id"] = json!("plan-rebased");
+    rebased["revision"] = json!(changed.revision);
+    rebased["scenario"]["overrides"] = if i32::from(target) <= next {
+        json!({})
+    } else {
+        json!({"passing":target})
+    };
+    let both = session
+        .write_development_library(
+            &staged,
+            uid,
+            &root,
+            &changed.revision,
+            changed.token.as_deref(),
+            &library(vec![rebased, renamed]).to_string(),
+        )
+        .unwrap();
+    let wire = json!({"uid":uid,"age":age,"source":source,"current":current,"changedSource":changed_source,"changed":changed,"both":both});
+    let wire_path = temp.path().join("development-library-wire.json");
+    fs::write(&wire_path, wire.to_string()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-development-library-ipc.mjs")
+            .arg(&wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let undone = session
+        .draft_action(&staged, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        session
+            .read_development_library(&undone, uid, &root)
+            .unwrap()
+            .revision,
+        empty.revision
+    );
+    assert_eq!(
+        session
+            .selected()
+            .unwrap()
+            .draft
+            .as_ref()
+            .unwrap()
+            .changed_fields,
+        0
+    );
+    drop(session);
+    let mut session = SelectionSession::default();
+    let reopened = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let persisted = session
+        .read_development_library(&reopened, uid, &root)
+        .unwrap();
+    assert_eq!(persisted.raw, both.raw);
+    assert_eq!(persisted.revision, empty.revision);
+    let corrupt = root.join(format!("development-{}.json", persisted.scope));
+    fs::write(&corrupt, "broken").unwrap();
+    assert!(matches!(
+        session.read_development_library(&reopened, uid, &root),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.write_development_library(
+            &reopened,
+            uid,
+            &root,
+            &empty.revision,
+            persisted.token.as_deref(),
+            &initial.to_string()
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(fs::read_to_string(corrupt).unwrap(), "broken");
+    assert_eq!(hash(&fs::read(path).unwrap()), original);
+}

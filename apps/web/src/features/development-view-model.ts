@@ -1,4 +1,5 @@
 import type { DevelopmentScenario, evaluateDevelopmentScenario, planDevelopmentPriorities } from '@managerhub/domain';
+import type { DevelopmentLibraryStorage } from './development-library-storage';
 import type { RcaDisclosure } from './AbilityBudgetView';
 
 type Result = NonNullable<ReturnType<typeof evaluateDevelopmentScenario>>;
@@ -13,6 +14,7 @@ export type DevelopmentPair = Readonly<Record<'A' | 'B', DevelopmentScenario>>;
 export type DevelopmentResults = Readonly<Record<'A' | 'B', DevelopmentViewResult | null>>;
 export type DevelopmentAllocation = NonNullable<ReturnType<typeof planDevelopmentPriorities>>;
 export interface DevelopmentBackend {
+  library: DevelopmentLibraryStorage;
   evaluate: (scenarios: DevelopmentPair) => Promise<DevelopmentResults>;
   prioritize: (scenario: DevelopmentScenario, points: number) => Promise<DevelopmentAllocation | null>;
 }

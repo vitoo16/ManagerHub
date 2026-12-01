@@ -12,6 +12,8 @@
     "allow-read-native-artifact",
     "allow-write-native-artifact",
     "allow-forget-native-artifact",
+    "allow-read-native-development-library",
+    "allow-write-native-development-library",
     "allow-query-native-identities",
     "allow-query-native-people",
     "allow-query-native-role-fits",

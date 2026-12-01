@@ -45,7 +45,7 @@ pub struct SessionDevelopment {
 
 impl SelectionSession {
     // Build a bounded working input using Rust mode, not a flag from the renderer.
-    fn development_input(
+    pub(super) fn development_input(
         &self,
         id: &str,
         uid: i32,

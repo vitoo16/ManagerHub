@@ -17,7 +17,9 @@ pub use squad::{
 mod ability;
 pub use ability::SessionAbilityBudget;
 mod development;
+mod development_library;
 pub use development::{AllocationRequest, DevelopmentSource, SessionDevelopment};
+pub use development_library::DevelopmentLibrarySnapshot;
 mod batch_drafts;
 pub use batch_drafts::{BatchCounts, BatchPreview, BatchRequest, BatchScope, MassField};
 mod drafts;

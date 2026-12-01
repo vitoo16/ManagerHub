@@ -82,7 +82,7 @@ function DevelopmentWorkbench({ player, edition, build, sourceId, visibility, ba
       </div>
       <details className="development-library-details" onToggle={event => setLibraryOpen(event.currentTarget.open)}>
         <summary>{t('Saved development scenarios')}</summary>
-        {libraryOpen && <DevelopmentScenarioLibrary player={player} edition={edition} build={build} sourceId={sourceId} scenario={scenario} active={active}
+        {libraryOpen && <DevelopmentScenarioLibrary player={player} edition={edition} build={build} sourceId={sourceId} scenario={scenario} active={active} nativeStorage={backend?.library}
           onRestore={next => { update(next); setPage(0); }}/>}
       </details>
       <div className="development-target"><RoleTargetSelector target={scenario.target} allowAutomatic={false} onChange={target => {

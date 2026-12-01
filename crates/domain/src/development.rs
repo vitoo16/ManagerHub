@@ -18,6 +18,29 @@ pub struct Scenario {
     pub locked: Vec<String>,
 }
 
+/// Persistence accepts the same concrete role/duty vocabulary as evaluation.
+pub fn valid_saved_scenario(scenario: &Scenario, player: Option<&RcaPlayerInput>) -> bool {
+    let Some(profile) = resolve_duty("FM2013", &scenario.target) else {
+        return false;
+    };
+    let allowed = |key: &str| profile.demands.iter().any(|(k, _)| *k == key);
+    let current = |key: &str| player.and_then(|p| rating(p.attributes.get(key), 1));
+    (1..=20).contains(&scenario.benchmark)
+        && scenario.overrides.len() <= 49
+        && scenario.locked.len() <= 49
+        && scenario.locked.iter().enumerate().all(|(i, key)| {
+            allowed(key)
+                && !scenario.locked[..i].contains(key)
+                && (player.is_none() || current(key).is_some())
+        })
+        && scenario.overrides.iter().all(|(key, value)| {
+            allowed(key)
+                && !scenario.locked.contains(key)
+                && (1..=20).contains(value)
+                && (player.is_none() || current(key).is_some_and(|original| *value >= original))
+        })
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fit {
