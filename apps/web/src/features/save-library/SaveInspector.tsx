@@ -140,7 +140,7 @@ function SaveInspector({
     if (window.confirm(message)) void saveLibrary.clearIncompatible();
   };
   const confirmRemoveSavedMetadata = (id: string, name: string) => {
-    const message = t('Remove saved inspection metadata for "{{fileName}}" from this browser? The original .fm file will remain untouched. This cannot be undone. Continue?', { fileName: name });
+    const message = t(saveLibrary.desktop ? 'Remove saved inspection metadata for "{{fileName}}" from this device? The original .fm file and previous browser records will remain untouched. Continue?' : 'Remove saved inspection metadata for "{{fileName}}" from this browser? The original .fm file will remain untouched. This cannot be undone. Continue?', { fileName: name });
     if (window.confirm(message)) void saveLibrary.remove(id);
   };
   const onOpenPersistedDatabase = async (saveId: string) => {
@@ -156,7 +156,7 @@ function SaveInspector({
     if (window.confirm(message)) void decodedLibrary.remove(saveId);
   };
 
-  const isSelectedDecoded = selected?.support === 'decoded';
+  const isSelectedDecoded = !!selected && !!decodedSaves[selected.id];
 
   return <div className="view-flow">
     <div className="page-title">
@@ -178,10 +178,26 @@ function SaveInspector({
     {busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
 
     {error && <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{t(error)}</span><button aria-label={t("Choose another file")} onClick={openPicker}>{t("Choose another file")}</button></div>}
+    {saveLibrary.desktop && saveLibrary.legacy !== null && (
+      <Surface className="saved-decoded-library" aria-label={t('Previous browser inspection metadata')}>
+        <div className="saved-decoded-library__head"><div>
+          <strong>{t('Previous browser inspection metadata')}</strong>
+          <small>{t('Copy {{count}} previous inspection records to this device, or start empty. The previous records will not be changed.', {count:saveLibrary.legacy.length})}</small>
+        </div><Status tone="neutral">{saveLibrary.legacy.length}</Status></div>
+        <details><summary>{t('Preview inspection records')}</summary>
+          <ul>{saveLibrary.legacy.map(record => <li key={record.id}>{record.name} · {formatBytes(record.size)}</li>)}</ul>
+        </details>
+        <div className="save-metadata-actions">
+          <Button disabled={!saveLibrary.ready || saveLibrary.activity !== null} onClick={() => void saveLibrary.migrate(true)}>{t('Copy previous inspection metadata')}</Button>
+          <Button variant="quiet" disabled={!saveLibrary.ready || saveLibrary.activity !== null} onClick={() => void saveLibrary.migrate(false)}>{t('Start empty')}</Button>
+        </div>
+      </Surface>
+    )}
     {saveLibrary.error && <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{t(saveLibrary.error)}</span>
-      {saveLibrary.canClearIncompatible
+      {saveLibrary.desktop && <button disabled={saveLibrary.loading || saveLibrary.activity !== null} onClick={saveLibrary.retry}>{t('Retry device library')}</button>}
+      {!saveLibrary.desktop && (saveLibrary.canClearIncompatible
         ? <button disabled={saveLibrary.activity !== null} onClick={confirmClearIncompatible}>{t("Clear incompatible saved metadata")}</button>
-        : <button aria-label={t("Dismiss saved metadata error")} onClick={saveLibrary.clearError}><Icon name="close" size={15}/></button>}
+        : <button aria-label={t("Dismiss saved metadata error")} onClick={saveLibrary.clearError}><Icon name="close" size={15}/></button>)}
     </div>}
     {decodedLibrary.error && <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{decodedLibrary.error}</span>
       <button aria-label={t("Dismiss saved metadata error")} onClick={decodedLibrary.clearError}><Icon name="close" size={15}/></button>
@@ -262,7 +278,7 @@ function SaveInspector({
 
     <SectionHeading eyebrow={t("IMPORTED METADATA ONLY")} title={t('Inspected files')+' ('+imports.length+')'}>
       <Status tone={saveLibrary.loading ? 'neutral' : isSelectedSaved ? 'positive' : 'neutral'}>
-        {t(saveLibrary.loading ? 'Loading saved inspection metadata…' : isSelectedSaved ? 'Saved metadata on this browser' : 'Session only')}
+        {t(saveLibrary.loading ? 'Loading saved inspection metadata…' : isSelectedSaved ? (saveLibrary.desktop ? 'Saved metadata on this device' : 'Saved metadata on this browser') : 'Session only')}
       </Status>
     </SectionHeading>
     {imports.length === 0
@@ -278,7 +294,7 @@ function SaveInspector({
               <span className="save-select__copy">
                 <strong title={file.name}>{file.name}</strong>
                 <small>
-                  {formatBytes(file.size)} · {file.detectedFamily?.toUpperCase() || t('Unknown')} · {file.support === 'decoded' ? t('Decoded offline · Read-only') : t('File type')}
+                  {formatBytes(file.size)} · {file.detectedFamily?.toUpperCase() || t('Unknown')} · {decodedSaves[file.id] ? t('Decoded offline · Read-only') : file.support === 'decoded' ? t('Previously inspected · Reopen original to verify') : t('File type')}
                 </small>
               </span>
             </button>
@@ -286,8 +302,8 @@ function SaveInspector({
           </div>)}
         </Surface>
         {selected && <Surface className="save-detail">
-          <div className="panel-heading"><span>{t("FILE INSPECTION")}</span><Status tone={compatibility?.resolution.status === 'verified' ? 'positive' : selected.detectedFamily ? 'info' : 'warning'}>
-            {t(compatibility?.resolution.status === 'verified' ? 'Verified reader' : selected.detectedFamily ? 'Family signature detected' : 'Unknown format')}
+          <div className="panel-heading"><span>{t("FILE INSPECTION")}</span><Status tone={isSelectedDecoded && compatibility?.resolution.status === 'verified' ? 'positive' : selected.detectedFamily ? 'info' : 'warning'}>
+            {t(isSelectedDecoded && compatibility?.resolution.status === 'verified' ? 'Verified reader' : selected.detectedFamily ? 'Family signature detected' : 'Unknown format')}
           </Status></div>
           <h3 title={selected.name}>{selected.name}</h3>
           <dl className="detail-grid">
@@ -306,7 +322,7 @@ function SaveInspector({
             <summary>{t('Data coverage')}</summary>
             <dl className="detail-grid">
               {compatibility!.coverage.map(item => <Fragment key={item.domain}>
-                <dt>{t(SAVE_DOMAIN_LABELS[item.domain])}</dt><dd>{t(coverageStateLabel(item.state))}</dd>
+                <dt>{t(SAVE_DOMAIN_LABELS[item.domain])}</dt><dd>{t(coverageStateLabel(!isSelectedDecoded && (item.state === 'verified' || item.state === 'experimental') ? 'not_decoded' : item.state))}</dd>
               </Fragment>)}
             </dl>
           </details>
@@ -356,20 +372,22 @@ function SaveInspector({
           </div>}
           <div className="save-metadata-actions">
             <Button variant={isSelectedSaved ? 'quiet' : 'primary'}
-              disabled={saveLibrary.loading || saveLibrary.activity !== null}
+              disabled={saveLibrary.loading || saveLibrary.activity !== null || (saveLibrary.desktop && (!saveLibrary.ready || saveLibrary.legacy !== null))}
               onClick={() => {
                 if (isSelectedSaved) confirmRemoveSavedMetadata(selected.id, selected.name);
                 else void saveLibrary.save(selected);
               }}>
-              {t(isSelectedSaved ? 'Remove saved metadata' : 'Save inspection metadata on this browser')}
+              {t(isSelectedSaved ? 'Remove saved metadata' : saveLibrary.desktop ? 'Save inspection metadata on this device' : 'Save inspection metadata on this browser')}
             </Button>
-            <p>{t("Only inspection metadata is saved in this browser. The original .fm file bytes are never stored or uploaded.")}</p>
+            <p>{t(saveLibrary.desktop ? "Only inspection metadata is saved on this device. The original .fm file bytes are never stored or uploaded." : "Only inspection metadata is saved in this browser. The original .fm file bytes are never stored or uploaded.")}</p>
           </div>
           <div className="inspector-note"><Icon name={isSelectedDecoded ? 'check' : 'warning'} size={16}/>
             <div>
               <p>{isSelectedDecoded
                 ? t('Read-only · Original .fm unchanged')
-                : t(selected.detectedFamily
+                : t(selected.support === 'decoded'
+                  ? 'Previously inspected · Reopen original to verify'
+                  : selected.detectedFamily
                   ? 'A container signature is recognized, but no exact-build verified reader is registered. Player data, CA and PA remain unavailable. Use Player Lab with an exported HTML/CSV squad list.'
                   : 'This save format is not recognized yet. Try another save, or import a player list in Player Lab.')}</p>
               {(selected.warnings.length > 0 || decodeNotice) && <details className="inspection-technical"><summary>{t('Technical details')}</summary>

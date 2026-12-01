@@ -1,0 +1,221 @@
+import { expect, test, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { createHash } from 'node:crypto';
+import type { SaveIdentity } from '../../packages/domain/src/types';
+
+const legacy: SaveIdentity = {
+  id:'a'.repeat(64), name:'previous-career.fm', importedAt:'2026-12-01T12:00:00.000Z',
+  lastModified:1700000000000, size:512, sha256:'a'.repeat(64),
+  signature:'02 01 61 66 65 2E', detectedFamily:'afe', edition:'FM2013', build:'13.3.3f359652',
+  support:'decoded', inspectionStatus:'inspected', warnings:[],
+  archiveIndex:{family:'fmf-index-candidate',evidence:'experimental',memberCount:1,directoryOffset:256,
+    members:[{filename:'game_info.dat',offset:0,storedBytes:128,reportedUncompressedBytes:256}]}
+};
+type Snapshot = {token:string;records:SaveIdentity[]};
+type Change = {kind:'copy';records:SaveIdentity[]} | {kind:'save';record:SaveIdentity} | {kind:'remove';id:string};
+function snapshot(records:SaveIdentity[]):Snapshot {
+  return {token:createHash('sha256').update(JSON.stringify(records)).digest('hex'),records};
+}
+
+async function seedLegacy(page:Page) {
+  await page.goto('/#/architecture');
+  await page.evaluate(async record => {
+    // Legacy v3 with a sparse schema; the migration probe may not upgrade it.
+    const db = await new Promise<IDBDatabase>((resolve,reject)=>{
+      const request=indexedDB.open('managerhub-local',3);
+      request.onupgradeneeded=()=>{
+        request.result.createObjectStore('save-inspections',{keyPath:'id'});
+        request.result.createObjectStore('untouched',{keyPath:'id'});
+      };
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(['save-inspections','untouched'],'readwrite');
+      tx.objectStore('save-inspections').put(record);
+      tx.objectStore('untouched').put({id:'other',data:'preserve'});
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
+    });
+    db.close();
+  },legacy);
+}
+
+async function legacyState(page:Page) {
+  return page.evaluate(async()=>{
+    const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+      const request=indexedDB.open('managerhub-local');
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+    try{
+      const tx=db.transaction(['save-inspections','untouched'],'readonly');
+      const get = (store:string) => new Promise<unknown[]>((resolve,reject)=>{
+        const request=tx.objectStore(store).getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+      });
+      const [records,other]=await Promise.all([get('save-inspections'),get('untouched')]);
+      return {version:db.version,records,other};
+    }finally{db.close();}
+  });
+}
+
+async function host(page:Page, initial:Snapshot|null, options:{readFailure?:boolean;conflict?:boolean;badAcknowledgement?:boolean}={}) {
+  let saved=initial;
+  let failure=options.readFailure??false;
+  let conflict=options.conflict??false;
+  const calls:Array<{expected:string|null;change:Change}>=[];
+  await page.exposeFunction('__inspectionStore', async(command:string,args:{expected:string|null;raw:string})=>{
+    if(command==='read_native_inspections'){
+      if(failure)throw new Error('io');
+      return saved;
+    }
+    const change=JSON.parse(args.raw) as Change;
+    calls.push({expected:args.expected,change});
+    if(conflict){
+      conflict=false;saved=snapshot([{...legacy,name:'new-device-career.fm'}]);throw new Error('storage_conflict');
+    }
+    if(args.expected!==(saved?.token??null))throw new Error('storage_conflict');
+    let records=[...(saved?.records??[])];
+    if(change.kind==='copy') {expect(saved).toBeNull();records=change.records;}
+    else if(change.kind==='save'){records=records.filter(record=>record.id!==change.record.id);records.push(change.record);}
+    else records=records.filter(record=>record.id!==change.id);
+    saved=snapshot(records);return options.badAcknowledgement ? snapshot([]) : saved;
+  });
+  await page.addInitScript(()=>{
+    const accesses:string[]=[];
+    const open=IDBFactory.prototype.open;
+    IDBFactory.prototype.open=function(name,version?){
+      if(name==='managerhub-local')accesses.push(version===undefined?'read-only-probe':'versioned');
+      return version===undefined?open.call(this,name):open.call(this,name,version);
+    };
+    Object.defineProperty(window,'__mhLegacyAccess',{value:accesses});
+    Object.defineProperty(window,'isTauri',{value:true});
+    Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
+    Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
+      transformCallback:()=>1,invoke:async(command:string,args:object={})=>{
+        if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
+        if(command==='write_native_preferences')return (args as {value:unknown}).value;
+        if(command==='selected_save')return null;
+        if(command==='plugin:event|listen')return 1;
+        if(command==='plugin:event|unlisten')return;
+        if(command==='read_native_inspections'||command==='change_native_inspections'){
+          return (window as unknown as {__inspectionStore:(command:string,args:object)=>Promise<unknown>}).__inspectionStore(command,args);
+        }
+        throw new Error('Unexpected command: '+command);
+      }
+    }});
+  });
+  return {calls,saved:()=>saved,enableReads:()=>{failure=false;}};
+}
+const legacyAccess=(page:Page)=>page.evaluate(()=>(window as unknown as {__mhLegacyAccess:string[]}).__mhLegacyAccess);
+const expectedLegacy={version:3,records:[legacy],other:[{id:'other',data:'preserve'}]};
+
+test('native inspection copy is explicit, retains legacy schema, restores metadata only and survives reload',async({page})=>{
+  await seedLegacy(page);
+  const store=await host(page,null);
+  await page.goto('/?native=1#/saves');
+  const notice=page.locator('[aria-label="Previous browser inspection metadata"]');
+  await expect(notice).toBeVisible();
+  await notice.getByText('Preview inspection records').click();
+  await expect(notice.getByText('previous-career.fm', {exact:false})).toBeVisible();
+  expect(store.calls).toEqual([]);
+  expect(await legacyAccess(page)).toEqual(['read-only-probe']);
+  const axe=await new AxeBuilder({page}).include('[aria-label="Previous browser inspection metadata"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  await notice.getByRole('button',{name:'Copy previous inspection metadata'}).click();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  await expect(page.getByText('Saved metadata on this device')).toBeVisible();
+  await expect(page.getByText('Previously inspected · Reopen original to verify').first()).toBeVisible();
+  await expect(page.getByText('Not decoded',{exact:true}).first()).toBeVisible();
+  expect(store.calls).toEqual([{expected:null,change:{kind:'copy',records:[legacy]}}]);
+  expect(await legacyState(page)).toEqual(expectedLegacy);
+  await page.reload();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  expect(await legacyAccess(page)).toEqual([]);
+  expect(store.calls).toHaveLength(1);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'Remove saved metadata'}).click();
+  await expect(page.getByRole('button',{name:'Save inspection metadata on this device'})).toBeVisible();
+  expect(store.saved()?.records).toEqual([]);
+  await page.reload();
+  await expect(page.getByText('Inspected files (0)')).toBeVisible();
+  expect(await legacyAccess(page)).toEqual([]);
+  expect(await legacyState(page)).toEqual(expectedLegacy);
+});
+
+test('native empty choice persists without altering legacy storage; new metadata saves use device IPC',async({page})=>{
+  await seedLegacy(page);
+  const store=await host(page,null);
+  await page.goto('/?native=1#/saves');
+  await page.getByRole('button',{name:'Start empty'}).click();
+  await expect(page.getByText('Inspected files (0)')).toBeVisible();
+  await expect(page.getByText('Previous browser inspection metadata')).toHaveCount(0);
+  expect(store.calls).toEqual([{expected:null,change:{kind:'copy',records:[]}}]);
+  await page.locator('input[type="file"]').setInputFiles({name:'fresh.fm',mimeType:'application/octet-stream',buffer:Buffer.from([2,1,97,102,101,46])});
+  await page.getByRole('button',{name:'Save inspection metadata on this device'}).click();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  expect(store.saved()?.records).toHaveLength(1);
+  expect(store.saved()?.records[0]?.name).toBe('fresh.fm');
+  expect(store.saved()?.records[0]?.support).toBe('signature_only');
+  await page.reload();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  expect(await legacyAccess(page)).toEqual([]);
+  expect(await legacyState(page)).toEqual(expectedLegacy);
+});
+
+test('native read failure does not read legacy or permit destructive recovery',async({page})=>{
+  await seedLegacy(page);
+  const store=await host(page,snapshot([legacy]),{readFailure:true});
+  await page.goto('/?native=1#/saves');
+  await expect(page.getByText('Could not access device inspection metadata.',{exact:false})).toBeVisible();
+  expect(await legacyAccess(page)).toEqual([]);
+  expect(store.calls).toEqual([]);
+  await expect(page.getByRole('button',{name:'Clear incompatible saved metadata'})).toHaveCount(0);
+  store.enableReads();
+  await page.getByRole('button',{name:'Retry device library'}).click();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  expect(await legacyAccess(page)).toEqual([]);
+});
+
+test('native migration conflict stops writes; retry loads device winner without changing previous data',async({page})=>{
+  await seedLegacy(page);
+  const store=await host(page,null,{conflict:true});
+  await page.goto('/?native=1#/saves');
+  await page.getByRole('button',{name:'Copy previous inspection metadata'}).click();
+  await expect(page.getByText('Could not access device inspection metadata.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Copy previous inspection metadata'})).toBeDisabled();
+  expect(store.calls).toHaveLength(1);
+  await page.getByRole('button',{name:'Retry device library'}).click();
+  await expect(page.getByText('new-device-career.fm',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Previous browser inspection metadata')).toHaveCount(0);
+  expect(store.calls).toHaveLength(1);
+  expect(await legacyState(page)).toEqual(expectedLegacy);
+});
+
+test('fresh native catalogue remains absent until user saves and probe leaves no IndexedDB schema',async({page})=>{
+  const store=await host(page,null);
+  await page.goto('/#/saves');
+  await expect(page.getByText('Inspected files (0)')).toBeVisible();
+  await expect.poll(()=>legacyAccess(page)).toEqual(['read-only-probe']);
+  await expect(page.getByText('Previous browser inspection metadata')).toHaveCount(0);
+  expect(store.calls).toEqual([]);
+  expect(await page.evaluate(async()=> (await indexedDB.databases()).some(db=>db.name==='managerhub-local'))).toBe(false);
+  await page.locator('input[type="file"]').setInputFiles({name:'new.fm',mimeType:'application/octet-stream',buffer:Buffer.from([2,1,97,102,101,46])});
+  await page.getByRole('button',{name:'Save inspection metadata on this device'}).click();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  expect(store.calls[0]?.expected).toBeNull();
+  expect(store.saved()?.records[0]?.name).toBe('new.fm');
+});
+
+test('native migration rejects a valid-shaped acknowledgement missing the copied record',async({page})=>{
+  await seedLegacy(page);
+  const store=await host(page,null,{badAcknowledgement:true});
+  await page.goto('/?native=1#/saves');
+  await page.getByRole('button',{name:'Copy previous inspection metadata'}).click();
+  await expect(page.getByText('Could not access device inspection metadata.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Copy previous inspection metadata'})).toBeDisabled();
+  expect(store.calls).toHaveLength(1);
+  await page.getByRole('button',{name:'Retry device library'}).click();
+  await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
+  expect(store.calls).toHaveLength(1);
+  expect(await legacyState(page)).toEqual(expectedLegacy);
+});

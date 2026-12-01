@@ -11,6 +11,8 @@
     "allow-selected-save",
     "allow-read-native-preferences",
     "allow-write-native-preferences",
+    "allow-read-native-inspections",
+    "allow-change-native-inspections",
     "allow-read-native-artifact",
     "allow-write-native-artifact",
     "allow-forget-native-artifact",

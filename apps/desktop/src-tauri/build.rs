@@ -6,6 +6,8 @@ fn main() {
             "selected_save",
             "read_native_preferences",
             "write_native_preferences",
+            "read_native_inspections",
+            "change_native_inspections",
             "read_native_artifact",
             "write_native_artifact",
             "forget_native_artifact",

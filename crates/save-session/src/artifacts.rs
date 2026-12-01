@@ -4,7 +4,7 @@ use managerhub_domain::{calendar::calendar_day, squad::Plan, tactical::Scenario}
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, Metadata},
+    fs::{self, File, Metadata, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
@@ -146,6 +146,25 @@ fn regular_file(path: &Path) -> Result<Option<Metadata>, SessionError> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(err.into()),
     }
+}
+
+/// An advisory, fixed-name lock protects an app-private catalogue across hosts.
+/// Readers need no lock because the catalogue itself is replaced atomically.
+pub(super) fn lock_catalogue(root: &Path, name: &str) -> Result<File, SessionError> {
+    safe_root(root, true)?;
+    let path = root.join(name);
+    regular_file(&path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)?;
+    if reparse(&file.metadata()?) || !file.metadata()?.is_file() {
+        return Err(SessionError::InvalidPath);
+    }
+    file.try_lock().map_err(|_| SessionError::StorageConflict)?;
+    Ok(file)
 }
 
 pub(super) fn read_record(

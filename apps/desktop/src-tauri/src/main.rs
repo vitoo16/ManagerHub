@@ -8,6 +8,7 @@ use managerhub_save_session::{
 };
 use managerhub_save_session::{
     EntityKind,
+    inspection_library::{self, Snapshot as InspectionSnapshot},
     preferences::{self, Preferences},
 };
 use std::{
@@ -31,6 +32,7 @@ const OPEN_REQUESTED: &str = "managerhub-open-requested";
 struct Picker {
     session: Mutex<SelectionSession>,
     preferences: Mutex<()>,
+    inspections: Mutex<()>,
     operation: Mutex<Option<Arc<AtomicBool>>>,
     query_in_flight: AtomicBool,
 }
@@ -185,20 +187,35 @@ async fn run_query<T: Send + 'static>(
     .map_err(|_| SessionError::Io)?
 }
 
-// App-global appearance settings do not acquire or depend on the save-session lock.
-async fn run_preferences<T: Send + 'static>(
+// App-global stores are independent of the selected save and decoder locks.
+#[derive(Clone, Copy)]
+enum AppStore {
+    Preferences,
+    Inspections,
+}
+
+async fn run_app_store<T: Send + 'static>(
     app: AppHandle,
     state: &Arc<Picker>,
+    store: AppStore,
     action: impl FnOnce(&std::path::Path) -> Result<T, SessionError> + Send + 'static,
 ) -> Result<T, SessionError> {
+    let directory = match store {
+        AppStore::Preferences => "settings-v1",
+        AppStore::Inspections => "library-v1",
+    };
     let root = app
         .path()
         .app_local_data_dir()
-        .map(|path| path.join("settings-v1"))
+        .map(|path| path.join(directory))
         .map_err(|_| SessionError::Io)?;
     let picker = Arc::clone(state);
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = picker.preferences.lock().map_err(|_| SessionError::Io)?;
+        let lock = match store {
+            AppStore::Preferences => &picker.preferences,
+            AppStore::Inspections => &picker.inspections,
+        };
+        let _guard = lock.lock().map_err(|_| SessionError::Io)?;
         action(&root)
     })
     .await
@@ -210,7 +227,7 @@ async fn read_native_preferences(
     app: AppHandle,
     state: State<'_, Arc<Picker>>,
 ) -> Result<Option<Preferences>, SessionError> {
-    run_preferences(app, state.inner(), preferences::read).await
+    run_app_store(app, state.inner(), AppStore::Preferences, preferences::read).await
 }
 
 #[tauri::command]
@@ -220,8 +237,35 @@ async fn write_native_preferences(
     expected: Option<Preferences>,
     value: Preferences,
 ) -> Result<Preferences, SessionError> {
-    run_preferences(app, state.inner(), move |root| {
+    run_app_store(app, state.inner(), AppStore::Preferences, move |root| {
         preferences::write(root, expected, value)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_native_inspections(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<InspectionSnapshot>, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::Inspections,
+        inspection_library::read,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn change_native_inspections(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    expected: Option<String>,
+    raw: String,
+) -> Result<InspectionSnapshot, SessionError> {
+    run_app_store(app, state.inner(), AppStore::Inspections, move |root| {
+        inspection_library::change(root, expected.as_deref(), &raw)
     })
     .await
 }
@@ -682,6 +726,8 @@ fn main() {
             selected_save,
             read_native_preferences,
             write_native_preferences,
+            read_native_inspections,
+            change_native_inspections,
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,

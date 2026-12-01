@@ -1,19 +1,29 @@
 import { MAX_SAVED_SAVE_INSPECTIONS, isSaveIdentity, isSaveInspectionResult, toPersistedSaveIdentity } from '@managerhub/domain/save-library';
 import type { SaveIdentity } from '@managerhub/domain/types';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
-import { SAVE_INSPECTIONS, openDatabase, readRequest, transactionCompleted } from './database';
+import { SAVE_INSPECTIONS, openDatabase, openExistingDatabase, readRequest, transactionCompleted } from './database';
 
 /** Return only validated metadata; original .fm file bytes are never stored. */
-export async function listSavedSaveInspections(): Promise<SaveIdentity[]> {
-  const db = await openDatabase();
+async function readInspections(db: IDBDatabase): Promise<SaveIdentity[]> {
   try {
+    if (!db.objectStoreNames.contains(SAVE_INSPECTIONS)) return [];
     const tx = db.transaction(SAVE_INSPECTIONS, 'readonly');
-    const rows = await readRequest<unknown[]>(tx.objectStore(SAVE_INSPECTIONS).getAll());
-    if (!rows.every(isSaveIdentity)) {
+    const rows = await readRequest<unknown[]>(tx.objectStore(SAVE_INSPECTIONS).getAll(undefined, MAX_SAVED_SAVE_INSPECTIONS + 1));
+    if (rows.length > MAX_SAVED_SAVE_INSPECTIONS || !rows.every(isSaveIdentity)) {
       throw new Error('Saved save inspection metadata is not compatible with this version.');
     }
     return [...rows].sort((a, b) => b.importedAt.localeCompare(a.importedAt));
   } finally { db.close(); }
+}
+
+export async function listSavedSaveInspections(): Promise<SaveIdentity[]> {
+  return readInspections(await openDatabase());
+}
+
+/** Same-WebView-origin copy preview. Never upgrade or clear previous storage. */
+export async function listLegacySaveInspections(): Promise<SaveIdentity[]> {
+  const db = await openExistingDatabase();
+  return db ? readInspections(db) : [];
 }
 
 /** Explicit user action; persists the validated inspection record, never the source file. */
