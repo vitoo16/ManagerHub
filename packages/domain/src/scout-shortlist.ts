@@ -1,6 +1,6 @@
 import { encodeCsv, rosterReportFilename } from './csv';
 import { analyzeRoles } from './player-analysis';
-import type { PlayerDataset } from './player-import';
+import type { PlayerDataset, PlayerExport } from './player-import';
 import { squadDatasetSha256 } from './squad-plan-library';
 
 export const SCOUT_SHORTLIST_SCHEMA = 'managerhub.scout-shortlist.v1' as const;
@@ -57,12 +57,16 @@ export async function createSavedScoutShortlist(
   dataset: PlayerDataset, playerIds: readonly string[], savedAt = new Date().toISOString()
 ): Promise<SavedScoutShortlist> {
   const ids = validateScoutShortlistIds(playerIds, dataset);
+  return createBoundScoutShortlist(await squadDatasetSha256(dataset),ids,savedAt);
+}
+export function createBoundScoutShortlist(digest:string,ids:readonly string[],savedAt=new Date().toISOString()):SavedScoutShortlist {
+  if(!/^[a-f0-9]{64}$/u.test(digest)||ids.length>MAX_SCOUT_SHORTLIST_PLAYERS||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'))throw new Error('invalid_shortlist');
   if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) {
     throw new Error('invalid_shortlist_time');
   }
   const record: SavedScoutShortlist = {
     schema: SCOUT_SHORTLIST_SCHEMA,
-    rosterSha256: await squadDatasetSha256(dataset),
+    rosterSha256: digest,
     savedAt,
     playerIds: ids
   };
@@ -73,6 +77,10 @@ export async function createSavedScoutShortlist(
 export async function restoreSavedScoutShortlist(
   raw: string, dataset: PlayerDataset
 ): Promise<SavedScoutShortlist> {
+  const value=parseBoundScoutShortlist(raw,await squadDatasetSha256(dataset));
+  return {...value,playerIds:validateScoutShortlistIds(value.playerIds,dataset)};
+}
+export function parseBoundScoutShortlist(raw:string,digest:string):SavedScoutShortlist {
   if (!raw || raw.length > MAX_SHORTLIST_JSON) throw new Error('invalid_shortlist');
   const value: unknown = JSON.parse(raw);
   if (!exactKeys(value, ['schema', 'rosterSha256', 'savedAt', 'playerIds']) ||
@@ -82,45 +90,38 @@ export async function restoreSavedScoutShortlist(
     !Number.isFinite(Date.parse(value.savedAt)) || new Date(value.savedAt).toISOString() !== value.savedAt) {
     throw new Error('invalid_shortlist');
   }
-  const digest = await squadDatasetSha256(dataset);
   if (digest !== value.rosterSha256) throw new Error('different_player_export');
-  return {
-    schema: SCOUT_SHORTLIST_SCHEMA,
-    rosterSha256: digest,
-    savedAt: value.savedAt,
-    playerIds: validateScoutShortlistIds(value.playerIds, dataset)
-  };
+  if(!Array.isArray(value.playerIds))throw new Error('invalid_shortlist');
+  return createBoundScoutShortlist(digest,value.playerIds,value.savedAt);
 }
 
 
 
-/** Data is derived only from the imported roster; unknown role-fit stays blank. */
-export function createScoutShortlistCsv(dataset: PlayerDataset, playerIds: readonly string[]): string {
-  const ids = validateScoutShortlistIds(playerIds, dataset);
-  const byId = new Map(dataset.players.map(p => [p.id, p] as const));
-  const columns = [
-    'Player', 'Position', 'Club', 'Age', 'Best observed role (heuristic)',
-    'Role fit / 100 (heuristic)', 'Attribute coverage (%)', 'Source', 'Interpretation'
-  ];
-  const rows: (string | number)[][] = [columns];
-  const sourceLabel = dataset.source === 'decoded_save'
-    ? `decoded_save (${dataset.saveEdition ?? 'FM2013'}${dataset.saveBuild ? ' ' + dataset.saveBuild : ''} · ${dataset.saveMode ?? 'realism'})`
+/** Format only observed identity and role-fit results; no hidden CA/PA. */
+export interface ScoutCsvRow {
+  player: Pick<PlayerExport,'name'|'position'|'club'|'age'>;
+  bestRole: {title:string;score:number|null;coverage:number}|null;
+}
+export function formatScoutShortlistCsv(rows:readonly ScoutCsvRow[],source:{kind:'game_export'|'decoded_save';edition?:string;build?:string;mode?:string}):string{
+  const sourceLabel=source.kind==='decoded_save'
+    ? `decoded_save (${source.edition??'FM2013'}${source.build?' '+source.build:''} · ${source.mode??'realism'})`
     : 'game_export (provisional)';
-  const interpretation = dataset.source === 'decoded_save'
+  const interpretation=source.kind==='decoded_save'
     ? 'Visible attributes decoded offline from .fm save; role-fit heuristic only. CA/PA and hidden attributes are never exported here.'
     : 'Observed exported attributes only; not verified CA/PA, transfer value or a signing recommendation.';
-  for (const id of ids) {
-    const player = byId.get(id)!;
-    const topRole = analyzeRoles(player).find(role => role.score !== null);
-    rows.push([
-      player.name, player.position ?? '', player.club ?? '', player.age ?? '',
-      topRole?.title ?? '', topRole?.score ?? '',
-      topRole ? Math.round(topRole.coverage * 100) : '',
-      sourceLabel,
-      interpretation
-    ]);
-  }
-  return encodeCsv(rows);
+  return encodeCsv([
+    ['Player','Position','Club','Age','Best observed role (heuristic)','Role fit / 100 (heuristic)','Attribute coverage (%)','Source','Interpretation'],
+    ...rows.map(({player,bestRole})=>[player.name,player.position??'',player.club??'',player.age??'',bestRole?.title??'',bestRole?.score??'',
+      bestRole?Math.round(bestRole.coverage*100):'',sourceLabel,interpretation])
+  ]);
+}
+export function createScoutShortlistCsv(dataset:PlayerDataset,playerIds:readonly string[]):string{
+  const ids=validateScoutShortlistIds(playerIds,dataset);
+  const byId=new Map(dataset.players.map(p=>[p.id,p] as const));
+  return formatScoutShortlistCsv(ids.map(id=>{
+    const player=byId.get(id)!;
+    return {player,bestRole:analyzeRoles(player).find(role=>role.score!==null)??null};
+  }),{kind:dataset.source,edition:dataset.saveEdition??'FM2013',build:dataset.saveBuild??'',mode:dataset.saveMode??'realism'});
 }
 
 export function scoutShortlistFilename(fileName: string): string {

@@ -56,6 +56,12 @@ export const nativeSelection = {
       id:selected.id,formation:solution.formation,lineup,routine,preferences
     }), selected, solution, routine, preferences);
   },
+  scout: async <K extends import('./native-scout-contract').ScoutRequest['kind']>(
+    selected: NativeSourceSelection, request: Extract<import('./native-scout-contract').ScoutRequest,{kind:K}>
+  ) => {
+    const {parseNativeScout}=await import('./native-scout-contract');
+    return parseNativeScout<K>(await invoke<unknown>('query_native_scout',{id:selected.id,request}),selected,request);
+  },
   squadCandidates: async (selected: NativeSourceSelection, formation: FormationId, slotId: string | null, search: string) => {
     const { parseNativeSquadCandidates } = await import('./native-squad-contract');
     return parseNativeSquadCandidates(await invoke<unknown>('query_native_squad_candidates', { id:selected.id, formation, slotId, search }), selected, formation, slotId, search);
@@ -81,6 +87,16 @@ export const nativeSelection = {
   close: (id: string) => invoke<void>('close_selected', { id }),
   cancel: () => invoke<void>('cancel_selection')
 };
+
+/** Bounded retry for read-only queries contending with another native read. */
+export async function retryNativeRead<T>(operation:()=>Promise<T>,current:()=>boolean):Promise<T>{
+  for(let attempt=0;;attempt++){
+    if(!current()) throw 'cancelled';
+    try{return await operation();}
+    catch(error){if(error!=='busy'||attempt>=8||!current())throw error;
+      await new Promise(resolve=>setTimeout(resolve,150));}
+  }
+}
 
 export function nativeSelectionError(error: unknown): string {
   if (error === 'editor_required') return 'Switch to Editor mode to manage drafts.';

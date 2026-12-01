@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
 import { Button, Icon, Surface } from '@managerhub/ui';
@@ -16,12 +16,13 @@ const NativeMassEdit = lazy(() => import('./NativeMassEdit'));
 const NativeDraftChanges = lazy(() => import('./NativeDraftChanges'));
 const NativeIdentityPreview = lazy(() => import('./NativeIdentityPreview'));
 type OperationPhase = 'file' | 'context' | 'connection';
+const EMPTY_IDS:string[]=[];
 const sameCareer = (before: NativeSourceSelection, after: NativeSourceSelection) =>
   before.sessionId === after.sessionId && before.source.sha256 === after.source.sha256 &&
   before.source.path === after.source.path;
 
 export default function NativeSaveSelection({
-  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, onBrowse
+  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, onBrowse, onOpenSquad
 }: {
   readonly selected: NativeSourceSelection | null | undefined;
   readonly onChange: (selection: NativeSourceSelection | null | undefined) => void;
@@ -33,6 +34,7 @@ export default function NativeSaveSelection({
   readonly browse: boolean;
   readonly playersOnly?: boolean;
   readonly onBrowse: () => void;
+  readonly onOpenSquad:()=>void;
 }) {
   const { t } = useTranslation();
   const [phase, setPhase] = useState<OperationPhase | null>(null);
@@ -41,6 +43,13 @@ export default function NativeSaveSelection({
   const [showMass, setShowMass] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shortlist,setShortlist]=useState<{sessionId:string|null;ids:string[]}>({sessionId:null,ids:[]});
+  const sessionId=selected?.sessionId??null;
+  const candidateIds=shortlist.sessionId===sessionId?shortlist.ids:EMPTY_IDS;
+  const setCandidateIds=useCallback((next:SetStateAction<string[]>)=>{
+    setShortlist(current=>({sessionId,ids:typeof next==='function'?next(current.sessionId===sessionId?current.ids:[]):next}));
+  },[sessionId]);
+  useEffect(()=>{setShortlist(current=>current.sessionId===sessionId?current:{sessionId,ids:[]});},[sessionId]);
   const pending = useRef(false);
   const revision = useRef(0);
   const mounted = useRef(false);
@@ -230,7 +239,7 @@ export default function NativeSaveSelection({
       </details>}
       <div>
         {!browse && <Button variant="quiet" disabled={busy} onClick={onBrowse}>{t('Browse indexed identities')}</Button>}
-        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} selection={selected} suspended={busy} onApplyDraft={applyDraft} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
+        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} candidateIds={candidateIds} setCandidateIds={setCandidateIds} onOpenSquad={onOpenSquad} selection={selected} suspended={busy} onApplyDraft={applyDraft} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
       </div>
     </div>}
   </Surface>;

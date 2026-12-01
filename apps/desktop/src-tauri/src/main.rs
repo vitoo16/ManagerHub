@@ -247,6 +247,15 @@ async fn query_native_tactical(
 }
 
 #[tauri::command]
+async fn query_native_scout(
+    id: String,
+    request: managerhub_save_session::ScoutRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionScout, SessionError> {
+    run_query(state.inner(), move |session| session.scout(&id, request)).await
+}
+
+#[tauri::command]
 async fn query_native_set_piece(
     id: String,
     formation: managerhub_save_session::Formation,
@@ -518,6 +527,7 @@ fn main() {
             query_native_squad_candidates,
             query_native_tactical,
             query_native_set_piece,
+            query_native_scout,
             query_native_development_source,
             query_native_development,
             query_native_detail,

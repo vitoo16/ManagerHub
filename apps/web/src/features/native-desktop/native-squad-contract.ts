@@ -27,18 +27,18 @@ function matchesContext(value: Record<string, unknown>, selected: NativeSourceSe
 function maxRoster(selected: NativeSourceSelection) {
   return selected.context.managedClub?.playerCount ?? selected.source.database.counts.players;
 }
-function validPlayerId(value: unknown, selected: NativeSourceSelection): value is string {
+export function validPlayerId(value: unknown, selected: NativeSourceSelection): value is string {
   if (!text(value, 24) || !value.startsWith(selected.source.sha256.slice(0,12) + ':')) return false;
   const uid = value.slice(13);
   return /^-?(0|[1-9]\d*)$/u.test(uid) && signedId(Number(uid)) && String(Number(uid)) === uid;
 }
-function sameSlot(value: unknown, slot: LineupSlot) {
+export function sameSlot(value: unknown, slot: LineupSlot) {
   return record(value) && exactKeys(value, ['id','label','position','roleId','row','column']) &&
     Object.entries(slot).every(([key, expected]) => value[key] === expected);
 }
 function fit(value: unknown): value is number { return integer(value,0,100); }
 function coverage(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= .65 && value <= 1; }
-function validSolution(value: unknown, selected: NativeSourceSelection, plan: SquadPlanConfig, total: number): value is SquadSolution {
+export function validSolution(value: unknown, selected: NativeSourceSelection, plan: SquadPlanConfig, total: number): value is SquadSolution {
   if (!record(value) || !exactKeys(value,['formation','complete','lineup','diagnostics','averageRoleScore','reason','model']) ||
     value.formation !== plan.formation || value.model !== 'role-fit-heuristic-v1' || typeof value.complete !== 'boolean' ||
     !Array.isArray(value.lineup) || !Array.isArray(value.diagnostics)) return false;

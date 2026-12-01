@@ -1,6 +1,8 @@
+mod recruitment;
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
 pub use managerhub_domain::tactical::Scenario as TacticalScenario;
+pub use recruitment::{ScoutRequest, SessionScout};
 pub use squad::{SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical};
 mod ability;
 pub use ability::SessionAbilityBudget;

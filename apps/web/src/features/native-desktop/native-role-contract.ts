@@ -2,7 +2,7 @@ import { ROLE_PROFILES, getRoleDutyProfile, type RoleProfile } from '@managerhub
 import type { ScoredRole, DevelopmentRoleTarget } from '@managerhub/domain';
 import { exactKeys, integer, record } from './native-contract';
 
-function validRole(value: unknown, profile: RoleProfile): value is ScoredRole {
+export function validRole(value: unknown, profile: RoleProfile): value is ScoredRole {
   if (!record(value) || !exactKeys(value, ['id', 'title', 'slot', 'score', 'coverage', 'evidence', 'missing']) ||
       value.id !== profile.id || value.title !== profile.title || value.slot !== profile.slot ||
       (value.score !== null && !integer(value.score, 0, 100)) ||

@@ -710,6 +710,11 @@ impl DatabaseIndex {
             .map(|(_, row)| ratings(&row.playing, PLAYING, rating))
     }
 
+    pub fn public_player_age(&self, uid: i32) -> Option<u16> {
+        let (_, row) = self.players.get(uid)?;
+        age_at(row.biography.birth_date.iso().as_deref(), self)
+    }
+
     pub fn public_football(&self, uid: i32) -> Option<PublicFootball<'_>> {
         let (identity, row) = self.players.get(uid)?;
         Some(PublicFootball {

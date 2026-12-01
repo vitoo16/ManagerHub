@@ -1,12 +1,15 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import NativeEntityProfile from './NativeEntityProfile';
-import { Button } from '@managerhub/ui';
+import { Button, SectionTabs } from '@managerhub/ui';
 import { formatCurrencyGbp } from '../format-save-values';
 import type { NativePersonPage } from './native-person-contract';
 import { DEFAULT_NATIVE_QUERY, NATIVE_ENTITY_KINDS, NATIVE_SORTS, signedId, type NativeEntityKind, type NativeIdentityPage, type NativeIdentityQuery, type NativeIdentitySort, type NativeSourceSelection } from './native-contract';
-import { nativeSelection, nativeSelectionError } from './native-transport';
+import { nativeSelection, nativeSelectionError, retryNativeRead } from './native-transport';
 import '../../i18n/register-save-db-i18n';
+import '../../player-workspace.css';
+import { MAX_SCOUT_SHORTLIST_PLAYERS } from '@managerhub/domain';
+const ScoutShortlistPanel=lazy(()=>import('../player-lab/components/ScoutShortlistPanel'));
 import '../save-library/save-database-explorer.css';
 
 const PAGE_SIZE = 50;
@@ -15,7 +18,8 @@ const LABELS: Record<NativeEntityKind, string> = {
   player: 'Players', staff: 'Staff', club: 'Clubs', team: 'Teams', stadium: 'Stadiums', nation: 'Nations', competition: 'Competitions'
 };
 
-export default function NativeIdentityPreview({ selection, suspended, onManageClub, onApplyDraft, playersOnly = false }: {
+export default function NativeIdentityPreview({ selection, suspended, onManageClub, onApplyDraft, playersOnly = false, candidateIds, setCandidateIds, onOpenSquad }: {
+  readonly candidateIds:readonly string[]; readonly setCandidateIds:Dispatch<SetStateAction<string[]>>; readonly onOpenSquad:()=>void;
   readonly onApplyDraft: (token: string) => void; readonly playersOnly?: boolean; readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
 }) {
   const { id, context } = selection;
@@ -26,7 +30,9 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   const searchId = useId();
   const clubId = useId();
   const sortId = useId();
-  const [search, setSearch] = useState('');
+  const [section,setSection]=useState<'browse'|'shortlist'>('browse');
+  const sectionId=useId();
+  const [search,setSearch]=useState('');
   const [club, setClub] = useState('');
   const [sort, setSort] = useState<NativeIdentitySort>('uid_asc');
   const [query, setQuery] = useState<NativeIdentityQuery>(DEFAULT_NATIVE_QUERY);
@@ -38,20 +44,23 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (suspended) return;
+    if(suspended||(playersOnly&&section==='shortlist')) return;
+    if(page?.id===id&&page.kind===kind&&page.offset===offset&&page.query.search===query.search&&
+      page.query.clubUid===query.clubUid&&page.query.sort===query.sort)return;
     let current = true;
-    const request = kind === 'player' || kind === 'staff' ?
-      nativeSelection.people(id, kind, offset, PAGE_SIZE, query) : nativeSelection.page(id, kind, offset, PAGE_SIZE, query);
-    void request.then(result => {
+    void retryNativeRead<NativeIdentityPage|NativePersonPage>(()=>kind==='player'||kind==='staff'?
+      nativeSelection.people(id,kind,offset,PAGE_SIZE,query):nativeSelection.page(id,kind,offset,PAGE_SIZE,query),()=>current).then(result => {
       if (current) { setPage(result); setError(null); }
     }).catch(err => {
       if (current) { setPage(null); setError(nativeSelectionError(err)); }
     });
     return () => { current = false; };
-  }, [id, kind, offset, query, suspended]);
+  }, [id,kind,offset,query,suspended,playersOnly,section,page]);
 
   const active = !suspended && page?.id === id && page.kind === kind && page.offset === offset ? page : null;
   const loading = suspended || (!active && !error);
+  const selectedId=selectedUid===null?null:selection.source.sha256.slice(0,12)+':'+selectedUid;
+  const openCandidate=(playerId:string)=>{setSelectedUid(Number(playerId.slice(13)));setSection('browse');};
   const personKind = kind === 'player' || kind === 'staff';
   const clubFilter = kind === 'player' || kind === 'staff' || kind === 'team';
   const clubUid = club.trim() === '' ? null : Number(club);
@@ -66,6 +75,12 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   };
   if (suspended) return null;
   return <div className="native-save-selection__identities">
+    {playersOnly&&<SectionTabs id={sectionId} label={t('Player Lab')} active={section} onChange={setSection}
+      items={[{id:'browse',label:t('Players')},{id:'shortlist',label:t('Scouting shortlist')+' ('+candidateIds.length+')'}]}/>}
+    {playersOnly&&section==='shortlist'?<div role="tabpanel" id={sectionId+'-panel'} aria-labelledby={sectionId+'-tab-shortlist'}>
+      <Suspense fallback={<p role="status">{t('Loading…')}</p>}><ScoutShortlistPanel key={id} native={selection}
+        selected={selectedId?{id:selectedId}:null} candidateIds={candidateIds} setCandidateIds={setCandidateIds} onSelectPlayer={openCandidate}/></Suspense>
+    </div>:<div className="native-identity-browse" role={playersOnly?'tabpanel':undefined} id={playersOnly?sectionId+'-panel':undefined} aria-labelledby={playersOnly?sectionId+'-tab-browse':undefined}>
     <form ref={queryForm} tabIndex={-1} aria-label={t('Browse indexed identities')} className="native-save-selection__head" onSubmit={event => {
       event.preventDefault();
       if (validClub && !loading) submit({ search: search.trim(), clubUid: clubFilter ? clubUid : null, sort });
@@ -120,7 +135,16 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
           </tr>;
         })}</tbody>
       </table></div>}
-    {active && selectedUid !== null && active.records.some(row => ('identity' in row ? row.identity.uid : row.uid) === selectedUid) &&
-      <NativeEntityProfile key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onApplyDraft={onApplyDraft} onBrowseClub={browseClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/>}
+    {active && selectedUid !== null && (playersOnly || active.records.some(row => ('identity' in row ? row.identity.uid : row.uid) === selectedUid)) &&
+      <>
+      {playersOnly&&selectedId&&<div className="native-save-selection__head native-scout-actions">
+        <Button variant={candidateIds.includes(selectedId)?'quiet':'primary'} disabled={!candidateIds.includes(selectedId)&&candidateIds.length>=MAX_SCOUT_SHORTLIST_PLAYERS}
+          onClick={()=>setCandidateIds(ids=>ids.includes(selectedId)?ids.filter(value=>value!==selectedId):ids.length<MAX_SCOUT_SHORTLIST_PLAYERS?[...ids,selectedId]:ids)}>
+          {t(candidateIds.includes(selectedId)?'Remove selected player from shortlist':'Add selected player to shortlist')}
+        </Button>
+        <Button variant="quiet" onClick={()=>setSection('shortlist')}>{t('Scouting shortlist')} · {candidateIds.length}/50</Button>
+      </div>}
+      <NativeEntityProfile selection={selection} onOpenSquad={onOpenSquad} key={`${id}:${kind}:${selectedUid}`} id={id} kind={kind} uid={selectedUid} mode={context.mode} managedClubUid={context.managedClub?.uid ?? null} onManageClub={onManageClub} onApplyDraft={onApplyDraft} onBrowseClub={browseClub} onClose={() => { setSelectedUid(null); profileTrigger.current?.focus(); }}/></>}
+    </div>}
   </div>;
 }

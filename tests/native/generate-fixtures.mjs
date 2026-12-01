@@ -20,6 +20,10 @@ const { EMPTY_SAVE_DRAFT_OVERLAY, buildPlayerPresetPatch, buildClubSquadPresetOv
 const { default: presets } = await import('../../packages/domain/src/fm2013-draft-presets.json', { with: { type: 'json' } });
 const { abilitySnapshot } = await import('./ability-oracle.mjs');
 const { optimizeSquad, declaredPositions } = await import('../../packages/domain/src/squad-optimizer.ts');
+const { analyzeRoles, scoreRole, ROLE_PROFILES } = await import('../../packages/domain/src/player-analysis.ts');
+const { assessSquadContribution } = await import('../../packages/domain/src/recruitment-preview.ts');
+const { assessScoutClubScenario } = await import('../../packages/domain/src/scout-club-scenario.ts');
+const { compareScoutCandidatesForSlot } = await import('../../packages/domain/src/scout-slot-need.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -235,7 +239,41 @@ for (const { file, spec } of cases) {
     return {clubUid,total:players.length,unknownPositions:players.filter(p=>declaredPositions(p.position).size===0).length,
       solutions:['4-3-3','4-2-3-1'].map(formation=>optimizeSquad(players,formation))};
   });
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes,
+  const scoutRoster=gameDb.players.map(p=>({
+    id:sha(bytes).slice(0,12)+':'+p.uid,name:p.displayName,position:p.positionSummary,attributes:p.attributes,
+    club:p.clubUid===null?null:String(p.clubUid),actualClub:p.clubShortName??p.clubName,clubUid:p.clubUid,age:p.calendarAge
+  }));
+  const scoutPlayer=p=>({id:p.id,name:p.name,position:p.position,club:p.actualClub,clubUid:p.clubUid,age:p.age});
+  const ids=scoutRoster.slice(0,50).map(p=>p.id);
+  const role=ROLE_PROFILES.find(r=>r.id==='advanced-forward');
+  const referenceId=scoutRoster.at(-1)?.id??null;
+  const scoutCases=[
+    {request:{kind:'shortlist',ids},expected:{rows:scoutRoster.slice(0,50).map(p=>{
+      const best=analyzeRoles(p).find(r=>r.score!==null);
+      return {player:scoutPlayer(p),bestRole:best?{id:best.id,score:best.score,coverage:best.coverage}:null};
+    })}},
+    {request:{kind:'roles',ids,roleId:role.id,referenceId},expected:{
+      rows:scoutRoster.slice(0,50).map(p=>({player:scoutPlayer(p),result:scoreRole(p,role)})).sort((a,b)=>(b.result.score??-1)-(a.result.score??-1)||b.result.coverage-a.result.coverage),
+      reference:referenceId?{player:scoutPlayer(scoutRoster.at(-1)),result:scoreRole(scoutRoster.at(-1),role)}:null
+    }}
+  ];
+  for(const formation of ['4-3-3','4-2-3-1']){
+    for(const clubUid of [null,...gameDb.clubs.map(c=>c.uid)]){
+      const pool=scoutRoster.filter(p=>clubUid===null||p.clubUid===clubUid);
+      const first=pool[0]??scoutRoster[0];
+      if(first)scoutCases.push({request:{kind:'contribution',playerId:first.id,clubUid,formation},
+        expected:assessSquadContribution(pool,first.id,formation)});
+      if(clubUid===null)continue;
+      for(const candidate of [scoutRoster.find(p=>p.clubUid!==clubUid&&ids.includes(p.id)),pool.find(p=>ids.includes(p.id))].filter(Boolean)){
+        const slotId='st';
+        const slotNeed=compareScoutCandidatesForSlot(scoutRoster,String(clubUid),formation,slotId,ids,candidate.id);
+        const candidates=slotNeed.candidates.map(row=>({...row,club:scoutRoster.find(p=>p.id===row.candidateId).actualClub}));
+        scoutCases.push({request:{kind:'club',ids,clubUid,formation,slotId,candidateId:candidate.id},
+          expected:{scenario:assessScoutClubScenario(scoutRoster,String(clubUid),candidate.id,formation),slotNeed:{...slotNeed,candidates}}});
+      }
+    }
+  }
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

@@ -1,14 +1,19 @@
 import { expect, test } from '@playwright/test';
-import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
-import { analyzeRoles, scoreRole } from '../../packages/domain/src/player-analysis';
+import { ATTRIBUTE_LABELS, type PlayerExport } from '../../packages/domain/src/player-import';
+import { analyzeRoles, scoreRole, ROLE_PROFILES } from '../../packages/domain/src/player-analysis';
 import { getRoleDutyProfile } from '../../packages/domain/src/football-role-registry';
 import { abilitySnapshot } from '../native/ability-oracle.mjs';
 import { developmentResult, developmentAllocation } from '../native/development-oracle.mjs';
+import { assessSquadContribution } from '../../packages/domain/src/recruitment-preview';
+import { assessScoutClubScenario } from '../../packages/domain/src/scout-club-scenario';
+import { compareScoutCandidatesForSlot } from '../../packages/domain/src/scout-slot-need';
+import type { ScoutRequest } from '../../apps/web/src/features/native-desktop/native-scout-contract';
 import AxeBuilder from '@axe-core/playwright';
 import { HIDDEN_KEYS, POSITION_KEYS } from '../../apps/web/src/features/player-attribute-fields';
 import { buildSyntheticFm2013Save } from '../../packages/domain/src/fm2013-offline/synthetic';
 
-test('native shell shares mode and managed club, disposes private records and excludes browser sources', async ({ page }) => {
+test('native shell shares mode and managed club, disposes private records and excludes browser sources', async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
   // This tests renderer lifecycle against the typed IPC contract, not the Windows host.
   // Actual Rust-produced projections and stale-token rejection are covered by differential.rs.
   const attributes = Object.fromEntries(Object.keys(ATTRIBUTE_LABELS).map(key => [key, 10]));
@@ -24,6 +29,15 @@ test('native shell shares mode and managed club, disposes private records and ex
     results: scenarios.map(scenario => developmentResult(input, '13.3.3f359652', scenario, mode)),
     allocation: request ? developmentAllocation(input, '13.3.3f359652', request.scenario, request.points) : null
   }));
+  const scoutPlayer={id:'a'.repeat(12)+':1001',name:'Native Player',position:'ST (C)',club:'Native Club',clubUid:9001,age:24};
+  const scoutRoster=[{...scoutPlayer,attributes}] as PlayerExport[];
+  await page.exposeFunction('__mhScoutOracle',(request:ScoutRequest)=>{
+    if(request.kind==='shortlist')return {rows:request.ids.map(()=>({player:scoutPlayer,bestRole:{id:ranking[0]!.id,score:ranking[0]!.score,coverage:ranking[0]!.coverage}}))};
+    if(request.kind==='roles'){const result=scoreRole(scoutRoster[0]!,ROLE_PROFILES.find(role=>role.id===request.roleId)!);return {rows:request.ids.map(()=>({player:scoutPlayer,result})),reference:request.referenceId?{player:scoutPlayer,result}:null};}
+    if(request.kind==='contribution')return assessSquadContribution(scoutRoster,request.playerId,request.formation);
+    return {scenario:request.candidateId?assessScoutClubScenario(scoutRoster,'Native Club',request.candidateId,request.formation):null,
+      slotNeed:compareScoutCandidatesForSlot(scoutRoster,'Native Club',request.formation,request.slotId,request.ids,request.candidateId??undefined)};
+  });
   await page.addInitScript(({ attributes, positions, ranking, dutyScore, sourceBudget, proposedBudget, hiddenPlaying }) => {
     const club = { uid: 9001, rowId: 0, name: 'Native Club', clubUid: null };
     const player = { uid: 1001, rowId: 1, name: 'Native Player', clubUid: club.uid };
@@ -73,6 +87,10 @@ test('native shell shares mode and managed club, disposes private records and ex
           if ((mode !== 'editor' && mode !== 'realism') || (args.managedClubUid !== null && args.managedClubUid !== club.uid)) throw 'invalid_query';
           selected = { ...selected, id: String(++revision), draft: mode === 'editor' ? draftStatus() : null, context: { mode, managedClub: args.managedClubUid === null ? null : { uid: club.uid, name: club.name, playerCount: 1 } } };
           return selected;
+        }
+        if (command === 'query_native_scout') {
+          const oracle=(window as unknown as {__mhScoutOracle:(request:unknown)=>Promise<unknown>}).__mhScoutOracle;
+          return {id:selected.id,mode:selected.context.mode,request:args.request,data:await oracle(args.request)};
         }
         if (command === 'query_native_development_source' || command === 'query_native_development') {
           if (args.uid !== player.uid) throw 'invalid_query';
@@ -263,6 +281,37 @@ test('native shell shares mode and managed club, disposes private records and ex
   await panel.getByLabel('Target duty').selectOption('automatic');
   await expect(panel).toContainText('Automatic duty depends on the tactical strategy.');
   await expect(panel.getByText('Inputs used for this role')).toHaveCount(0);
+  await panel.getByRole('button',{name:'Recruitment assessment',exact:true}).click();
+  await expect(panel.getByText('A complete starting eleven cannot be built from this list yet.')).toBeVisible();
+  await panel.getByLabel('Recruitment roster scope').selectOption('all');
+  await expect(panel.getByText('A complete starting eleven cannot be built from this list yet.')).toBeVisible();
+  await panel.getByRole('button',{name:'Add selected player to shortlist',exact:true}).click();
+  await panel.getByRole('tab',{name:'Scouting shortlist (1)',exact:true}).click();
+  const shortlist=panel.getByRole('region',{name:'Scouting shortlist'});
+  await expect(shortlist.locator('.scout-shortlist__candidates li')).toHaveCount(1);
+  await shortlist.getByRole('button',{name:'Save shortlist locally'}).click();
+  await expect(shortlist).toContainText('Shortlist saved on this device for this exact save.');
+  const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('mh.scout-shortlist-native.v1:'+'a'.repeat(64))!));
+  expect(stored.playerIds).toEqual([scoutPlayer.id]); expect(Object.keys(stored).sort()).toEqual(['playerIds','rosterSha256','savedAt','schema']);
+  await shortlist.getByRole('tab',{name:'Candidate role comparison'}).click();
+  const roleCompare=shortlist.getByRole('region',{name:'Shortlist role comparison'});
+  await expect(roleCompare.getByRole('row').filter({hasText:'Native Player'})).toContainText('47/100');
+  await roleCompare.getByRole('button',{name:'Use viewed player as reference'}).click();
+  await expect(roleCompare).toContainText('Reference player: Native Player');
+  await expect(roleCompare.getByRole('row').filter({hasText:'Native Player'})).toContainText('0 pts');
+  await shortlist.getByRole('tab',{name:'Club-group recruitment scenario'}).click();
+  await shortlist.getByLabel('Shortlisted candidate').selectOption(scoutPlayer.id);
+  await expect(shortlist.getByText('This candidate already belongs to the selected observed club group.').first()).toBeVisible();
+  await expect(shortlist.getByRole('button',{name:'Try in XI',exact:true})).toBeDisabled();
+  await shortlist.screenshot({path:testInfo.outputPath('native-scout-club.png')});
+  await shortlist.getByRole('tab',{name:'Shortlisted players'}).click();
+  const download=page.waitForEvent('download');
+  await shortlist.getByRole('button',{name:'Export shortlist CSV'}).click(); expect((await download).suggestedFilename()).toContain('shortlist');
+  await shortlist.getByRole('button',{name:'Remove selected player from shortlist'}).click();
+  await expect(shortlist.locator('.scout-shortlist__count')).toHaveText('0 / 50');
+  await shortlist.getByRole('button',{name:'Restore saved shortlist'}).click();
+  await expect(shortlist.locator('.scout-shortlist__candidates li')).toHaveCount(1);
+  await shortlist.getByRole('button',{name:'View scouting report'}).click();
   await panel.getByRole('button', { name: 'Development', exact: true }).click();
   const development = panel.locator('.development-panel');
   await expect(development.locator('.development-metrics')).toContainText('47/100');

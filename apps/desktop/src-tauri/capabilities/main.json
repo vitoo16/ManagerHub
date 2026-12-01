@@ -17,6 +17,7 @@
     "allow-query-native-squad-candidates",
     "allow-query-native-tactical",
     "allow-query-native-set-piece",
+    "allow-query-native-scout",
     "allow-query-native-development-source",
     "allow-query-native-development",
     "allow-query-native-detail",

@@ -36,8 +36,8 @@ pub struct RoleEvidence<'a> {
 
 #[derive(Debug, Serialize)]
 pub struct ScoredRole<'a> {
-    id: &'a str,
-    title: &'a str,
+    pub id: &'a str,
+    pub title: &'a str,
     slot: &'a str,
     pub score: Option<u8>,
     pub coverage: f64,
@@ -125,6 +125,30 @@ pub fn baseline_role_fit(
         value,
         |_, _, _| {},
     ))
+}
+
+/// Detailed baseline role evidence from exactly the same catalogue as the optimizer.
+pub fn score_baseline(
+    role_id: &str,
+    value: impl Fn(&str) -> Option<u8>,
+) -> Option<ScoredRole<'static>> {
+    let role = catalogue()
+        .iter()
+        .find(|role| role.baseline && role.id == role_id)?;
+    Some(score(
+        &role.id,
+        &role.title,
+        &role.slot,
+        role.demands
+            .iter()
+            .map(|(key, weight)| (key.as_str(), *weight)),
+        value,
+    ))
+}
+impl<'a> ScoredRole<'a> {
+    pub fn into_inputs(self) -> (Vec<RoleEvidence<'a>>, Vec<&'a str>) {
+        (self.evidence, self.missing)
+    }
 }
 
 /// ManagerHub's existing weighted attribute-fit index, not a native FM ability or match prediction.

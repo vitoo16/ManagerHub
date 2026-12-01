@@ -2763,3 +2763,148 @@ fn native_set_piece_projects_applied_public_attributes_and_rejects_invalid_prefe
     assert!(rejected);
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }
+
+#[test]
+fn native_scout_matches_decoded_browser_oracle_and_rejects_invalid_requests() {
+    let fixtures = fixtures();
+    let mut wire = Vec::new();
+    for fixture in fixtures.manifest["fixtures"].as_array().unwrap() {
+        let path = fixtures.path(fixture["file"].as_str().unwrap());
+        let original = hash(&fs::read(&path).unwrap());
+        let mut session = SelectionSession::default();
+        let selection = session
+            .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+            .unwrap()
+            .clone();
+        let mut cases = Vec::new();
+        for case in fixture["scoutCases"].as_array().unwrap() {
+            let request = case["request"].clone();
+            let response = session
+                .scout(
+                    &selection.id,
+                    serde_json::from_value(request.clone()).unwrap(),
+                )
+                .unwrap();
+            cases.push(json!({"request":request,"response":response,"expected":case["expected"]}));
+        }
+        let valid_id = fixture["scoutCases"][0]["request"]["ids"][0]
+            .as_str()
+            .unwrap();
+        for request in [
+            json!({"kind":"shortlist","ids":[valid_id,valid_id]}),
+            json!({"kind":"shortlist","ids":["not-a-career:1"]}),
+            json!({"kind":"shortlist","ids":vec![valid_id;51]}),
+            json!({"kind":"roles","ids":[valid_id],"roleId":"unknown","referenceId":null}),
+            json!({"kind":"roles","ids":[valid_id],"roleId":"advanced-forward","referenceId":"foreign:1"}),
+            json!({"kind":"club","ids":[valid_id],"clubUid":i32::MAX,"formation":"4-3-3","slotId":"st","candidateId":valid_id}),
+        ] {
+            assert!(matches!(
+                session.scout(&selection.id, serde_json::from_value(request).unwrap()),
+                Err(SessionError::InvalidQuery)
+            ));
+        }
+        assert!(matches!(
+            session.scout(
+                "999999",
+                serde_json::from_value(json!({"kind":"shortlist","ids":[]})).unwrap()
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        assert!(!session.has_pending_drafts());
+        assert_eq!(hash(&fs::read(&path).unwrap()), original);
+        wire.push(json!({"selection":selection,"cases":cases}));
+    }
+    let wire_path = fixtures.directory.path().join("scout-wire.json");
+    fs::write(&wire_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-scout-ipc.mjs")
+            .arg(&wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn native_scout_uses_staged_public_attributes_with_realism_isolation() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftEntity, DraftInput, ScoutRequest};
+    let fixtures = fixtures();
+    let path = fixtures.path("13.3.3f359652-plain.fm");
+    let hash_before = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let source = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .clone();
+    let player = session
+        .page(&source.id, EntityKind::Player, 0, 1)
+        .unwrap()
+        .records[0]
+        .uid;
+    let player_id = format!("{}:{player}", &source.source.sha256[..12]);
+    let request = || ScoutRequest::Roles {
+        ids: vec![player_id.clone()],
+        role_id: "advanced-forward".into(),
+        reference_id: Some(player_id.clone()),
+    };
+    let baseline = json!(session.scout(&source.id, request()).unwrap());
+    let editor = session
+        .set_context(&source.id, ReadMode::Editor, None)
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: player,
+                    field: "attributes.finishing".into(),
+                    value: DraftValue::Number(20),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: player,
+                    field: "actualCa".into(),
+                    value: DraftValue::Number(199),
+                },
+            ],
+        )
+        .unwrap();
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let staged = json!(session.scout(&applied, request()).unwrap());
+    let inputs = staged["data"]["rows"][0]["result"]["evidence"]
+        .as_array()
+        .unwrap();
+    assert!(
+        inputs
+            .iter()
+            .any(|row| row["attribute"] == "finishing" && row["value"] == 20)
+    );
+    assert_ne!(staged["data"], baseline["data"]);
+    assert!(!staged.to_string().contains("actualCa"));
+    assert!(!staged.to_string().contains("potentialAbility"));
+    assert!(matches!(
+        session.scout(&editor, request()),
+        Err(SessionError::StaleSelection)
+    ));
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.scout(&realism, request()).unwrap())["data"],
+        baseline["data"]
+    );
+    assert!(session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), hash_before);
+}

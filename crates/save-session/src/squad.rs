@@ -47,8 +47,8 @@ type LineupPlayer<'a> = (
     WorkingFootball<'a>,
 );
 
-struct WorkingFootball<'a> {
-    source: PublicFootball<'a>,
+pub(super) struct WorkingFootball<'a> {
+    pub(super) source: PublicFootball<'a>,
     draft: Option<&'a ActiveSelection>,
 }
 
@@ -59,13 +59,13 @@ impl WorkingFootball<'_> {
         })
     }
 
-    fn attribute(&self, key: &str) -> Option<u8> {
+    pub(super) fn attribute(&self, key: &str) -> Option<u8> {
         self.source
             .attribute(key)
             .map(|value| self.rating("attributes", key, value))
     }
 
-    fn position_summary(&self) -> String {
+    pub(super) fn position_summary(&self) -> String {
         position_summary(|key| {
             self.rating(
                 "positions",
@@ -77,7 +77,7 @@ impl WorkingFootball<'_> {
 }
 
 impl ActiveSelection {
-    fn football(&self, uid: i32) -> Option<WorkingFootball<'_>> {
+    pub(super) fn football(&self, uid: i32) -> Option<WorkingFootball<'_>> {
         Some(WorkingFootball {
             source: self.index.public_football(uid)?,
             draft: self.has_player_draft(uid).then_some(self),
@@ -92,9 +92,68 @@ impl ActiveSelection {
             .map(|club| club.uid)
     }
 
-    fn player_id(&self, uid: i32) -> String {
+    pub(super) fn player_id(&self, uid: i32) -> String {
         format!("{}:{uid}", &self.selection.source.sha256[..12])
     }
+    /// Evaluate bounded plans in one shared player scan, with optional outside candidates.
+    pub(super) fn evaluate_plans(
+        &self,
+        club_uid: Option<i32>,
+        plans: &[Plan],
+        additions: &[Option<i32>],
+    ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
+        let mut solvers: Vec<_> = plans.iter().map(Optimizer::new).collect();
+        for uid in self
+            .index
+            .edit_candidates(EntityKind::Player, String::new(), club_uid, None)
+        {
+            let football = self.football(uid).ok_or(SessionError::InvalidQuery)?;
+            let player_id = self.player_id(uid);
+            let name = football
+                .source
+                .identity
+                .name
+                .as_deref()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&player_id);
+            let positions = declared_positions(&football.position_summary());
+            for solver in &mut solvers {
+                solver.add(player_id.clone(), name, &positions, |key| {
+                    football.attribute(key)
+                });
+            }
+        }
+        let total = solvers.first().map_or(0, |s| s.total);
+        let unknown = solvers.first().map_or(0, |s| s.unknown_positions);
+        for (solver, extra) in solvers.iter_mut().zip(additions) {
+            if let Some(uid) = extra {
+                let football = self.football(*uid).ok_or(SessionError::InvalidQuery)?;
+                if club_uid.is_none() || football.source.identity.club_uid == club_uid {
+                    return Err(SessionError::InvalidQuery);
+                }
+                let player_id = self.player_id(*uid);
+                let name = football
+                    .source
+                    .identity
+                    .name
+                    .as_deref()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&player_id);
+                solver.add(
+                    player_id.clone(),
+                    name,
+                    &declared_positions(&football.position_summary()),
+                    |key| football.attribute(key),
+                );
+            }
+        }
+        Ok((
+            total,
+            unknown,
+            solvers.into_iter().map(Optimizer::finish).collect(),
+        ))
+    }
+
     /// Validate the same revision/club/slot facts for every XI consumer.
     fn validated_lineup<'a>(
         &'a self,
@@ -154,36 +213,15 @@ impl SelectionSession {
             return Err(SessionError::InvalidQuery);
         }
         let club_uid = active.squad_club();
-        // One source scan for both plans, no roster DTOs, no retained solver caches.
-        let mut first = Optimizer::new(&plans[0]);
-        let mut second = (plans[0] != plans[1]).then(|| Optimizer::new(&plans[1]));
-        for uid in active
-            .index
-            .edit_candidates(EntityKind::Player, String::new(), club_uid, None)
-        {
-            let football = active.football(uid).ok_or(SessionError::InvalidQuery)?;
-            let player_id = active.player_id(uid);
-            let name = football
-                .source
-                .identity
-                .name
-                .as_deref()
-                .filter(|name| !name.is_empty())
-                .unwrap_or(&player_id);
-            let positions = declared_positions(&football.position_summary());
-            first.add(player_id.clone(), name, &positions, |key| {
-                football.attribute(key)
-            });
-            if let Some(solver) = &mut second {
-                solver.add(player_id.clone(), name, &positions, |key| {
-                    football.attribute(key)
-                });
-            }
-        }
-        let total = first.total;
-        let unknown_positions = first.unknown_positions;
-        let first = first.finish();
-        let second = second.map_or_else(|| first.clone(), Optimizer::finish);
+        let plan_slice = if plans[0] == plans[1] {
+            &plans[..1]
+        } else {
+            &plans[..]
+        };
+        let (total, unknown_positions, mut solutions) =
+            active.evaluate_plans(club_uid, plan_slice, &[])?;
+        let first = solutions.remove(0);
+        let second = solutions.pop().unwrap_or_else(|| first.clone());
         Ok(SessionSquad {
             id: id.to_owned(),
             club_uid,

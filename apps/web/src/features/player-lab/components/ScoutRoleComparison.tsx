@@ -6,28 +6,38 @@ import {
 import { Button } from '@managerhub/ui';
 import { ReportPagination, reportPage } from '../../ReportPagination';
 
+import type { NativeSourceSelection } from '../../native-desktop/native-contract';
+import type { ScoutIdentity } from '../../native-desktop/native-scout-contract';
+import { useNativeScout } from '../../native-desktop/useNativeScout';
+import NativeScoutStatus from '../../native-desktop/NativeScoutStatus';
+
 type Props = {
-  candidates: readonly PlayerExport[];
-  players: readonly PlayerExport[];
-  selected: PlayerExport | null;
+  candidates: readonly ScoutIdentity[];
+  players?: readonly PlayerExport[];
+  native?: NativeSourceSelection;
+  enabled?: boolean;
+  selected: Pick<PlayerExport,'id'> | null;
   onSelectPlayer: (id: string) => void;
 };
 
 /** Every candidate is evaluated against the same source-independent role demands. */
-function ScoutRoleComparison({ candidates, players, selected, onSelectPlayer }: Props) {
+function ScoutRoleComparison({ candidates, players, native, enabled = true, selected, onSelectPlayer }: Props) {
   const { t } = useTranslation();
   const [page, setPage] = useState(0);
   const [roleId, setRoleId] = useState('advanced-forward');
   const [referenceId, setReferenceId] = useState<string | null>(null);
   const role = ROLE_PROFILES.find(profile => profile.id === roleId) ?? ROLE_PROFILES[0]!;
-  const reference = useMemo(() => players.find(player => player.id === referenceId) ?? null,
-    [players, referenceId]);
-  const referenceResult = useMemo(() => reference ? scoreRole(reference, role) : null,
-    [reference, role]);
-  const ranked = useMemo(() => candidates.map((player, sourceIndex) => ({
-    player, sourceIndex, result: scoreRole(player, role)
-  })).sort((a, b) => (b.result.score ?? -1) - (a.result.score ?? -1)
-    || b.result.coverage - a.result.coverage || a.sourceIndex - b.sourceIndex), [candidates, role]);
+  const query=useNativeScout<'roles'>(native,enabled&&native?{kind:'roles',ids:candidates.map(p=>p.id),roleId:role.id,referenceId}:null);
+  const byId=useMemo(()=>new Map(players?.map(p=>[p.id,p])??[]),[players]);
+  const browserReference=referenceId?byId.get(referenceId)??null:null;
+  const browserReferenceResult=useMemo(()=>browserReference?scoreRole(browserReference,role):null,[browserReference,role]);
+  const browserRanked=useMemo(()=>candidates.flatMap((identity,sourceIndex)=>{
+    const player=byId.get(identity.id);
+    return player?[{player,sourceIndex,result:scoreRole(player,role)}]:[];
+  }).sort((a,b)=>(b.result.score??-1)-(a.result.score??-1)||b.result.coverage-a.result.coverage||a.sourceIndex-b.sourceIndex),[candidates,byId,role]);
+  const ranked=native?query.data?.rows??[]:browserRanked;
+  const reference=native?query.data?.reference?.player??null:browserReference;
+  const referenceResult=native?query.data?.reference?.result??null:browserReferenceResult;
 
   const range = reportPage(ranked.length, page, 12);
 
@@ -56,10 +66,11 @@ function ScoutRoleComparison({ candidates, players, selected, onSelectPlayer }: 
           <p>{t('Missing:')} {referenceResult.missing.map(attribute => t(ATTRIBUTE_LABELS[attribute])).join(', ') || t('None')}</p>
         </details>
         <Button variant="quiet" onClick={() => setReferenceId(null)}>{t('Clear reference player')}</Button>
-      </div> : <p>{t('View a player from this export and set them as the reference to compare shortlist scores.')}</p>}
+      </div> : (referenceId ? <Button variant="quiet" onClick={()=>setReferenceId(null)}>{t('Clear reference player')}</Button> : <p>{t('View a player from this export and set them as the reference to compare shortlist scores.')}</p>)}
     </div>
     {reference && <p className="module-disclaimer">{t('Score differences are provisional points on the selected role heuristic. Both players must have at least 65% weighted attribute coverage. Different observed inputs may affect comparability.')}</p>}
-    <div className="scout-role-compare__scroll">
+    <NativeScoutStatus {...query}/>
+    {(!native || query.data) && <div className="scout-role-compare__scroll">
       <table aria-label={t('Candidate role-fit ranking')}>
         <thead><tr>
           <th scope="col">{t('Rank')}</th>
@@ -88,7 +99,7 @@ function ScoutRoleComparison({ candidates, players, selected, onSelectPlayer }: 
           <td><Button variant="quiet" onClick={() => onSelectPlayer(player.id)}>{t('View scouting report')}</Button></td>
         </tr>)}</tbody>
       </table>
-    </div>
+    </div>}
     <ReportPagination label={t('Candidate ranking page')} range={range} onChange={setPage}/>
   </section>;
 }

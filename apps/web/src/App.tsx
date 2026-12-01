@@ -891,13 +891,13 @@ export default function App() {
         {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') ? 'workspace' : undefined}>
           {nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') && <div className="page-title">
             <h1>{t(view === 'saves' ? 'Save Library' : view === 'players' ? 'Player Lab' : 'Classic Editor')}</h1>
-            {view === 'players' && <p>{t('Native browsing, role analysis and player development are available. Recruitment migration is still in progress.')}</p>}
+            {view === 'players' && <p>{t('Native browsing, role analysis, player development and recruitment are available.')}</p>}
             {view === 'editor' && <p>{t('Use the shared native browser to stage Editor drafts. Native writing is disabled.')}</p>}
           </div>}
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
             selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen}
             legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
-            browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'} onBrowse={openSaves}/></Suspense>
+            browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'} onBrowse={openSaves} onOpenSquad={openSquad}/></Suspense>
         </div>}
         {nativeSelection && view !== 'saves' && view !== 'editor' && view !== 'players' && view !== 'squad' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}

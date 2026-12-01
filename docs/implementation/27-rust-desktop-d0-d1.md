@@ -659,3 +659,35 @@ One Linux x64 Release run per synthetic career size, extending the existing read
 | 150,000 | 34.20 | 8,919 | 102,428 | 215,216 | 4.009 |
 
 150k Rust-only end RSS 100.03 MiB, HWM 210.17 MiB. No WebView2/GPU, startup or whole-process-tree measurement. Independent real careers and storage (D2), recruitment/scouting and remaining native workbench consumers/storage (D3), safe writer (D4), independent exact-build certification/consent (D5) and installed Windows resource/package acceptance (D6) remain pending. Direct writer remains disabled.
+
+## D3 — native Recruitment and Scouting (PR #137)
+
+- MH-12 selected-player recruitment contribution, bounded shortlist, role comparison/reference and club-group/slot trial now run in Rust. Four tagged read-only requests (`shortlist`, `roles`, `contribution`, `club`) use one revisioned selection with exact source-prefixed IDs and at most 50 unique candidates. Managed-club or whole-career contribution uses the same optimizer and two-plan scan. A club trial validates the selected club UID and candidate membership, considers only the observed source group, and evaluates an outside candidate without importing another career or writing a draft. No duplicate full roster, decode or new runtime dependency.
+- `crates/domain/src/recruitment.rs` and the native session adapter reuse canonical formation/role slots, role evidence, complete/incomplete XI, unique assignments, actual role-fit delta and internal/candidate depth. Applied public Editor attributes affect the shared native projection; pending preview does not, and Realism never evaluates staged values or private CA/PA. Unknown inputs and infeasible XI remain explicit. No verified fees, wages, registration, fitness, acquisition recommendation or predicted match outcome.
+- One Tauri command, narrowly allowlisted; strict renderer contract validates the request echo, revision/mode, exact keys, source IDs, role evidence, solution/slot structure and comparison consistency. UI suppresses stale results and allows retry. Existing Recruitment Preview, Scouting Shortlist, role comparison and club scenario UI are reused, with ID-based native club paging/search, shared editor/Player Lab report navigation, VI/EN and responsive layout; no client-side career optimizer for a native selected save.
+- Shortlist storage keeps the existing bounded schema and CSV safety, with a separate native WebView localStorage key for the exact full save SHA-256. Stores only IDs, source digest and metadata, no player attributes, private data or original binary. Existing browser records remain untouched. Native filesystem persistence, file dialogs and migration of pre-existing browser libraries are pending. No original .fm write; all 27 modules remain tracked and no acceptance state is promoted.
+
+### Verification (implementation, not combined Release CI)
+
+The preceding interrupted worktree was not published and was removed by the transient environment. This implementation was reconstructed from the previous implementation context on parent `75ef258`; the following are fresh checks on the reconstructed code, not reused test results.
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked -p managerhub-domain -p managerhub-fm-save -p managerhub-save-session` | PASS 41 tests, including 24 decoded session differential tests. 670 decoded native scout results matched the TypeScript baseline and strict wire parser; invalid/duplicate/over-limit IDs, unknown roles/clubs, stale selection, staged attributes vs pending/Realism isolation and original-file integrity exercised. Previous optimizer, tactical, set-piece and draft parity retained. |
+| `cargo fmt --all -- --check`; core Clippy `--all-targets -- -D warnings` | PASS. |
+| `npm run check`; `npm run lint`; `npm run format:check` | PASS 399 Vitest, 140 Node, typecheck/build, lint and formatting. Initial static assets 424.4/450 KiB raw, 130.9/150 KiB gzip-sum. |
+| Targeted Playwright native session desktop/mobile and three browser shortlist regression cases | PASS 5/5, Linux Chromium 131 extracted fallback, native renderer mock with independent actual Rust/TS parity. Includes contribution scope, shortlist save/restore/CSV, reference comparison, existing-member trial rejection, legacy outside-candidate trial and old-source disposal. Desktop/mobile screenshots reviewed. Installed Windows/WebView2 is not established. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+| `node scripts/local-ci.mjs --profile release --list` | All 16 stages retained. Combined release remains deferred. |
+
+### Rust-only benchmark
+
+One Linux x64 Release run for each synthetic career size. 100 repetitions of 50-player shortlist and fixed-role/reference comparisons; three repetitions each of whole-career contribution and club trial incl. depth. Mean core time in ms; RSS/HWM from /proc/self/status, CPU user+system of the entire benchmark. Concurrent validation work means these are observations, not controlled before/after, installed application or IPC latency.
+
+| Players | Shortlist ms | Role comparison ms | Contribution all ms | Club trial ms | RSS KiB | HWM KiB | CPU s |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 0.373 | 0.063 | 18.643 | 10.173 | 13,508 | 16,264 | 1.292 |
+| 50,000 | 0.310 | 0.099 | 161.333 | 55.221 | 59,280 | 70,660 | 2.266 |
+| 150,000 | 0.221 | 0.140 | 337.048 | 185.157 | 106,428 | 215,324 | 5.683 |
+
+150k serialized responses: shortlist 10,745 bytes, roles 31,506, contribution 7,762, club 33,700. Real-career and native storage acceptance (D2), saved lineup library/remaining D3 consumers, safe writer (D4), exact-build certification and explicit consent (D5), installed Windows/resource/package acceptance (D6) remain pending.

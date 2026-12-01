@@ -533,6 +533,53 @@ fn main() {
         .max()
         .unwrap();
     println!("set_piece_mean_us={set_piece_us:.2} set_piece_max_bytes={set_piece_bytes}");
+    let selection = session.selected().unwrap();
+    let source = &selection.source.sha256[..12];
+    let ids: Vec<_> = session
+        .page(&revision, EntityKind::Player, 0, 50)
+        .unwrap()
+        .records
+        .iter()
+        .map(|row| format!("{source}:{}", row.uid))
+        .collect();
+    let candidate = ids[1].clone();
+    use managerhub_save_session::{Formation, ScoutRequest};
+    for (label, repeats) in [
+        ("shortlist", 100),
+        ("roles", 100),
+        ("contribution_all", 3),
+        ("club_trial", 3),
+    ] {
+        let request = || match label {
+            "shortlist" => ScoutRequest::Shortlist { ids: ids.clone() },
+            "roles" => ScoutRequest::Roles {
+                ids: ids.clone(),
+                role_id: "advanced-forward".into(),
+                reference_id: Some(candidate.clone()),
+            },
+            "contribution_all" => ScoutRequest::Contribution {
+                player_id: candidate.clone(),
+                club_uid: None,
+                formation: Formation::FourThreeThree,
+            },
+            _ => ScoutRequest::Club {
+                ids: ids.clone(),
+                club_uid,
+                formation: Formation::FourThreeThree,
+                slot_id: "gk".into(),
+                candidate_id: Some(candidate.clone()),
+            },
+        };
+        let start = Instant::now();
+        for _ in 0..repeats {
+            std::hint::black_box(session.scout(&revision, request()).unwrap());
+        }
+        let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(repeats);
+        let bytes = serde_json::to_vec(&session.scout(&revision, request()).unwrap())
+            .unwrap()
+            .len();
+        println!("scout_{label}_ms={ms:.3} scout_{label}_bytes={bytes}");
+    }
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

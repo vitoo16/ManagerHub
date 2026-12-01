@@ -4,10 +4,11 @@ import { Button } from '@managerhub/ui';
 import { formatCurrencyGbp } from '../format-save-values';
 import NativePersonProfile from './NativePersonProfile';
 import type { DecodedSaveMode } from '@managerhub/domain/fm2013-offline';
-import type { NativeEntityKind } from './native-contract';
+import type { NativeEntityKind, NativeSourceSelection } from './native-contract';
 import type { NativeEntityDetail, NativeOrganizationDetail } from './native-entity-contract';
-import { nativeSelection, nativeSelectionError } from './native-transport';
+import { nativeSelection,nativeSelectionError,retryNativeRead } from './native-transport';
 
+const RecruitmentPreviewPanel=lazy(()=>import('../player-lab/components/RecruitmentPreviewPanel'));
 const NativeDevelopmentPanel = lazy(() => import('./NativeDevelopmentPanel'));
 const NativeDraftEditor = lazy(() => import('./NativeDraftEditor'));
 
@@ -62,19 +63,20 @@ function organizationFacts(detail: NativeOrganizationDetail, t: (key: string) =>
   }
 }
 
-export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUid, onManageClub, onBrowseClub, onApplyDraft, onClose }: {
+export default function NativeEntityProfile({ selection,onOpenSquad,id,kind,uid,mode,managedClubUid, onManageClub, onBrowseClub, onApplyDraft, onClose }: {
+  readonly selection:NativeSourceSelection; readonly onOpenSquad:()=>void;
   readonly id: string; readonly kind: NativeEntityKind; readonly uid: number; readonly mode: DecodedSaveMode;
   readonly onApplyDraft: (token: string) => void;
   readonly managedClubUid: number | null; readonly onManageClub: (uid: number) => void; readonly onBrowseClub: (uid: number, kind: 'player' | 'staff' | 'team') => void; readonly onClose: () => void;
 }) {
   const { t } = useTranslation();
   const [showDraft, setShowDraft] = useState(false);
-  const [development, setDevelopment] = useState(false);
+  const [tab,setTab]=useState<'profile'|'development'|'recruitment'>('profile');
   const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
-    void nativeSelection.detail(id, kind, uid, mode).then(result => {
+    void retryNativeRead(()=>nativeSelection.detail(id,kind,uid,mode),()=>current).then(result => {
       if (current) setDetail(result);
     }).catch(err => {
       if (current) setError(nativeSelectionError(err));
@@ -97,10 +99,16 @@ export default function NativeEntityProfile({ id, kind, uid, mode, managedClubUi
     {error && <p role="alert">{t(error)}</p>}
     {!error && !active && <p role="status">{t('Loading native profile…')}</p>}
     {active?.kind === 'player' && <nav className="native-person-tabs" aria-label={t('Player profile')}>
-      <Button aria-pressed={!development} variant={!development ? 'primary' : 'quiet'} onClick={() => setDevelopment(false)}>{t('Profile')}</Button>
-      <Button aria-pressed={development} variant={development ? 'primary' : 'quiet'} onClick={() => {setShowDraft(false);setDevelopment(true);}}>{t('Development')}</Button>
+      <Button aria-pressed={tab==='profile'} variant={tab==='profile'?'primary':'quiet'} onClick={()=>setTab('profile')}>{t('Profile')}</Button>
+      <Button aria-pressed={tab==='development'} variant={tab==='development'?'primary':'quiet'} onClick={()=>{setShowDraft(false);setTab('development');}}>{t('Development')}</Button>
+      <Button aria-pressed={tab==='recruitment'} variant={tab==='recruitment'?'primary':'quiet'} onClick={()=>{setShowDraft(false);setTab('recruitment');}}>{t('Recruitment assessment')}</Button>
     </nav>}
-    {active?.kind === 'player' && development ? <Suspense fallback={<p role="status">{t('Calculating development scenario…')}</p>}>
+    {active?.kind==='player'&&tab==='recruitment'?<Suspense fallback={<p role="status">{t('Calculating native scouting report…')}</p>}>
+      <RecruitmentPreviewPanel native={selection} onOpenSquad={onOpenSquad} player={{
+        id:selection.source.sha256.slice(0,12)+':'+uid,name:active.record.identity.name??active.record.fullName,
+        clubUid:active.record.identity.clubUid,club:active.record.clubName,age:active.record.calendarAge,position:active.record.positionSummary
+      }}/>
+    </Suspense>:active?.kind==='player'&&tab==='development'? <Suspense fallback={<p role="status">{t('Calculating development scenario…')}</p>}>
       <NativeDevelopmentPanel id={active.id} mode={active.mode} player={active.record}/>
     </Suspense> : <>
     {active && mode === 'editor' && (active.kind === 'player' || active.kind === 'staff' || active.kind === 'club' || active.kind === 'stadium') && <details onToggle={event => setShowDraft(event.currentTarget.open)}>

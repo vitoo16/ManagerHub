@@ -6,6 +6,7 @@ pub mod drafts;
 
 pub mod development;
 pub mod rca;
+pub mod recruitment;
 pub mod set_piece;
 pub mod squad;
 pub mod tactical;

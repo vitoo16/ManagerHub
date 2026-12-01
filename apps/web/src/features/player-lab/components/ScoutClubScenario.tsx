@@ -5,9 +5,17 @@ import {
   type FormationId, type PlayerExport, type ScoutSlotCandidateStatus, type SquadSolution
 } from '@managerhub/domain';
 
+import type { NativeSourceSelection } from '../../native-desktop/native-contract';
+import type { ScoutIdentity } from '../../native-desktop/native-scout-contract';
+import { useNativeScout } from '../../native-desktop/useNativeScout';
+import NativeScoutClubPicker from '../../native-desktop/NativeScoutClubPicker';
+import NativeScoutStatus from '../../native-desktop/NativeScoutStatus';
+
 type Props = {
-  players: readonly PlayerExport[];
-  candidates: readonly PlayerExport[];
+  players?: readonly PlayerExport[];
+  native?: NativeSourceSelection;
+  enabled?: boolean;
+  candidates: readonly ScoutIdentity[];
 };
 
 const formationOptions = Object.keys(FORMATIONS) as FormationId[];
@@ -21,37 +29,48 @@ const slotStatusLabels: Record<ScoutSlotCandidateStatus, string> = {
   eligible: 'Role fit'
 };
 
-function ScoutClubScenario({ players, candidates }: Props) {
+function ScoutClubScenario({ players, candidates, native, enabled = true }: Props) {
   const { t } = useTranslation();
-  const [club, setClub] = useState('');
+  const [club,setClub]=useState('');
+  const [nativeClub,setNativeClub]=useState<number|null>(native?.context.managedClub?.uid??null);
   const [candidateId, setCandidateId] = useState('');
   const [formation, setFormation] = useState<FormationId>('4-3-3');
   const [slotId, setSlotId] = useState('st');
-  const clubs = useMemo(() => [...new Set(players.flatMap(player => player.club ? [player.club] : []))]
+  const clubs = useMemo(() => [...new Set((players ?? []).flatMap(player => player.club ? [player.club] : []))]
     .sort((a, b) => a.localeCompare(b)), [players]);
   const validClub = clubs.includes(club) ? club : '';
   const validSlotId = FORMATIONS[formation].find(slot => slot.id === slotId)?.id ?? 'gk';
   const validCandidateId = candidates.some(candidate => candidate.id === candidateId) ? candidateId : '';
-  const scenario = useMemo(() => validClub && validCandidateId
+  const browserScenario = useMemo(() => players && validClub && validCandidateId
     ? assessScoutClubScenario(players, validClub, validCandidateId, formation) : null,
     [players, validClub, validCandidateId, formation]);
-  const slotNeed = useMemo(() => validClub
+  const browserSlotNeed = useMemo(() => players && validClub
     ? compareScoutCandidatesForSlot(players, validClub, formation, validSlotId,
       candidates.map(candidate => candidate.id), validCandidateId)
     : null, [players, validClub, formation, validSlotId, candidates, validCandidateId]);
+  const query=useNativeScout<'club'>(native,enabled&&native&&nativeClub!==null?{
+    kind:'club',ids:candidates.map(p=>p.id),clubUid:nativeClub,formation,slotId:validSlotId,candidateId:validCandidateId||null
+  }:null);
+  const scenario=native?query.data?.scenario??null:browserScenario;
+  const slotNeed=useMemo(()=>{
+    if(!native)return browserSlotNeed;
+    const need=query.data?.slotNeed;
+    return need?{...need,candidates:[...need.candidates].sort((a,b)=>(b.roleFit??-1)-(a.roleFit??-1)||
+      a.name.localeCompare(b.name)||a.candidateId.localeCompare(b.candidateId))}:null;
+  },[native,browserSlotNeed,query.data]);
   const role = ROLE_PROFILES.find(item => item.id === scenario?.candidateAssignment?.slot.roleId);
 
   return <section className="scout-club-scenario" aria-label={t('Club-group recruitment scenario')}>
     <h3>{t('Club-group recruitment scenario')}</h3>
-    <p className="module-disclaimer">{t('Select an observed Club group and an outside candidate from this same export. ManagerHub recomputes a hypothetical best-fit XI using declared positions and observed attributes. The export may omit club players or transfers. Fitness, fees, wages and registration are unknown.')}</p>
-    {clubs.length === 0 ? <p>{t('No Club values were observed in this export. A club-group comparison is unavailable.')}</p> : <>
+    <p className="module-disclaimer">{t(native ? 'Select a club UID and an outside candidate from this same save. ManagerHub recomputes a hypothetical best-fit XI using declared positions and observed attributes. Fitness, fees, wages and registration are not evaluated.' : 'Select an observed Club group and an outside candidate from this same export. ManagerHub recomputes a hypothetical best-fit XI using declared positions and observed attributes. The export may omit club players or transfers. Fitness, fees, wages and registration are unknown.')}</p>
+    {!native && clubs.length === 0 ? <p>{t('No Club values were observed in this export. A club-group comparison is unavailable.')}</p> : <>
       <div className="scout-club-scenario__selectors">
-        <label htmlFor="scout-club">{t('Observed club group')}
+        {native ? <NativeScoutClubPicker selected={native} clubUid={nativeClub} onChange={setNativeClub} enabled={enabled}/> : <label htmlFor="scout-club">{t('Observed club group')}
           <select id="scout-club" value={validClub} onChange={event => setClub(event.target.value)}>
             <option value="">{t('Choose a club group')}</option>
             {clubs.map(name => <option key={name} value={name}>{name}</option>)}
           </select>
-        </label>
+        </label>}
         <label htmlFor="scout-club-candidate">{t('Shortlisted candidate')}
           <select id="scout-club-candidate" value={validCandidateId} onChange={event => setCandidateId(event.target.value)}>
             <option value="">{t('Choose a candidate')}</option>
@@ -64,7 +83,7 @@ function ScoutClubScenario({ players, candidates }: Props) {
           </select>
         </label>
       </div>
-      {slotNeed && <section className="scout-slot-need" aria-label={t('Shortlist comparison by squad slot')}>
+      {(slotNeed || nativeClub !== null) && <section className="scout-slot-need" aria-label={t('Shortlist comparison by squad slot')}>
         <div className="scout-slot-need__heading">
           <h4>{t('Shortlist comparison by squad slot')}</h4>
           <label htmlFor="scout-need-slot">{t('Selected position:')}
@@ -75,6 +94,8 @@ function ScoutClubScenario({ players, candidates }: Props) {
             </select>
           </label>
         </div>
+        <NativeScoutStatus {...query}/>
+        {slotNeed && <>
         <p>{t('Observed incumbent')}: <strong>{slotNeed.incumbent
           ? `${slotNeed.incumbent.name} · ${slotNeed.incumbent.roleScore}/100`
           : t('No complete observed XI for this formation')}</strong></p>
@@ -141,6 +162,7 @@ function ScoutClubScenario({ players, candidates }: Props) {
                 onClick={() => setCandidateId(candidate.candidateId)}>{t('Try in XI')}</button></td>
             </tr>)}</tbody>
           </table></div>}
+        </>}
       </section>}
       {scenario && <div className="scout-club-scenario__results" role="status" aria-live="polite">
         <p>{t('{{count}} players observed for this club group', { count: scenario.clubPlayerCount })}</p>

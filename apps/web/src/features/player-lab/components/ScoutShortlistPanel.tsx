@@ -9,6 +9,10 @@ import {
 } from '@managerhub/domain';
 import { Button, Icon, SectionTabs, Surface } from '@managerhub/ui';
 import { downloadContent } from '../../../download-content';
+import type { NativeSourceSelection } from '../../native-desktop/native-contract';
+import { nativeScoutCsv, nativeScoutStorageKey, restoreNativeScout, saveNativeScout } from '../../native-desktop/native-scout-storage';
+import { useNativeScout } from '../../native-desktop/useNativeScout';
+import NativeScoutStatus from '../../native-desktop/NativeScoutStatus';
 const ScoutRoleComparison = lazy(() => import('./ScoutRoleComparison'));
 const ScoutClubScenario = lazy(() => import('./ScoutClubScenario'));
 
@@ -20,16 +24,15 @@ const SHORTLIST_SECTIONS = [
 type ShortlistSection = typeof SHORTLIST_SECTIONS[number]['id'];
 const CANDIDATES_PER_PAGE = 8;
 
-type Props = {
-  dataset: PlayerDataset;
-  selected: PlayerExport | null;
+type Props = ({dataset:PlayerDataset;native?:never}|{native:NativeSourceSelection;dataset?:never}) & {
+  selected:Pick<PlayerExport,'id'>|null;
   candidateIds: readonly string[];
   setCandidateIds: Dispatch<SetStateAction<string[]>>;
   onSelectPlayer: (id: string) => void;
 };
 
 /** All persistence is an explicit user action. Changing the imported roster remounts this panel. */
-function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds, onSelectPlayer }: Props) {
+function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandidateIds, onSelectPlayer }: Props) {
   const { t } = useTranslation();
   const sectionId = useId();
   const [section, setSection] = useState<ShortlistSection>('candidates');
@@ -45,15 +48,17 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
   }, []);
 
   const playerById = useMemo(
-    () => new Map(dataset.players.map(player => [player.id, player] as const)),
-    [dataset.players]
+    () => new Map(dataset?.players.map(player => [player.id, player] as const) ?? []),
+    [dataset]
   );
-  const candidates = useMemo(() => candidateIds.flatMap(id => {
+  const browserCandidates = useMemo(() => candidateIds.flatMap(id => {
     const candidate = playerById.get(id);
     return candidate ? [candidate] : [];
   }), [candidateIds, playerById]);
+  const query=useNativeScout<'shortlist'>(native,native?{kind:'shortlist',ids:candidateIds}:null);
+  const candidates=native?query.data?.rows.map(row=>row.player)??[]:browserCandidates;
   const selectedAlready = selected !== null && candidateIds.includes(selected.id);
-  const activeSection = candidates.length > 0 ? section : 'candidates';
+  const activeSection = candidateIds.length > 0 ? section : 'candidates';
   const range = reportPage(candidates.length, candidatePage, CANDIDATES_PER_PAGE);
   const openSection = (next: ShortlistSection) => {
     setSection(next);
@@ -77,24 +82,27 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
   const save = useCallback(async () => {
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
-      const record = await createSavedScoutShortlist(dataset, candidateIds);
-      localStorage.setItem(SCOUT_SHORTLIST_STORAGE_PREFIX + record.rosterSha256, JSON.stringify(record));
-      if (mountedRef.current) setNotice('Shortlist saved on this browser for this exact player export.');
+      if(native) await saveNativeScout(native,candidateIds);
+      else if(dataset){
+        const record=await createSavedScoutShortlist(dataset,candidateIds);
+        localStorage.setItem(SCOUT_SHORTLIST_STORAGE_PREFIX+record.rosterSha256,JSON.stringify(record));
+      }
+      if (mountedRef.current) setNotice(native?'Shortlist saved on this device for this exact save.':'Shortlist saved on this browser for this exact player export.');
     } catch {
       if (mountedRef.current) setNotice('Could not save shortlist. Check browser storage permissions.');
     } finally { if (mountedRef.current) setBusy(false); }
-  }, [dataset, candidateIds]);
+  }, [dataset,native,candidateIds]);
 
   const restore = useCallback(async () => {
     setBusy(true); setNotice(null); setConfirmForget(false);
     try {
-      const key = await scoutShortlistStorageKey(dataset);
+      const key = native ? nativeScoutStorageKey(native) : await scoutShortlistStorageKey(dataset!);
       const raw = localStorage.getItem(key);
       if (raw === null) {
         if (mountedRef.current) setNotice('No saved shortlist exists for this player export.');
         return;
       }
-      const saved = await restoreSavedScoutShortlist(raw, dataset);
+      const saved = native ? await restoreNativeScout(native,raw) : await restoreSavedScoutShortlist(raw,dataset!);
       if (mountedRef.current) {
         setCandidateIds([...saved.playerIds]);
         setNotice('Saved shortlist restored.');
@@ -102,12 +110,12 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
     } catch {
       if (mountedRef.current) setNotice('Saved shortlist is invalid or unavailable. Current selections were not changed.');
     } finally { if (mountedRef.current) setBusy(false); }
-  }, [dataset, setCandidateIds]);
+  }, [dataset,native,setCandidateIds]);
 
   const forget = useCallback(async () => {
     setBusy(true); setNotice(null);
     try {
-      localStorage.removeItem(await scoutShortlistStorageKey(dataset));
+      localStorage.removeItem(native?nativeScoutStorageKey(native):await scoutShortlistStorageKey(dataset!));
       if (mountedRef.current) setNotice('Saved shortlist removed. Current selections remain available in this session.');
     } catch {
       if (mountedRef.current) setNotice('Could not remove saved shortlist from browser storage.');
@@ -117,18 +125,20 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
         setConfirmForget(false);
       }
     }
-  }, [dataset]);
+  }, [dataset,native]);
 
   const exportCsv = useCallback(() => {
     if (!candidateIds.length) return;
     setNotice(null);
     try {
-      downloadContent(createScoutShortlistCsv(dataset, candidateIds), 'text/csv;charset=utf-8', scoutShortlistFilename(dataset.fileName));
+      if(native&&!query.data)return;
+      downloadContent(native?nativeScoutCsv(native,query.data!.rows):createScoutShortlistCsv(dataset!,candidateIds),
+        'text/csv;charset=utf-8',scoutShortlistFilename(native?.source.fileName??dataset!.fileName));
       setNotice('Shortlist CSV prepared. Scores are provisional role-fit heuristics, not CA/PA or transfer values.');
     } catch {
       setNotice('Could not export shortlist. Current selections are unchanged.');
     }
-  }, [dataset, candidateIds]);
+  }, [dataset,native,candidateIds,query.data]);
 
   return <Surface className="scout-shortlist" role="region" aria-label={t('Scouting shortlist')}>
     <div className="scout-shortlist__heading">
@@ -145,7 +155,7 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
       </Button>
       <Button disabled={busy} onClick={() => void save()}>{t('Save shortlist locally')}</Button>
       <Button variant="quiet" disabled={busy} onClick={() => void restore()}>{t('Restore saved shortlist')}</Button>
-      <Button variant="quiet" disabled={busy || !candidateIds.length} onClick={exportCsv}>
+      <Button variant="quiet" disabled={busy || !candidateIds.length || (!!native&&!query.data)} onClick={exportCsv}>
         <Icon name="download" size={14}/>{t('Export shortlist CSV')}
       </Button>
       {confirmForget ? <>
@@ -156,26 +166,28 @@ function ScoutShortlistPanel({ dataset, selected, candidateIds, setCandidateIds,
       </Button>}
     </div>
     <SectionTabs<ShortlistSection> id={sectionId} label={t('Shortlist sections')}
-      items={SHORTLIST_SECTIONS.filter(item => candidates.length > 0 || item.id === 'candidates').map(item => ({ ...item, label: t(item.label) }))}
+      items={SHORTLIST_SECTIONS.filter(item => candidateIds.length > 0 || item.id === 'candidates').map(item => ({ ...item, label: t(item.label) }))}
       active={activeSection} onChange={openSection}/>
     <div className="scout-shortlist__panel" role="tabpanel" id={sectionId + '-panel'}
       aria-labelledby={sectionId + '-tab-' + activeSection}>
+      {activeSection !== 'candidates' && <NativeScoutStatus {...query}/>}
       {activeSection === 'candidates' && <>
+    <NativeScoutStatus {...query}/>
     {candidates.length ? <ul className="scout-shortlist__candidates">
       {candidates.slice(range.start, range.end).map(candidate => <li key={candidate.id}>
         <div><strong>{candidate.name}</strong><small>{candidate.position ?? t('Unknown position')} · {candidate.club ?? t('Unknown club')}</small></div>
         <Button variant="quiet" onClick={() => onSelectPlayer(candidate.id)}>{t('View scouting report')}</Button>
       </li>)}
-    </ul> : <p className="scout-shortlist__empty">{t('No candidates selected. Choose a player from the list, then add them here.')}</p>}
+    </ul> : !query.loading&&!query.error&&<p className="scout-shortlist__empty">{t('No candidates selected. Choose a player from the list, then add them here.')}</p>}
         <ReportPagination label={t('Shortlist page')} range={range} onChange={setCandidatePage}/>
       </>}
       <Suspense fallback={<p role="status">{t('Loading…')}</p>}>
         {candidates.length > 0 && visited.has('roles') && <div hidden={activeSection !== 'roles'}>
-          <ScoutRoleComparison candidates={candidates} players={dataset.players}
+          <ScoutRoleComparison candidates={candidates} players={dataset?.players} native={native} enabled={activeSection==='roles'}
             selected={selected} onSelectPlayer={onSelectPlayer}/>
         </div>}
         {candidates.length > 0 && visited.has('club') && <div hidden={activeSection !== 'club'}>
-          <ScoutClubScenario players={dataset.players} candidates={candidates}/>
+          <ScoutClubScenario players={dataset?.players} native={native} enabled={activeSection==='club'} candidates={candidates}/>
         </div>}
       </Suspense>
     </div>

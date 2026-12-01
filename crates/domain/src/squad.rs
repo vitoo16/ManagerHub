@@ -23,7 +23,7 @@ pub struct Slot {
     pub id: String,
     label: String,
     pub position: String,
-    pub(crate) role_id: String,
+    pub role_id: String,
     pub(crate) row: i8,
     pub(crate) column: u8,
 }
@@ -453,9 +453,9 @@ fn match_slots(m: usize, cost: impl Fn(usize, usize) -> i32) -> Option<[usize; X
 #[serde(rename_all = "camelCase")]
 pub struct Comparison {
     comparable: bool,
-    changed_slots: Option<usize>,
+    pub changed_slots: Option<usize>,
     changed_players: Option<usize>,
-    role_fit_delta: Option<f64>,
+    pub role_fit_delta: Option<f64>,
     explanation: &'static str,
 }
 
