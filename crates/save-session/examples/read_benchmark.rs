@@ -607,6 +607,7 @@ fn main() {
         println!("scout_{label}_ms={ms:.3} scout_{label}_bytes={bytes}");
     }
     use managerhub_domain::club_planning::{Assumptions, Decision};
+    use managerhub_domain::club_strategy::ContinuityCriteria;
     use managerhub_save_session::ClubPlanningRequest;
     let outside_uid = candidate.split_once(':').unwrap().1.parse().unwrap();
     for (label, request, repeats) in [
@@ -633,6 +634,32 @@ fn main() {
                 query: "not-an-observed-player".into(),
             },
             20,
+        ),
+        (
+            "youth",
+            ClubPlanningRequest::Youth {
+                formation: Formation::FourThreeThree,
+                max_age: 23,
+                offset: 0,
+            },
+            3,
+        ),
+        (
+            "continuity",
+            ClubPlanningRequest::Continuity {
+                plan: managerhub_save_session::SquadPlan {
+                    formation: Formation::FourThreeThree,
+                    locked_slots: Default::default(),
+                    excluded_player_ids: vec![],
+                },
+                criteria: ContinuityCriteria {
+                    years: 1,
+                    max_age: 45,
+                    maximum_weekly_wage_gbp: Some(10000),
+                    minimum_average_fit: 60,
+                },
+            },
+            3,
         ),
         (
             "buy",

@@ -4,6 +4,8 @@ import type { FormationId } from '@managerhub/domain/squad-optimizer';
 import type { DecodedSaveClub } from '@managerhub/domain/fm2013-offline';
 import { exactKeys, integer, record, signedId, text, type NativeSourceSelection } from './native-contract';
 import { validSolution } from './native-squad-contract';
+import { parseNativeYouth, parseNativeContinuity, type YouthRequest, type ContinuityRequest,
+  type NativeYouthReport, type NativeContinuityReport } from './native-club-strategy-contract';
 
 export const CONTRACT_PAGE_SIZE = 15;
 export const TRANSFER_SEARCH_LIMIT = 24;
@@ -11,6 +13,7 @@ export type ContractFinance = Pick<DecodedSaveClub, 'financeType'|'balanceGbp'|'
   'transferBudgetSeasonGbp'|'weeklyWageBillGbp'|'weeklyWageBudgetGbp'>;
 
 export type ClubPlanningRequest =
+  | YouthRequest | ContinuityRequest
   | {kind:'runway';offset:number;weeks:number}
   | {kind:'search';decision:TransferDecision;query:string}
   | {kind:'transfer';uid:number;formation:FormationId;assumptions:TransferAssumptions};
@@ -18,6 +21,8 @@ export interface TransferCandidate {
   uid:number;displayName:string;clubUid:number|null;clubName:string|null;wage:number|null;isLoanedIn:boolean;
 }
 export interface ClubPlanningResults {
+  youth: NativeYouthReport;
+  continuity: NativeContinuityReport;
   runway: ReturnType<typeof buildClubContractRunway> & {finance:ContractFinance;total:number;flatWageCost:number|null};
   search: TransferCandidate[];
   transfer: {financial:NonNullable<ReturnType<typeof evaluateTransferAssumptions>>;lineup:NonNullable<ReturnType<typeof compareTransferLineup>>};
@@ -27,7 +32,7 @@ const fail=()=>{throw new Error('Malformed native club planning response');};
 const maybeInteger=(v:unknown,min=-Number.MAX_SAFE_INTEGER,max=Number.MAX_SAFE_INTEGER)=>
   v===null||integer(v,min,max);
 function same(a:unknown,b:unknown):boolean {
-  return a===b||(record(a)&&record(b)&&exactKeys(a,Object.keys(b))&&Object.keys(b).every(k=>same(a[k],b[k])));
+  return a===b||(Array.isArray(a)&&Array.isArray(b)?a.length===b.length&&a.every((item,i)=>same(item,b[i])):record(a)&&record(b)&&exactKeys(a,Object.keys(b))&&Object.keys(b).every(k=>same(a[k],b[k])));
 }
 const financeKeys=['balanceGbp','transferBudgetGbp','transferBudgetSeasonGbp','weeklyWageBillGbp','weeklyWageBudgetGbp'] as const;
 function validFinance(v:unknown):v is ContractFinance {
@@ -51,6 +56,8 @@ export function parseNativeClubPlanning(value:unknown,selected:NativeSourceSelec
   if(!club||!record(value)||!exactKeys(value,['id','mode','clubUid','request','data'])||value.id!==selected.id||
     value.mode!==selected.context.mode||value.clubUid!==club.uid||!same(value.request,request))return fail();
   const data=value.data,total=club.playerCount;
+  if(request.kind==='youth')return parseNativeYouth(data,selected,request);
+  if(request.kind==='continuity')return parseNativeContinuity(data,selected,request);
   if(request.kind==='runway'){
     if(!record(data)||!exactKeys(data,['finance','total','rows','knownWage','missingWage','missingExpiry','totalPlayerWage',
       'expiringWithinYear','expired','flatWageCost'])||!validFinance(data.finance)||data.total!==total||

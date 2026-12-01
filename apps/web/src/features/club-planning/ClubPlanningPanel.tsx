@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
 import type { PlayerDataset, SquadPlanConfig, SquadSolution } from '@managerhub/domain';
 import { SectionTabs, Surface } from '@managerhub/ui';
+import type { NativeSourceSelection } from '../native-desktop/native-contract';
 import { ContractRunway } from './ContractRunway';
 import { TransferScenario } from './TransferScenario';
 import { YouthPipeline } from './YouthPipeline';
@@ -15,30 +16,49 @@ import './club-planning.css';
 
 const SECTIONS = [{ id: 'contracts', label: 'Contract runway & finances' }, { id: 'transfer', label: 'Transfer what-if' }, { id: 'youth', label: 'Youth pipeline' }, { id: 'succession', label: 'Succession and club strategy' }] as const;
 type Section = typeof SECTIONS[number]['id'];
-interface Props {
-  readonly database: DecodedSaveDatabase | null;
-  readonly clubUid: number | null;
-  readonly dataset: PlayerDataset;
+type Props = {
   readonly plan: SquadPlanConfig;
   readonly solution: SquadSolution | null;
   readonly onOpenPlayer?: (uid: number) => void;
-}
-export default function ClubPlanningPanel({ database, clubUid, dataset, plan, solution, onOpenPlayer }: Props) {
+} & ({
+  readonly database: DecodedSaveDatabase | null;
+  readonly clubUid: number | null;
+  readonly dataset: PlayerDataset;
+}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+
+export default function ClubPlanningPanel(props:Props) {
+  const {plan,solution,onOpenPlayer}=props;
   const { t } = useTranslation();
   const id = useId();
   const { section, visited, changeSection } = useVisitedTabs<Section>('contracts');
-  const club = database?.clubs.find(item => item.uid === clubUid);
-  if (!club || !database) return <Surface><p role="status">{t('Select one club in an active FM2013 save to plan contracts and finances.')}</p></Surface>;
+  const web='database' in props?props:null;
+  const native='native' in props?props.native:null;
+  const visible='visible' in props?props.visible:true;
+  const club=web?.database?.clubs.find(item=>item.uid===web.clubUid);
+  const clubName=native?.context.managedClub?.name??club?.fullName;
+  if(!clubName)return <Surface><p role="status">{t('Select one club in an active FM2013 save to plan contracts and finances.')}</p></Surface>;
+  const source=native
+    ? ['FM2013',native.source.summary?.gameVersion??'—',native.source.summary?.gameDate??native.source.database.headerGameDate??'—']
+    : [web?.database?.source.edition,web?.database?.source.build,web?.database?.source.gameDate??'—'];
+  const active=(tab:Section)=>visible&&section===tab;
   return <Surface className="editor-section club-planning-panel">
-    <h3>{club.fullName}</h3>
-    <p className="module-disclaimer">{database.source.edition} · {database.source.build} · {database.source.gameDate ?? '—'} · {t('Current save and local drafts')}</p>
+    <h3>{clubName}</h3>
+    <p className="module-disclaimer">{source.join(' · ')} · {t('Current save and local drafts')}</p>
     <SectionTabs<Section> id={id} label={t('Club planning sections')} items={SECTIONS.map(item => ({ ...item, label: t(item.label) }))}
       active={section} onChange={changeSection}/>
     <div role="tabpanel" id={id + '-panel'} aria-labelledby={id + '-tab-' + section}>
-      <div hidden={section !== 'contracts'}><ContractRunway database={database} club={club}/></div>
-      {visited.has('transfer') && <div hidden={section !== 'transfer'}><TransferScenario database={database} club={club} roster={dataset.players} formation={plan.formation}/></div>}
-      {visited.has('youth') && <div hidden={section !== 'youth'}><YouthPipeline roster={dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/></div>}
-      {visited.has('succession') && <div hidden={section !== 'succession'}><SuccessionPanel dataset={dataset} plan={plan} solution={solution}/></div>}
+      <div hidden={section !== 'contracts'}>{native
+        ? <ContractRunway native={native} visible={active('contracts')}/>
+        : web?.database&&club&&<ContractRunway database={web.database} club={club}/>}</div>
+      {visited.has('transfer') && <div hidden={section !== 'transfer'}>{native
+        ? <TransferScenario native={native} visible={active('transfer')} formation={plan.formation}/>
+        : web?.database&&club&&<TransferScenario database={web.database} club={club} roster={web.dataset.players} formation={plan.formation}/>}</div>}
+      {visited.has('youth') && <div hidden={section !== 'youth'}>{native
+        ? <YouthPipeline native={native} visible={active('youth')} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>
+        : web&&<YouthPipeline roster={web.dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}</div>}
+      {visited.has('succession') && <div hidden={section !== 'succession'}>{native
+        ? <SuccessionPanel native={native} visible={active('succession')} plan={plan} solution={solution}/>
+        : web&&<SuccessionPanel dataset={web.dataset} plan={plan} solution={solution}/>}</div>}
     </div>
   </Surface>;
 }

@@ -4,52 +4,6 @@ use serde::{Deserialize, Serialize};
 
 pub const HORIZONS: [u16; 5] = [13, 26, 52, 104, 156];
 
-/// Strict Gregorian calendar day, using the same accepted years as the browser model.
-pub fn calendar_day(iso: &str) -> Option<i32> {
-    if iso.len() != 10
-        || !iso.is_ascii()
-        || &iso[4..5] != "-"
-        || &iso[7..8] != "-"
-        || !iso
-            .bytes()
-            .enumerate()
-            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-    {
-        return None;
-    }
-    let year: i32 = iso[..4].parse().ok()?;
-    let month: usize = iso[5..7].parse().ok()?;
-    let day: i32 = iso[8..].parse().ok()?;
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let months = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1001..=2999).contains(&year)
-        || !(1..=12).contains(&month)
-        || !(1..=months[month - 1]).contains(&day)
-    {
-        return None;
-    }
-    let prior = year - 1;
-    Some(
-        prior * 365 + prior / 4 - prior / 100
-            + prior / 400
-            + months[..month - 1].iter().sum::<i32>()
-            + day,
-    )
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Decision {
@@ -233,6 +187,7 @@ pub fn evaluate_transfer(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calendar::calendar_day;
 
     #[test]
     fn strict_calendar_and_leap_days() {

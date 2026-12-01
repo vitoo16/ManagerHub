@@ -1,4 +1,5 @@
 mod club_planning;
+mod club_strategy;
 pub use club_planning::{ClubPlanningRequest, SessionClubPlanning};
 mod recruitment;
 mod squad;

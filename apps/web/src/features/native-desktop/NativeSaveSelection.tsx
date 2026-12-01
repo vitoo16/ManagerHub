@@ -22,7 +22,7 @@ const sameCareer = (before: NativeSourceSelection, after: NativeSourceSelection)
   before.source.path === after.source.path;
 
 export default function NativeSaveSelection({
-  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, onBrowse, onOpenSquad
+  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, initialPlayerUid, onBrowse, onOpenSquad
 }: {
   readonly selected: NativeSourceSelection | null | undefined;
   readonly onChange: (selection: NativeSourceSelection | null | undefined) => void;
@@ -33,6 +33,7 @@ export default function NativeSaveSelection({
   readonly onUnloadLegacy: () => void;
   readonly browse: boolean;
   readonly playersOnly?: boolean;
+  readonly initialPlayerUid?: number;
   readonly onBrowse: () => void;
   readonly onOpenSquad:()=>void;
 }) {
@@ -239,7 +240,7 @@ export default function NativeSaveSelection({
       </details>}
       <div>
         {!browse && <Button variant="quiet" disabled={busy} onClick={onBrowse}>{t('Browse indexed identities')}</Button>}
-        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} candidateIds={candidateIds} setCandidateIds={setCandidateIds} onOpenSquad={onOpenSquad} selection={selected} suspended={busy} onApplyDraft={applyDraft} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
+        {browse && <Suspense fallback={<p role="status">{t('Loading identity page…')}</p>}><NativeIdentityPreview key={`${selected.sessionId}:${playersOnly ? "players" : "all"}`} playersOnly={playersOnly} initialPlayerUid={playersOnly?initialPlayerUid:undefined} candidateIds={candidateIds} setCandidateIds={setCandidateIds} onOpenSquad={onOpenSquad} selection={selected} suspended={busy} onApplyDraft={applyDraft} onManageClub={uid => void changeContext(selected.context.mode, uid)}/></Suspense>}
       </div>
     </div>}
   </Surface>;

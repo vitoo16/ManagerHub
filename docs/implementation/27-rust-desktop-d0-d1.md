@@ -756,3 +756,34 @@ One Linux x64 Release run per synthetic 10k/50k/150k-player career (three equall
 | 150,000 | 12.308 | 0.009 | 21.316 | 112.394 | 2,595 / 3,179 / 133 / 8,009 | 106,420 | 215,344 | 8.299 |
 
 Remaining: youth pipeline, succession/retention and continuity, matchday/opposition/training/staff, historical and native storage/user-data/file dialogs, independent real-career verification, installed Windows full process-tree/Release acceptance, D4–D5 exact-build writer certification. Original save writer and Auto Match remain disabled.
+
+## D3 — native youth pipeline and club continuity (PR #137)
+
+Baseline: published draft parent `c340860f3d5a9cc8159aa582e2a4ab85d0860a26`; accepted main remains `8429a92e626ce3ba7711323c9955fe431d8dffab`. MH-14 (Youth Development), MH-23 (Dynasty/Succession) and MH-27 advance native existing functionality using MH-11's optimizer and MH-13's observed contract/wage projection. All 27 module statuses and phase acceptance remain unchanged.
+
+- Shared Rust calendar validates Gregorian dates and completed years, including Feb 29 carried to Mar 1 when needed. Youth builds the current unconstrained formation XI and compact eligible prospect ordering in one managed-club scan; only ten rows per request receive full role/incumbent/contract evidence. Same-age ordering is now deterministic in both Rust and TS: lowercase UTF-16 lexical name, numeric native UID, then ID, rather than locale-dependent English collation (accent/case ties can reorder). Age filters and role-fit semantics otherwise retained. Missing ages counted separately; unknown attributes never invented. No growth, guaranteed playing time, CA/PA disclosure, or automated promotion/loan recommendation.
+- Continuity uses selected Plan A/B, the exact career/club/revision, and explicit 1/3/5-year horizon, age ceiling, optional per-player weekly wage ceiling and role-fit goal. In one managed-club scan, current and filtered future optimizers serve the same visible working attributes. Loan-in, expiry at/before horizon, unknown expiry/age, wage constraint/unknown wage and excluded players are ineligible; only ineligible pins are released in the hypothetical future, never in the actual plan. Eleven current rows, future XI, observed wage subtotals and missing counts, and role-fit delta are compact projections. If current XI or date is unavailable, no continuity report. No future contract renewal, growth, cash, fitness or transfer predictions. Realism uses source facts; Editor uses applied supported drafts only. Preview alone never changes analysis; Undo restores it.
+- Existing browser and native Club Planning now share one lazy four-tab panel rather than two nearly identical shells. Existing exact-context IPC is extended, with response bounds, role/slot/UID, issue, horizon, pin and comparison validation; hidden tabs issue no requests, stale responses are ignored. Compact grids, wrapped labels and keyboard-focusable scroll tables use shared theme tokens and existing VI/EN translations. Youth's Player Lab action opens the exact source-bound player UID in the same native session, not another decode or browser source. No additional IPC capability, package dependency, mirrored save database, new storage, draft transaction or original file writer.
+
+### Verification (implementation, not combined Release CI)
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked --workspace --exclude managerhub-desktop` | PASS 48 Rust tests (27 session differential tests). 2,685 exact Club Planning Rust/TS projections via actual strict IPC parser across 41 synthetic careers: runway 84, search 457, transfer 908, youth 504, continuity 732. Youth filter and 10-row pagination, both formations, current pins and exclusions, 1/3/5-year scenarios, partial wages and incomplete XI; forged references, invalid limits/pages and malformed/private wire fields reject. Applied wage/expiry drafts release only the appropriate future pin, Realism/preview keep source, Undo restores baseline; original hashes unchanged. Prior 690 scouting results and other tests retained. |
+| `cargo fmt --all -- --check`; strict core Clippy all targets | PASS. |
+| `npm run check`; `npm run lint`; `npm run format:check`; final `npm run build` | PASS 400 Vitest, 140 Node, typecheck, format/lint/build and bundle budgets. Initial 424.8/450 KiB raw, 131.0/150 KiB gzip-sum. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS (cross-target source/type check, not Windows installed runtime). |
+| Native Club Planning desktop/mobile and existing browser Club Planning | PASS 3/3 (Linux Chromium 131 fallback; renderer mock plus actual native IPC independently checked above). Native age filter, horizon and wage constraints, direct source UID Player Lab navigation, delayed transfer and exact context, EN dark/VI light and scoped Axe checks (0 A/AA violations); original browser transfer/youth/set-piece workflow preserved. Final rerun after correcting bilingual test locator and allowing 90 seconds for concurrent jobs. Screenshots reviewed. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+
+### Rust-only benchmark
+
+One synthetic career per size, selected roster one-third of all players. Three repetitions per report on warmed shared native session; response bytes include the revision/request envelope. End RSS/HWM refer to the entire Rust benchmark, not to an individual report or an installed Windows process tree. Compilation/browser jobs shared the environment, so measurements are point observations, not controlled before/after trends.
+
+| Career players | Youth mean ms | Youth bytes | Continuity mean ms | Continuity bytes | End RSS KiB | HWM KiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 4.726 | 3,301 | 6.174 | 9,578 | 13,640 | 16,484 |
+| 50,000 | 25.776 | 3,309 | 33.629 | 9,602 | 57,868 | 70,740 |
+| 150,000 | 88.866 | 3,318 | 207.748 | 9,602 | 101,840 | 215,312 |
+
+Remaining D3: matchday manager, training/staff and remaining workbench consumers, native user-data/file-dialog/storage migration. D2 independent real careers/storage, D4 safe writer, D5 independent exact-build certification/consent, D6 installed Windows/process-tree/resource/packaging acceptance are still open. All 16 combined Release stages remain intact and deferred. Original save writer and Auto Match remain disabled.

@@ -33,6 +33,7 @@
 .club-planning-panel .editor-field-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.club-planning-panel .editor-field > span { white-space: normal; overflow-wrap: anywhere; }
 .club-planning-panel .editor-field > select,
 .club-planning-panel .editor-field > input { min-width: 0; }
 .club-planning-panel .insight-line {
@@ -55,6 +56,8 @@
   font-variant-numeric: tabular-nums;
 }
 .club-planning-panel .contract-runway-table { min-width: 520px; }
+.club-planning-panel .youth-pipeline-table { min-width: 800px; }
+.club-planning-panel .succession-table { min-width: 680px; }
 .club-planning-panel .compare-table th,
 .club-planning-panel .compare-table td {
   text-align: start;

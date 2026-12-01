@@ -18,9 +18,25 @@ for(const {selection,request,response,expected} of cases){
   }else if(request.kind==='runway'){
     malformed.data.rows[0].actualCa=200;
     assert.throws(()=>parseNativeClubPlanning(malformed,selection,request));
+  }else if(request.kind==='youth'){
+    malformed.data.total=selection.context.managedClub.playerCount+1;
+    assert.throws(()=>parseNativeClubPlanning(malformed,selection,request));
+    if(response.data.rows.length){
+      const corrupt=structuredClone(response);corrupt.data.rows[0].actualPa=200;
+      assert.throws(()=>parseNativeClubPlanning(corrupt,selection,request));
+    }
+  }else if(request.kind==='continuity'){
+    if(response.data){
+      malformed.data.rows[0].assignment.actualCa=200;
+      assert.throws(()=>parseNativeClubPlanning(malformed,selection,request));
+      const corrupt=structuredClone(response);corrupt.data.atRisk=12;
+      assert.throws(()=>parseNativeClubPlanning(corrupt,selection,request));
+    }
   }else{
     malformed.data.lineup.rosterAfter++;
     assert.throws(()=>parseNativeClubPlanning(malformed,selection,request));
   }
 }
 console.log(`${cases.length} decoded native club planning results matched TypeScript oracle and strict wire parser`);
+
+console.log(Object.fromEntries(['runway','search','transfer','youth','continuity'].map(k=>[k,cases.filter(c=>c.request.kind===k).length])));

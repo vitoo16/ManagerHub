@@ -3,13 +3,23 @@ import { useTranslation } from 'react-i18next';
 import { buildClubContinuity, CONTINUITY_YEARS, type ContinuityYears, type PlayerDataset, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
 import { formatPounds, parsePlanningAmount } from './club-planning-format';
 import SquadIssue from '../squad-planner/components/SquadIssue';
+import type { NativeSourceSelection } from '../native-desktop/native-contract';
+import { useNativeClubPlanning } from '../native-desktop/useNativeClubPlanning';
+import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 
 const ISSUE_LABELS = {
   'contract-ending': 'Contract ends by horizon', 'contract-unknown': 'Unknown contract expiry', 'loaned-in': 'Loan retention uncertain',
   'age-limit': 'Above age ceiling', 'age-unknown': 'Unknown future age', 'wage-limit': 'Above wage ceiling', 'wage-unknown': 'Unknown wage', 'excluded': 'Excluded from plan'
 } as const;
 
-export function SuccessionPanel({ dataset, plan, solution }: { readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly solution: SquadSolution | null }) {
+type Props={readonly plan:SquadPlanConfig;readonly solution:SquadSolution|null}&
+  ({readonly dataset:PlayerDataset}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+
+export function SuccessionPanel(props:Props) {
+  const {plan,solution}=props;
+  const dataset='dataset' in props?props.dataset:undefined;
+  const native='native' in props?props.native:undefined;
+  const visible='visible' in props?props.visible:true;
   const { t } = useTranslation();
   const [years, setYears] = useState<ContinuityYears>(3);
   const [maxAge, setMaxAge] = useState(34);
@@ -17,9 +27,12 @@ export function SuccessionPanel({ dataset, plan, solution }: { readonly dataset:
   const [minimumAverageFit, setMinimumAverageFit] = useState(60);
   const maximumWeeklyWageGbp = parsePlanningAmount(maximumWeeklyWage);
   const invalidWage = maximumWeeklyWage !== '' && (maximumWeeklyWageGbp === null || maximumWeeklyWageGbp > 10_000_000);
-  const report = useMemo(() => invalidWage ? null : buildClubContinuity(dataset.players, plan, solution, dataset.saveGameDate ?? null, {
+  const webReport = useMemo(() => invalidWage || !dataset ? null : buildClubContinuity(dataset.players, plan, solution, dataset.saveGameDate ?? null, {
     years, maxAge, maximumWeeklyWageGbp, minimumAverageFit
-  }), [dataset.players, dataset.saveGameDate, plan, solution, years, maxAge, maximumWeeklyWageGbp, minimumAverageFit, invalidWage]);
+  }), [dataset?.players, dataset?.saveGameDate, plan, solution, years, maxAge, maximumWeeklyWageGbp, minimumAverageFit, invalidWage]);
+  const remote=useNativeClubPlanning<'continuity'>(native,visible&&native?.context.managedClub&&solution?.complete&&!invalidWage
+    ?{kind:'continuity',plan,criteria:{years,maxAge,maximumWeeklyWageGbp,minimumAverageFit}}:null);
+  const report=webReport??remote.data;
   return <div className="editor-section">
     <h3>{t('Succession and club strategy')}</h3>
     <p className="module-disclaimer">{t('Set your own age and wage constraints and a role-fit goal. Retention requires a known contract beyond the horizon and known age. Current attributes are held constant; no growth, renewal, transfer or future cash is predicted.')}</p>
@@ -37,7 +50,8 @@ export function SuccessionPanel({ dataset, plan, solution }: { readonly dataset:
       </select></label>
     </div>
     {invalidWage && <p role="alert">{t('Enter whole numbers within the displayed ranges.')}</p>}
-    {!invalidWage && !report && <p role="status">{t('A complete starting eleven and known save date are required.')}</p>}
+    <NativeScoutStatus {...remote} message="Calculating native club planning…"/>
+    {!invalidWage && !report && !remote.loading && !remote.error && <p role="status">{t('A complete starting eleven and known save date are required.')}</p>}
     {report && <>
       <dl className="editor-profile-grid" aria-label={t('Continuity summary')}>
         <div><dt>{t('Horizon date')}</dt><dd>{report.horizon}</dd></div>
@@ -53,7 +67,7 @@ export function SuccessionPanel({ dataset, plan, solution }: { readonly dataset:
       <p role="status">{t(report.future.complete ? 'Starting eleven ready' : 'Starting eleven incomplete')}</p>
       {!report.future.complete && <SquadIssue reason={report.future.reason}/>}
       {report.releasedPins.length > 0 && <p>{t('Ineligible current pins are released only in this continuity scenario.')}</p>}
-      <div className="editor-diff-wrap"><table className="compare-table" aria-label={t('Succession map')}>
+      <div className="editor-diff-wrap" tabIndex={0} role="region" aria-label={t('Succession map')}><table className="compare-table succession-table" aria-label={t('Succession map')}>
         <thead><tr><th scope="col">{t('Position')}</th><th scope="col">{t('Incumbent')}</th><th scope="col">{t('Age at horizon')}</th><th scope="col">{t('Contract expiry')}</th>
           <th scope="col">{t('Review reasons')}</th><th scope="col">{t('Continuity assignment')}</th></tr></thead>
         <tbody>{report.rows.map(row => <tr key={row.assignment.slot.id}>

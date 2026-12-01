@@ -6,6 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./save-library": "./src/save-library.ts",
+    "./fm2013-calendar-age": "./src/fm2013-calendar-age.ts",
+    "./club-continuity": "./src/club-continuity.ts",
     "./club-planning": "./src/club-planning.ts",
     "./set-piece-planning": "./src/set-piece-planning.ts",
     "./squad-optimizer": "./src/squad-optimizer.ts",

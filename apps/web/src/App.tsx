@@ -186,6 +186,7 @@ export default function App() {
   const [writingSave, setWritingSave] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [selectedPlayerIdForLab, setSelectedPlayerIdForLab] = useState<string | null>(null);
+  const [nativePlayerTarget,setNativePlayerTarget]=useState<{sessionId:string;uid:number}|null>(null);
   const [scoutShortlistIds, setScoutShortlistIds] = useState<string[]>([]);
   const nativeSquadScope = nativeSelection ? nativeSelection.sessionId + ':' + (nativeSelection.context.managedClub?.uid ?? 'all') : null;
   const [nativeSquadState, setNativeSquadState] = useState(() => ({
@@ -897,7 +898,8 @@ export default function App() {
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
             selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen}
             legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
-            browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'} onBrowse={openSaves} onOpenSquad={openSquad}/></Suspense>
+            browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'}
+            initialPlayerUid={nativePlayerTarget?.sessionId===nativeSelection?.sessionId?nativePlayerTarget?.uid:undefined} onBrowse={openSaves} onOpenSquad={openSquad}/></Suspense>
         </div>}
         {nativeSelection && view !== 'saves' && view !== 'editor' && view !== 'players' && view !== 'squad' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
@@ -949,6 +951,7 @@ export default function App() {
           <div data-animate="workspace">
             <Suspense fallback={<WorkspaceLoading/>}>
               <NativeSquadWorkspace key={nativeSquadScope} selected={nativeSelection}
+                onOpenPlayer={uid=>{setNativePlayerTarget({sessionId:nativeSelection.sessionId,uid});navigate('players');}}
                 plans={nativeSquadState.plans} active={nativeSquadState.active} scenarios={nativeSquadState.scenarios} history={nativeSquadState.history}
                 setScenarios={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
                   {...previous,scenarios:typeof change === 'function' ? change(previous.scenarios) : change})}

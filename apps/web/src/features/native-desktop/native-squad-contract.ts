@@ -38,6 +38,10 @@ export function sameSlot(value: unknown, slot: LineupSlot) {
 }
 function fit(value: unknown): value is number { return integer(value,0,100); }
 function coverage(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= .65 && value <= 1; }
+export function validAssignment(value:unknown,selected:NativeSourceSelection,slot:LineupSlot):value is SquadSolution['lineup'][number] {
+  return record(value)&&exactKeys(value,['slot','playerId','name','roleScore','coverage'])&&sameSlot(value.slot,slot)&&
+    validPlayerId(value.playerId,selected)&&text(value.name,1024)&&fit(value.roleScore)&&coverage(value.coverage);
+}
 export function validSolution(value: unknown, selected: NativeSourceSelection, plan: SquadPlanConfig, total: number): value is SquadSolution {
   if (!record(value) || !exactKeys(value,['formation','complete','lineup','diagnostics','averageRoleScore','reason','model']) ||
     value.formation !== plan.formation || value.model !== 'role-fit-heuristic-v1' || typeof value.complete !== 'boolean' ||
@@ -51,9 +55,7 @@ export function validSolution(value: unknown, selected: NativeSourceSelection, p
   const ids = new Set<string>();
   let sum = 0;
   if (value.lineup.length !== slots.length || !value.lineup.every((entry,i) => {
-    if (!record(entry) || !exactKeys(entry,['slot','playerId','name','roleScore','coverage']) ||
-      !sameSlot(entry.slot, slots[i]!) || !validPlayerId(entry.playerId,selected) || ids.has(entry.playerId) ||
-      !text(entry.name,1024) || !fit(entry.roleScore) || !coverage(entry.coverage) ||
+    if (!validAssignment(entry,selected,slots[i]!) || ids.has(entry.playerId) ||
       plan.excludedPlayerIds.includes(entry.playerId) ||
       (plan.lockedSlots[slots[i]!.id] !== undefined && plan.lockedSlots[slots[i]!.id] !== entry.playerId)) return false;
     ids.add(entry.playerId); sum += entry.roleScore; return true;

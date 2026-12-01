@@ -18,7 +18,8 @@ const LABELS: Record<NativeEntityKind, string> = {
   player: 'Players', staff: 'Staff', club: 'Clubs', team: 'Teams', stadium: 'Stadiums', nation: 'Nations', competition: 'Competitions'
 };
 
-export default function NativeIdentityPreview({ selection, suspended, onManageClub, onApplyDraft, playersOnly = false, candidateIds, setCandidateIds, onOpenSquad }: {
+export default function NativeIdentityPreview({ selection, suspended, onManageClub, onApplyDraft, playersOnly = false, initialPlayerUid, candidateIds, setCandidateIds, onOpenSquad }: {
+  readonly initialPlayerUid?:number;
   readonly candidateIds:readonly string[]; readonly setCandidateIds:Dispatch<SetStateAction<string[]>>; readonly onOpenSquad:()=>void;
   readonly onApplyDraft: (token: string) => void; readonly playersOnly?: boolean; readonly selection: NativeSourceSelection; readonly suspended: boolean; readonly onManageClub: (uid: number) => void;
 }) {
@@ -32,15 +33,16 @@ export default function NativeIdentityPreview({ selection, suspended, onManageCl
   const sortId = useId();
   const [section,setSection]=useState<'browse'|'shortlist'>('browse');
   const sectionId=useId();
-  const [search,setSearch]=useState('');
+  const initialSearch=playersOnly&&initialPlayerUid!==undefined?String(initialPlayerUid):'';
+  const [search,setSearch]=useState(initialSearch);
   const [club, setClub] = useState('');
   const [sort, setSort] = useState<NativeIdentitySort>('uid_asc');
-  const [query, setQuery] = useState<NativeIdentityQuery>(DEFAULT_NATIVE_QUERY);
+  const [query, setQuery] = useState<NativeIdentityQuery>({...DEFAULT_NATIVE_QUERY,search:initialSearch});
   const [kind, setKind] = useState<NativeEntityKind>('player');
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<NativeIdentityPage | NativePersonPage | null>(null);
   const profileTrigger = useRef<HTMLButtonElement | null>(null);
-  const [selectedUid, setSelectedUid] = useState<number | null>(null);
+  const [selectedUid, setSelectedUid] = useState<number | null>(playersOnly?initialPlayerUid??null:null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {

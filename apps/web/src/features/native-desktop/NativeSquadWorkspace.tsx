@@ -19,7 +19,7 @@ import '../../i18n/register-workbench-i18n';
 import '../../squad-workspace.css';
 
 const SetPiecePlanner = lazy(() => import('../squad-planner/components/SetPiecePlanner'));
-const NativeClubPlanningPanel = lazy(() => import('../club-planning/NativeClubPlanningPanel'));
+const ClubPlanningPanel = lazy(() => import('../club-planning/ClubPlanningPanel'));
 const TacticalLab = lazy(() => import('../squad-planner/components/TacticalLab'));
 const NativeSquadConstraints = lazy(() => import('./NativeSquadConstraints'));
 const PositionCoverageTable = lazy(() => import('../squad-planner/components/PositionCoverageTable'));
@@ -31,6 +31,7 @@ const SECTIONS = [
 type Section = typeof SECTIONS[number]['id'];
 
 type Props = {
+  onOpenPlayer:(uid:number)=>void;
   selected: NativeSourceSelection;
   plans: SquadPlans;
   active: SquadPlanKey;
@@ -43,7 +44,7 @@ type Props = {
 };
 type Result = {id:string;plans:SquadPlans;data?:NativeSquad;error?:string};
 
-export default function NativeSquadWorkspace({selected,plans,active,setPlans,setActive,scenarios,setScenarios,history,setHistory}: Props) {
+export default function NativeSquadWorkspace({selected,plans,active,setPlans,setActive,scenarios,setScenarios,history,setHistory,onOpenPlayer}: Props) {
   const {t} = useTranslation();
   const sectionId = useId();
   const {section,visited,changeSection} = useVisitedTabs<Section>('lineup');
@@ -115,8 +116,8 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
           <SetPiecePlanner key={lineupKey} native={selected} visible={section==='set-pieces'} solution={solution}/>
         </div>}
         {visited.has('planning') && <div hidden={section!=='planning'}>
-          <NativeClubPlanningPanel key={selected.sessionId+':'+(selected.context.managedClub?.uid??'all')}
-            selected={selected} formation={plan.formation} visible={section==='planning'}/>
+          <ClubPlanningPanel key={selected.sessionId+':'+(selected.context.managedClub?.uid??'all')}
+            native={selected} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer} visible={section==='planning'}/>
         </div>}
         {section==='compare' && data && <ScenarioComparison left={data.solutions.A} right={data.solutions.B} comparison={data.comparison}/>}
         {section==='coverage' && solution && <PositionCoverageTable solution={solution}/>}

@@ -1,9 +1,12 @@
+use super::club_strategy::{ContinuityReport, YouthReport};
 use super::{ActiveSelection, DraftEntity, EntityKind, ReadMode, SelectionSession, SessionError};
 use managerhub_domain::{
+    calendar::calendar_day,
     club_planning::{
-        Assumptions, Decision, FinanceInputs, FinancialResult, HORIZONS, calendar_day,
-        evaluate_transfer, nonnegative,
+        Assumptions, Decision, FinanceInputs, FinancialResult, HORIZONS, evaluate_transfer,
+        nonnegative,
     },
+    club_strategy::ContinuityCriteria,
     drafts::{DraftKey, DraftValue},
     squad::{Formation, Plan, Solution, compare},
 };
@@ -28,6 +31,15 @@ pub enum ClubPlanningRequest {
     Search {
         decision: Decision,
         query: String,
+    },
+    Youth {
+        formation: Formation,
+        max_age: u16,
+        offset: usize,
+    },
+    Continuity {
+        plan: Plan,
+        criteria: ContinuityCriteria,
     },
     Transfer {
         uid: i32,
@@ -97,6 +109,8 @@ enum PlanningData {
     Runway(Runway),
     Search(Vec<TransferCandidate>),
     Transfer(Box<TransferResult>),
+    Youth(YouthReport),
+    Continuity(Option<Box<ContinuityReport>>),
 }
 
 #[derive(Debug, Serialize)]
@@ -130,7 +144,7 @@ impl ActiveSelection {
         }
     }
 
-    fn planning_contract(&self, uid: i32) -> Option<PublicContract> {
+    pub(super) fn planning_contract(&self, uid: i32) -> Option<PublicContract> {
         let mut contract = self.index.public_player_contract(uid)?;
         contract.wage =
             self.planning_number(DraftEntity::Player, uid, "weeklyWageGbp", contract.wage);
@@ -402,6 +416,14 @@ impl SelectionSession {
             }
             ClubPlanningRequest::Search { decision, query } => {
                 PlanningData::Search(active.transfer_candidates(club, *decision, query)?)
+            }
+            ClubPlanningRequest::Youth {
+                formation,
+                max_age,
+                offset,
+            } => PlanningData::Youth(active.youth_pipeline(club, *formation, *max_age, *offset)?),
+            ClubPlanningRequest::Continuity { plan, criteria } => {
+                PlanningData::Continuity(active.continuity(club, plan, *criteria)?.map(Box::new))
             }
             ClubPlanningRequest::Transfer {
                 uid,

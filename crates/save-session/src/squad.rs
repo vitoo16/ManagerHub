@@ -6,6 +6,18 @@ use managerhub_domain::squad::{
 use managerhub_fm_save::{PublicFootball, position_summary};
 use serde::Serialize;
 
+/// Same bounded instruction shape for every native optimizer consumer.
+pub(super) fn valid_plan_shape(plan: &Plan) -> bool {
+    let valid_id = |id: &str| id.len() <= 32;
+    plan.locked_slots.len() <= 11
+        && plan.excluded_player_ids.len() <= MAX_EXCLUSIONS
+        && plan
+            .locked_slots
+            .iter()
+            .all(|(slot, id)| slot.len() <= 16 && valid_id(id))
+        && plan.excluded_player_ids.iter().all(|id| valid_id(id))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSquad {
@@ -277,15 +289,7 @@ impl SelectionSession {
     pub fn squad(&self, id: &str, plans: [Plan; 2]) -> Result<SessionSquad, SessionError> {
         let active = self.active(id)?;
         // Limit serialized instructions independently of the size of the career.
-        let valid_id = |id: &str| id.len() <= 32;
-        if plans.iter().any(|p| {
-            p.locked_slots.len() > 11
-                || p.excluded_player_ids.len() > MAX_EXCLUSIONS
-                || p.locked_slots
-                    .iter()
-                    .any(|(slot, id)| slot.len() > 16 || !valid_id(id))
-                || p.excluded_player_ids.iter().any(|id| !valid_id(id))
-        }) {
+        if plans.iter().any(|p| !valid_plan_shape(p)) {
             return Err(SessionError::InvalidQuery);
         }
         let club_uid = active.squad_club();

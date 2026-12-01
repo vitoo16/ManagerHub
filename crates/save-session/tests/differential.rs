@@ -3029,6 +3029,11 @@ fn native_club_planning_matches_decoded_browser_oracle_and_bounds() {
             wire.push(json!({"selection":selection,"request":request,"response":response,"expected":case["expected"]}));
         }
         for request in [
+            json!({"kind":"youth","formation":"4-3-3","maxAge":24,"offset":0}),
+            json!({"kind":"youth","formation":"4-3-3","maxAge":21,"offset":1}),
+            json!({"kind":"youth","formation":"4-3-3","maxAge":21,"offset":999990}),
+            json!({"kind":"continuity","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]},"criteria":{"years":2,"maxAge":35,"maximumWeeklyWageGbp":null,"minimumAverageFit":60}}),
+            json!({"kind":"continuity","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":["forged:10001"]},"criteria":{"years":1,"maxAge":35,"maximumWeeklyWageGbp":null,"minimumAverageFit":60}}),
             json!({"kind":"runway","offset":1,"weeks":52}),
             json!({"kind":"runway","offset":0,"weeks":53}),
             json!({"kind":"runway","offset":999990,"weeks":52}),
@@ -3111,6 +3116,14 @@ fn native_club_planning_staged_contract_and_finance_are_editor_only() {
             weeks: 52,
         },
     };
+    let continuity: ClubPlanningRequest = serde_json::from_value(json!({
+        "kind":"continuity",
+        "plan":{"formation":"4-3-3","lockedSlots":{"gk":format!("{}:10001",&original[..12])},"excludedPlayerIds":[]},
+        "criteria":{"years":3,"maxAge":45,"maximumWeeklyWageGbp":100000,"minimumAverageFit":60}
+    })).unwrap();
+    let baseline_continuity =
+        json!(session.club_planning(&id, continuity.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline_continuity["releasedPins"], json!([]));
     let baseline = json!(session.club_planning(&id, runway.clone()).unwrap())["data"].clone();
     let baseline_transfer =
         json!(session.club_planning(&id, transfer.clone()).unwrap())["data"].clone();
@@ -3148,11 +3161,27 @@ fn native_club_planning_staged_contract_and_finance_are_editor_only() {
         json!(session.club_planning(&editor, runway.clone()).unwrap())["data"],
         baseline
     );
+    assert_eq!(
+        json!(session.club_planning(&editor, continuity.clone()).unwrap())["data"],
+        baseline_continuity
+    );
     let applied = session
         .apply_draft(&editor, &preview.token)
         .unwrap()
         .id
         .clone();
+    let staged_continuity =
+        json!(session.club_planning(&applied, continuity.clone()).unwrap())["data"].clone();
+    assert_eq!(staged_continuity["releasedPins"], json!(["gk"]));
+    assert_eq!(
+        staged_continuity["rows"][0]["assignment"],
+        baseline_continuity["rows"][0]["assignment"]
+    );
+    assert_eq!(
+        staged_continuity["rows"][0]["issues"],
+        json!(["contract-ending", "wage-limit"])
+    );
+    assert_eq!(staged_continuity["rows"][0]["expiry"], "2013-06-30");
     let staged = json!(session.club_planning(&applied, runway.clone()).unwrap())["data"].clone();
     let player = staged["rows"]
         .as_array()
@@ -3209,6 +3238,10 @@ fn native_club_planning_staged_contract_and_finance_are_editor_only() {
         json!(session.club_planning(&realism, transfer.clone()).unwrap())["data"],
         baseline_transfer
     );
+    assert_eq!(
+        json!(session.club_planning(&realism, continuity.clone()).unwrap())["data"],
+        baseline_continuity
+    );
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9001))
         .unwrap()
@@ -3222,6 +3255,10 @@ fn native_club_planning_staged_contract_and_finance_are_editor_only() {
     assert_eq!(
         json!(session.club_planning(&undo, runway.clone()).unwrap())["data"],
         baseline
+    );
+    assert_eq!(
+        json!(session.club_planning(&undo, continuity).unwrap())["data"],
+        baseline_continuity
     );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

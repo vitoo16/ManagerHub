@@ -12,3 +12,6 @@ pub mod squad;
 pub mod tactical;
 
 pub mod club_planning;
+
+pub mod calendar;
+pub mod club_strategy;

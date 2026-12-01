@@ -24,7 +24,8 @@ const { analyzeRoles, scoreRole, ROLE_PROFILES } = await import('../../packages/
 const { assessSquadContribution } = await import('../../packages/domain/src/recruitment-preview.ts');
 const { assessScoutClubScenario } = await import('../../packages/domain/src/scout-club-scenario.ts');
 const { compareScoutCandidatesForSlot } = await import('../../packages/domain/src/scout-slot-need.ts');
-const { buildClubContractRunway, evaluateTransferAssumptions, compareTransferLineup } = await import('../../packages/domain/src/club-planning.ts');
+const { buildClubContractRunway, buildYouthPipeline, evaluateTransferAssumptions, compareTransferLineup } = await import('../../packages/domain/src/club-planning.ts');
+const { buildClubContinuity } = await import('../../packages/domain/src/club-continuity.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -91,7 +92,7 @@ cases.push({ file: 'club-planning-boundaries.fm', spec: {
   })),
   players: Array.from({length:52},(_,i)=>({
     uid:40000+i,firstName:'Planning',lastName:String(i).padStart(2,'0'),
-    birthDoy:100,birthYear:1990,nationRow:0,clubRow:i<20?0:i<50?1:2,
+    birthDoy:100,birthYear:i===3?1990:1995+(i%3),nationRow:0,clubRow:i<20?0:i<50?1:2,
     ...(i===0?{loanFromClubRow:1}:{}),ca:130,pa:150,rep:5000,wageGbp:i===1?-1:10000,
     marketValueGbp:100000,heightCm:180,weightKg:75,squadNumber:1+i,
     positions:{[['GK','DL','DC','DC','DR','DM','MC','MC','AML','ST','AMR'][i%11]]:20},baseAttr:15
@@ -258,7 +259,8 @@ for (const { file, spec } of cases) {
   });
   const scoutRoster=gameDb.players.map(p=>({
     id:sha(bytes).slice(0,12)+':'+p.uid,name:p.displayName,position:p.positionSummary,attributes:p.attributes,
-    club:p.clubUid===null?null:String(p.clubUid),actualClub:p.clubShortName??p.clubName,clubUid:p.clubUid,age:p.calendarAge
+    club:p.clubUid===null?null:String(p.clubUid),actualClub:p.clubShortName??p.clubName,clubUid:p.clubUid,age:p.calendarAge,nativeId:p.uid,birthDate:p.birthDate,
+    contractExpiresAt:p.contract?.expiresAt??null,weeklyWageGbp:p.contract?.weeklyWageGbp??null,isLoanedIn:p.isLoanedIn
   }));
   const scoutPlayer=p=>({id:p.id,name:p.name,position:p.position,club:p.actualClub,clubUid:p.clubUid,age:p.age});
   const ids=scoutRoster.slice(0,50).map(p=>p.id);
@@ -301,6 +303,39 @@ for (const { file, spec } of cases) {
         ...report,finance,total:report.rows.length,rows:report.rows.slice(offset,offset+15),
         flatWageCost:club.weeklyWageBillGbp===null?null:club.weeklyWageBillGbp*weeks
       }});
+    }
+    const roster=scoutRoster.filter(p=>p.clubUid===club.uid);
+    for(const formation of ['4-3-3','4-2-3-1']){
+      for(const maxAge of [16,21,23]){
+        const youth=buildYouthPipeline(roster,formation,maxAge);
+        for(let offset=0;offset<Math.max(1,youth.rows.length);offset+=10){
+          clubPlanningCases.push({clubUid:club.uid,request:{kind:'youth',formation,maxAge,offset},
+            expected:{...youth,total:youth.rows.length,rows:youth.rows.slice(offset,offset+10)}});
+        }
+      }
+      const plan={formation,lockedSlots:{},excludedPlayerIds:[]};
+      const baseline=optimizeSquad(roster,formation,plan);
+      const plans=[plan];
+      if(baseline.complete){
+        // Pin two current starters; prefer a loaned-in starter when present.
+        const loan=baseline.lineup.find(row=>roster.find(p=>p.id===row.playerId)?.isLoanedIn);
+        const pins=[loan??baseline.lineup[0],baseline.lineup.find(row=>row!==loan&&row!==baseline.lineup[0])].filter(Boolean);
+        const bench=roster.find(p=>!baseline.lineup.some(row=>row.playerId===p.id));
+        plans.push({...plan,lockedSlots:Object.fromEntries(pins.map(row=>[row.slot.id,row.playerId])),
+          excludedPlayerIds:bench?[bench.id]:[]});
+      }
+      for(const config of plans){
+        for(const criteria of [
+          {years:1,maxAge:45,maximumWeeklyWageGbp:null,minimumAverageFit:60},
+          {years:3,maxAge:30,maximumWeeklyWageGbp:10000,minimumAverageFit:75},
+          {years:5,maxAge:18,maximumWeeklyWageGbp:0,minimumAverageFit:100}
+        ]){
+          const expected=buildClubContinuity(roster,config,optimizeSquad(roster,formation,config),
+            summary?.gameDate??gameDb.headerGameDate,criteria);
+          if(expected)expected.releasedPins.sort();
+          clubPlanningCases.push({clubUid:club.uid,request:{kind:'continuity',plan:config,criteria},expected});
+        }
+      }
     }
     for(const decision of ['buy','sell','renew','loan','keep']){
       const eligible=gameDb.players.filter(p=>decision==='buy'?p.clubUid!==club.uid&&!p.isLoanedIn:p.clubUid===club.uid&&(decision==='keep'||!p.isLoanedIn));

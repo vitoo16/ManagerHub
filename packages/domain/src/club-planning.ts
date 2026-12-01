@@ -96,6 +96,14 @@ export function compareTransferLineup(
   };
 }
 
+/** Deterministic across Rust/JS (UTF-16 lowercase lexical, numeric native UID tie). */
+export function compareYouthOrder(a: { age: number; name: string; uid: number | null; id: string },
+  b: { age: number; name: string; uid: number | null; id: string }): number {
+  const left = a.name.toLowerCase(), right = b.name.toLowerCase();
+  return a.age - b.age || (left < right ? -1 : left > right ? 1 : 0) ||
+    (a.uid ?? 0) - (b.uid ?? 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
 /** Observed-age pipeline for the selected formation; not a growth or minutes prediction. */
 export function buildYouthPipeline(roster: readonly PlayerExport[], formation: FormationId, maxAge: number) {
   if (!Number.isInteger(maxAge) || maxAge < 16 || maxAge > 23) return null;
@@ -116,6 +124,6 @@ export function buildYouthPipeline(roster: readonly PlayerExport[], formation: F
       fitGap: best && incumbent ? best.score - incumbent.roleScore : null,
       startsInModel: lineup.lineup.some(item => item.playerId === player.id),
       contractExpiry: player.contractExpiresAt ?? null, wage: player.weeklyWageGbp ?? null };
-  }).sort((a, b) => a.age - b.age || a.name.localeCompare(b.name, 'en'));
+  }).sort(compareYouthOrder);
   return { rows, unknownAge: roster.filter(player => player.age === null || !Number.isInteger(player.age) || player.age < 0).length };
 }
