@@ -19,6 +19,7 @@ import '../../i18n/register-workbench-i18n';
 import '../../squad-workspace.css';
 
 const SetPiecePlanner = lazy(() => import('../squad-planner/components/SetPiecePlanner'));
+const MatchdayWorkspace = lazy(() => import('../matchday/MatchdayWorkspace'));
 const ClubPlanningPanel = lazy(() => import('../club-planning/ClubPlanningPanel'));
 const TacticalLab = lazy(() => import('../squad-planner/components/TacticalLab'));
 const NativeSquadConstraints = lazy(() => import('./NativeSquadConstraints'));
@@ -26,7 +27,7 @@ const PositionCoverageTable = lazy(() => import('../squad-planner/components/Pos
 const ScenarioComparison = lazy(() => import('../squad-planner/components/ScenarioComparison'));
 const SECTIONS = [
   {id:'lineup',label:'Starting eleven'}, {id:'constraints',label:'Adjust squad'},
-  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}, {id:'set-pieces',label:'Set pieces'}, {id:'planning',label:'Club planning'}
+  {id:'tactics',label:'Tactical Lab'}, {id:'compare',label:'Plan comparison'}, {id:'coverage',label:'Position coverage and blockers'}, {id:'set-pieces',label:'Set pieces'}, {id:'planning',label:'Club planning'}, {id:'matchday',label:'Matchday Manager'}
 ] as const;
 type Section = typeof SECTIONS[number]['id'];
 
@@ -118,6 +119,9 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
         {visited.has('planning') && <div hidden={section!=='planning'}>
           <ClubPlanningPanel key={selected.sessionId+':'+(selected.context.managedClub?.uid??'all')}
             native={selected} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer} visible={section==='planning'}/>
+        </div>}
+        {visited.has('matchday') && <div hidden={section!=='matchday'}>
+          <MatchdayWorkspace key={lineupKey} native={selected} visible={section==='matchday'} plan={plan} active={active} solution={solution}/>
         </div>}
         {section==='compare' && data && <ScenarioComparison left={data.solutions.A} right={data.solutions.B} comparison={data.comparison}/>}
         {section==='coverage' && solution && <PositionCoverageTable solution={solution}/>}

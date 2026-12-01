@@ -1177,11 +1177,11 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   const sections = page.getByRole('tablist', { name: 'Matchday sections' });
   await sections.getByRole('tab', { name: 'Leadership planning' }).click();
   await expect(page.getByRole('table', { name: 'Leadership candidates' })).toBeVisible();
-  expect(await page.getByLabel('Proposed captain', { exact: true }).inputValue()).not.toBe(await page.getByLabel('Proposed vice captain', { exact: true }).inputValue());
+  expect(await page.getByRole('combobox', { name: 'Proposed captain', exact: true }).inputValue()).not.toBe(await page.getByRole('combobox', { name: 'Proposed vice captain', exact: true }).inputValue());
   await sections.getByRole('tab', { name: 'Opposition dossier' }).click();
   await page.getByLabel('Find opponent club').fill('Harbor');
-  await page.getByLabel('Opponent club', { exact: true }).selectOption({ label: 'Harbor City FC' });
-  await expect(page.getByText('Position coverage and blockers', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Opponent club', exact: true }).selectOption({ label: 'Harbor City FC' });
+  await expect(page.getByRole('tabpanel', { name: 'Opposition dossier' }).getByRole('heading', { name: 'Position coverage and blockers', exact: true })).toBeVisible();
   await sections.getByRole('tab', { name: 'Plan C' }).click();
   await expect(absence).toBeChecked();
   await tabs.getByRole('tab', { name: 'Starting eleven' }).click();

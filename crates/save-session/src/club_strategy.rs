@@ -74,7 +74,7 @@ pub struct ContinuityReport {
 }
 
 impl ActiveSelection {
-    fn club_player_uid(&self, club: i32, player_id: &str) -> Option<i32> {
+    pub(super) fn club_player_uid(&self, club: i32, player_id: &str) -> Option<i32> {
         let uid = player_id.split_once(':')?.1.parse::<i32>().ok()?;
         (self.player_id(uid) == player_id
             && self.index.public_football(uid)?.identity.club_uid == Some(club))

@@ -202,3 +202,10 @@ export function parseNativePage(value: unknown, id: string, kind: NativeEntityKi
   query: NativeIdentityQuery = DEFAULT_NATIVE_QUERY): NativeIdentityPage {
   return parsePage<NativeIdentity>(value, id, kind, offset, limit, query, item => validNativeIdentity(item) ? item : null);
 }
+
+/** Structural JSON equality for exact native echoes, independent of object key order. */
+export function sameJson(a: unknown,b: unknown): boolean {
+  if(a===b)return true;
+  if(Array.isArray(a)&&Array.isArray(b))return a.length===b.length&&a.every((v,i)=>sameJson(v,b[i]));
+  return record(a)&&record(b)&&exactKeys(a,Object.keys(b))&&Object.keys(b).every(k=>sameJson(a[k],b[k]));
+}

@@ -4,7 +4,7 @@ import { calendarAnniversary, calendarDateStamp } from '@managerhub/domain/fm201
 import { FORMATIONS, declaredPositions, type FormationId, type SquadSolution } from '@managerhub/domain/squad-optimizer';
 import { compareSquadScenarios, type SquadPlanConfig } from '@managerhub/domain/squad-scenarios';
 import { ROLE_PROFILES } from '@managerhub/domain/football-role-registry';
-import { exactKeys, integer, record, signedId, text, type NativeSourceSelection } from './native-contract';
+import { sameJson as same, exactKeys, integer, record, signedId, text, type NativeSourceSelection } from './native-contract';
 import { sameSlot, validAssignment, validPlayerId, validSolution } from './native-squad-contract';
 
 export const YOUTH_PAGE_SIZE=10;
@@ -17,11 +17,7 @@ const fail=()=>{throw new Error('Malformed native club strategy response');};
 const validDate=(v:unknown)=>v===null||(typeof v==='string'&&calendarDateStamp(v)!==null);
 const money=(v:unknown)=>v===null||integer(v,0,0x7fffffff);
 const age=(v:unknown)=>v===null||integer(v,0,1998);
-function same(a:unknown,b:unknown):boolean {
-  if(a===b)return true;
-  if(Array.isArray(a)&&Array.isArray(b))return a.length===b.length&&a.every((v,i)=>same(v,b[i]));
-  return record(a)&&record(b)&&exactKeys(a,Object.keys(b))&&Object.keys(b).every(k=>same(a[k],b[k]));
-}
+
 
 export function parseNativeYouth(data:unknown,selected:NativeSourceSelection,request:YouthRequest):NativeYouthReport {
   const size=selected.context.managedClub!.playerCount;

@@ -26,6 +26,7 @@ const { assessScoutClubScenario } = await import('../../packages/domain/src/scou
 const { compareScoutCandidatesForSlot } = await import('../../packages/domain/src/scout-slot-need.ts');
 const { buildClubContractRunway, buildYouthPipeline, evaluateTransferAssumptions, compareTransferLineup } = await import('../../packages/domain/src/club-planning.ts');
 const { buildClubContinuity } = await import('../../packages/domain/src/club-continuity.ts');
+const { buildMatchdayContingency, buildLeadershipCandidates, searchOpponentClubs } = await import('../../packages/domain/src/matchday.ts');
 const directory = process.argv[2];
 if (!directory) throw new Error('A temporary fixture output directory is required.');
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -98,6 +99,17 @@ cases.push({ file: 'club-planning-boundaries.fm', spec: {
     positions:{[['GK','DL','DC','DC','DR','DM','MC','MC','AML','ST','AMR'][i%11]]:20},baseAttr:15
   }))
 } });
+// Two complete rosters and >24 other clubs, deliberately reversed UIDs to verify search ordering.
+cases.push({file:'matchday-boundaries.fm',spec:{
+  clubs:Array.from({length:30},(_,i)=>({uid:9030-i,fullName:'Matchday Club '+i,shortName:'Matchday '+i,
+    nationRow:i%2,yearFounded:1900,balanceGbp:100000,transferBudgetGbp:100000,weeklyWageBudgetGbp:50000,reputation:5000})),
+  players:Array.from({length:72},(_,i)=>{
+    const positions=[{GK:20},{DL:20},{DC:20},{DC:20},{DR:20},{DM:20},{MC:20,AMC:20},{MC:20},{AML:20},{ST:20},{AMR:20}];
+    return {uid:50000+i,firstName:'Matchday',lastName:String(i).padStart(2,'0'),birthDoy:100,birthYear:1990,
+      nationRow:0,clubRow:i<22?0:i<44?1:i-42,ca:130,pa:150,rep:5000,wageGbp:10000,marketValueGbp:100000,
+      heightCm:180,weightKg:75,squadNumber:1+i%22,positions:positions[i%11],baseAttr:i<11?17:i<22?14:16};
+  })
+}});
 // Populate the skipped tables independently of the Rust reader and put English second.
 function multiLanguageWithAllTables(first, english) {
   const u32 = value => { const bytes = Buffer.alloc(4); bytes.writeUInt32LE(value); return bytes; };
@@ -292,7 +304,7 @@ for (const { file, spec } of cases) {
       }
     }
   }
-  const clubPlanningCases=[];
+  const clubPlanningCases=[],matchdayCases=[];
   const financeKeys=['financeType','balanceGbp','transferBudgetGbp','transferBudgetSeasonGbp','weeklyWageBillGbp','weeklyWageBudgetGbp'];
   for(const club of gameDb.clubs.filter(c=>c.playerCount>0)){
     const report=buildClubContractRunway(gameDb.players,club.uid,summary?.gameDate??gameDb.headerGameDate);
@@ -305,7 +317,15 @@ for (const { file, spec } of cases) {
       }});
     }
     const roster=scoutRoster.filter(p=>p.clubUid===club.uid);
+    for(const query of ['not-an-observed-club',...(file==='matchday-boundaries.fm'?['matchday']:gameDb.clubs.filter(c=>c.uid!==club.uid&&c.playerCount>0).map(c=>c.shortName.slice(0,Math.max(2,Math.min(5,c.shortName.length)))).filter(q=>q.length>=2))]){
+      matchdayCases.push({clubUid:club.uid,request:{kind:'opponent_search',query},baseline:null,expected:searchOpponentClubs(gameDb.clubs,club.uid,query)});
+    }
     for(const formation of ['4-3-3','4-2-3-1']){
+      for(const other of gameDb.clubs.filter(c=>c.uid!==club.uid&&c.playerCount>0).slice(0,2)){
+        const {uid,fullName,shortName,playerCount}=other;
+        matchdayCases.push({clubUid:club.uid,request:{kind:'opponent',uid,formation},baseline:null,
+          expected:{club:{uid,fullName,shortName,playerCount},solution:optimizeSquad(scoutRoster.filter(p=>p.clubUid===uid),formation)}});
+      }
       for(const maxAge of [16,21,23]){
         const youth=buildYouthPipeline(roster,formation,maxAge);
         for(let offset=0;offset<Math.max(1,youth.rows.length);offset+=10){
@@ -325,6 +345,19 @@ for (const { file, spec } of cases) {
           excludedPlayerIds:bench?[bench.id]:[]});
       }
       for(const config of plans){
+        const current=optimizeSquad(roster,formation,config);
+        matchdayCases.push({clubUid:club.uid,request:{kind:'leadership',plan:config},baseline:current,
+          expected:buildLeadershipCandidates(roster,current)});
+        if(current.complete){
+          for(const count of [1,2,3]){
+            for(const strategy of ['preserve-slots','reorganize']){
+              const absentIds=current.lineup.slice(0,count).map(row=>row.playerId);
+              const expected=buildMatchdayContingency(roster,config,current,absentIds,strategy);
+              if(expected)expected.releasedPins.sort();
+              matchdayCases.push({clubUid:club.uid,request:{kind:'contingency',plan:config,absentIds,strategy},baseline:current,expected});
+            }
+          }
+        }
         for(const criteria of [
           {years:1,maxAge:45,maximumWeeklyWageGbp:null,minimumAverageFit:60},
           {years:3,maxAge:30,maximumWeeklyWageGbp:10000,minimumAverageFit:75},
@@ -367,7 +400,7 @@ for (const { file, spec } of cases) {
         }))});
     }
   }
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases, clubPlanningCases,
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases, clubPlanningCases, matchdayCases,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

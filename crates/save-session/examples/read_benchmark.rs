@@ -686,6 +686,57 @@ fn main() {
             .len();
         println!("club_planning_{label}_ms={mean_ms:.3} club_planning_{label}_bytes={bytes}");
     }
+    use managerhub_domain::matchday::Strategy;
+    use managerhub_save_session::MatchdayRequest;
+    let matchday_plan = managerhub_save_session::SquadPlan {
+        formation: Formation::FourThreeThree,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![],
+    };
+    let opponent_uid = if club_uid == 1000 { 1001 } else { 1000 };
+    for (label, request, repeats) in [
+        (
+            "contingency",
+            MatchdayRequest::Contingency {
+                plan: matchday_plan.clone(),
+                absent_ids: vec![lineup["gk"].clone()],
+                strategy: Strategy::PreserveSlots,
+            },
+            3,
+        ),
+        (
+            "leadership",
+            MatchdayRequest::Leadership {
+                plan: matchday_plan,
+            },
+            3,
+        ),
+        (
+            "search",
+            MatchdayRequest::OpponentSearch {
+                query: "synthetic".into(),
+            },
+            100,
+        ),
+        (
+            "opponent",
+            MatchdayRequest::Opponent {
+                uid: opponent_uid,
+                formation: Formation::FourThreeThree,
+            },
+            3,
+        ),
+    ] {
+        let start = Instant::now();
+        for _ in 0..repeats {
+            std::hint::black_box(session.matchday(&revision, request.clone()).unwrap());
+        }
+        let mean_ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(repeats);
+        let bytes = serde_json::to_vec(&session.matchday(&revision, request).unwrap())
+            .unwrap()
+            .len();
+        println!("matchday_{label}_ms={mean_ms:.3} matchday_{label}_bytes={bytes}");
+    }
     #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status

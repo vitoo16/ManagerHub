@@ -212,7 +212,7 @@ fn assert_wire_contract(session: &mut SelectionSession, fixtures: &Fixtures) {
 fn all_baseline_afe_profiles_match_oracle_for_container_and_member_bytes() {
     let fixtures = fixtures();
     let records = fixtures.manifest["fixtures"].as_array().unwrap();
-    assert_eq!(records.len(), 41);
+    assert_eq!(records.len(), 42);
     let key: Vec<u8> = serde_json::from_value(fixtures.manifest["syntheticKey"].clone()).unwrap();
     for expected in records {
         let path = fixtures.path(expected["file"].as_str().unwrap());
@@ -3259,6 +3259,200 @@ fn native_club_planning_staged_contract_and_finance_are_editor_only() {
     assert_eq!(
         json!(session.club_planning(&undo, continuity).unwrap())["data"],
         baseline_continuity
+    );
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
+fn native_matchday_matches_decoded_browser_oracle_and_bounds() {
+    use managerhub_save_session::MatchdayRequest;
+    let fixtures = fixtures();
+    let mut wire = Vec::new();
+    for fixture in fixtures.manifest["fixtures"].as_array().unwrap() {
+        let path = fixtures.path(fixture["file"].as_str().unwrap());
+        let original = hash(&fs::read(&path).unwrap());
+        let mut session = SelectionSession::default();
+        let mut selection = session
+            .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+            .unwrap()
+            .clone();
+        for case in fixture["matchdayCases"].as_array().unwrap() {
+            let uid = case["clubUid"].as_i64().unwrap() as i32;
+            selection = session
+                .set_context(&selection.id, ReadMode::Realism, Some(uid))
+                .unwrap()
+                .clone();
+            let request = case["request"].clone();
+            let response = session
+                .matchday(
+                    &selection.id,
+                    serde_json::from_value(request.clone()).unwrap(),
+                )
+                .unwrap();
+            wire.push(json!({"selection":selection,"request":request,"baseline":case["baseline"],"response":response,"expected":case["expected"]}));
+        }
+        let search = MatchdayRequest::OpponentSearch {
+            query: "matchday".into(),
+        };
+        assert!(matches!(
+            session.matchday("999999", search.clone()),
+            Err(SessionError::StaleSelection)
+        ));
+        let all = session
+            .set_context(&selection.id, ReadMode::Realism, None)
+            .unwrap()
+            .id
+            .clone();
+        assert!(matches!(
+            session.matchday(&all, search),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(!session.has_pending_drafts());
+        assert_eq!(hash(&fs::read(&path).unwrap()), original);
+    }
+    let wire_path = fixtures.directory.path().join("matchday-wire.json");
+    fs::write(&wire_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-matchday-ipc.mjs")
+            .arg(&wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn native_matchday_hypotheses_and_editor_source_isolation() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, MatchdayRequest};
+    let fixtures = fixtures();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let realism = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let id = |uid| format!("{}:{uid}", &original[..12]);
+    let plan = json!({"formation":"4-3-3","lockedSlots":{"gk":id(50000)},"excludedPlayerIds":[]});
+    let leadership: MatchdayRequest =
+        serde_json::from_value(json!({"kind":"leadership","plan":plan})).unwrap();
+    let contingency:MatchdayRequest=serde_json::from_value(json!({"kind":"contingency","plan":plan,"absentIds":[id(50000)],"strategy":"preserve-slots"})).unwrap();
+    let opponent: MatchdayRequest =
+        serde_json::from_value(json!({"kind":"opponent","uid":9029,"formation":"4-3-3"})).unwrap();
+    let baseline_leadership =
+        json!(session.matchday(&realism, leadership.clone()).unwrap())["data"].clone();
+    let baseline_contingency =
+        json!(session.matchday(&realism, contingency.clone()).unwrap())["data"].clone();
+    let baseline_opponent =
+        json!(session.matchday(&realism, opponent.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline_contingency["releasedPins"], json!(["gk"]));
+    assert_eq!(baseline_contingency["solution"]["complete"], true);
+    assert_eq!(baseline_contingency["comparison"]["changedSlots"], 1);
+    assert_eq!(baseline_contingency["incoming"][0]["playerId"], id(50011));
+    assert_eq!(baseline_opponent["solution"]["complete"], true);
+    for request in [
+        json!({"kind":"opponent_search","query":"a"}),
+        json!({"kind":"opponent_search","query":"x".repeat(129)}),
+        json!({"kind":"opponent","uid":9030,"formation":"4-3-3"}),
+        json!({"kind":"opponent","uid":i32::MAX,"formation":"4-3-3"}),
+        json!({"kind":"leadership","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(50022)]}}),
+        json!({"kind":"leadership","plan":{"formation":"4-3-3","lockedSlots":{"forged":id(50000)},"excludedPlayerIds":[]}}),
+        json!({"kind":"contingency","plan":plan,"absentIds":[],"strategy":"preserve-slots"}),
+        json!({"kind":"contingency","plan":plan,"absentIds":[id(50000),id(50000)],"strategy":"reorganize"}),
+        json!({"kind":"contingency","plan":plan,"absentIds":[id(50011)],"strategy":"reorganize"}),
+        json!({"kind":"contingency","plan":plan,"absentIds":[id(50022)],"strategy":"reorganize"}),
+        json!({"kind":"contingency","plan":plan,"absentIds":[id(50000),id(50001),id(50002),id(50003)],"strategy":"reorganize"}),
+    ] {
+        assert!(matches!(
+            session.matchday(&realism, serde_json::from_value(request).unwrap()),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50000,
+                    field: "attributes.leadership".into(),
+                    value: DraftValue::Number(20),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50022,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50033,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(session.matchday(&editor, leadership.clone()).unwrap())["data"],
+        baseline_leadership
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let staged = json!(session.matchday(&applied, leadership.clone()).unwrap())["data"].clone();
+    assert_eq!(staged["rows"][0]["leadership"], 20);
+    assert_eq!(staged["candidates"][0]["id"], id(50000));
+    assert_eq!(
+        json!(session.matchday(&applied, opponent.clone()).unwrap())["data"],
+        baseline_opponent
+    );
+    assert!(matches!(
+        session.matchday(&editor, leadership.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&realism, leadership.clone()).unwrap())["data"],
+        baseline_leadership
+    );
+    assert_eq!(
+        json!(session.matchday(&realism, contingency.clone()).unwrap())["data"],
+        baseline_contingency
+    );
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let undone = session
+        .draft_action(&editor, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&undone, leadership).unwrap())["data"],
+        baseline_leadership
     );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

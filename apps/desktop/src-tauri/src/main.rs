@@ -237,6 +237,15 @@ async fn query_native_club_planning(
 }
 
 #[tauri::command]
+async fn query_native_matchday(
+    id: String,
+    request: managerhub_save_session::MatchdayRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<managerhub_save_session::SessionMatchday, SessionError> {
+    run_query(state.inner(), move |session| session.matchday(&id, request)).await
+}
+
+#[tauri::command]
 async fn query_native_squad(
     id: String,
     plans: [managerhub_save_session::SquadPlan; 2],
@@ -549,6 +558,7 @@ fn main() {
             query_native_ability_budget,
             query_native_squad,
             query_native_club_planning,
+            query_native_matchday,
             validate_native_squad_plans,
             query_native_squad_candidates,
             query_native_tactical,

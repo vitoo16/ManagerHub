@@ -2,7 +2,7 @@ import { PLANNING_HORIZONS, type buildClubContractRunway, type compareTransferLi
   type evaluateTransferAssumptions, type TransferAssumptions, type TransferDecision } from '@managerhub/domain/club-planning';
 import type { FormationId } from '@managerhub/domain/squad-optimizer';
 import type { DecodedSaveClub } from '@managerhub/domain/fm2013-offline';
-import { exactKeys, integer, record, signedId, text, type NativeSourceSelection } from './native-contract';
+import { sameJson as same, exactKeys, integer, record, signedId, text, type NativeSourceSelection } from './native-contract';
 import { validSolution } from './native-squad-contract';
 import { parseNativeYouth, parseNativeContinuity, type YouthRequest, type ContinuityRequest,
   type NativeYouthReport, type NativeContinuityReport } from './native-club-strategy-contract';
@@ -31,9 +31,7 @@ export interface ClubPlanningResults {
 const fail=()=>{throw new Error('Malformed native club planning response');};
 const maybeInteger=(v:unknown,min=-Number.MAX_SAFE_INTEGER,max=Number.MAX_SAFE_INTEGER)=>
   v===null||integer(v,min,max);
-function same(a:unknown,b:unknown):boolean {
-  return a===b||(Array.isArray(a)&&Array.isArray(b)?a.length===b.length&&a.every((item,i)=>same(item,b[i])):record(a)&&record(b)&&exactKeys(a,Object.keys(b))&&Object.keys(b).every(k=>same(a[k],b[k])));
-}
+
 const financeKeys=['balanceGbp','transferBudgetGbp','transferBudgetSeasonGbp','weeklyWageBillGbp','weeklyWageBudgetGbp'] as const;
 function validFinance(v:unknown):v is ContractFinance {
   return record(v)&&exactKeys(v,['financeType',...financeKeys])&&

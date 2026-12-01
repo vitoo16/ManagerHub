@@ -28,6 +28,12 @@ pub struct Slot {
     pub(crate) column: u8,
 }
 
+impl Slot {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+}
+
 pub fn slots(formation: Formation) -> &'static [Slot; XI] {
     static FORMATIONS: OnceLock<BTreeMap<Formation, [Slot; XI]>> = OnceLock::new();
     &FORMATIONS.get_or_init(|| {

@@ -39,6 +39,12 @@ export const nativeSelection = {
     const { parseDevelopment } = await import('./native-development-contract');
     return parseDevelopment(await invoke<unknown>('query_native_development', { id: source.id, uid: source.uid, scenarios: [pair.A,pair.B], request }), source, pair, request);
   },
+  matchday: async <K extends import('./native-matchday-contract').MatchdayRequest['kind']>(
+    selected:NativeSourceSelection,read:import('./native-matchday-contract').MatchdayRead<K>
+  )=>{
+    const {parseNativeMatchday}=await import('./native-matchday-contract');
+    return parseNativeMatchday<K>(await invoke<unknown>('query_native_matchday',{id:selected.id,request:read.request}),selected,read);
+  },
   squad: async (selected: NativeSourceSelection, plans: SquadPlans) => {
     const { parseNativeSquad } = await import('./native-squad-contract');
     return parseNativeSquad(await invoke<unknown>('query_native_squad', { id:selected.id, plans:[plans.A,plans.B] }), selected, plans);

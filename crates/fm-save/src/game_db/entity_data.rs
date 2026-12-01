@@ -342,7 +342,57 @@ pub struct ManagedClub {
     pub player_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpponentClub {
+    pub uid: i32,
+    pub full_name: String,
+    pub short_name: String,
+    pub player_count: usize,
+}
+
 impl DatabaseIndex {
+    pub fn opponent_club(&self, uid: i32) -> Option<OpponentClub> {
+        let (identity, facts) = self.organizations.clubs.get(uid)?;
+        (facts.counts.player_count > 0).then(|| OpponentClub {
+            uid,
+            full_name: identity.name.clone().unwrap_or_default(),
+            short_name: if facts.short_name.is_empty() {
+                identity.name.clone().unwrap_or_default()
+            } else {
+                facts.short_name.clone()
+            },
+            player_count: facts.counts.player_count,
+        })
+    }
+
+    /// UID-ordered bounded search over observed club names, not staffing/nationality.
+    pub fn opponent_candidates(
+        &self,
+        managed: i32,
+        needle: &str,
+        limit: usize,
+    ) -> Vec<OpponentClub> {
+        self.rows(EntityKind::Club)
+            .iter()
+            .filter(|row| row.uid != managed)
+            .filter_map(|row| {
+                let (_, facts) = self.organizations.clubs.get(row.uid)?;
+                if facts.counts.player_count == 0
+                    || !(row
+                        .name
+                        .as_deref()
+                        .is_some_and(|name| name.to_lowercase().contains(needle))
+                        || facts.short_name.to_lowercase().contains(needle))
+                {
+                    return None;
+                }
+                self.opponent_club(row.uid)
+            })
+            .take(limit.min(24))
+            .collect()
+    }
+
     /// Match the global managed-club picker: only clubs with linked players are eligible.
     pub fn managed_club(&self, uid: i32) -> Option<ManagedClub> {
         let (_, facts) = self.organizations.clubs.get(uid)?;

@@ -114,12 +114,34 @@ impl ActiveSelection {
         plans: &[Plan],
         additions: &[Option<i32>],
     ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
+        self.evaluate_plans_projected(club_uid, plans, additions, false)
+    }
+
+    pub(super) fn evaluate_plans_projected(
+        &self,
+        club_uid: Option<i32>,
+        plans: &[Plan],
+        additions: &[Option<i32>],
+        source_only: bool,
+    ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
+        let project = |uid| {
+            if source_only {
+                self.index
+                    .public_football(uid)
+                    .map(|source| WorkingFootball {
+                        source,
+                        draft: None,
+                    })
+            } else {
+                self.football(uid)
+            }
+        };
         let mut solvers: Vec<_> = plans.iter().map(Optimizer::new).collect();
         for uid in self
             .index
             .edit_candidates(EntityKind::Player, String::new(), club_uid, None)
         {
-            let football = self.football(uid).ok_or(SessionError::InvalidQuery)?;
+            let football = project(uid).ok_or(SessionError::InvalidQuery)?;
             let player_id = self.player_id(uid);
             let name = football
                 .source
@@ -139,7 +161,7 @@ impl ActiveSelection {
         let unknown = solvers.first().map_or(0, |s| s.unknown_positions);
         for (solver, extra) in solvers.iter_mut().zip(additions) {
             if let Some(uid) = extra {
-                let football = self.football(*uid).ok_or(SessionError::InvalidQuery)?;
+                let football = project(*uid).ok_or(SessionError::InvalidQuery)?;
                 if club_uid.is_none() || football.source.identity.club_uid == club_uid {
                     return Err(SessionError::InvalidQuery);
                 }

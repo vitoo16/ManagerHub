@@ -2,23 +2,32 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildMatchdayContingency, MAX_MATCHDAY_ABSENCES, type ContingencyStrategy, type PlayerExport, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
 import { Button } from '@managerhub/ui';
+import type { NativeSourceSelection } from '../native-desktop/native-contract';
+import { useNativeMatchday } from '../native-desktop/useNativeMatchday';
+import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 import SquadIssue from '../squad-planner/components/SquadIssue';
 
-export function MatchdayContingency({ roster, plan, solution }: {
-  readonly roster: readonly PlayerExport[];
-  readonly plan: SquadPlanConfig;
-  readonly solution: SquadSolution | null;
-}) {
+type Props={readonly plan:SquadPlanConfig;readonly solution:SquadSolution|null}&
+  ({readonly roster:readonly PlayerExport[]}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+
+export function MatchdayContingency(props:Props) {
+  const {plan,solution}=props;
+  const roster='roster' in props?props.roster:undefined;
+  const native='native' in props?props.native:undefined;
+  const visible='visible' in props?props.visible:true;
   const { t } = useTranslation();
   const [absent, setAbsent] = useState<readonly string[]>([]);
   const [strategy, setStrategy] = useState<ContingencyStrategy>('preserve-slots');
-  const result = useMemo(() => buildMatchdayContingency(roster, plan, solution, absent, strategy), [roster, plan, solution, absent, strategy]);
+  const web = useMemo(() => roster?buildMatchdayContingency(roster, plan, solution, absent, strategy):null, [roster, plan, solution, absent, strategy]);
+  const remote=useNativeMatchday<'contingency'>(native, visible&&native&&solution?.complete&&absent.length
+    ?{request:{kind:'contingency',plan,absentIds:absent,strategy},baseline:solution}:null);
+  const result=web??remote.data;
   if (!solution?.complete) return <p role="status">{t('A complete starting eleven is required.')}</p>;
   const bySlot = new Map(result?.solution.lineup.map(entry => [entry.slot.id, entry]));
   return <div className="editor-section">
     <h3>{t('Matchday contingency')}</h3>
     <p className="module-disclaimer">{t('Mark up to three starters unavailable as a hypothetical pre-match scenario. Fitness, registration and live substitutions are not verified. Plan A/B and the save are unchanged.')}</p>
-    <div className="editor-diff-wrap"><table className="compare-table" aria-label={t('Matchday selection')}>
+    <div className="editor-diff-wrap" tabIndex={0} role="region" aria-label={t('Matchday selection')}><table className="compare-table matchday-selection-table" aria-label={t('Matchday selection')}>
       <thead><tr><th scope="col">{t('Position')}</th><th scope="col">{t('Starting eleven')}</th><th scope="col">{t('Absent')}</th><th scope="col">{t('Plan C')}</th></tr></thead>
       <tbody>{solution.lineup.map(entry => {
         const checked = absent.includes(entry.playerId);
@@ -33,6 +42,7 @@ export function MatchdayContingency({ roster, plan, solution }: {
       <option value="preserve-slots">{t('Preserve remaining positions')}</option><option value="reorganize">{t('Reorganize eligible players')}</option>
     </select></label>
     <Button type="button" onClick={() => setAbsent([])} disabled={absent.length === 0}>{t('Clear absences')}</Button>
+    <NativeScoutStatus {...remote} message="Calculating native matchday report…"/>
     {result && <div role="status">
       <p><strong>{t(result.solution.complete ? 'Starting eleven ready' : 'Starting eleven incomplete')}</strong></p>
       {result.comparison.comparable ? <dl className="editor-profile-grid">

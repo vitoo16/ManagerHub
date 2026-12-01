@@ -14,6 +14,8 @@
     "allow-query-native-role-fits",
     "allow-query-native-ability-budget",
     "allow-query-native-squad",
+    "allow-query-native-club-planning",
+    "allow-query-native-matchday",
     "allow-validate-native-squad-plans",
     "allow-query-native-squad-candidates",
     "allow-query-native-tactical",

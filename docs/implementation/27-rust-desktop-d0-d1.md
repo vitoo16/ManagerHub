@@ -787,3 +787,37 @@ One synthetic career per size, selected roster one-third of all players. Three r
 | 150,000 | 88.866 | 3,318 | 207.748 | 9,602 | 101,840 | 215,312 |
 
 Remaining D3: matchday manager, training/staff and remaining workbench consumers, native user-data/file-dialog/storage migration. D2 independent real careers/storage, D4 safe writer, D5 independent exact-build certification/consent, D6 installed Windows/process-tree/resource/packaging acceptance are still open. All 16 combined Release stages remain intact and deferred. Original save writer and Auto Match remain disabled.
+
+## D3 — native Matchday Manager, leadership and opposition (PR #137)
+
+Implementation slice based on `9a9aa7ac4af4e058ef01f0c2bf304ddddb5e9cea`. MH-16/17/20/27 advance the existing three Matchday operations using the selected MH-11 A/B lineup and one authoritative native save session. Training focus and post-match review remain browser reference consumers; the native migration of those two panels and staff briefing is still outstanding. This is not an acceptance-status promotion.
+
+- Plan C recomputes the authoritative baseline from the active plan, then runs the same formation-constrained optimizer for one to three explicitly absent starters under preserve-slots or reorganize. Only affected pins are released; existing exclusions and unaffected pins are preserved. Reports contain the compact alternative XI, incoming/absent rows, changes, fit delta and released pins; incomplete baseline returns no report. No mutation of Plan A/B or source, and no inference of fitness, registration, tactical behavior or match outcomes.
+- Leadership orders observed XI candidates by Leadership, then Teamwork and stable source player ID. Missing evidence is counted and never fabricated; distinct captain and vice recommendations are explicit, temporary UI choices, not in-game captaincy or hierarchy. Same-score browser ordering uses deterministic source-ID lexical order, not locale-dependent collation; exact ties can reorder.
+- Bounded opponent search returns at most 24 other clubs ordered by numeric source UID (browser reference now has this same deterministic order rather than source iteration order). Selected opponent report uses source-only Realism even in Editor, with an observed roster count, hypothetical XI and coverage/blockers. No opponent attributes from staged Editor drafts, lineup history, real tactics or match result predictions.
+- Four request variants (contingency, leadership, opponent search and opponent report) use revision/mode/managed-club-bound IPC. Native host rejects invalid IDs, requests, duplicate absences, non-starters, self-opposition, forged scope and stale revisions; TypeScript validates compact result shape, echoes and source-bound comparisons before rendering. The shared football projection/optimizer accesses the same database, without a second decode or full-roster DTO. Existing Club Planning command had been registered in the Tauri handler but omitted from the build command manifest and main capability; both Club Planning and the new Matchday read permission are now declared, with no writer capability.
+- Shared responsive Matchday workspace, three native and five browser subtabs, existing VI/EN translations and theme tokens. Loading/error states are scoped, hidden panels do not issue queries, delayed replies are ignored, and local temporary Plan C state is preserved when navigating within the same active lineup context. Source/mode/plan revision changes invalidate old context. Horizontal tables remain keyboard-focusable on narrow screens; no new persistence dependency or game transaction.
+
+### Verification (implementation, not combined Release CI)
+
+| Command | Actual result |
+|---|---|
+| `cargo test --locked --workspace --exclude managerhub-desktop` | PASS 51 Rust tests (29 session differential). 1,830 exact native Matchday projections via real strict TS IPC parsing on 42 synthetic careers: 1,008 contingency, 308 leadership, 226 opponent search, 288 opponent reports. Complete/incomplete XI, both formations and absences (1–3), both strategies, ties/missing attributes, invalid scope/requests/private fields/echo, bounded search, applied drafts vs Realism, opponent source-only projection, Undo and source hash checked. Prior 3,547 Club Planning and 830 scouting comparisons retained. |
+| `cargo fmt --all -- --check`; strict core Clippy all targets | PASS. |
+| `npm run check`; `npm run lint`; `npm run format:check` | PASS 400 Vitest, 140 Node, typecheck, lint, format and production build/bundle budgets (initial 424.9/450 KiB raw and 131.0/150 KiB gzip-sum). |
+| MSVC cross-target strict Clippy all targets and `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS, not installed Windows runtime. |
+| Native Matchday desktop/mobile | PASS 2/2 on Linux Chromium 131 fallback (renderer mock and actual Rust wire independently tested). Three-absence cap, delayed response rejection, both strategies, distinct leadership choices, opponent coverage, Plan C retained on navigation, VI/EN dark/light. Scoped Axe 0 A/AA violations and screenshots reviewed. Corrected select test locators to accessible combobox roles without relaxing assertions. |
+| Existing browser Matchday desktop/mobile | PASS 2/2. All five original tabs, retained temporary absence, opposition coverage, training, post-match CSV, club continuity and staff briefing CSV; no unsaved edits. Corrected select/coverage locators to accessible roles and scoped the dossier heading; assertions retained. |
+| `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. |
+
+### Rust-only benchmark
+
+Synthetic careers with one-third of all players in each of three clubs, warmed shared session, three repetitions per report and 100 for search. Mean milliseconds and serialized response bytes include revision/request envelope; search at or below 0.001 ms at this timer resolution. End RSS/HWM are for the entire Rust benchmark process, not additional per-report allocation, installed Windows or a process tree. Point results, not controlled before/after measurements.
+
+| Career players | Plan C ms / bytes | Leadership ms / bytes | Opponent search ms / bytes | Opponent ms / bytes | End RSS KiB | HWM KiB |
+|---:|---:|---:|---:|---:|---:|---:|
+| 10,000 | 12.863 / 4,570 | 5.798 / 2,603 | 0.000 / 277 | 5.662 / 3,920 | 13,708 | 16,516 |
+| 50,000 | 94.441 / 4,592 | 23.794 / 2,603 | 0.000 / 279 | 16.976 / 3,943 | 57,948 | 70,576 |
+| 150,000 | 244.174 / 4,592 | 117.519 / 2,603 | 0.001 / 279 | 107.508 / 3,943 | 101,908 | 215,240 |
+
+Remaining D3: native training focus, post-match review and staff briefing, remaining workbench consumers, native user-data/storage/file dialogs. D2 independent real-career/storage, D4 safe writer, D5 independent exact-build certification and consent, D6 installed Windows packaging/process-tree/resource acceptance remain open. All 16 combined Release stages retained and deferred. Original save writer and Auto Match remain disabled.

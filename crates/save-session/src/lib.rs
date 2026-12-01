@@ -1,3 +1,5 @@
+mod matchday;
+pub use matchday::{MatchdayRequest, SessionMatchday};
 mod club_planning;
 mod club_strategy;
 pub use club_planning::{ClubPlanningRequest, SessionClubPlanning};
