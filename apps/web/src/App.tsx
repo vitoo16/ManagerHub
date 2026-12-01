@@ -1,5 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { setAppLocale } from './i18n';
+import { useAppPreferences } from './useAppPreferences';
+import type { PreferenceStartup } from './preferences';
 import { useTranslation } from 'react-i18next';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createDefaultSquadPlans, type SquadPlanKey, type SquadPlans } from '@managerhub/domain/squad-plan-state';
@@ -50,7 +51,6 @@ const NAV: { key: WorkspaceKey; title: string; detail: string; icon: 'grid' | 'd
   { key: 'architecture', title: 'Data & Trust', detail: 'How it works', icon: 'shield' }
 ];
 
-type Theme = 'dark' | 'light';
 type OfflineDomainModule = typeof import('@managerhub/domain/fm2013-offline');
 
 interface SaveSessionSource {
@@ -69,14 +69,6 @@ type ActiveSource =
 interface SaveSession {
   readonly mode: DecodedSaveMode;
   readonly source: ActiveSource | null;
-}
-
-function loadPreference<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
-  try {
-    const value = localStorage.getItem(key);
-    if (value && allowed.includes(value as T)) return value as T;
-  } catch { /* Storage may be disabled. */ }
-  return fallback;
 }
 
 function routeFromHash(): WorkspaceKey {
@@ -153,8 +145,8 @@ function Rail({ current, onNavigate, onClose }: {
   </div>;
 }
 
-export default function App() {
-  const { t, i18n } = useTranslation();
+export default function App({ preferenceStartup }: { preferenceStartup: PreferenceStartup }) {
+  const { t } = useTranslation();
   const desktop = isTauri();
   // Only the native selection metadata is held by React. Rust owns all native facts and context.
   const [nativeSelection, setNativeSelection] = useState<NativeSourceSelection | null | undefined>(() => desktop ? undefined : null);
@@ -173,8 +165,9 @@ export default function App() {
   const [visitedViews, setVisitedViews] = useState<ReadonlySet<WorkspaceKey>>(() => new Set([routeFromHash()]));
   const [menuOpen, setMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [theme, setTheme] = useState<Theme>(() => loadPreference('mh-theme', 'dark', ['dark', 'light']));
-  const [glass, setGlass] = useState(() => loadPreference('mh-glass', 'on', ['on', 'off']));
+  const preferences = useAppPreferences(preferenceStartup);
+  const { theme, glass, locale } = preferences.value;
+  const preferenceChoicePending = preferences.legacy !== null;
   const [imports, setImports] = useState<SaveInspectionResult[]>([]);
   const [decodedSaves, setDecodedSaves] = useState<Record<string, DecodedSaveDatabase>>({});
   const [rawSaveFiles, setRawSaveFiles] = useState<Record<string, File>>({});
@@ -632,14 +625,6 @@ export default function App() {
     inspectionAbortRef.current?.abort();
   }, []);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem('mh-theme', theme); } catch { /* blocked storage */ }
-  }, [theme]);
-  useEffect(() => {
-    document.documentElement.dataset.glass = glass;
-    try { localStorage.setItem('mh-glass', glass); } catch { /* blocked storage */ }
-  }, [glass]);
-  useEffect(() => {
     const onHash = () => activateView(routeFromHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -848,17 +833,40 @@ export default function App() {
             <Icon name="search" size={15}/><span>{t("Quick navigate")}</span>
           </button>
           <div className="language-switch" role="group" aria-label={t('Change language')}>
-            <button type="button" lang="vi" aria-pressed={i18n.resolvedLanguage === 'vi'}
-              onClick={() => void setAppLocale('vi')}>VI<span className="visually-hidden"> {t('Switch language to Vietnamese')}</span></button>
-            <button type="button" lang="en" aria-pressed={i18n.resolvedLanguage !== 'vi'}
-              onClick={() => void setAppLocale('en')}>EN<span className="visually-hidden"> {t('Switch language to English')}</span></button>
+            <button type="button" lang="vi" aria-pressed={locale === 'vi'} disabled={preferenceChoicePending}
+              onClick={() => preferences.update({ locale: 'vi' })}>VI<span className="visually-hidden"> {t('Switch language to Vietnamese')}</span></button>
+            <button type="button" lang="en" aria-pressed={locale === 'en'} disabled={preferenceChoicePending}
+              onClick={() => preferences.update({ locale: 'en' })}>EN<span className="visually-hidden"> {t('Switch language to English')}</span></button>
           </div>
-          <button className="icon-action" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={() => setTheme(th => th === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18}/></button>
-          <button className="icon-action" aria-label={t(glass === 'on' ? 'Disable glass effects' : 'Enable glass effects')} title={t(glass === 'on' ? 'Disable glass' : 'Enable glass')} onClick={() => setGlass(s => s === 'on' ? 'off' : 'on')}><Icon name="settings" size={18}/></button>
+          <button className="icon-action" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} disabled={preferenceChoicePending} onClick={() => preferences.update({ theme: theme === 'dark' ? 'light' : 'dark' })}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18}/></button>
+          <button className="icon-action" aria-label={t(glass === 'on' ? 'Disable glass effects' : 'Enable glass effects')} title={t(glass === 'on' ? 'Disable glass' : 'Enable glass')} disabled={preferenceChoicePending} onClick={() => preferences.update({ glass: glass === 'on' ? 'off' : 'on' })}><Icon name="settings" size={18}/></button>
           <div className="topbar-divider"/>
           <Status tone="positive">{t("Local first")}</Status>
         </div>
       </header>
+
+      {preferences.legacy && (
+        <section className="preference-notice mh-surface" aria-label={t('Previous appearance preferences')}>
+          <div>
+            <strong>{t('Previous appearance preferences')}</strong>
+            <p>{t('Copy the previous browser appearance settings to this device, or keep defaults. Your previous browser settings will not be changed.')}</p>
+            <p>{t('Theme: {{theme}} · Glass: {{glass}} · Language: {{locale}}', {
+              theme: t(preferences.legacy.theme === 'dark' ? 'Dark' : 'Light'),
+              glass: t(preferences.legacy.glass === 'on' ? 'On' : 'Off'),
+              locale: preferences.legacy.locale === 'vi' ? 'Tiếng Việt' : 'English'
+            })}</p>
+          </div>
+          <div className="preference-actions">
+            <Button disabled={preferences.copying} onClick={() => preferences.resolveLegacy(true)}>{t('Copy previous preferences')}</Button>
+            <Button disabled={preferences.copying} onClick={() => preferences.resolveLegacy(false)}>{t('Keep defaults')}</Button>
+          </div>
+        </section>
+      )}
+      {preferences.failed && (
+        <div className="preference-notice mh-surface" role="status">
+          {t('Device preferences could not be loaded or saved. Appearance changes apply only for this session. Reopen ManagerHub to load device settings again.')}
+        </div>
+      )}
 
       {activeDecodedSave && (
         <Suspense fallback={null}>

@@ -4,6 +4,8 @@ fn main() {
             "pick_save",
             "pick_language_db",
             "selected_save",
+            "read_native_preferences",
+            "write_native_preferences",
             "read_native_artifact",
             "write_native_artifact",
             "forget_native_artifact",

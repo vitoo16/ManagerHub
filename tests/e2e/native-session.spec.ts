@@ -105,6 +105,8 @@ test('native shell shares mode and managed club, disposes private records and ex
       invoke: async (command: string, args: Record<string, unknown> = {}) => {
         if (command === 'plugin:event|listen') return 1;
         if (command === 'plugin:event|unlisten' || command === 'cancel_selection') return;
+        if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
+        if (command === 'write_native_preferences') return args.value;
         if (command === 'selected_save') return selected;
         if (command === 'pick_save') {
           const id = String(++revision);

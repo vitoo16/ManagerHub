@@ -1,11 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use managerhub_save_session::EntityKind;
 use managerhub_save_session::{
     ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput,
     DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
     SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage,
     SessionPersonPage, SessionRoleFits, open_language_path, open_selected_path,
+};
+use managerhub_save_session::{
+    EntityKind,
+    preferences::{self, Preferences},
 };
 use std::{
     path::PathBuf,
@@ -27,6 +30,7 @@ const OPEN_REQUESTED: &str = "managerhub-open-requested";
 #[derive(Default)]
 struct Picker {
     session: Mutex<SelectionSession>,
+    preferences: Mutex<()>,
     operation: Mutex<Option<Arc<AtomicBool>>>,
     query_in_flight: AtomicBool,
 }
@@ -179,6 +183,47 @@ async fn run_query<T: Send + 'static>(
     })
     .await
     .map_err(|_| SessionError::Io)?
+}
+
+// App-global appearance settings do not acquire or depend on the save-session lock.
+async fn run_preferences<T: Send + 'static>(
+    app: AppHandle,
+    state: &Arc<Picker>,
+    action: impl FnOnce(&std::path::Path) -> Result<T, SessionError> + Send + 'static,
+) -> Result<T, SessionError> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map(|path| path.join("settings-v1"))
+        .map_err(|_| SessionError::Io)?;
+    let picker = Arc::clone(state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = picker.preferences.lock().map_err(|_| SessionError::Io)?;
+        action(&root)
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
+async fn read_native_preferences(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<Preferences>, SessionError> {
+    run_preferences(app, state.inner(), preferences::read).await
+}
+
+#[tauri::command]
+async fn write_native_preferences(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    expected: Option<Preferences>,
+    value: Preferences,
+) -> Result<Preferences, SessionError> {
+    run_preferences(app, state.inner(), move |root| {
+        preferences::write(root, expected, value)
+    })
+    .await
 }
 
 // The application, never the renderer, chooses the private artifact directory.
@@ -635,6 +680,8 @@ fn main() {
             pick_save,
             pick_language_db,
             selected_save,
+            read_native_preferences,
+            write_native_preferences,
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,

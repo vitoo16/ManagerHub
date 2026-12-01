@@ -327,6 +327,20 @@ Browser app hiện dùng IndexedDB. Old browser origin và Tauri WebView origin 
 - Key each artifact by logical career/source context and schema/version; retain all revision fingerprints/provenance. Imported CSV dataset digest distinct from decoded native source. Validate foreign keys/UID and edition; do not mix source A/B or map ambiguous entities by name.
 - Archive compatibility and JSON/CSV export/import remain available; preserve signed PA code and hidden data policy.
 
+#### Inventory checkpoint — after native appearance preferences (D3)
+
+Current source inspection (not a live user-data scan): the browser/storage adapters still own the following stores. Native app-global appearance preferences are implemented separately in `settings-v1/preferences.json`, not in the save database. The three browser preference keys (`mh-theme`, `mh-glass`, `mh-locale`) remain for the actual browser and explicit same-origin legacy copy; native saved preferences take precedence. Other existing same-origin scoped localStorage paths remain available to browser/export workflows and confirmed legacy import.
+
+| Database / version | Store(s), bound | Owner / migration classification |
+|---|---|---|
+| `managerhub-local` v4 | `player-exports`, `player-export-summaries`; 20 saved exports | `packages/storage/src/index.ts`, `usePlayerLibrary.ts`. User-owned imported rosters, preserve IDs, dates, derived summaries and dataset digests; not native decoded save facts. |
+| Same | `save-inspections`; 50 records | `save-inspections.ts`, `useSaveInspectionLibrary.ts`. User-selected source metadata only; do not restore it as evidence of a verified, accessible original. |
+| Same | `historical-realism-snapshots`, `historical-realism-summaries`; 10 per mode | `historical-live-snapshots.ts`, `useHistoricalSnapshotLibrary.ts`, historical comparison/workspace direct getters. Redacted historical records remain mode-specific, immutable and source-bound. |
+| Same | `historical-editor-snapshots`, `historical-editor-summaries`; 10 per mode | Same adapter and UI, atomic Editor/Realism sibling pair and source-SHA deduplication. Preserve older Realism bytes when adding the Editor projection; no hidden fields in Realism. |
+| `managerhub-save-db` v1 | `save-db-records`, `save-db-summaries`; 8 decoded saves | `save-databases.ts`, `useDecodedSaveLibrary.ts`. Rebuild/cache classification: never migrate this browser payload as Rust authoritative facts or build a second native decoded database from it. Leave legacy records intact; require original hash match and native decode before session activation. |
+
+Next storage slice: start with bounded user-owned metadata/player exports and a versioned archive preview/confirmation contract; then historical record pairs with independent validation, atomicity, per-mode queries and privacy isolation. Reuse the native private persistence/recovery boundary rather than granting arbitrary renderer filesystem access. Cross-origin migration, native file dialogs and backup/restore remain explicit unimplemented gates; no browser profile scraping.
+
 ### 9.2 Migration procedure
 
 1. Read schema/records from legacy application using safe explicit user-owned export/bridge (do not scrape browser profile or import implicitly). Include every supported store/key and version; mode-specific schema/projection; summary/record counts.

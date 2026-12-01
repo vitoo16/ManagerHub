@@ -1,4 +1,5 @@
 mod artifacts;
+pub mod preferences;
 pub use artifacts::ArtifactKind;
 mod matchday;
 mod staff_briefing;

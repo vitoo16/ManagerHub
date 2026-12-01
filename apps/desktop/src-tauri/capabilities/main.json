@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Only the local primary renderer may request a read-only source selection, bounded mode-projected record queries and session-only Editor drafts and scoped user artifact storage.",
+  "description": "Only the local primary renderer may request a read-only source selection, bounded mode-projected record queries and session-only Editor drafts, scoped user artifact storage and typed appearance settings.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -9,6 +9,8 @@
     "allow-pick-save",
     "allow-pick-language-db",
     "allow-selected-save",
+    "allow-read-native-preferences",
+    "allow-write-native-preferences",
     "allow-read-native-artifact",
     "allow-write-native-artifact",
     "allow-forget-native-artifact",

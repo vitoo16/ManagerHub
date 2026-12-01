@@ -94,7 +94,9 @@ test('native squad plans share the source, keep A/B separate, search bounded can
     Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
       transformCallback:()=>1,
       invoke:async(command:string,args:Record<string,unknown>={})=>{
-        if(command==='selected_save')return selected;
+        if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
+        if (command === 'write_native_preferences') return args.value;
+        if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
         if(args.id!==selected.id)throw 'stale_selection';
@@ -111,8 +113,6 @@ test('native squad plans share the source, keep A/B separate, search bounded can
         throw new Error('Unexpected native command '+command);
       }
     }});
-    localStorage.setItem('mh-theme','dark');
-    localStorage.setItem('mh-language','en');
   },{sourceId,total:roster.length});
   await page.goto('/#/squad');
   await page.getByRole('button',{name:'EN Switch language to English',exact:true}).click();

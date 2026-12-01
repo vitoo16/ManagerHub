@@ -58,7 +58,9 @@ test('native staff briefing is scoped to the active plan, exports compact eviden
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
     Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
       transformCallback:()=>1,invoke:async(command:string,args:Record<string,unknown>={})=>{
-        if(command==='selected_save')return selected;
+        if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
+        if (command === 'write_native_preferences') return args.value;
+        if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
         if(['query_native_squad','query_native_matchday'].includes(command)){
@@ -69,7 +71,6 @@ test('native staff briefing is scoped to the active plan, exports compact eviden
         throw new Error('Unexpected native command '+command);
       }
     }});
-    localStorage.setItem('mh-theme','dark');localStorage.setItem('mh-language','en');
   },{sourceId,club:{uid:club.uid,name:club.shortName||club.fullName,playerCount:club.playerCount},counts:db.counts,headerGameDate:db.headerGameDate});
   await page.goto('/#/squad');
   const workspace=page.locator('.native-squad-workspace'),panel=workspace.locator('.staff-briefing-panel');
