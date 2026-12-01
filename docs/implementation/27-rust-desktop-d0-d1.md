@@ -709,7 +709,7 @@ The preceding plan-library commit `8982d26` was not synchronized and the transie
 | `cargo fmt --all -- --check`; strict core Clippy all targets | PASS. |
 | `npm run check`; `npm run lint`; `npm run format:check` | PASS 400 Vitest, 140 Node, typecheck/build/lint/format and bundle budgets. Initial static assets 424.5/450 KiB raw, 130.9/150 KiB gzip-sum. |
 | Targeted native Squad Planner desktop/mobile and existing browser Plan A/B persistence | PASS 3/3 Linux Chromium 131 fallback; native save/restore both plans, active B, lock and formation, mode switch, invalid player rejection without partial update, confirmed forget and missing record; legacy reload, export, foreign source and forget retained. Screenshots reviewed. Existing scoped Axe checks for constraints, tactics and set pieces pass. |
-| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings` | PASS on reconstructed tree. Windows release cross-check started; installed desktop acceptance remains pending. |
+| `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets --locked -- -D warnings`; `cargo check --target x86_64-pc-windows-msvc --release --locked -p managerhub-desktop --features custom-protocol` | PASS on reconstructed source tree `e1e99e57e6bfb9a166837b08f660ed48f1900d7b` (release check completed after publishing). Cross-target only, not installed Windows acceptance. |
 | `cargo build --release --locked -p managerhub-save-session --example read_benchmark` | PASS. Combined Release deferred; all 16 stages retained. |
 
 ### Rust-only benchmark
@@ -721,5 +721,7 @@ The preceding plan-library commit `8982d26` was not synchronized and the transie
 | 10,000 | 24.68 | 779 | 13,544 | 16,352 |
 | 50,000 | 28.94 | 779 | 59,956 | 70,576 |
 | 150,000 | 56.92 | 779 | 106,440 | 215,284 |
+
+After browser/build jobs ended, a second Release run on the same files yielded 14.38 / 38.49 / 14.78 µs at 10k / 50k / 150k players respectively; each response was 779 bytes. 150k end RSS 106,440 KiB, HWM 215,284 KiB. The environment is shared; measurements are point observations rather than a guaranteed latency or controlled Windows resource result.
 
 No installed Windows or independent real-career acceptance inferred. Remaining D3 finance/contracts, club continuity, matchday/training/staff and storage work remains open. D4–D6 safety and release gates unchanged; all 27 modules remain tracked.
