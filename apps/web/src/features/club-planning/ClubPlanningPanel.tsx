@@ -35,7 +35,7 @@ export default function ClubPlanningPanel(props:Props) {
   const { section, visited, changeSection } = useVisitedTabs<Section>('contracts');
   const web='database' in props?props:null;
   const native='native' in props?props.native:null;
-  const binding=useFootballWorkbenchBinding(web?.dataset??null,plan,props.active,solution);
+  const binding=useFootballWorkbenchBinding(web?.dataset??null,plan,props.active,solution,native);
   const visible='visible' in props?props.visible:true;
   const club=web?.database?.clubs.find(item=>item.uid===web.clubUid);
   const clubName=native?.context.managedClub?.name??club?.fullName;
@@ -60,7 +60,7 @@ export default function ClubPlanningPanel(props:Props) {
         ? <YouthPipeline native={native} visible={active('youth')} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>
         : web&&<YouthPipeline roster={web.dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}</div>}
       {visited.has('succession') && <div hidden={section !== 'succession'}>{native
-        ? <SuccessionPanel native={native} visible={active('succession')} plan={plan} solution={solution}/>
+        ? <SuccessionPanel binding={binding??undefined} native={native} visible={active('succession')} plan={plan} solution={solution}/>
         : web&&binding&&<SuccessionPanel key={props.active+plan.formation+solution?.lineup.map(slot=>slot.playerId).join(',')} binding={binding} dataset={web.dataset} plan={plan} solution={solution}/>}</div>}
     </div>
   </Surface>;

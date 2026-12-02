@@ -1,4 +1,7 @@
 export default {
+  'Keep up to {{count}} snapshots per source, club and plan on this device. Restore requires the exact matching starting eleven and visible data. Nothing is stored automatically.': 'Lưu tối đa {{count}} bản chụp cho mỗi nguồn, CLB và phương án trên thiết bị này. Chỉ khôi phục khi đội hình xuất phát và dữ liệu công khai khớp chính xác. Không tự động lưu.',
+  'Existing browser snapshots stay in their original storage; they are not imported automatically.': 'Bản chụp trình duyệt hiện có vẫn nằm trong kho cũ; hệ thống không tự động nhập chúng.',
+  'Snapshots changed in another session. View them again before editing.': 'Bản chụp đã thay đổi trong phiên khác. Xem lại trước khi chỉnh sửa.',
   'Previous browser data was not imported. Your current selections are unchanged.': 'Chưa nhập dữ liệu trình duyệt trước đây. Các lựa chọn hiện tại vẫn giữ nguyên.',
   'A device record already exists. Restore it again; the previous browser data is unchanged.': 'Đã có bản lưu trên thiết bị. Hãy khôi phục lại; dữ liệu trình duyệt cũ vẫn giữ nguyên.',
   'A previous browser record exists for this exact source. Copy it to native device storage? The old record stays unchanged.': 'Tìm thấy dữ liệu trước đây của đúng nguồn này. Sao chép sang bộ lưu trữ native trên thiết bị? Dữ liệu cũ vẫn giữ nguyên.',

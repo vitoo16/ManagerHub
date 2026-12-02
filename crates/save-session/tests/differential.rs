@@ -4418,3 +4418,231 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
     assert_eq!(fs::read_to_string(corrupt).unwrap(), "broken");
     assert_eq!(hash(&fs::read(path).unwrap()), original);
 }
+
+#[test]
+fn native_workbench_is_source_plan_revision_and_token_bound() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{
+        DraftAction, DraftEntity, DraftInput, WorkbenchChange, WorkbenchRequest,
+    };
+    let fixtures = fixtures();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("artifacts-v1");
+    let plan = json!({"formation":"4-3-3","lockedSlots":{"gk":format!("{}:50000",&original[..12])},"excludedPlayerIds":[]});
+    let request = |kind: &str, active: &str| -> WorkbenchRequest {
+        serde_json::from_value(json!({"kind":kind,"plan":plan,"active":active})).unwrap()
+    };
+    let read = |session: &SelectionSession, id: &str, request: &WorkbenchRequest| {
+        json!(session.read_workbench(id, request, &root).unwrap())
+    };
+    let rev = |v: &Value| v["revision"].as_str().unwrap().to_owned();
+    let token = |v: &Value| v["token"].as_str().map(str::to_owned);
+    let save = |session: &SelectionSession,
+                id: &str,
+                request: &WorkbenchRequest,
+                previous: &Value,
+                record_id: &str,
+                value: Value| {
+        session.change_workbench(
+            id,
+            request,
+            &root,
+            &rev(previous),
+            token(previous).as_deref(),
+            WorkbenchChange::Save {
+                record_id: record_id.into(),
+                saved_at: "2026-12-03T00:00:00.000Z".into(),
+                value,
+            },
+        )
+    };
+    let a = request("contingency", "A");
+    let base = read(&session, &id, &a);
+    assert!(!root.exists());
+    assert_eq!(base["raw"], Value::Null);
+    assert_eq!(base["starterIds"].as_array().unwrap().len(), 11);
+    assert_eq!(base["lineup"].as_object().unwrap().len(), 11);
+    let starter = base["starterIds"][0].clone();
+    let leader = base["leaderIds"][0].as_str().unwrap_or("");
+    let values = [
+        (
+            "contingency",
+            json!({"absentIds":[starter],"strategy":"reorganize"}),
+        ),
+        ("leadership", json!({"captainId":leader,"viceId":""})),
+        ("training", json!(17)),
+        (
+            "continuity",
+            json!({"years":3,"maxAge":34,"maximumWeeklyWageGbp":100000,"minimumAverageFit":70}),
+        ),
+        (
+            "review",
+            json!({"opponent":"Harbor City","matchDate":"2013-02-03","goalsFor":1,"goalsAgainst":0,"shotsFor":null,"shotsAgainst":null,"possession":null,"intention":"","observation":"đánh giá","nextAdjustment":""}),
+        ),
+    ];
+    for (kind, value) in &values {
+        let req = request(kind, "A");
+        let before = read(&session, &id, &req);
+        assert_eq!(before["scope"], base["scope"]);
+        let stored = json!(save(&session, &id, &req, &before, "first", value.clone()).unwrap());
+        let raw = stored["raw"].as_str().unwrap();
+        assert_eq!(stored["token"], hash(raw.as_bytes()));
+        assert_eq!(
+            serde_json::from_str::<Value>(raw).unwrap()["records"][0]["value"],
+            *value
+        );
+        assert_eq!(read(&session, &id, &req), stored);
+        assert!(matches!(
+            save(&session, &id, &req, &before, "stale-token", value.clone()),
+            Err(SessionError::StorageConflict)
+        ));
+        let b = read(&session, &id, &request(kind, "B"));
+        assert_ne!(b["scope"], stored["scope"]);
+        assert_eq!(b["raw"], Value::Null);
+    }
+    let training = request("training", "A");
+    let mut stored = read(&session, &id, &training);
+    for bad in [json!(0), json!(21), json!({"benchmark":15})] {
+        assert!(matches!(
+            save(&session, &id, &training, &stored, "bad", bad),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    assert_eq!(read(&session, &id, &training), stored);
+    for n in 2..=12 {
+        stored = json!(
+            save(
+                &session,
+                &id,
+                &training,
+                &stored,
+                &format!("record-{n}"),
+                json!(n)
+            )
+            .unwrap()
+        );
+    }
+    assert!(matches!(
+        save(&session, &id, &training, &stored, "overflow", json!(10)),
+        Err(SessionError::StorageLimit)
+    ));
+    let contingency = read(&session, &id, &a);
+    assert!(matches!(
+        save(
+            &session,
+            &id,
+            &a,
+            &contingency,
+            "foreign",
+            json!({"absentIds":["other:42"],"strategy":"reorganize"})
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    let editor = session
+        .set_context(&id, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(read(&session, &editor, &a)["revision"], base["revision"]);
+    let staged = session
+        .preview_draft(
+            &editor,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid: 50000,
+                field: "attributes.leadership".into(),
+                value: DraftValue::Number(1),
+            }],
+        )
+        .unwrap();
+    let edited = session
+        .apply_draft(&editor, &staged.token)
+        .unwrap()
+        .id
+        .clone();
+    let changed = read(&session, &edited, &a);
+    assert_ne!(changed["revision"], base["revision"]);
+    assert_eq!(changed["raw"], contingency["raw"]);
+    assert!(matches!(
+        save(
+            &session,
+            &edited,
+            &a,
+            &contingency,
+            "old-revision",
+            values[0].1.clone()
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+    let undone = session
+        .draft_action(&edited, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(read(&session, &undone, &a)["revision"], base["revision"]);
+    let mut restarted = SelectionSession::default();
+    let new = restarted
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let new = restarted
+        .set_context(&new, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let previous = read(&restarted, &new, &training);
+    assert_eq!(previous["raw"], stored["raw"]);
+    let removed = json!(
+        restarted
+            .change_workbench(
+                &new,
+                &training,
+                &root,
+                &rev(&previous),
+                token(&previous).as_deref(),
+                WorkbenchChange::Remove {
+                    record_id: "first".into()
+                }
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(removed["raw"].as_str().unwrap()).unwrap()["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        11
+    );
+    let damaged = root.join(format!(
+        "workbench-{}-training.json",
+        previous["scope"].as_str().unwrap()
+    ));
+    fs::write(&damaged, b"damaged").unwrap();
+    assert!(restarted.read_workbench(&new, &training, &root).is_err());
+    assert!(save(&restarted, &new, &training, &removed, "new", json!(9)).is_err());
+    assert_eq!(fs::read(&damaged).unwrap(), b"damaged");
+    let all = restarted
+        .set_context(&new, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        restarted.read_workbench(&all, &a, &root),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(hash(&fs::read(path).unwrap()), original);
+}

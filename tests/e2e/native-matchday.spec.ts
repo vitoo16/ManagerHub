@@ -1,3 +1,4 @@
+import { createWorkbenchOracle, saveWorkbench, restoreWorkbench } from './helpers/native-workbench';
 import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import {expect,test} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -32,7 +33,9 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   const dataset={source:'decoded_save' as const,fileName:'career.fm',saveId:sourceId,clubFilterUid:club.uid,clubFilterName:club.shortName||club.fullName,
     saveEdition:'FM2013',saveBuild:'13.3.3f359652',saveGameDate:db.headerGameDate,saveVerification:'provisional' as const,players:members};
 
+  const workbench=createWorkbenchOracle(sourceId);
   await page.exposeFunction('__mhMatchdayOracle',async(command:string,args:{plans?:SquadPlanConfig[];request?:MatchdayRequest;uid?:number;kind?:string;target?:unknown;offset?:number;query?:{search:string;clubUid:number|null}},context:{id:string;mode:string;clubUid:number})=>{
+    if(command==='read_native_workbench'||command==='change_native_workbench')return workbench(command,args,context,members);
     if(command==='query_native_squad'){
       const solutions=args.plans!.map(plan=>optimizeSquad(members,plan.formation,plan));
       return {...context,total:members.length,unknownPositions:members.filter(p=>declaredPositions(p.position).size===0).length,
@@ -102,7 +105,7 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
         if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
-        if(['query_native_squad','query_native_matchday','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
+        if(['read_native_workbench','change_native_workbench','query_native_squad','query_native_matchday','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
           if(args.id!==selected.id)throw 'stale_selection';
           return (window as unknown as {__mhMatchdayOracle:(command:string,args:object,context:object)=>Promise<unknown>})
             .__mhMatchdayOracle(command,args,{id:selected.id,mode:selected.context.mode,clubUid:club.uid});
@@ -132,6 +135,11 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   await panel.getByLabel('Contingency strategy').selectOption('reorganize');
   await expect.poll(()=>requests.some(r=>r.kind==='contingency'&&r.absentIds.length===3&&r.strategy==='reorganize')).toBeTruthy();
   await expect(panel.getByRole('status').filter({hasText:'Starting eleven ready'})).toBeVisible();
+  await saveWorkbench(panel);
+  await panel.getByRole('button',{name:'Clear absences'}).click();
+  await expect(absent.nth(0)).not.toBeChecked();
+  await restoreWorkbench(panel);
+  await expect(absent.nth(2)).toBeChecked();
   await panel.screenshot({path:testInfo.outputPath('native-plan-c-dark-en.png')});
   const axe=await new AxeBuilder({page}).include('.matchday-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(axe.violations.map(v=>v.id)).toEqual([]);
@@ -141,6 +149,10 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   const initialVice=await vice.inputValue();
   await captain.selectOption(initialVice);
   expect(await captain.inputValue()).not.toEqual(await vice.inputValue());
+  await saveWorkbench(panel);
+  await panel.getByRole('button',{name:'Reset recommendations'}).click();
+  await restoreWorkbench(panel);
+  await expect(captain).toHaveValue(initialVice);
   await panel.screenshot({path:testInfo.outputPath('native-leadership-dark-en.png')});
   await sections.getByRole('tab',{name:'Opposition dossier'}).click();
   await panel.getByLabel('Find opponent club').fill(other.shortName);
@@ -166,6 +178,11 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   await expect(training.getByRole('row').nth(1).getByRole('cell').nth(1)).toHaveText('—');
   await benchmark.selectOption('20');
   await expect(training.getByRole('row').nth(1).getByRole('cell').nth(1)).not.toHaveText('—');
+  const savedBenchmark=await benchmark.inputValue();
+  await saveWorkbench(panel);
+  await benchmark.selectOption(savedBenchmark==='1'?'20':'1');
+  await restoreWorkbench(panel);
+  await expect(benchmark).toHaveValue(savedBenchmark);
   await panel.screenshot({path:testInfo.outputPath('native-training-dark-en.png')});
   const trainingAxe=await new AxeBuilder({page}).include('.matchday-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(trainingAxe.violations.map(v=>v.id)).toEqual([]);
@@ -190,6 +207,14 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   expect(csv).toContain('Manual user observation; not verified match data');
   for(const player of base.lineup)expect(csv).toContain(player.name);
   expect(csv.match(/,"Intended XI",/g)?.length).toBe(11);
+  await saveWorkbench(panel);
+  await panel.getByLabel('Observed match notes').fill('temporary');
+  await restoreWorkbench(panel);
+  await expect(panel.getByLabel('Observed match notes')).toHaveValue('=SUM(1,2)');
+  await panel.getByRole('button',{name:'Remove selected snapshot',exact:true}).click();
+  await panel.getByRole('button',{name:'Confirm remove snapshot',exact:true}).click();
+  await expect(panel.getByText('No saved snapshots for this workbench source and plan.')).toBeVisible();
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('mh.football-workbench.')))).toBe(false);
   await panel.screenshot({path:testInfo.outputPath('native-review-dark-en.png')});
   await sections.getByRole('tab',{name:'Plan C'}).click();
   await expect(absent.nth(2)).toBeChecked();

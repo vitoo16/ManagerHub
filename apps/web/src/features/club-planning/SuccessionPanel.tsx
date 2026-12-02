@@ -15,7 +15,7 @@ const ISSUE_LABELS = {
 } as const;
 
 type Props={readonly plan:SquadPlanConfig;readonly solution:SquadSolution|null}&
-  ({readonly dataset:PlayerDataset;readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+  ({readonly dataset:PlayerDataset;readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly binding?:GetFootballWorkbenchBinding;readonly visible:boolean});
 
 export function SuccessionPanel(props:Props) {
   const {plan,solution}=props;
@@ -51,7 +51,7 @@ export function SuccessionPanel(props:Props) {
         {Array.from({ length: 21 }, (_, i) => i * 5).map(value => <option key={value}>{value}</option>)}
       </select></label>
     </div>
-    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="continuity" value={{ years, maxAge, maximumWeeklyWageGbp, minimumAverageFit }}
+    {props.binding&&<SavedWorkbenchControls binding={props.binding} kind="continuity" value={{ years, maxAge, maximumWeeklyWageGbp, minimumAverageFit }}
       canSave={!invalidWage && report !== null} onRestore={value => { setYears(value.years); setMaxAge(value.maxAge);
         setMaximumWeeklyWage(value.maximumWeeklyWageGbp === null ? '' : String(value.maximumWeeklyWageGbp)); setMinimumAverageFit(value.minimumAverageFit); }}
       describe={value => t('Planning horizon (years)') + ': ' + value.years}/>}

@@ -23,6 +23,8 @@ fn main() {
             "commit_native_historical_snapshot",
             "abort_native_historical_snapshot",
             "remove_native_historical_snapshot",
+            "read_native_workbench",
+            "change_native_workbench",
             "read_native_artifact",
             "write_native_artifact",
             "forget_native_artifact",
