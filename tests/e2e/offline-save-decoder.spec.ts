@@ -1136,7 +1136,7 @@ test('club planning uses the active save for runway and single-transfer scenario
   const planning = page.getByRole('tablist', { name: 'Club planning sections' });
   await planning.getByRole('tab', { name: 'Transfer what-if' }).click();
   await page.getByLabel('Find transfer player').fill('Mateo Silva');
-  await page.getByLabel('Player', { exact: true }).selectOption('20001');
+  await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption('20001');
   await page.getByLabel('Upfront cost (£)').fill('1000000');
   await page.getByLabel('New weekly club wage (£)').fill('20000');
   await page.getByRole('button', { name: 'Evaluate transfer scenario' }).click();
@@ -1181,11 +1181,11 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   const sections = page.getByRole('tablist', { name: 'Matchday sections' });
   await sections.getByRole('tab', { name: 'Leadership planning' }).click();
   await expect(page.getByRole('table', { name: 'Leadership candidates' })).toBeVisible();
-  expect(await page.getByLabel('Proposed captain', { exact: true }).inputValue()).not.toBe(await page.getByLabel('Proposed vice captain', { exact: true }).inputValue());
+  expect(await page.getByRole('combobox', { name: 'Proposed captain', exact: true }).inputValue()).not.toBe(await page.getByRole('combobox', { name: 'Proposed vice captain', exact: true }).inputValue());
   await sections.getByRole('tab', { name: 'Opposition dossier' }).click();
   await page.getByLabel('Find opponent club').fill('Harbor');
-  await page.getByLabel('Opponent club', { exact: true }).selectOption({ label: 'Harbor City FC' });
-  await expect(page.getByText('Position coverage and blockers', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Opponent club', exact: true }).selectOption({ label: 'Harbor City FC' });
+  await expect(page.getByRole('heading', { name: 'Position coverage and blockers', exact: true })).toBeVisible();
   await sections.getByRole('tab', { name: 'Plan C' }).click();
   await expect(absence).toBeChecked();
   await tabs.getByRole('tab', { name: 'Starting eleven' }).click();
@@ -1194,7 +1194,7 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await expect(absence).toBeChecked();
   await sections.getByRole('tab', { name: 'Training focus' }).click();
   await expect(page.getByRole('table', { name: 'Individual training priorities' })).toBeVisible();
-  const benchmark = page.getByLabel('Training reference attribute');
+  const benchmark = page.getByRole('combobox', { name: 'Training reference attribute', exact: true });
   await benchmark.selectOption('16');
   await snapshots.getByRole('button', { name: 'Save workbench snapshot' }).click();
   await expect(snapshots.getByRole('status')).toContainText('Workbench snapshot saved locally.');
@@ -1211,13 +1211,13 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await page.getByLabel('Observed match notes').fill('Review the midfield spacing.');
   await snapshots.getByRole('button', { name: 'Save workbench snapshot' }).click();
   await expect(snapshots.getByRole('status')).toContainText('Workbench snapshot saved locally.');
-  const originalReview = await snapshots.getByLabel('Saved snapshot').inputValue();
+  const originalReview = await snapshots.getByRole('combobox', { name: 'Saved snapshot', exact: true }).inputValue();
   await page.getByLabel('Observed match date').fill('2013-03-08');
   await snapshots.getByRole('button', { name: 'Save workbench snapshot' }).click();
-  await expect(snapshots.getByLabel('Saved snapshot').locator('option')).toHaveCount(3);
+  await expect(snapshots.getByRole('combobox', { name: 'Saved snapshot', exact: true }).locator('option')).toHaveCount(3);
   await expect(snapshots.getByRole('heading', { name: 'Saved manual review summary' })).toBeVisible();
   await expect(snapshots).toContainText('Distinct date and opponent groups');
-  await snapshots.getByLabel('Saved snapshot').selectOption(originalReview);
+  await snapshots.getByRole('combobox', { name: 'Saved snapshot', exact: true }).selectOption(originalReview);
   await snapshots.getByRole('button', { name: 'Restore selected snapshot' }).click();
   await expect(page.getByLabel('Observed match date')).toHaveValue('2013-03-01');
   const reviewDownload = page.waitForEvent('download');
@@ -1229,7 +1229,7 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   const clubTabs = page.getByRole('tablist', { name: 'Club planning sections' });
   await clubTabs.getByRole('tab', { name: 'Succession and club strategy' }).click();
   await expect(page.getByRole('table', { name: 'Succession map' })).toBeVisible();
-  const horizon = page.getByLabel('Planning horizon (years)');
+  const horizon = page.getByRole('combobox', { name: 'Planning horizon (years)', exact: true });
   await horizon.selectOption('5');
   await snapshots.getByRole('button', { name: 'Save workbench snapshot' }).click();
   await expect(snapshots.getByRole('status')).toContainText('Workbench snapshot saved locally.');
@@ -1247,7 +1247,7 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await expect(snapshots).toContainText('No saved snapshots for this workbench source and plan.');
   await page.getByRole('button', { name: 'Plan A', exact: true }).click();
   await snapshots.getByRole('button', { name: 'View saved snapshots' }).click();
-  await snapshots.getByLabel('Saved snapshot').selectOption({ index: 1 });
+  await snapshots.getByRole('combobox', { name: 'Saved snapshot', exact: true }).selectOption({ index: 1 });
   await snapshots.getByRole('button', { name: 'Restore selected snapshot' }).click();
   await expect(absence).toBeChecked();
   await snapshots.getByRole('button', { name: 'Remove selected snapshot' }).click();

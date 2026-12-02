@@ -27,3 +27,7 @@ The decision workflow is to explicitly save one set of manager-authored assumpti
 ## Open boundaries
 
 Snapshots are not native tactical instructions, recorded game events, medical data or verified seasonal results. Storage stays limited to this browser and the original source/club/plan; a different career or newly saved game fingerprint is a separate scope. Open the matching source with a complete XI to manage its snapshots. No multi-device synchronization or cross-career identity is asserted. Full native writer certification remains open; production Save As is still preview-only. Final integrated acceptance remains pending.
+
+## Integration review (2026-12-03)
+
+Reviewed PR #135 together with PR #123 against accepted main `8429a92e626ce3ba7711323c9955fe431d8dffab`. Both merge cleanly; the locally merged candidate before E2E locator remediation passed `npm run check`, lint and format (407 Vitest, 143 Node; initial 445.3/450 KiB raw and 138.2/150 KiB gzip-sum). Six targeted synthetic browser cases (desktop/mobile P0 SaveSession and experimental copy roundtrip, club planning, matchday with snapshot persistence) passed after correcting ambiguous or non-matching select/heading locators to exact accessible roles, preserving the business assertions. Initial system Chromium wrapper could not launch; external Chromium 131.0.6778.0 used, not the pinned Playwright browser. No native save writer or original-save mutation is enabled. This is integration evidence, not a new Windows Release or feature acceptance.
