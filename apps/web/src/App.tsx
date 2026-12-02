@@ -29,6 +29,7 @@ import './app.css';
 
 const NativeSaveSelection = lazy(() => import('./features/native-desktop/NativeSaveSelection'));
 const Overview = lazy(() => import('./features/overview/Overview'));
+const NativeCareerOverview = lazy(() => import('./features/overview/NativeCareerOverview'));
 const SaveInspector = lazy(() => import('./features/save-library/SaveInspector'));
 const Systems = lazy(() => import('./features/systems/Systems'));
 const Architecture = lazy(() => import('./features/architecture/Architecture'));
@@ -915,13 +916,15 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
             browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'}
             initialPlayerUid={nativePlayerTarget?.sessionId===nativeSelection?.sessionId?nativePlayerTarget?.uid:undefined} onBrowse={openSaves} onOpenSquad={openSquad}/></Suspense>
         </div>}
-        {nativeSelection && view !== 'saves' && view !== 'editor' && view !== 'players' && view !== 'squad' && <p role="status">{t('Native session active. Close it to use browser-only modules during migration.')}</p>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>
         )}
         <Suspense fallback={null}><WorkspaceAnimator scope={viewScope} view={view} reduced={reduced}/></Suspense>
-        {visitedViews.has('overview') && (!nativeSelection || view === 'overview') && (
+        {nativeSelection && view === 'overview' && <div data-animate="workspace"><Suspense fallback={<WorkspaceLoading/>}>
+          <NativeCareerOverview selection={nativeSelection} go={navigate}/>
+        </Suspense></div>}
+        {visitedViews.has('overview') && nativeSelection === null && (
           <div hidden={view !== 'overview'} data-animate={view === 'overview' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <Overview
@@ -1068,7 +1071,7 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
             </Suspense>
           </div>
         )}
-        <footer className="app-footer"><span>{t("MANAGERHUB  /  DEVELOPMENT WORKSPACE")}</span><span>{t("Read-only browser inspection · No source save changes")}</span></footer>
+        <footer className="app-footer"><span>{t("MANAGERHUB  /  DEVELOPMENT WORKSPACE")}</span><span>{t(nativeSelection ? 'Source file unchanged. Native writing is disabled.' : 'Read-only browser inspection · No source save changes')}</span></footer>
       </main>
     </div>
 

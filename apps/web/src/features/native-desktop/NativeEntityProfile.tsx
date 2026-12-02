@@ -11,6 +11,7 @@ import { nativeSelection,nativeSelectionError,retryNativeRead } from './native-t
 const RecruitmentPreviewPanel=lazy(()=>import('../player-lab/components/RecruitmentPreviewPanel'));
 const NativeDevelopmentPanel = lazy(() => import('./NativeDevelopmentPanel'));
 const NativeDraftEditor = lazy(() => import('./NativeDraftEditor'));
+const NativePlayerCompare = lazy(() => import('./NativePlayerCompare'));
 
 type Fact = readonly [label: string, value: ReactNode];
 
@@ -71,7 +72,7 @@ export default function NativeEntityProfile({ selection,onOpenSquad,id,kind,uid,
 }) {
   const { t } = useTranslation();
   const [showDraft, setShowDraft] = useState(false);
-  const [tab,setTab]=useState<'profile'|'development'|'recruitment'>('profile');
+  const [tab,setTab]=useState<'profile'|'development'|'recruitment'|'compare'>('profile');
   const [detail, setDetail] = useState<NativeEntityDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -102,8 +103,11 @@ export default function NativeEntityProfile({ selection,onOpenSquad,id,kind,uid,
       <Button aria-pressed={tab==='profile'} variant={tab==='profile'?'primary':'quiet'} onClick={()=>setTab('profile')}>{t('Profile')}</Button>
       <Button aria-pressed={tab==='development'} variant={tab==='development'?'primary':'quiet'} onClick={()=>{setShowDraft(false);setTab('development');}}>{t('Development')}</Button>
       <Button aria-pressed={tab==='recruitment'} variant={tab==='recruitment'?'primary':'quiet'} onClick={()=>{setShowDraft(false);setTab('recruitment');}}>{t('Recruitment assessment')}</Button>
+      <Button aria-pressed={tab==='compare'} variant={tab==='compare'?'primary':'quiet'} onClick={()=>{setShowDraft(false);setTab('compare');}}>{t('Compare')}</Button>
     </nav>}
-    {active?.kind==='player'&&tab==='recruitment'?<Suspense fallback={<p role="status">{t('Calculating native scouting report…')}</p>}>
+    {active?.kind==='player'&&tab==='compare'?<Suspense fallback={<p role="status">{t('Loading…')}</p>}>
+      <NativePlayerCompare key={active.id+':'+uid} selection={selection} primary={active.record}/>
+    </Suspense>:active?.kind==='player'&&tab==='recruitment'?<Suspense fallback={<p role="status">{t('Calculating native scouting report…')}</p>}>
       <RecruitmentPreviewPanel native={selection} onOpenSquad={onOpenSquad} player={{
         id:selection.source.sha256.slice(0,12)+':'+uid,name:active.record.identity.name??active.record.fullName,
         clubUid:active.record.identity.clubUid,club:active.record.clubName,age:active.record.calendarAge,position:active.record.positionSummary

@@ -23,7 +23,7 @@
 .native-save-selection__facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .native-save-selection__facts dd { margin: 0; overflow-wrap: anywhere; }
 
-.native-person-tabs { display: flex; gap: 6px; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.native-person-tabs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .native-development-active { min-width: 0; }
 .native-save-selection__profile:has(.native-development-active) { max-height: none; overflow: visible; }
 .native-development-active .development-panel { padding: 14px; }
@@ -41,3 +41,8 @@
 .native-save-selection__identities>[role="tabpanel"]{min-width:0}
 .native-person-tabs{flex-wrap:wrap}
 @media(max-width:760px){.native-save-selection__profile{max-height:none;overflow:visible}}
+
+.native-save-selection__profile:has(.native-compare-active) { max-height: none; overflow: visible; }
+.native-compare-active { min-width: 0; }
+.native-comparison-scope { grid-column: 1/-1; display: flex; align-items: center; gap: 8px; }
+.native-comparison-scope input[type="checkbox"] { width: auto; height: auto; }

@@ -1953,3 +1953,18 @@
   margin: 0;
   font-weight: 600;
 }
+
+.native-career-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 10px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.native-career-facts dt { color: var(--text-sub); }
+.native-career-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.native-career-stats { margin-top: 0; }
+.native-career-overview .overview-resume__list .mh-button { max-width: 100%; white-space: normal; }
+@media (max-width: 700px) {
+  .native-career-overview .overview-resume__list li { align-items: stretch; flex-direction: column; }
+}
