@@ -100,6 +100,8 @@ test('native shell shares mode and managed club, disposes private records and ex
     let selected: Selection | null = null;
     let revision = 0;
     let picks = 0;
+    const cacheProbe = { expected: '', action: 'cancel', requests: [] as string[], recordReads: 0 };
+    Object.assign(window, {__mhCacheProbe: cacheProbe});
     Object.defineProperty(window, 'isTauri', { value: true });
     Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => undefined } });
     Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {
@@ -114,6 +116,15 @@ test('native shell shares mode and managed club, disposes private records and ex
         if (command === 'read_native_inspections') return {token:'0'.repeat(64),records:[]};
         if (command === 'selected_save') return selected;
         if (command === 'pick_save') {
+          if (args.expectedSha256 !== undefined) {
+            cacheProbe.requests.push(String(args.expectedSha256));
+            if (args.expectedSha256 !== cacheProbe.expected) throw 'invalid_query';
+            if (cacheProbe.action === 'cancel') return null;
+            if (cacheProbe.action === 'mismatch') throw 'source_mismatch';
+            const id = String(++revision);
+            selected = {id, sessionId:id, source:{...source, sha256:cacheProbe.expected, fileName:'recovered.fm',path:'C:/recovered.fm'}, draftPending:false,draft:null,context:{mode:'realism',managedClub:null}};
+            return selected;
+          }
           const id = String(++revision);
           selected = { id, sessionId: id, source, draftPending: false, draft: null, context: { mode: 'realism', managedClub: null } };
           // Simulate the native publication succeeding but its second response being malformed.
@@ -510,5 +521,35 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(page.locator('.file-drop')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toContainText('Native file inspection failed');
   await panel.getByRole('button', { name: 'Close selected file' }).click();
-  await expect(page.getByRole('list', { name: 'Saved offline saves' })).toContainText('browser.fm');
+  const cacheList = page.getByRole('list', { name: 'Saved offline saves' });
+  await expect(cacheList).toContainText('browser.fm');
+  const rebuild = cacheList.getByRole('button', {name:'Rebuild from original .fm'});
+  const expected = createHash('sha256').update(bytes).digest('hex');
+  await page.evaluate(sha256 => {
+    const probe = (window as unknown as {__mhCacheProbe:{expected:string;recordReads:number}}).__mhCacheProbe;
+    probe.expected = sha256;
+    // Observe IndexedDB transactions, not merely the final UI. A rebuild must never read the body store.
+    const original = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function(storeNames, ...args) {
+      if (this.name === 'managerhub-save-db' && (typeof storeNames === 'string' ? [storeNames] : storeNames).includes('save-db-records')) {
+        probe.recordReads++;
+        throw new Error('Decoded cache bodies must not be opened during native rebuild');
+      }
+      return original.call(this, storeNames, ...args);
+    };
+  }, expected);
+  await expect(rebuild).toBeEnabled();
+  await rebuild.click();
+  await expect(rebuild).toBeEnabled(); // native picker cancelled; cached item stays visible
+  await page.evaluate(() => { (window as unknown as {__mhCacheProbe:{action:string}}).__mhCacheProbe.action='mismatch'; });
+  await rebuild.click();
+  await expect(panel.getByRole('alert')).toContainText('does not match the saved SHA-256');
+  await expect(cacheList).toContainText('browser.fm');
+  await page.evaluate(() => { (window as unknown as {__mhCacheProbe:{action:string}}).__mhCacheProbe.action='match'; });
+  await rebuild.click();
+  await expect(panel.getByText('recovered.fm', {exact:true})).toBeVisible();
+  await expect(page.locator('.file-drop')).toHaveCount(0);
+  await panel.getByRole('button', {name:'Close selected file'}).click();
+  await expect(cacheList).toContainText('browser.fm');
+  expect(await page.evaluate(() => (window as unknown as {__mhCacheProbe:{requests:string[];recordReads:number}}).__mhCacheProbe)).toMatchObject({requests:[expected,expected,expected],recordReads:0});
 });

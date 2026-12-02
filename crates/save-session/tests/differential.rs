@@ -2,7 +2,9 @@ use managerhub_fm_save::{
     Archive, DecodeError, EntityKind, MAX_SAVE_BYTES, ReadMode, parse_game_db_index,
     verify_game_db_hmac,
 };
-use managerhub_save_session::{SelectionSession, SessionError, open_selected_path};
+use managerhub_save_session::{
+    SelectionSession, SessionError, open_selected_path, open_selected_path_with_identity,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -579,6 +581,59 @@ fn selection_is_read_only_revisioned_and_failure_preserves_current() {
         Err(SessionError::StaleSelection)
     ));
     assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn cache_rebuild_accepts_only_verified_original_and_preserves_current_on_failure() {
+    let fixtures = fixtures();
+    let path = fixtures.first();
+    let original = fs::read(&path).unwrap();
+    let expected = format!("{:x}", Sha256::digest(&original));
+    let cancel = AtomicBool::new(false);
+    let mut session = SelectionSession::default();
+    let first = session
+        .select(open_selected_path(&path, &cancel).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let renamed = path.with_file_name("same-bytes.fm");
+    fs::write(&renamed, &original).unwrap();
+    let invalid = path.with_file_name("wrong.fm");
+    fs::write(&invalid, b"not even an AFE archive").unwrap();
+    assert_eq!(
+        open_selected_path_with_identity(&invalid, &cancel, Some(&expected)).unwrap_err(),
+        SessionError::SourceMismatch
+    );
+    // A matching digest is necessary, not sufficient: exact bytes still have to decode.
+    let invalid_digest = format!("{:x}", Sha256::digest(fs::read(&invalid).unwrap()));
+    assert!(matches!(
+        open_selected_path_with_identity(&invalid, &cancel, Some(&invalid_digest)),
+        Err(SessionError::Decode(_))
+    ));
+    assert_eq!(
+        open_selected_path_with_identity(&path, &cancel, Some("invalid")).unwrap_err(),
+        SessionError::InvalidQuery
+    );
+    assert_eq!(
+        open_selected_path_with_identity(&path, &AtomicBool::new(true), Some(&expected))
+            .unwrap_err(),
+        SessionError::Cancelled
+    );
+    assert_eq!(session.selected().unwrap().id, first);
+    let selection = session
+        .select(open_selected_path_with_identity(&renamed, &cancel, Some(&expected)).unwrap())
+        .unwrap();
+    assert_eq!(selection.source.sha256, expected);
+    assert_eq!(selection.source.file_name, "same-bytes.fm");
+    assert_ne!(selection.id, first);
+    assert!(
+        !serde_json::to_value(selection).unwrap()["source"]["writeCapability"]
+            .as_bool()
+            .unwrap()
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(fs::read(renamed).unwrap(), original);
+    assert_eq!(fs::read(invalid).unwrap(), b"not even an AFE archive");
 }
 
 #[cfg(unix)]

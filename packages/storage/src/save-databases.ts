@@ -6,7 +6,7 @@ import {
   type DecodedSaveDatabase,
   type DecodedSaveDatabaseSummary
 } from '@managerhub/domain/fm2013-offline';
-import { readRequest, transactionCompleted } from './database';
+import { openExistingDatabase, readRequest, transactionCompleted } from './database';
 
 const SAVE_DB_NAME = 'managerhub-save-db';
 const SAVE_DB_VERSION = 1;
@@ -91,6 +91,33 @@ export async function listDecodedSaveSummaries(): Promise<DecodedSaveDatabaseSum
     await transactionCompleted(tx);
     const valid = raw.filter(isDecodedSaveDatabaseSummary);
     return valid.sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
+  } finally {
+    db.close();
+  }
+}
+
+/** Desktop migration reads only existing summaries, never the decoded-record payload.
+ * No schema creation, upgrades, migration, or deletion are performed by this probe.
+ */
+export async function listLegacyDecodedSaveSummaries(): Promise<DecodedSaveDatabaseSummary[]> {
+  const db = await openExistingDatabase(SAVE_DB_NAME);
+  if (!db) return [];
+  try {
+    if (db.version !== SAVE_DB_VERSION || !db.objectStoreNames.contains(STORE_SUMMARIES)) {
+      throw new Error('Previous decoded-save cache schema is incompatible. Reopen the original .fm file.');
+    }
+    const tx = db.transaction(STORE_SUMMARIES, 'readonly');
+    const completed = transactionCompleted(tx);
+    const [raw, keys] = await Promise.all([
+      readRequest<unknown[]>(tx.objectStore(STORE_SUMMARIES).getAll(undefined, MAX_SAVED_DECODED_DATABASES + 1)),
+      readRequest<IDBValidKey[]>(tx.objectStore(STORE_SUMMARIES).getAllKeys(undefined, MAX_SAVED_DECODED_DATABASES + 1)),
+      completed
+    ]);
+    if (raw.length > MAX_SAVED_DECODED_DATABASES || raw.length !== keys.length ||
+        raw.some((row, i) => !isDecodedSaveDatabaseSummary(row) || row.saveId !== keys[i])) {
+      throw new Error('Previous decoded-save cache summaries are invalid. Reopen the original .fm file.');
+    }
+    return raw.filter(isDecodedSaveDatabaseSummary).sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
   } finally {
     db.close();
   }

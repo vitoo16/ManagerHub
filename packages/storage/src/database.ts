@@ -71,13 +71,13 @@ export function transactionCompleted(transaction: IDBTransaction): Promise<void>
 /** Probe an existing same-origin legacy store without creating/upgrading a database.
  * The aborted new-database transaction leaves no persisted schema behind.
  */
-export function openExistingDatabase(): Promise<IDBDatabase | null> {
+export function openExistingDatabase(name = DATABASE_NAME): Promise<IDBDatabase | null> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('Local browser storage is unavailable.'));
       return;
     }
-    const request = indexedDB.open(DATABASE_NAME);
+    const request = indexedDB.open(name);
     let absent = false;
     let blocked = false;
     request.onupgradeneeded = () => {

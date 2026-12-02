@@ -74,6 +74,8 @@ function SaveInspector({
   saveMode,
   onSetSaveMode,
   onOpenDecodedSave,
+  onRebuildOriginal,
+  rebuildDisabled,
   onSwitchDecodedSave,
   onOpenPlayerFromSave,
   onLoadClubInSquad,
@@ -97,6 +99,8 @@ function SaveInspector({
   saveMode: DecodedSaveMode;
   onSetSaveMode: (mode: DecodedSaveMode) => void;
   onOpenDecodedSave: (saveId: string, read: (saveId: string) => Promise<DecodedSaveDatabase | null>) => Promise<void>;
+  onRebuildOriginal?: (sha256: string) => void;
+  rebuildDisabled?: boolean;
   onSwitchDecodedSave: (saveId: string) => void;
   onOpenPlayerFromSave: (playerUid: number, clubUid: number | null) => void;
   onLoadClubInSquad: (clubUid: number | null) => void;
@@ -105,7 +109,7 @@ function SaveInspector({
 }) {
   const { t } = useTranslation();
   const saveLibrary = useSaveInspectionLibrary();
-  const decodedLibrary = useDecodedSaveLibrary();
+  const decodedLibrary = useDecodedSaveLibrary(!!onRebuildOriginal);
   const inputRef = useRef<HTMLInputElement>(null);
   const [memberPage, setMemberPage] = useState(0);
   const memberPageSize = 50;
@@ -145,6 +149,10 @@ function SaveInspector({
     if (window.confirm(message)) void saveLibrary.remove(id);
   };
   const onOpenPersistedDatabase = async (saveId: string) => {
+    if (onRebuildOriginal) {
+      if (!rebuildDisabled) onRebuildOriginal(saveId);
+      return;
+    }
     const existing = decodedSaves[saveId];
     if (existing) {
       onSwitchDecodedSave(saveId);
@@ -203,7 +211,8 @@ function SaveInspector({
         ? <button disabled={saveLibrary.activity !== null} onClick={confirmClearIncompatible}>{t("Clear incompatible saved metadata")}</button>
         : <button aria-label={t("Dismiss saved metadata error")} onClick={saveLibrary.clearError}><Icon name="close" size={15}/></button>)}
     </div>}
-    {decodedLibrary.error && <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{decodedLibrary.error}</span>
+    {decodedLibrary.error && <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{t(decodedLibrary.error)}</span>
+      {onRebuildOriginal && <button disabled={decodedLibrary.loading || decodedLibrary.activity !== null} onClick={() => void decodedLibrary.refresh()}>{t('Retry cache preview')}</button>}
       <button aria-label={t("Dismiss saved metadata error")} onClick={decodedLibrary.clearError}><Icon name="close" size={15}/></button>
     </div>}
 
@@ -212,7 +221,7 @@ function SaveInspector({
         <div className="saved-decoded-library__head">
           <div>
             <strong>{t('Saved offline saves')}</strong>
-            <small>{t('Read-only · Original .fm unchanged')}</small>
+            <small>{t(onRebuildOriginal ? 'Previous browser cache · Choose the matching original .fm to rebuild in Rust. Cached records are not imported.' : 'Read-only · Original .fm unchanged')}</small>
           </div>
           <Status tone="positive">{decodedLibrary.items.length}</Status>
         </div>
@@ -224,9 +233,11 @@ function SaveInspector({
                 <div className="saved-decoded-library__meta">
                   <strong title={item.source.fileName}>{item.source.fileName}</strong>
                   <small>
-                    {item.source.edition} {item.source.build}
-                    {item.source.gameDate ? ` · ${item.source.gameDate}` : ''}
-                    {' · '}{item.counts.players.toLocaleString()} {t('Players')} · {item.counts.clubs.toLocaleString()} {t('Clubs & Finances')}
+                    {onRebuildOriginal ? <span title={item.saveId}>SHA-256: {item.saveId.slice(0, 12)}…</span> : <>
+                      {item.source.edition} {item.source.build}
+                      {item.source.gameDate ? ` · ${item.source.gameDate}` : ''}
+                      {' · '}{item.counts.players.toLocaleString()} {t('Players')} · {item.counts.clubs.toLocaleString()} {t('Clubs & Finances')}
+                    </>}
                   </small>
                 </div>
                 <div className="saved-decoded-library__actions">
@@ -234,10 +245,10 @@ function SaveInspector({
                   <Button
                     type="button"
                     variant={isActive ? 'quiet' : 'primary'}
-                    disabled={decodedLibrary.activity !== null || isActive}
+                    disabled={decodedLibrary.loading || decodedLibrary.activity !== null || isActive || (!!onRebuildOriginal && rebuildDisabled)}
                     onClick={() => void onOpenPersistedDatabase(item.saveId)}
                   >
-                    {t('Open save')}
+                    {t(onRebuildOriginal ? 'Rebuild from original .fm' : 'Open save')}
                   </Button>
                   <Button
                     type="button"
@@ -375,6 +386,11 @@ function SaveInspector({
             </details>}
           </div>}
           <div className="save-metadata-actions">
+            {onRebuildOriginal && isSelectedSaved && selected.sha256 && /^[a-f0-9]{64}$/.test(selected.sha256) && <Button
+              disabled={rebuildDisabled}
+              onClick={() => { if (selected.sha256 && !rebuildDisabled) onRebuildOriginal(selected.sha256); }}>
+              {t('Open verified original .fm')}
+            </Button>}
             <Button variant={isSelectedSaved ? 'quiet' : 'primary'}
               disabled={saveLibrary.loading || saveLibrary.activity !== null || (saveLibrary.desktop && (!saveLibrary.ready || saveLibrary.legacy !== null))}
               onClick={() => {

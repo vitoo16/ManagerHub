@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type SetStateAction } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref, type SetStateAction } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { useTranslation } from 'react-i18next';
 import { Button, Icon, Surface } from '@managerhub/ui';
@@ -22,12 +22,13 @@ const sameCareer = (before: NativeSourceSelection, after: NativeSourceSelection)
   before.source.path === after.source.path;
 
 export default function NativeSaveSelection({
-  selected, onChange, onBusyChange, beforeOpen, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, initialPlayerUid, onBrowse, onOpenSquad
+  selected, onChange, onBusyChange, beforeOpen, rebuildRef, legacyResident, legacyBusy, onUnloadLegacy, browse, playersOnly, initialPlayerUid, onBrowse, onOpenSquad
 }: {
   readonly selected: NativeSourceSelection | null | undefined;
   readonly onChange: (selection: NativeSourceSelection | null | undefined) => void;
   readonly onBusyChange: (busy: boolean) => void;
   readonly beforeOpen: () => boolean;
+  readonly rebuildRef?: Ref<(sha256: string) => void>;
   readonly legacyResident: boolean;
   readonly legacyBusy: boolean;
   readonly onUnloadLegacy: () => void;
@@ -83,7 +84,7 @@ export default function NativeSaveSelection({
     }
   }, [onBusyChange, onChange]);
 
-  const open = useCallback(() => {
+  const open = useCallback((expectedSha256?: string) => {
     if (selected?.draftPending) {
       setError('Discard native drafts before closing or opening another save.');
       return;
@@ -93,10 +94,11 @@ export default function NativeSaveSelection({
       return;
     }
     return runSelectionOperation(async () => {
-      const result = await nativeSelection.pick();
+      const result = await nativeSelection.pick(expectedSha256);
       return result ?? undefined;
     }, 'file');
   }, [beforeOpen, runSelectionOperation, selected?.draftPending]);
+  useImperativeHandle(rebuildRef, () => sha256 => { void open(sha256); }, [open]);
 
   useEffect(() => {
     mounted.current = true;

@@ -95,6 +95,8 @@ async function host(page:Page, initial:Snapshot|null, options:{readFailure?:bool
   await installNativeExportMock(page);
   await page.addInitScript(()=>{
     const accesses:string[]=[];
+    const verifiedPicks:unknown[]=[];
+    Object.assign(window,{__mhVerifiedPicks:verifiedPicks});
     const open=IDBFactory.prototype.open;
     IDBFactory.prototype.open=function(name,version?){
       if(name==='managerhub-local')accesses.push(version===undefined?'read-only-probe':'versioned');
@@ -110,6 +112,7 @@ async function host(page:Page, initial:Snapshot|null, options:{readFailure?:bool
         if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if(command==='write_native_preferences')return (args as {value:unknown}).value;
         if(command==='selected_save')return null;
+        if(command==='pick_save'){verifiedPicks.push(args);return null;}
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten')return;
         if(command==='read_native_inspections'||command==='change_native_inspections'){
@@ -141,6 +144,8 @@ test('native inspection copy is explicit, retains legacy schema, restores metada
   await expect(page.getByText('Saved metadata on this device')).toBeVisible();
   await expect(page.getByText('Previously inspected · Reopen original to verify').first()).toBeVisible();
   await expect(page.getByText('Not decoded',{exact:true}).first()).toBeVisible();
+  await page.getByRole('button',{name:'Open verified original .fm'}).click();
+  await expect.poll(()=>page.evaluate(()=>(window as unknown as {__mhVerifiedPicks:unknown[]}).__mhVerifiedPicks)).toEqual([{expectedSha256:legacy.sha256}]);
   expect(store.calls).toEqual([{expected:null,change:{kind:'copy',records:[legacy]}}]);
   expect(await legacyState(page)).toEqual(expectedLegacy);
   await page.reload();
@@ -213,12 +218,47 @@ test('fresh native catalogue remains absent until user saves and probe leaves no
   await expect.poll(()=>legacyAccess(page)).toEqual(['read-only-probe']);
   await expect(page.getByText('Previous browser inspection metadata')).toHaveCount(0);
   expect(store.calls).toEqual([]);
-  expect(await page.evaluate(async()=> (await indexedDB.databases()).some(db=>db.name==='managerhub-local'))).toBe(false);
+  expect(await page.evaluate(async()=> (await indexedDB.databases()).some(db=>db.name==='managerhub-local'||db.name==='managerhub-save-db'))).toBe(false);
   await page.locator('input[type="file"]').setInputFiles({name:'new.fm',mimeType:'application/octet-stream',buffer:Buffer.from([2,1,97,102,101,46])});
   await page.getByRole('button',{name:'Save inspection metadata on this device'}).click();
   await expect(page.getByRole('button',{name:'Remove saved metadata'})).toBeVisible();
   expect(store.calls[0]?.expected).toBeNull();
   expect(store.saved()?.records[0]?.name).toBe('new.fm');
+});
+
+test('native cache preview rejects incompatible schema without upgrading or deleting it',async({page})=>{
+  await page.goto('/#/architecture');
+  await page.evaluate(async()=>{
+    const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+      const req=indexedDB.open('managerhub-save-db',2);
+      req.onupgradeneeded=()=>req.result.createObjectStore('save-db-records',{keyPath:'id'});
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction('save-db-records','readwrite');
+      tx.objectStore('save-db-records').put({id:'preserve',payload:'not a native source'});
+      tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
+    });
+    db.close();
+  });
+  await host(page,snapshot([]));
+  await page.goto('/?native=1#/saves');
+  await expect(page.getByText('Previous decoded-save cache schema is incompatible.',{exact:false})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Open local .fm'})).toBeEnabled();
+  await page.getByRole('button',{name:'Retry cache preview'}).click();
+  await expect(page.getByText('Previous decoded-save cache schema is incompatible.',{exact:false})).toBeVisible();
+  expect(await page.evaluate(async()=>{
+    const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+      const req=indexedDB.open('managerhub-save-db');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+    try {
+      const row=await new Promise<unknown>((resolve,reject)=>{
+        const req=db.transaction('save-db-records','readonly').objectStore('save-db-records').get('preserve');
+        req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+      });
+      return {version:db.version,stores:[...db.objectStoreNames],row};
+    } finally {db.close();}
+  })).toEqual({version:2,stores:['save-db-records'],row:{id:'preserve',payload:'not a native source'}});
 });
 
 test('native migration rejects a valid-shaped acknowledgement missing the copied record',async({page})=>{

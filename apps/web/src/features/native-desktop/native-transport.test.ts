@@ -22,12 +22,27 @@ describe('native selection IPC boundary', () => {
     ]);
   });
 
-  it('rejects extra data and any write-enabled native response', () => {
+  it('passes only an expected digest for cache rebuild and validates it before invoking', async () => {
+    await expect(nativeSelection.pick('a'.repeat(64))).resolves.toBeNull();
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('pick_save', {expectedSha256: 'a'.repeat(64)});
+    for (const invalid of ['C:/career.fm', 'A'.repeat(64), 'a'.repeat(63), 'g'.repeat(64)]) {
+      await expect(nativeSelection.pick(invalid)).rejects.toBe('invalid_query');
+    }
+    expect(invoke).toHaveBeenCalledTimes(1);
+    vi.mocked(invoke).mockRejectedValueOnce('source_mismatch');
+    await expect(nativeSelection.pick('b'.repeat(64))).rejects.toBe('source_mismatch');
+  });
+
+  it('rejects extra data and any write-enabled native response', async () => {
     const counts = { players: 1, staff: 0, humans: 0, clubs: 0, teams: 0, stadiums: 0, nations: 0, competitions: 0, cities: 0, awards: 0, injuries: 0, derbies: 0, currencies: 0, languages: 0, totalPersons: 1 };
     const database = { gameDbVersion: 0x774, headerGameDate: null, counts, checksumVerified: false };
     const value = { id: '1', sessionId: '1', draftPending: false, draft: null, context: { mode: 'realism', managedClub: null }, source: { path: 'C:/career.fm', fileName: 'career.fm', size: 100, sha256: 'a'.repeat(64),
       compressed: true, memberCount: 3, summary: null, database, managedHumans: [], languageDb: null, writeCapability: false } };
     expect(parseNativeSelection(value)).toEqual(value);
+    vi.mocked(invoke).mockResolvedValueOnce(value);
+    await expect(nativeSelection.pick('a'.repeat(64))).resolves.toEqual(value);
+    vi.mocked(invoke).mockResolvedValueOnce(value);
+    await expect(nativeSelection.pick('b'.repeat(64))).rejects.toBe('source_mismatch');
     expect(() => parseNativeSelection({ ...value, sessionId: '0' })).toThrow();
     expect(() => parseNativeSelection({ ...value, sessionId: '2' })).toThrow();
     expect(() => parseNativeSelection({ ...value, id: '18446744073709551616' })).toThrow();
@@ -255,7 +270,7 @@ describe('native selection IPC boundary', () => {
   });
 
   it('localizes every structured native failure without displaying private paths', () => {
-    const errors = ['busy', 'cancelled', 'invalid_path', 'source_changed', 'stale_selection',
+    const errors = ['busy', 'cancelled', 'invalid_path', 'source_changed', 'source_mismatch', 'stale_selection',
       'id_exhausted', 'io', 'invalid_query', { decode: 'unsupported_db_version' }, { decode: 'missing_game_db' }, { decode: 'size_limit_exceeded' }, { decode: 'invalid_signature' },
       { decode: 'unsupported_container' }, { decode: 'corrupt_directory' }, { decode: 'corrupt_member' },
       { decode: 'corrupt_database' }, { decode: 'tampered_checksum' }, { decode: 'io' }, 'C:\\private\\career.fm'];

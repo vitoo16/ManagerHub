@@ -60,6 +60,7 @@ pub enum SessionError {
     Cancelled,
     InvalidPath,
     SourceChanged,
+    SourceMismatch,
     StaleSelection,
     IdExhausted,
     InvalidQuery,
@@ -621,7 +622,30 @@ impl Write for CancellableBuffer<'_> {
 
 /// Open a source read-only; the retained repository owns compact person facts and entity identities.
 pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave, SessionError> {
+    open_selected_path_with_identity(path, cancel, None)
+}
+
+/// Cache summaries supply only an expected digest, never facts, paths or decoded bytes.
+pub fn validate_expected_sha256(expected: &str) -> Result<(), SessionError> {
+    if expected.len() != 64
+        || !expected
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(())
+}
+
+pub fn open_selected_path_with_identity(
+    path: &Path,
+    cancel: &AtomicBool,
+    expected_sha256: Option<&str>,
+) -> Result<OpenedSave, SessionError> {
     check_cancel(cancel)?;
+    if let Some(expected) = expected_sha256 {
+        validate_expected_sha256(expected)?;
+    }
     let canonical = validate_path(path, "fm")?;
     let mut file = open_readonly(&canonical)?;
     let initial = file.metadata()?;
@@ -630,6 +654,10 @@ pub fn open_selected_path(path: &Path, cancel: &AtomicBool) -> Result<OpenedSave
         return Err(DecodeError::SizeLimitExceeded.into());
     }
     let sha256 = fingerprint(&mut file, size, cancel)?;
+    check_cancel(cancel)?;
+    if expected_sha256.is_some_and(|expected| expected != sha256) {
+        return Err(SessionError::SourceMismatch);
+    }
     let archive = Archive::read(&mut file, size)?;
     check_cancel(cancel)?;
     let summary = archive

@@ -8,7 +8,15 @@ export type { NativeSourceSelection } from './native-contract';
 
 export const nativeSelection = {
   get: () => invoke<unknown>('selected_save').then(parseNativeSelection),
-  pick: () => invoke<unknown>('pick_save').then(parseNativeSelection),
+  pick: async (expectedSha256?: string) => {
+    if (expectedSha256 !== undefined && !/^[a-f0-9]{64}$/.test(expectedSha256)) throw 'invalid_query';
+    const value = await (expectedSha256 === undefined
+      ? invoke<unknown>('pick_save')
+      : invoke<unknown>('pick_save', { expectedSha256 }));
+    const selection = parseNativeSelection(value);
+    if (selection && expectedSha256 !== undefined && selection.source.sha256 !== expectedSha256) throw 'source_mismatch';
+    return selection;
+  },
   attachLanguage: (id: string) => invoke<unknown>('pick_language_db', { id }).then(parseNativeSelection),
   setContext: (id: string, mode: DecodedSaveMode, managedClubUid: number | null) =>
     invoke<unknown>('set_native_context', { id, mode, managedClubUid }).then(parseNativeSelection),
@@ -131,6 +139,7 @@ export function nativeSelectionError(error: unknown): string {
   if (error === 'busy') return 'Another native file operation is in progress.';
   if (error === 'cancelled') return 'Native file selection was cancelled.';
   if (error === 'invalid_path') return 'Select a regular local .fm or .dat file without symbolic links.';
+  if (error === 'source_mismatch') return 'The selected .fm does not match the saved SHA-256. Choose the original file.';
   if (error === 'source_changed') return 'The file changed during inspection. Select it again.';
   if (error === 'invalid_query') return 'The native record request is invalid.';
   if (error === 'stale_selection') return 'The selected file has changed. Reopen the selection.';

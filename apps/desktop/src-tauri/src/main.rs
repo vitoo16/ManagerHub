@@ -4,7 +4,8 @@ use managerhub_save_session::{
     ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput,
     DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
     SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage,
-    SessionPersonPage, SessionRoleFits, open_language_path, open_selected_path,
+    SessionPersonPage, SessionRoleFits, open_language_path, open_selected_path_with_identity,
+    validate_expected_sha256,
 };
 use managerhub_save_session::{
     EntityKind,
@@ -119,9 +120,13 @@ impl Picker {
 
 #[tauri::command]
 async fn pick_save(
+    expected_sha256: Option<String>,
     app: AppHandle,
     state: State<'_, Arc<Picker>>,
 ) -> Result<Option<Selection>, SessionError> {
+    if let Some(expected) = expected_sha256.as_deref() {
+        validate_expected_sha256(expected)?;
+    }
     let job = state.inner().begin()?;
     if job
         .picker
@@ -136,7 +141,8 @@ async fn pick_save(
         let Some(path) = job.choose(&app, "Football Manager", "fm")? else {
             return Ok(None);
         };
-        let opened = open_selected_path(&path, &job.cancelled)?;
+        let opened =
+            open_selected_path_with_identity(&path, &job.cancelled, expected_sha256.as_deref())?;
         let selection = job.publish(|session| session.select(opened).cloned())?;
         update_title(&app, Some(&selection));
         Ok(Some(selection))

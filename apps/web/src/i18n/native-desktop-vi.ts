@@ -129,6 +129,7 @@ export default {
   'Another native file operation is in progress.': 'Một thao tác tệp native khác đang diễn ra.',
   'Native file selection was cancelled.': 'Đã hủy chọn tệp native.',
   'Select a regular local .fm or .dat file without symbolic links.': 'Chọn tệp .fm hoặc .dat thông thường trên máy, không qua liên kết tượng trưng.',
+  'The selected .fm does not match the saved SHA-256. Choose the original file.': 'Tệp .fm đã chọn không khớp SHA-256 đã lưu. Hãy chọn tệp gốc.',
   'The file changed during inspection. Select it again.': 'Tệp đã thay đổi trong lúc kiểm tra. Hãy chọn lại.',
   'The selected file has changed. Reopen the selection.': 'Tệp đã chọn đã thay đổi. Hãy chọn lại.',
   'The file exceeds the native inspection size limit.': 'Tệp vượt giới hạn kiểm tra native.',

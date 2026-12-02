@@ -160,7 +160,13 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
     sourceGate.current.nativeActive = !!selection;
     setNativeSelection(selection);
   }, []);
-  const onNativeBusyChange = useCallback((busy: boolean) => { sourceGate.current.nativeBusy = busy; }, []);
+  const [nativeBusy, setNativeBusy] = useState(false);
+  const rebuildOriginalRef = useRef<((sha256: string) => void) | null>(null);
+  const onNativeBusyChange = useCallback((busy: boolean) => {
+    sourceGate.current.nativeBusy = busy;
+    setNativeBusy(busy);
+  }, []);
+  const rebuildOriginal = useCallback((sha256: string) => rebuildOriginalRef.current?.(sha256), []);
   const [view, setView] = useState<WorkspaceKey>(routeFromHash);
   const [visitedViews, setVisitedViews] = useState<ReadonlySet<WorkspaceKey>>(() => new Set([routeFromHash()]));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -904,7 +910,7 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
             {view === 'editor' && <p>{t('Use the shared native browser to stage Editor drafts. Native writing is disabled.')}</p>}
           </div>}
           <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
-            selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen}
+            selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen} rebuildRef={rebuildOriginalRef}
             legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
             browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'}
             initialPlayerUid={nativePlayerTarget?.sessionId===nativeSelection?.sessionId?nativePlayerTarget?.uid:undefined} onBrowse={openSaves} onOpenSquad={openSquad}/></Suspense>
@@ -1020,6 +1026,8 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
                 saveMode={saveMode}
                 onSetSaveMode={onSetSaveMode}
                 onOpenDecodedSave={openDecodedSave}
+                onRebuildOriginal={desktop ? rebuildOriginal : undefined}
+                rebuildDisabled={nativeSelection !== null || nativeBusy || legacyResident || busy || writingSave}
                 onSwitchDecodedSave={onSwitchDecodedSave}
                 onOpenPlayerFromSave={onOpenPlayerFromSave}
                 onLoadClubInSquad={onLoadClubInSquad}

@@ -4,27 +4,31 @@ import {
   deleteDecodedSaveDatabase,
   getDecodedSaveDatabase,
   listDecodedSaveSummaries,
+  listLegacyDecodedSaveSummaries,
   saveDecodedSaveDatabase
 } from '@managerhub/storage/save-databases';
 
 export type DecodedSaveLibraryActivity = 'saving' | 'opening' | 'deleting' | null;
 
-export function useDecodedSaveLibrary() {
+export function useDecodedSaveLibrary(desktop = false) {
   const [items, setItems] = useState<DecodedSaveDatabaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [activity, setActivity] = useState<DecodedSaveLibraryActivity>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      const summaries = await listDecodedSaveSummaries();
+      const summaries = await (desktop ? listLegacyDecodedSaveSummaries() : listDecodedSaveSummaries());
       setItems(summaries);
     } catch (cause) {
+      if (desktop) setItems([]);
       setError(cause instanceof Error ? cause.message : 'Unable to read saved decoded databases.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [desktop]);
 
   useEffect(() => {
     void refresh();
@@ -46,6 +50,8 @@ export function useDecodedSaveLibrary() {
   }, []);
 
   const open = useCallback(async (saveId: string): Promise<DecodedSaveDatabase | null> => {
+    // Desktop must select the original through Rust; never deserialize a legacy body.
+    if (desktop) return null;
     setActivity('opening');
     setError(null);
     try {
@@ -56,7 +62,7 @@ export function useDecodedSaveLibrary() {
     } finally {
       setActivity(null);
     }
-  }, []);
+  }, [desktop]);
 
   const remove = useCallback(async (saveId: string): Promise<boolean> => {
     setActivity('deleting');
@@ -75,5 +81,5 @@ export function useDecodedSaveLibrary() {
 
   const clearError = useCallback(() => setError(null), []);
 
-  return { items, loading, activity, error, save, open, remove, clearError };
+  return { items, loading, activity, error, save, open, remove, clearError, refresh };
 }
