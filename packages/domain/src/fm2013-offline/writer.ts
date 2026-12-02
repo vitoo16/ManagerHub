@@ -1,4 +1,5 @@
 import type { AttributeKey } from '../player-import';
+import fm2013Profile from '../fm2013-live-profile.json' with { type: 'json' };
 import { resolveSaveCompatibility } from '../save-compatibility';
 import {
   computeGameDbHmacSha512,
@@ -6,6 +7,7 @@ import {
   encryptAfeMemberEnvelope,
   extractFm2013Member,
   MEMBER_DATA_BASE_OFFSET,
+  MAX_FM_SAVE_BYTES,
   parseFm2013Container,
   parseSaveGameSummary,
   readSlice,
@@ -16,9 +18,12 @@ import {
   type FmfDirectoryNode
 } from './afe-container';
 import { isoToSiDate } from './binary-reader';
+import { FixedWidthPatch } from './fixed-width-patch';
+import { parseFieldCertificationTargets, prepareFieldCertificationPlan, type FieldCertificationTarget } from './field-certification';
 import {
   applyDraftOverlayToDatabase,
   countDirtyFields,
+  EMPTY_SAVE_DRAFT_OVERLAY,
   normalizeOverlayAgainstDatabase,
   type ClubDraftPatch,
   type PlayerDraftPatch,
@@ -31,6 +36,7 @@ import { computeSha256Hex, decodeFm2013Save } from './index';
 import {
   FM2013DecodeError,
   FM2013_EXPERIMENTAL_WRITE_BUILD,
+  FM2013_EXPERIMENTAL_WRITE_DB_VERSION,
   type DecodedHiddenPlayingAttributes,
   type DecodedPersonalityAttributes,
   type DecodedPositionRatings,
@@ -145,18 +151,17 @@ function clamp20(val: number): number {
   return r < 1 ? 1 : r > 20 ? 20 : r;
 }
 
-function writeSiDate4(dv: DataView, offset: number, iso: string): void {
+function writeSiDate4(writer: FixedWidthPatch, offset: number, iso: string): void {
   const si = isoToSiDate(iso);
   if (!si) {
     throw new FM2013DecodeError('INVALID_FILE', `Invalid contract date "${iso}".`);
   }
-  dv.setInt16(offset, si.dayOfYear, true);
-  dv.setUint16(offset + 2, si.year, true);
+  writer.int16(offset, si.dayOfYear);
+  writer.uint16(offset + 2, si.year);
 }
 
 function applyPlayerBinaryPatch(
-  dv: DataView,
-  bytes: Uint8Array,
+  writer: FixedWidthPatch,
   offsets: GameDbEditableOffsetMap,
   uid: number,
   patch: PlayerDraftPatch
@@ -165,58 +170,58 @@ function applyPlayerBinaryPatch(
   if (!loc) {
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Player UID ${uid} offset map not found.`);
   }
-  if (patch.actualCa !== undefined) dv.setInt16(loc.actualCaOffset, patch.actualCa, true);
-  if (patch.potentialAbility !== undefined) dv.setInt16(loc.potentialAbilityOffset, patch.potentialAbility, true);
-  if (patch.homeReputation !== undefined) dv.setInt16(loc.homeRepOffset, patch.homeReputation, true);
-  if (patch.currentReputation !== undefined) dv.setInt16(loc.currentRepOffset, patch.currentReputation, true);
-  if (patch.worldReputation !== undefined) dv.setInt16(loc.worldRepOffset, patch.worldReputation, true);
-  if (patch.marketValueGbp !== undefined) dv.setInt32(loc.marketValueOffset, patch.marketValueGbp, true);
-  if (patch.morale !== undefined) bytes[loc.moraleOffset] = clamp20(patch.morale);
-  if (patch.weightKg !== undefined) dv.setInt16(loc.weightKgOffset, patch.weightKg, true);
-  if (patch.heightCm !== undefined) dv.setInt16(loc.heightCmOffset, patch.heightCm, true);
-  if (patch.intCaps !== undefined) bytes[loc.intCapsOffset] = patch.intCaps & 0xff;
-  if (patch.intGoals !== undefined) bytes[loc.intGoalsOffset] = patch.intGoals & 0xff;
-  if (patch.leftFoot !== undefined) bytes[loc.playingDataStartOffset + 39] = toRaw100(patch.leftFoot);
-  if (patch.rightFoot !== undefined) bytes[loc.playingDataStartOffset + 40] = toRaw100(patch.rightFoot);
+  if (patch.actualCa !== undefined) writer.int16(loc.actualCaOffset, patch.actualCa);
+  if (patch.potentialAbility !== undefined) writer.int16(loc.potentialAbilityOffset, patch.potentialAbility);
+  if (patch.homeReputation !== undefined) writer.int16(loc.homeRepOffset, patch.homeReputation);
+  if (patch.currentReputation !== undefined) writer.int16(loc.currentRepOffset, patch.currentReputation);
+  if (patch.worldReputation !== undefined) writer.int16(loc.worldRepOffset, patch.worldReputation);
+  if (patch.marketValueGbp !== undefined) writer.int32(loc.marketValueOffset, patch.marketValueGbp);
+  if (patch.morale !== undefined) writer.byte(loc.moraleOffset, clamp20(patch.morale));
+  if (patch.weightKg !== undefined) writer.int16(loc.weightKgOffset, patch.weightKg);
+  if (patch.heightCm !== undefined) writer.int16(loc.heightCmOffset, patch.heightCm);
+  if (patch.intCaps !== undefined) writer.byte(loc.intCapsOffset, patch.intCaps & 0xff);
+  if (patch.intGoals !== undefined) writer.byte(loc.intGoalsOffset, patch.intGoals & 0xff);
+  if (patch.leftFoot !== undefined) writer.byte(loc.playingDataStartOffset + 39, toRaw100(patch.leftFoot));
+  if (patch.rightFoot !== undefined) writer.byte(loc.playingDataStartOffset + 40, toRaw100(patch.rightFoot));
 
   if (patch.weeklyWageGbp !== undefined) {
     if (loc.contractWageOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Player UID ${uid} has no active contract wage offset.`);
     }
-    dv.setInt32(loc.contractWageOffset, patch.weeklyWageGbp, true);
+    writer.int32(loc.contractWageOffset, patch.weeklyWageGbp);
   }
   if (patch.contractExpiresAt !== undefined) {
     if (loc.contractExpiresOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Player UID ${uid} has no active contract expiry offset.`);
     }
-    writeSiDate4(dv, loc.contractExpiresOffset, patch.contractExpiresAt);
+    writeSiDate4(writer, loc.contractExpiresOffset, patch.contractExpiresAt);
   }
   if (patch.squadNumber !== undefined) {
     if (loc.contractSquadNumberOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Player UID ${uid} has no active contract squad number offset.`);
     }
-    bytes[loc.contractSquadNumberOffset] = patch.squadNumber & 0xff;
+    writer.byte(loc.contractSquadNumberOffset, patch.squadNumber & 0xff);
   }
 
   if (patch.positions) {
     for (const [k, v] of Object.entries(patch.positions)) {
       if (v === undefined) continue;
       const idx = POSITION_BYTE_INDEX[k as keyof DecodedPositionRatings];
-      bytes[loc.playingDataStartOffset + idx] = clamp20(v);
+      writer.byte(loc.playingDataStartOffset + idx, clamp20(v));
     }
   }
   if (patch.attributes) {
     for (const [k, v] of Object.entries(patch.attributes)) {
-      if (v === undefined) continue;
+      if (v === undefined || (k === 'punching' && patch.attributes.tendencyToPunch !== undefined)) continue;
       const idx = VISIBLE_ATTR_BYTE_INDEX[k as AttributeKey];
-      bytes[loc.playingDataStartOffset + idx] = toRaw100(v);
+      writer.byte(loc.playingDataStartOffset + idx, toRaw100(v));
     }
   }
   if (patch.hiddenPlaying) {
     for (const [k, v] of Object.entries(patch.hiddenPlaying)) {
       if (v === undefined) continue;
       const idx = HIDDEN_PLAYING_BYTE_INDEX[k as keyof DecodedHiddenPlayingAttributes];
-      bytes[loc.playingDataStartOffset + idx] = toRaw100(v);
+      writer.byte(loc.playingDataStartOffset + idx, toRaw100(v));
     }
   }
   if (patch.personality) {
@@ -226,14 +231,13 @@ function applyPlayerBinaryPatch(
     for (const [k, v] of Object.entries(patch.personality)) {
       if (v === undefined) continue;
       const idx = PERSONALITY_BYTE_INDEX[k as keyof DecodedPersonalityAttributes];
-      bytes[loc.personDataStartOffset + idx] = clamp20(v);
+      writer.byte(loc.personDataStartOffset + idx, clamp20(v));
     }
   }
 }
 
 function applyStaffBinaryPatch(
-  dv: DataView,
-  bytes: Uint8Array,
+  writer: FixedWidthPatch,
   offsets: GameDbEditableOffsetMap,
   uid: number,
   patch: StaffDraftPatch
@@ -242,22 +246,22 @@ function applyStaffBinaryPatch(
   if (!loc) {
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Staff UID ${uid} offset map not found.`);
   }
-  if (patch.staffCa !== undefined) dv.setInt16(loc.staffCaOffset, patch.staffCa, true);
-  if (patch.staffPa !== undefined) dv.setInt16(loc.staffPaOffset, patch.staffPa, true);
-  if (patch.homeReputation !== undefined) dv.setInt16(loc.homeRepOffset, patch.homeReputation, true);
-  if (patch.currentReputation !== undefined) dv.setInt16(loc.currentRepOffset, patch.currentReputation, true);
-  if (patch.worldReputation !== undefined) dv.setInt16(loc.worldRepOffset, patch.worldReputation, true);
+  if (patch.staffCa !== undefined) writer.int16(loc.staffCaOffset, patch.staffCa);
+  if (patch.staffPa !== undefined) writer.int16(loc.staffPaOffset, patch.staffPa);
+  if (patch.homeReputation !== undefined) writer.int16(loc.homeRepOffset, patch.homeReputation);
+  if (patch.currentReputation !== undefined) writer.int16(loc.currentRepOffset, patch.currentReputation);
+  if (patch.worldReputation !== undefined) writer.int16(loc.worldRepOffset, patch.worldReputation);
   if (patch.weeklyWageGbp !== undefined) {
     if (loc.contractWageOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Staff UID ${uid} has no contract wage offset.`);
     }
-    dv.setInt32(loc.contractWageOffset, patch.weeklyWageGbp, true);
+    writer.int32(loc.contractWageOffset, patch.weeklyWageGbp);
   }
   if (patch.contractExpiresAt !== undefined) {
     if (loc.contractExpiresOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Staff UID ${uid} has no contract expiry offset.`);
     }
-    writeSiDate4(dv, loc.contractExpiresOffset, patch.contractExpiresAt);
+    writeSiDate4(writer, loc.contractExpiresOffset, patch.contractExpiresAt);
   }
   if (patch.attributes) {
     if (loc.nonPlayingDataStartOffset === null) {
@@ -266,14 +270,13 @@ function applyStaffBinaryPatch(
     for (const [k, v] of Object.entries(patch.attributes)) {
       if (v === undefined) continue;
       const spec = STAFF_ATTR_SPEC[k as keyof DecodedStaffAttributes];
-      bytes[loc.nonPlayingDataStartOffset + spec.index] = spec.scaled100 ? toRaw100(v) : clamp20(v);
+      writer.byte(loc.nonPlayingDataStartOffset + spec.index, spec.scaled100 ? toRaw100(v) : clamp20(v));
     }
   }
 }
 
 function applyClubBinaryPatch(
-  dv: DataView,
-  bytes: Uint8Array,
+  writer: FixedWidthPatch,
   offsets: GameDbEditableOffsetMap,
   uid: number,
   patch: ClubDraftPatch
@@ -282,40 +285,40 @@ function applyClubBinaryPatch(
   if (!loc) {
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Club UID ${uid} offset map not found.`);
   }
-  if (patch.trainingFacilities !== undefined) bytes[loc.trainingFacilitiesOffset] = clamp20(patch.trainingFacilities);
-  if (patch.youthFacilities !== undefined) bytes[loc.youthFacilitiesOffset] = clamp20(patch.youthFacilities);
-  if (patch.youthCoaching !== undefined) bytes[loc.youthCoachingOffset] = clamp20(patch.youthCoaching);
-  if (patch.youthRecruitment !== undefined) bytes[loc.youthRecruitmentOffset] = clamp20(patch.youthRecruitment);
-  if (patch.yearFounded !== undefined) dv.setUint16(loc.yearFoundedOffset, patch.yearFounded, true);
+  if (patch.trainingFacilities !== undefined) writer.byte(loc.trainingFacilitiesOffset, clamp20(patch.trainingFacilities));
+  if (patch.youthFacilities !== undefined) writer.byte(loc.youthFacilitiesOffset, clamp20(patch.youthFacilities));
+  if (patch.youthCoaching !== undefined) writer.byte(loc.youthCoachingOffset, clamp20(patch.youthCoaching));
+  if (patch.youthRecruitment !== undefined) writer.byte(loc.youthRecruitmentOffset, clamp20(patch.youthRecruitment));
+  if (patch.yearFounded !== undefined) writer.uint16(loc.yearFoundedOffset, patch.yearFounded);
 
   if (patch.balanceGbp !== undefined) {
     if (loc.balanceGbpOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Club UID ${uid} has no finance balance offset.`);
     }
-    dv.setInt32(loc.balanceGbpOffset, patch.balanceGbp, true);
+    writer.int32(loc.balanceGbpOffset, patch.balanceGbp);
   }
   if (patch.transferBudgetGbp !== undefined) {
     if (loc.transferBudgetGbpOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Club UID ${uid} has no transfer budget offset.`);
     }
-    dv.setInt32(loc.transferBudgetGbpOffset, patch.transferBudgetGbp, true);
+    writer.int32(loc.transferBudgetGbpOffset, patch.transferBudgetGbp);
   }
   if (patch.transferBudgetSeasonGbp !== undefined) {
     if (loc.transferBudgetSeasonGbpOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Club UID ${uid} has no season transfer budget offset.`);
     }
-    dv.setInt32(loc.transferBudgetSeasonGbpOffset, patch.transferBudgetSeasonGbp, true);
+    writer.int32(loc.transferBudgetSeasonGbpOffset, patch.transferBudgetSeasonGbp);
   }
   if (patch.weeklyWageBudgetGbp !== undefined) {
     if (loc.weeklyWageBudgetGbpOffset === null) {
       throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Club UID ${uid} has no wage budget offset.`);
     }
-    dv.setInt32(loc.weeklyWageBudgetGbpOffset, patch.weeklyWageBudgetGbp, true);
+    writer.int32(loc.weeklyWageBudgetGbpOffset, patch.weeklyWageBudgetGbp);
   }
 }
 
 function applyStadiumBinaryPatch(
-  dv: DataView,
+  writer: FixedWidthPatch,
   offsets: GameDbEditableOffsetMap,
   uid: number,
   patch: StadiumDraftPatch
@@ -324,9 +327,9 @@ function applyStadiumBinaryPatch(
   if (!loc) {
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', `Stadium UID ${uid} offset map not found.`);
   }
-  if (patch.capacity !== undefined) dv.setInt32(loc.capacityOffset, patch.capacity, true);
-  if (patch.seatingCapacity !== undefined) dv.setInt32(loc.seatingCapacityOffset, patch.seatingCapacity, true);
-  if (patch.expansionCapacity !== undefined) dv.setInt32(loc.expansionCapacityOffset, patch.expansionCapacity, true);
+  if (patch.capacity !== undefined) writer.int32(loc.capacityOffset, patch.capacity);
+  if (patch.seatingCapacity !== undefined) writer.int32(loc.seatingCapacityOffset, patch.seatingCapacity);
+  if (patch.expansionCapacity !== undefined) writer.int32(loc.expansionCapacityOffset, patch.expansionCapacity);
 }
 
 function shiftDirectoryTreeForGameDb(
@@ -385,12 +388,94 @@ export interface WrittenFm2013SaveResult {
  * 2. Requires an exact-build `'verified'` FM2013 `afe` v4 save AND valid incoming 64B `HMAC-SHA512`.
  * 3. Modifies ONLY verified fixed-width scalar offsets inside a copy of `game_db.dat` and recomputes `HMAC-SHA512`.
  * 4. Preserves all 770+ non-`game_db.dat` members (including `rgman/` subdirectories and inter-member slack gaps) byte-for-byte.
- * 5. Independently re-decodes and schema-validates the output `.fm` bytes before returning, failing closed on any discrepancy.
+ * 5. Re-decodes and schema-validates the output `.fm` bytes before returning, failing closed on any discrepancy.
  */
-export async function writePatchedFm2013Save(
+export function writePatchedFm2013Save(
   source: BinarySliceSource,
   overlay: SaveDraftOverlay,
   options: WritePatchedFm2013SaveOptions
+): Promise<WrittenFm2013SaveResult> {
+  return writeOfflineCopy(source, overlay, options);
+}
+
+interface CaCertificationTarget {
+  readonly uid: number;
+  readonly before: number;
+  readonly after: number;
+}
+
+interface CaCertificationCopyOptions {
+  readonly reviewedSourceSha256: string;
+  readonly outputFileName: string;
+  readonly targets: readonly CaCertificationTarget[];
+}
+
+/** Research caller supplies a digest already bound to independently observed Save As evidence. */
+export async function writeFm2013CaCertificationCopy(
+  source: Uint8Array,
+  executable: Uint8Array,
+  { reviewedSourceSha256, outputFileName, targets }: CaCertificationCopyOptions
+): Promise<WrittenFm2013SaveResult> {
+  if (!/^[a-f0-9]{64}$/u.test(reviewedSourceSha256) || targets.length < 1 || targets.length > 4) {
+    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'An exact source digest and one to four CA changes are required.');
+  }
+  const changes = targets.map(target => ({ ...target }));
+  const seen = new Set<number>();
+  for (const { uid, before, after } of changes) {
+    if (!Number.isSafeInteger(uid) || uid < 1 || seen.has(uid) ||
+        !Number.isInteger(before) || before < 1 || before > 200 ||
+        !Number.isInteger(after) || after < 1 || after > 200 || before === after) {
+      throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Certification requires distinct player UIDs and valid CA changes.');
+    }
+    seen.add(uid);
+  }
+  return writeFm2013FieldCertificationCopy(source, executable, {
+    reviewedSourceSha256, outputFileName,
+    targets: changes.map(({ uid, before, after }) => ({ entityKind: 'player', uid, field: 'actualCa', before, after }))
+  });
+}
+
+interface FieldCertificationCopyOptions {
+  readonly reviewedSourceSha256: string;
+  readonly outputFileName: string;
+  readonly targets: readonly FieldCertificationTarget[];
+}
+
+export async function writeFm2013FieldCertificationCopy(
+  source: Uint8Array,
+  executable: Uint8Array,
+  { reviewedSourceSha256, outputFileName, targets }: FieldCertificationCopyOptions
+): Promise<WrittenFm2013SaveResult> {
+  if (!/^[a-f0-9]{64}$/u.test(reviewedSourceSha256)) {
+    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'An exact source digest is required.');
+  }
+  const changes = parseFieldCertificationTargets(targets);
+  const signingKey = await deriveVerifiedFm2013SigningKey(executable);
+  try {
+    return await writeOfflineCopy(source, EMPTY_SAVE_DRAFT_OVERLAY,
+      { signingKey, outputFileName, expectedOriginalSha256: reviewedSourceSha256 }, changes);
+  } finally {
+    signingKey.fill(0);
+  }
+}
+
+export async function deriveVerifiedFm2013SigningKey(executable: Uint8Array): Promise<Uint8Array> {
+  if (executable.byteLength > 128 * 1024 * 1024) {
+    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Certification requires the verified FM2013 executable.');
+  }
+  const authorizedExecutable = new Uint8Array(executable);
+  if (await computeSha256Hex(authorizedExecutable) !== fm2013Profile.binarySha256 ||
+      fm2013Profile.build !== FM2013_EXPERIMENTAL_WRITE_BUILD) {
+    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Certification requires the verified FM2013 executable.');
+  }
+  return deriveFm2013SigningKeyFromExecutable(authorizedExecutable);
+}
+
+async function writeOfflineCopy(
+  source: BinarySliceSource,
+  overlay: SaveDraftOverlay,
+  options: WritePatchedFm2013SaveOptions,
+  certification?: readonly FieldCertificationTarget[]
 ): Promise<WrittenFm2013SaveResult> {
   if (!(options.signingKey instanceof Uint8Array) || options.signingKey.byteLength !== 32) {
     throw new FM2013DecodeError(
@@ -399,7 +484,13 @@ export async function writePatchedFm2013Save(
     );
   }
 
-  const originalSha256 = await computeSha256Hex(source);
+  const size = source instanceof Uint8Array ? source.byteLength : source.size;
+  if (size < 1 || size > MAX_FM_SAVE_BYTES) {
+    throw new FM2013DecodeError('SIZE_LIMIT_EXCEEDED', 'Save is outside the supported size limit.');
+  }
+  // A single owned snapshot prevents changes to a caller-provided byte array across awaits.
+  const input = source instanceof Uint8Array ? new Uint8Array(source) : await readSlice(source, 0, source.size);
+  const originalSha256 = await computeSha256Hex(input);
   if (options.expectedOriginalSha256 && options.expectedOriginalSha256 !== originalSha256) {
     throw new FM2013DecodeError(
       'UNSUPPORTED_WRITE_TARGET',
@@ -407,7 +498,7 @@ export async function writePatchedFm2013Save(
     );
   }
 
-  const container = await parseFm2013Container(source);
+  const container = await parseFm2013Container(input);
   if (container.family !== 'afe' || container.formatVersion !== 4) {
     throw new FM2013DecodeError(
       'UNSUPPORTED_WRITE_TARGET',
@@ -416,8 +507,8 @@ export async function writePatchedFm2013Save(
   }
 
   const [summaryBytes, gameDbBytes] = await Promise.all([
-    extractFm2013Member(source, container, 'save_game_summary.dat'),
-    extractFm2013Member(source, container, 'game_db.dat')
+    extractFm2013Member(input, container, 'save_game_summary.dat'),
+    extractFm2013Member(input, container, 'game_db.dat')
   ]);
 
   if (!summaryBytes || !gameDbBytes) {
@@ -433,7 +524,9 @@ export async function writePatchedFm2013Save(
     edition: summary?.gameVersion ? 'FM2013' : null,
     build: summary?.gameVersion ?? null
   });
-  if (compat.status !== 'verified' || summary?.gameVersion !== FM2013_EXPERIMENTAL_WRITE_BUILD) {
+  const acceptsTracedSummary = certification !== undefined && summary?.gameVersion === '13.3.3';
+  if (compat.status !== 'verified' ||
+      (summary?.gameVersion !== FM2013_EXPERIMENTAL_WRITE_BUILD && !acceptsTracedSummary)) {
     throw new FM2013DecodeError(
       'UNSUPPORTED_WRITE_TARGET',
       `Experimental Save As requires FM2013 ${FM2013_EXPERIMENTAL_WRITE_BUILD}; source reports ${summary?.gameVersion ?? 'unknown'}.`
@@ -449,12 +542,16 @@ export async function writePatchedFm2013Save(
   }
 
   // Revalidate against source bytes, never a caller-supplied working database.
-  const input = source instanceof Uint8Array ? source : await readSlice(source, 0, source.size);
   const baseDb = await decodeFm2013Save(input, { signingKey: options.signingKey });
   if (baseDb.source.sha256 !== originalSha256) {
     throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Source changed during write preparation.');
   }
-  const normalized = normalizeOverlayAgainstDatabase(baseDb, overlay);
+  if (baseDb.source.gameDbVersion !== FM2013_EXPERIMENTAL_WRITE_DB_VERSION) {
+    throw new FM2013DecodeError('UNSUPPORTED_WRITE_TARGET', 'Save As database layout does not match the exact write profile.');
+  }
+  const normalized = certification
+    ? prepareFieldCertificationPlan(baseDb, certification).overlay
+    : normalizeOverlayAgainstDatabase(baseDb, overlay);
   const expectedDb = applyDraftOverlayToDatabase(baseDb, normalized);
   const outputFileName = options.outputFileName?.toLowerCase().endsWith('.fm')
     ? options.outputFileName
@@ -471,21 +568,20 @@ export async function writePatchedFm2013Save(
     throw new FM2013DecodeError('CORRUPT_DATABASE', 'Failed to collect editable field offset map.');
   }
 
-  const patchedGameDb = gameDbBytes.slice();
-  const dv = new DataView(patchedGameDb.buffer, patchedGameDb.byteOffset, patchedGameDb.byteLength);
-
+  const writer = new FixedWidthPatch(gameDbBytes, gameDbBytes.byteLength - 64);
   for (const [uidStr, patch] of Object.entries(normalized.players)) {
-    applyPlayerBinaryPatch(dv, patchedGameDb, parsed.editableOffsets, Number(uidStr), patch);
+    applyPlayerBinaryPatch(writer, parsed.editableOffsets, Number(uidStr), patch);
   }
   for (const [uidStr, patch] of Object.entries(normalized.staff)) {
-    applyStaffBinaryPatch(dv, patchedGameDb, parsed.editableOffsets, Number(uidStr), patch);
+    applyStaffBinaryPatch(writer, parsed.editableOffsets, Number(uidStr), patch);
   }
   for (const [uidStr, patch] of Object.entries(normalized.clubs)) {
-    applyClubBinaryPatch(dv, patchedGameDb, parsed.editableOffsets, Number(uidStr), patch);
+    applyClubBinaryPatch(writer, parsed.editableOffsets, Number(uidStr), patch);
   }
   for (const [uidStr, patch] of Object.entries(normalized.stadiums)) {
-    applyStadiumBinaryPatch(dv, parsed.editableOffsets, Number(uidStr), patch);
+    applyStadiumBinaryPatch(writer, parsed.editableOffsets, Number(uidStr), patch);
   }
+  const patchedGameDb = writer.apply();
 
   const newHmac = await computeGameDbHmacSha512(patchedGameDb, options.signingKey);
   patchedGameDb.set(newHmac, patchedGameDb.byteLength - 64);
@@ -515,8 +611,8 @@ export async function writePatchedFm2013Save(
   const prefixEnd = MEMBER_DATA_BASE_OFFSET + oldOff;
   const suffixStart = prefixEnd + oldStored;
   const [prefixBytes, suffixMembersBytes] = await Promise.all([
-    readSlice(source, 0, prefixEnd),
-    readSlice(source, suffixStart, container.directoryOffset)
+    readSlice(input, 0, prefixEnd),
+    readSlice(input, suffixStart, container.directoryOffset)
   ]);
 
   const fmf4Header = Uint8Array.of(0x02, 0x01, 0x66, 0x6d, 0x66, 0x2e, 0x04, 0x00, 0x00);
