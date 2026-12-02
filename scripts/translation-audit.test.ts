@@ -19,7 +19,9 @@ import playerArchiveVi from '../apps/web/src/i18n/player-archive-vi';
 
 import historicalArchiveVi from '../apps/web/src/i18n/historical-archive-vi';
 
-const bundles = [vi,historicalArchiveVi, nativeDesktopVi, playerArchiveVi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
+import artifactBackupVi from '../apps/web/src/i18n/artifact-backup-vi';
+
+const bundles = [vi,artifactBackupVi,historicalArchiveVi, nativeDesktopVi, playerArchiveVi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
 const vietnamese = Object.assign({}, ...bundles);
 
 type KeyUse = { key: string; file: string; line: number };

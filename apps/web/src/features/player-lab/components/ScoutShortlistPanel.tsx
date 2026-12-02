@@ -1,3 +1,4 @@
+import ArtifactBackupControls from '../../native-desktop/ArtifactBackupControls';
 import { ReportPagination, reportPage } from '../../ReportPagination';
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -167,6 +168,7 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
         {t('Forget saved shortlist')}
       </Button>}
     </div>
+    <ArtifactBackupControls kind="scout_shortlist" native={native} dataset={dataset} disabled={busy || exporting} onBusyChange={setBusy}/>
     <SectionTabs<ShortlistSection> id={sectionId} label={t('Shortlist sections')}
       items={SHORTLIST_SECTIONS.filter(item => candidateIds.length > 0 || item.id === 'candidates').map(item => ({ ...item, label: t(item.label) }))}
       active={activeSection} onChange={openSection}/>

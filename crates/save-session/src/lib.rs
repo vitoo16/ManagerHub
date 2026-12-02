@@ -5,7 +5,7 @@ mod historical_validation;
 pub mod inspection_library;
 pub mod player_library;
 pub mod preferences;
-pub use artifacts::ArtifactKind;
+pub use artifacts::{ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind};
 mod matchday;
 mod staff_briefing;
 pub use matchday::{MatchdayRequest, PlanKey as MatchdayPlanKey, SessionMatchday};

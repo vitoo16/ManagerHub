@@ -3797,6 +3797,115 @@ fn native_artifacts_preserve_scope_and_survive_session_restart() {
         (TacticalScenarios, tactical.clone()),
         (ScoutShortlist, scout.clone()),
     ];
+    // Portable archive preview must not create storage, and restore is add-only.
+    use managerhub_save_session::ArtifactArchiveStatus::{
+        Available, Conflict, Identical, Restored,
+    };
+    let backup_root = temp.path().join("backup-target");
+    let archive = |kind, record: &Value| {
+        let raw = serde_json::to_string(record).unwrap();
+        let sha = hash(raw.as_bytes());
+        (json!({"schema":"managerhub.user-artifact-archive.v1","kind":kind,"raw":raw,"sha256":sha}).to_string(),sha)
+    };
+    for (kind, record) in &records {
+        let (raw, sha) = archive(kind, record);
+        let preview = session
+            .review_artifact_archive(&id, *kind, &backup_root, &raw, None)
+            .unwrap();
+        assert_eq!(preview.sha256, sha);
+        assert_eq!(preview.status, Available);
+        if *kind == SquadPlans {
+            assert!(!backup_root.exists());
+        }
+        assert!(
+            session
+                .read_artifact(&id, *kind, &backup_root)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            session
+                .review_artifact_archive(&id, *kind, &backup_root, &raw, Some(&"0".repeat(64)))
+                .is_err()
+        );
+        let mut damaged: Value = serde_json::from_str(&raw).unwrap();
+        damaged["sha256"] = "f".repeat(64).into();
+        assert!(
+            session
+                .review_artifact_archive(&id, *kind, &backup_root, &damaged.to_string(), None)
+                .is_err()
+        );
+        assert_eq!(
+            session
+                .review_artifact_archive(&id, *kind, &backup_root, &raw, Some(&sha))
+                .unwrap()
+                .status,
+            Restored
+        );
+        let stored = session
+            .read_artifact(&id, *kind, &backup_root)
+            .unwrap()
+            .unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&stored).unwrap(), *record);
+        assert_eq!(
+            session
+                .review_artifact_archive(&id, *kind, &backup_root, &raw, Some(&sha))
+                .unwrap()
+                .status,
+            Identical
+        );
+        let mut changed = record.clone();
+        changed["savedAt"] = "2026-12-02T12:34:56.789Z".into();
+        let (conflicting, digest) = archive(kind, &changed);
+        assert_eq!(
+            session
+                .review_artifact_archive(&id, *kind, &backup_root, &conflicting, None)
+                .unwrap()
+                .status,
+            Conflict
+        );
+        assert_eq!(
+            session
+                .review_artifact_archive(&id, *kind, &backup_root, &conflicting, Some(&digest))
+                .unwrap()
+                .status,
+            Conflict
+        );
+        assert_eq!(
+            session
+                .read_artifact(&id, *kind, &backup_root)
+                .unwrap()
+                .unwrap(),
+            stored
+        );
+    }
+    let mut foreign = plan.clone();
+    foreign["datasetSha256"] = "0".repeat(64).into();
+    let (raw, _) = archive(&SquadPlans, &foreign);
+    assert!(
+        session
+            .review_artifact_archive(&id, SquadPlans, &backup_root, &raw, None)
+            .is_err()
+    );
+    let (raw, _) = archive(&SquadPlans, &plan);
+    assert!(
+        session
+            .review_artifact_archive(&id, TacticalScenarios, &backup_root, &raw, None)
+            .is_err()
+    );
+    assert!(
+        session
+            .review_artifact_archive("999", SquadPlans, &backup_root, &raw, None)
+            .is_err()
+    );
+    foreign = plan.clone();
+    foreign["plans"]["A"]["lockedSlots"]["gk"] = "bad:123".into();
+    let (raw, _) = archive(&SquadPlans, &foreign);
+    assert!(
+        session
+            .review_artifact_archive(&id, SquadPlans, &backup_root, &raw, None)
+            .is_err()
+    );
     for (kind, record) in &records {
         assert!(session.read_artifact(&id, *kind, &root).unwrap().is_none());
         let raw = serde_json::to_string(record).unwrap();

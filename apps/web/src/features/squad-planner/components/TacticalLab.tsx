@@ -1,3 +1,4 @@
+import ArtifactBackupControls from '../../native-desktop/ArtifactBackupControls';
 import { useReportExport } from '../../../useReportExport';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type PointerEvent, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -215,6 +216,7 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
         </> : <Button variant="quiet" disabled={busy} onClick={() => setConfirmForget(true)}>{t('Forget tactical scenarios')}</Button>}
       </div>
     </div>
+    <ArtifactBackupControls kind="tactical_scenarios" native={native} dataset={dataset} disabled={busy || exporting} onBusyChange={setBusy}/>
     {exportError && <p role="alert">{t(exportError)}</p>}
     {exportNotice && <p role="status">{t(exportNotice)}</p>}
     {notice && <p role="status" className="tactical-lab__notice">{t(notice)}</p>}

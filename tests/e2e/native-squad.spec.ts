@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
@@ -22,7 +23,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   const calls:string[]=[];
   const nativeArtifacts=new Map<string,string>();
   const keyFor=(kind:string,clubUid:number|null)=>kind+':'+clubUid;
-  await page.exposeFunction('__mhSquadOracle', async (command:string,args:{kind?:string;raw?:string;importOnly?:boolean;routine?:SetPieceRoutine;preferences?:Record<string,string>;plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
+  await page.exposeFunction('__mhSquadOracle', async (command:string,args:{kind?:string;raw?:string;archive?:string;expectedSha256?:string|null;importOnly?:boolean;routine?:SetPieceRoutine;preferences?:Record<string,string>;plans?:Plan[];formation?:FormationId;slotId?:string|null;search?:string;scenario?:TacticalScenario;lineup?:Record<string,string>},context:{id:string;mode:string;clubUid:number|null})=>{
     calls.push(command);
     const rows=context.clubUid===null || context.clubUid===9001 ? roster : [];
     const validatePlans=(plans:Plan[])=>{
@@ -35,6 +36,20 @@ test('native squad plans share the source, keep A/B separate, search bounded can
     };
     if(command==='validate_native_squad_plans'){
       validatePlans(args.plans!);return {...context,plans:args.plans};
+    }
+    if(command==='review_native_artifact_archive'){
+      const backup=JSON.parse(args.archive!);
+      const sha256=createHash('sha256').update(backup.raw).digest('hex');
+      if(backup.kind!==args.kind||backup.sha256!==sha256||(args.expectedSha256!==null&&args.expectedSha256!==sha256))throw new Error('invalid_query');
+      const record=JSON.parse(backup.raw);
+      const binding=createHash('sha256').update(JSON.stringify({source:'native-save',sourceSha256:sourceId,clubUid:context.clubUid})).digest('hex');
+      if(record.datasetSha256!==binding)throw new Error('invalid_query');
+      if(args.kind==='squad_plans')validatePlans([record.plans.A,record.plans.B]);
+      const key=keyFor(args.kind!,context.clubUid);
+      const existing=nativeArtifacts.get(key);
+      let status=existing===backup.raw?'identical':existing!==undefined?'conflict':'available';
+      if(status==='available'&&args.expectedSha256===sha256){nativeArtifacts.set(key,backup.raw);status='restored';}
+      return {kind:args.kind,sha256,status};
     }
     if(command.endsWith('_native_artifact')){
       const key=keyFor(args.kind!,context.clubUid);
@@ -111,7 +126,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
             draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
           return selected;
         }
-        if(command.endsWith('_native_artifact')||command==='validate_native_squad_plans'||command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
+        if(command.endsWith('_native_artifact')||command==='review_native_artifact_archive'||command==='validate_native_squad_plans'||command==='query_native_squad'||command==='query_native_squad_candidates'||command==='query_native_tactical'||command==='query_native_set_piece'){
           const query=(window as unknown as {__mhSquadOracle:(command:string,args:object,context:object)=>Promise<unknown>}).__mhSquadOracle;
           return await query(command,args,{id:selected.id,mode:selected.context.mode,clubUid:selected.context.managedClub?.uid??null});
         }
@@ -157,6 +172,35 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   expect(Object.keys(record).sort()).toEqual(['active','datasetSha256','plans','savedAt','schema']);
   expect(record.active).toBe('B');expect(record.plans.A.lockedSlots.gk).toBe(roster[11]!.id);
   expect(record.plans.B.formation).toBe('4-2-3-1');expect(raw).not.toContain('Player 12');
+  const backupPanel=library.locator('.artifact-backup-controls');
+  await backupPanel.getByText('Artifact backup',{exact:true}).click();
+  const exported=await nativeExport(page,()=>backupPanel.getByRole('button',{name:'Export artifact backup'}).click());
+  expect(exported.filename).toBe('managerhub-squad-plans-backup-v1.json');
+  const backup=JSON.parse(exported.text);
+  expect(backup.sha256).toBe(createHash('sha256').update(raw).digest('hex'));
+  expect(backup.raw).toBe(raw);
+  const upload=(text:string)=>backupPanel.getByLabel('Choose artifact backup').setInputFiles({name:'plans.json',mimeType:'application/json',buffer:Buffer.from(text)});
+  await upload(exported.text);
+  await expect(backupPanel.getByText('This saved record already exists; nothing needs to change.')).toBeVisible();
+  expect(nativeArtifacts.get(squadKey)).toBe(raw);
+  await upload(JSON.stringify({...backup,sha256:'0'.repeat(64)}));
+  await expect(backupPanel.getByText('Backup rejected. Select a valid backup for this exact source and scope.')).toBeVisible();
+  nativeArtifacts.delete(squadKey);
+  await upload(exported.text);
+  await expect(backupPanel.getByText('Backup verified. One saved record can be imported.')).toBeVisible();
+  expect(nativeArtifacts.has(squadKey)).toBe(false);
+  const axe=await new AxeBuilder({page}).include('.artifact-backup-controls').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  await backupPanel.getByRole('button',{name:'Confirm backup import'}).click();
+  await expect(backupPanel.getByText('Backup imported. Use Restore to apply it to the current workspace.')).toBeVisible();
+  expect(nativeArtifacts.get(squadKey)).toBe(raw);
+  const changed=JSON.stringify({...record,savedAt:'2026-12-02T00:00:00.000Z'});
+  await upload(JSON.stringify({...backup,raw:changed,sha256:createHash('sha256').update(changed).digest('hex')}));
+  await expect(backupPanel.getByText('A different saved record already exists. Nothing will be overwritten.')).toBeVisible();
+  await expect(backupPanel.getByRole('button',{name:'Confirm backup import'})).toHaveCount(0);
+  expect(nativeArtifacts.get(squadKey)).toBe(raw);
+  await backupPanel.getByRole('button',{name:'Close backup preview'}).click();
+  await backupPanel.getByText('Artifact backup',{exact:true}).click();
   await workspace.getByLabel('Formation',{exact:true}).selectOption('4-3-3');
   await workspace.getByRole('button',{name:'Plan A',exact:true}).click();
   await library.getByRole('button',{name:'Restore saved plans'}).click();

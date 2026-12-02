@@ -12,6 +12,34 @@ use tempfile::NamedTempFile;
 
 const MAX_RECORD_BYTES: usize = 12_000;
 const MAX_RECORDS: usize = 2048;
+const MAX_ARCHIVE_BYTES: usize = 30_000;
+const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Archive {
+    schema: String,
+    kind: ArtifactKind,
+    raw: String,
+    sha256: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactArchiveStatus {
+    Available,
+    Identical,
+    Conflict,
+    Restored,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactArchiveReview {
+    pub kind: ArtifactKind,
+    pub sha256: String,
+    pub status: ArtifactArchiveStatus,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -338,6 +366,48 @@ impl SelectionSession {
             self.read_artifact(id, kind, root)?;
         }
         persist_record(root, &path, &canonical, import_only)
+    }
+
+    /// A portable backup is one existing user-owned record. Review is read-only;
+    /// confirmation must bind the exact reviewed bytes and can only create a missing record.
+    pub fn review_artifact_archive(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        archive: &str,
+        expected_sha256: Option<&str>,
+    ) -> Result<ArtifactArchiveReview, SessionError> {
+        if archive.is_empty() || archive.len() > MAX_ARCHIVE_BYTES {
+            return Err(SessionError::InvalidQuery);
+        }
+        let archive: Archive =
+            serde_json::from_str(archive).map_err(|_| SessionError::InvalidQuery)?;
+        let sha256 = format!("{:x}", Sha256::digest(archive.raw.as_bytes()));
+        if archive.schema != ARCHIVE_SCHEMA
+            || archive.kind != kind
+            || archive.sha256 != sha256
+            || expected_sha256.is_some_and(|expected| expected != sha256)
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let (digest, path) = self.artifact_binding(id, kind, root)?;
+        let canonical = self.validated_artifact(id, kind, &digest, &archive.raw)?;
+        let previous = self.read_artifact(id, kind, root)?;
+        let status = match previous {
+            Some(previous) if previous == canonical => ArtifactArchiveStatus::Identical,
+            Some(_) => ArtifactArchiveStatus::Conflict,
+            None if expected_sha256.is_some() => {
+                persist_record(root, &path, &canonical, true)?;
+                ArtifactArchiveStatus::Restored
+            }
+            None => ArtifactArchiveStatus::Available,
+        };
+        Ok(ArtifactArchiveReview {
+            kind,
+            sha256,
+            status,
+        })
     }
 
     pub fn forget_artifact(

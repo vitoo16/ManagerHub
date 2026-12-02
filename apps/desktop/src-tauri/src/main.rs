@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use managerhub_save_session::{
-    ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput,
-    DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget, Selection, SelectionSession,
-    SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage,
-    SessionPersonPage, SessionRoleFits, open_language_path, open_selected_path_with_identity,
-    validate_expected_sha256,
+    ArtifactArchiveReview, ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity,
+    DraftFields, DraftInput, DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget,
+    Selection, SelectionSession, SessionAbilityBudget, SessionEntityDetail, SessionError,
+    SessionIdentityPage, SessionPersonPage, SessionRoleFits, open_language_path,
+    open_selected_path_with_identity, validate_expected_sha256,
 };
 use managerhub_save_session::{
     EntityKind,
@@ -602,6 +602,22 @@ async fn write_native_artifact(
 }
 
 #[tauri::command]
+async fn review_native_artifact_archive(
+    app: AppHandle,
+    id: String,
+    kind: ArtifactKind,
+    archive: String,
+    expected_sha256: Option<String>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<ArtifactArchiveReview, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.review_artifact_archive(&id, kind, &root, &archive, expected_sha256.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn forget_native_artifact(
     app: AppHandle,
     id: String,
@@ -1039,6 +1055,7 @@ fn main() {
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,
+            review_native_artifact_archive,
             read_native_development_library,
             write_native_development_library,
             query_native_identities,

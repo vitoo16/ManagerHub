@@ -133,7 +133,7 @@ export async function makeSavedTacticalScenarios(
 }
 
 export function restoreSavedTacticalScenariosForDigest(
-  raw: string, digest: string, plans: SquadPlans
+  raw: string, digest: string, plans?: SquadPlans
 ): SavedTacticalScenarios {
   if (raw.length === 0 || raw.length > MAX_JSON) throw new Error('invalid_tactical_scenarios');
   const value: unknown = JSON.parse(raw);
@@ -144,9 +144,16 @@ export function restoreSavedTacticalScenariosForDigest(
     !Number.isFinite(Date.parse(value.savedAt)) ||
     new Date(value.savedAt).toISOString() !== value.savedAt) throw new Error('invalid_tactical_scenarios');
   if (value.datasetSha256 !== digest) throw new Error('different_player_export');
+  // Portable backups validate the saved formations themselves. Applying them
+  // to a working lineup still requires the existing exact-formation check.
+  if (!exact(value.scenarios, ['A', 'B'])) throw new Error('invalid_tactical_scenarios');
+  const scenario = (item: unknown, plan?: FormationId) => {
+    if (!isObject(item) || (item.formation !== '4-3-3' && item.formation !== '4-2-3-1')) throw new Error('invalid_tactical_scenario');
+    return canonicalScenario(item, plan ?? item.formation);
+  };
   return {
     schema: TACTICAL_SCHEMA, datasetSha256: digest, savedAt: value.savedAt,
-    scenarios: canonicalScenarios(value.scenarios, plans)
+    scenarios: {A: scenario(value.scenarios.A, plans?.A.formation), B: scenario(value.scenarios.B, plans?.B.formation)}
   };
 }
 

@@ -662,12 +662,29 @@ test('saves Plan A/B per export, restores after reload, rejects another career a
   expect(csvText).toContain('Bench Versatile');
   expect(csvText).toContain('Not CA/PA or predicted match performance');
 
+  const backupControls = page.getByRole('region',{name:'Saved squad plans'}).locator('.artifact-backup-controls');
+  await backupControls.getByText('Artifact backup',{exact:true}).click();
+  const backupDownload = page.waitForEvent('download');
+  await backupControls.getByRole('button',{name:'Export artifact backup'}).click();
+  const backupFile=await backupDownload;
+  expect(backupFile.suggestedFilename()).toBe('managerhub-squad-plans-backup-v1.json');
+  const backupBytes=await readFile((await backupFile.path())!);
+  await backupControls.getByText('Artifact backup',{exact:true}).click();
   await page.getByRole('button', { name: 'Forget saved plans' }).click();
   await page.getByRole('button', { name: 'Confirm forget plans' }).click();
   await expect(page.getByText('Saved plans for this player export were removed. Current session plans remain unchanged.')).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Lock RB' })).toHaveValue('export-row-12');
   await page.getByRole('button', { name: 'Restore saved plans' }).click();
   await expect(page.getByText('No saved plans found for this exact player export.')).toBeVisible();
+  await backupControls.getByText('Artifact backup',{exact:true}).click();
+  await backupControls.getByLabel('Choose artifact backup').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:backupBytes});
+  await expect(backupControls.getByText('Backup verified. One saved record can be imported.')).toBeVisible();
+  await backupControls.getByRole('button',{name:'Confirm backup import'}).click();
+  await expect(backupControls.getByText('Backup imported. Use Restore to apply it to the current workspace.')).toBeVisible();
+  await backupControls.getByText('Artifact backup',{exact:true}).click();
+  await page.getByRole('button',{name:'Restore saved plans'}).click();
+  await expect(page.getByText('Plans A and B restored from this browser.')).toBeVisible();
+  await expect(page.getByRole('combobox',{name:'Lock RB'})).toHaveValue('export-row-12');
 
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog', { name: 'Quick navigation' })

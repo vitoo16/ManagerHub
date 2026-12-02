@@ -1,0 +1,6 @@
+.artifact-backup-controls{min-width:0;width:100%;flex-basis:100%;border-top:1px solid var(--line);padding-top:10px;margin-top:8px}
+.artifact-backup-controls summary{cursor:pointer;font-size:.88rem;font-weight:600;padding:5px 0}
+.artifact-backup-controls p{font-size:.82rem;margin:8px 0;overflow-wrap:anywhere}
+.artifact-backup-actions{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;min-width:0}
+.artifact-backup-actions .editor-field{min-width:0;max-width:100%;margin:0}
+.artifact-backup-actions input[type=file]{max-width:100%;min-width:0}

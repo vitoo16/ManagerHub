@@ -31,6 +31,7 @@
     "allow-read-native-artifact",
     "allow-write-native-artifact",
     "allow-forget-native-artifact",
+    "allow-review-native-artifact-archive",
     "allow-read-native-development-library",
     "allow-write-native-development-library",
     "allow-query-native-identities",

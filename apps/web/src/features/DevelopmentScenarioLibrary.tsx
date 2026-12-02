@@ -1,3 +1,6 @@
+import { artifactArchiveLimit, createUserArtifactArchive, decodeUserArtifactArchive, USER_ARTIFACT_ARCHIVE_SCHEMA } from '@managerhub/domain/user-artifact-archive';
+import { registerTranslationBundle } from '../i18n';
+import artifactVi from '../i18n/artifact-backup-vi';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ATTRIBUTE_LABELS, bindDevelopmentSource, importDevelopmentLibrary, previewDevelopmentRebase, rebaseDevelopmentRecord, MAX_DEVELOPMENT_JSON, decodeDevelopmentLibrary, encodeDevelopmentLibrary, makeDevelopmentRecord,
@@ -8,6 +11,8 @@ import { Button } from '@managerhub/ui';
 import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../download-content';
 import { ReportPagination, reportPage } from './ReportPagination';
 import { browserDevelopmentStorage, readBrowserDevelopmentLibrary, type DevelopmentLibrarySnapshot, type DevelopmentLibraryStorage } from './development-library-storage';
+
+registerTranslationBundle(artifactVi);
 
 interface Props {
   readonly player: PlayerExport;
@@ -160,8 +165,12 @@ export function DevelopmentScenarioLibrary({ player, edition, build, sourceId, s
     setReading(true);
     try {
       // Bound UTF-8 bytes before reading; the decoder separately bounds JSON characters.
-      if (file.size > MAX_DEVELOPMENT_JSON * 3) throw new Error('invalid_development_library');
-      const raw = await file.text();
+      if (file.size > artifactArchiveLimit('development_library')) throw new Error('invalid_development_library');
+      const text = await file.text();
+      const candidate: unknown = JSON.parse(text);
+      const raw = candidate && typeof candidate === 'object' && 'schema' in candidate && candidate.schema === USER_ARTIFACT_ARCHIVE_SCHEMA
+        ? (await decodeUserArtifactArchive(text, 'development_library')).raw : text;
+      if (new TextEncoder().encode(raw).length > MAX_DEVELOPMENT_JSON * 3) throw new Error('invalid_development_library');
       if (!isCurrent()) return;
       importDevelopmentLibrary(raw, ready.library, ready.binding, player);
       setIncoming({ raw, library: decodeDevelopmentLibrary(raw, ready.binding) });
@@ -229,6 +238,18 @@ export function DevelopmentScenarioLibrary({ player, edition, build, sourceId, s
       if (isCurrent()) setNotice(exportErrorMessage(error, 'Could not export scenario JSON. Saved scenarios are unchanged.'));
     }
   });
+  const exportLibrary = () => run(async (current, isCurrent) => {
+    if (!current.library.records.length) return;
+    const raw = await createUserArtifactArchive('development_library', encodeDevelopmentLibrary(current.library, current.binding));
+    if (!isCurrent()) return;
+    setNotice('');
+    try {
+      const outcome = await downloadContent(raw, 'application/json;charset=utf-8', 'managerhub-development-library-backup-v1.json', isCurrent);
+      if (isCurrent() && outcome !== 'cancelled') setNotice(outcome === 'saved' ? NATIVE_EXPORT_SAVED : 'Artifact backup prepared.');
+    } catch (error) {
+      if (isCurrent()) setNotice(exportErrorMessage(error, 'Could not export the development backup. Saved scenarios are unchanged.'));
+    }
+  });
   const blocked = busy || reading;
   return <section className="development-library" aria-label={t('Saved development scenarios')}>
     <p className="module-disclaimer">{t(nativeStorage ? 'Save explicit assumptions for this exact source and player on this device. No CA/PA, hidden fields or original save bytes are included. Saved names are your own text. Nothing is restored automatically.' : 'Save explicit assumptions for this exact source and player on this browser. No CA/PA, hidden fields or original save bytes are included. Saved names are your own text. Nothing is restored automatically.')}</p>
@@ -241,6 +262,7 @@ export function DevelopmentScenarioLibrary({ player, edition, build, sourceId, s
       <input value={name} disabled={blocked} maxLength={80} onChange={event => setName(event.currentTarget.value)}/></label>
     <div className="save-db-actions">
       <Button type="button" disabled={blocked || !ready || !!ready.legacy || !validName || atLimit} onClick={save}>{t('Save scenario {{slot}}', { slot: active })}</Button>
+      <Button type="button" variant="quiet" disabled={blocked || !records.length} onClick={exportLibrary}>{t('Export all saved scenarios')}</Button>
       <span>{records.length} / {MAX_DEVELOPMENT_SCENARIOS}</span>
     </div>
     <label className="editor-field"><span>{t('Import scenario JSON')}</span>

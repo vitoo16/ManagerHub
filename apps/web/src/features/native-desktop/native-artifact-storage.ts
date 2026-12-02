@@ -1,12 +1,12 @@
+import { artifactPayloadLimit, type UserArtifactKind } from '@managerhub/domain/user-artifact-archive';
 import { invoke } from '@tauri-apps/api/core';
 import type { NativeSourceSelection } from './native-contract';
 import { retryNativeRead } from './native-transport';
 
-export type NativeArtifactKind = 'squad_plans' | 'tactical_scenarios' | 'scout_shortlist';
-const limits: Record<NativeArtifactKind,number> = {squad_plans:12000,tactical_scenarios:12000,scout_shortlist:5000};
+export type NativeArtifactKind = Exclude<UserArtifactKind, 'development_library'>;
 
 function boundedRaw(value: unknown, kind: NativeArtifactKind): string {
-  if(typeof value!=='string'||!value.length||value.length>limits[kind]||new TextEncoder().encode(value).length>limits[kind])throw new Error('invalid_native_artifact');
+  if(typeof value!=='string'||!value.length||value.length>artifactPayloadLimit(kind)||new TextEncoder().encode(value).length>artifactPayloadLimit(kind))throw new Error('invalid_native_artifact');
   return value;
 }
 

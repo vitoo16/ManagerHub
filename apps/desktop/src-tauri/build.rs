@@ -26,6 +26,7 @@ fn main() {
             "read_native_artifact",
             "write_native_artifact",
             "forget_native_artifact",
+            "review_native_artifact_archive",
             "read_native_development_library",
             "write_native_development_library",
             "query_native_identities",

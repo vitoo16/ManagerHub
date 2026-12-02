@@ -1,3 +1,4 @@
+import ArtifactBackupControls from '../../native-desktop/ArtifactBackupControls';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -102,6 +103,7 @@ function SquadPlanLibraryControls({ dataset, native, plans, active, onRestore, d
         <Button variant="quiet" disabled={busy||disabled} onClick={() => setConfirmForget(false)}>{t('Cancel')}</Button>
       </> : <Button variant="quiet" disabled={busy||disabled} onClick={() => { setConfirmForget(true); setNotice(null); }}>{t('Forget saved plans')}</Button>}
     </div>
+    <ArtifactBackupControls kind="squad_plans" native={native} dataset={dataset} disabled={busy||disabled} onBusyChange={setBusy}/>
     {notice && <p className="squad-plan-library__notice" role="status" aria-live="polite">{t(notice)}</p>}
   </section>;
 }
