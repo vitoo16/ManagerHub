@@ -1,3 +1,4 @@
+import { hasExactKeys as exact, isPlainRecord as isObject, isIsoTimestamp } from './local-record-validation';
 import { nativeSaveScopeDigest } from './local-content-hash';
 import type { PlayerDataset } from './player-import';
 import { FORMATIONS, type FormationId } from './squad-optimizer';
@@ -50,15 +51,6 @@ export function positionTacticalSlot(
     ...scenario,
     placements: { ...scenario.placements, [phase]: { ...scenario.placements[phase], [slotId]: point } }
   };
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-
-function exact(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return isObject(value) && Reflect.ownKeys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
 export function canonicalScenario(value: unknown, formation: FormationId): TacticalScenario {
@@ -115,7 +107,7 @@ export function makeSavedTacticalScenariosForDigest(
   savedAt = new Date().toISOString()
 ): SavedTacticalScenarios {
   if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error('invalid_tactical_digest');
-  if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) throw new Error('invalid_saved_time');
+  if (!isIsoTimestamp(savedAt)) throw new Error('invalid_saved_time');
   const saved: SavedTacticalScenarios = {
     schema: TACTICAL_SCHEMA,
     datasetSha256: digest,
@@ -140,9 +132,7 @@ export function restoreSavedTacticalScenariosForDigest(
   if (!exact(value, ['schema', 'datasetSha256', 'savedAt', 'scenarios']) ||
     value.schema !== TACTICAL_SCHEMA || typeof value.datasetSha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(value.datasetSha256) ||
-    typeof value.savedAt !== 'string' || value.savedAt.length > 40 ||
-    !Number.isFinite(Date.parse(value.savedAt)) ||
-    new Date(value.savedAt).toISOString() !== value.savedAt) throw new Error('invalid_tactical_scenarios');
+    !isIsoTimestamp(value.savedAt)) throw new Error('invalid_tactical_scenarios');
   if (value.datasetSha256 !== digest) throw new Error('different_player_export');
   // Portable backups validate the saved formations themselves. Applying them
   // to a working lineup still requires the existing exact-formation check.

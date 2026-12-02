@@ -1,7 +1,7 @@
 # Rust desktop migration — D0/D1 implementation and D2 reader progression
 
-**Date:** 2026-11-30  
-**Accepted source baseline:** `main@8429a92e626ce3ba7711323c9955fe431d8dffab`, merge PR #136.  
+**Date:** 2026-11-30
+**Accepted source baseline:** `main@8429a92e626ce3ba7711323c9955fe431d8dffab`, merge PR #136.
 **Candidate branch:** `feat/rust-desktop-d0-d1`. Candidate commit/tree identity is recorded on the pull request; this file describes the tested content, not a Windows release receipt.
 
 ## Gate status
@@ -1206,3 +1206,19 @@ No acceptance promotion. D3 remaining workbench consumers and independent instal
 | Native boundary | E2E uses mocked native IPC with a domain oracle; no installed Windows runtime or live save benchmark. Rust toolchain unavailable here, and no Rust source changed or Rust tests rerun. Prior native engine/boundary results remain recorded above. Locked Chromium 156 unavailable (previous download HTTP 403); external Chromium 131.0.6778.0 fallback used without repository config/lock changes. Dev runs emitted GSAP missing animation-target warnings on transitions, without test failures; no clean-console receipt claimed. |
 
 No acceptance promotion. D3 remaining: audit further native workbench detail/report parity and independent installed storage/migration, restart, concurrency and crash/power-loss evidence. D2 independent actual careers/storage, D4 certified writer, D5 exact-build/field verification and consent, D6 installed Windows Release and process-tree RAM/crash/recovery gates remain open. The bounded candidate discovery and lazy view reduce unnecessary renderer allocations, but are not a whole-process-tree RAM certification. All 27 modules, seven phases and 16 combined Release stages retained/deferred. Original-save writes and Auto Match remain disabled.
+
+## Integration review — PRs #123, #135 and #137 (2026-12-03)
+
+Owner explicitly requested integration of the three remaining open PRs into `main`, followed by continued production development. Merge is source integration only, not certification or release acceptance. Actual preceding merges: #123 `81a7a562911689db006a48c7e5fa03eac9a020a4` (gated writer certification research), #135 `25c0a546e3464947d68bb932d8b1d9cc035b30da` (source-bound Browser workbench snapshots; locator remediation `cd3fb9da822cfc0c0436623e7fcd1a686f3ddca9`). PR #137 previous head `1bc5ef9c9d7f9ba21f93a56b031fea0e4325bc83`. The first two PRs merged cleanly; integrating Rust Desktop with them required 13 content-conflict resolutions.
+
+- Retain exact-build/database-layout guards and separate Browser development-only writer entry point. `writeCapability: false`, no native source writer IPC, no Auto Match activation or original-save mutation. Keep independent writer evidence and scripts isolated; no research-only receipts added to runtime.
+- Preserve #135 Browser snapshot controls for Plan C, leadership, training, post-match review and continuity, exact source/club/plan/visible revision validation, deletion confirmation, and manual review summary. The dual consumer components select the Browser binding only when a Browser dataset exists, while native queries keep Rust ownership and bounded context. Do not redirect an active native save into Browser storage. The new #135 snapshot functionality needs its own native persistence migration; still open in D3.
+- Share record shape/ISO timestamp validation with native plan/tactical/shortlist schemas and keep the Rust-compatible digest/scope APIs. Use one manual match-review normalizer for both Browser and native context-based report generation. Preserve every existing test and locked dependency; exact accessible role selectors replace ambiguous labels/headings in the targeted E2E cases. No Rust source, IPC permissions, package dependencies, product scope or Release stage removed/changed by the integration resolutions.
+
+| Check | Result |
+|---|---|
+| Combined candidate `npm run check`, lint, format | PASS 463 Vitest in 70 files, 145 Node (59 + 81 + 5), typecheck, lint, format, build/budget. Initial 440.8/450 KiB raw, 135.0/150 KiB gzip-sum. Source tree before this evidence note `25c9fffdb4ab011dd272a17483a1a0d82dc01bac`; test locator and documentation corrections do not change runtime code. |
+| Scoped Browser and native E2E | PASS 16/16 final combined desktop/mobile cases across `native-workbench`, `native-session`, `native-matchday`, `native-club-planning` and the P0/club/matchday tests of `offline-save-decoder` (1.2 min). The preceding legacy candidate passed six cases after locator remediation. The native renderer cases use mocked IPC; Browser P0 exercises actual synthetic decode and experimental copy roundtrip. External Chromium 131.0.6778.0 (system wrapper had no executable; not pinned Chromium). Existing GSAP empty-target warnings observed; no clean-console receipt. |
+| Rust and Windows | Rust sources and desktop host identical to the previous #137 head; no exact combined Rust test or installed Windows Release receipt (pinned Rust 1.96.0 unavailable in this executor). Previous implementation-specific recorded evidence retained, not promoted. All 16 Release stages retained; no process-tree RAM, real-career, installed upgrade or recovery acceptance claimed. |
+
+D2–D6 release/certification gates remain open as before. Preserve all 27 modules and seven phases; new work starts from the actual merged main. No native writing until exact-field/build certification and explicit consent, backup and independent verification. Continue the native workbench parity audit and migrate the five new Browser snapshot kinds to host-owned storage with exact source/revision validation and consent; do not replace them with a second unchecked cache.

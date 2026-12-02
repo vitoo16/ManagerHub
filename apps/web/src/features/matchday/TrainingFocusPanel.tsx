@@ -1,3 +1,5 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ATTRIBUTE_LABELS, type PlayerExport } from '@managerhub/domain/player-import';
@@ -10,7 +12,7 @@ import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 import { Button } from '@managerhub/ui';
 
 type Props={readonly solution:SquadSolution|null;readonly onOpenPlayer?:(uid:number)=>void}&
-  ({readonly roster:readonly PlayerExport[]}|{readonly native:NativeSourceSelection;readonly visible:boolean;readonly plan:SquadPlanConfig});
+  ({readonly roster:readonly PlayerExport[];readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean;readonly plan:SquadPlanConfig});
 export function TrainingFocusPanel(props:Props) {
   const {solution,onOpenPlayer}=props;
   const roster='roster' in props?props.roster:null;
@@ -29,6 +31,8 @@ export function TrainingFocusPanel(props:Props) {
     <label className="editor-field"><span>{t('Training reference attribute')}</span><select value={benchmark} onChange={event => setBenchmark(Number(event.target.value))}>
       {Array.from({ length: 20 }, (_, i) => i + 1).map(value => <option key={value}>{value}</option>)}
     </select></label>
+    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="training" value={benchmark} onRestore={setBenchmark}
+      describe={value => t('Training reference attribute') + ': ' + value}/>}
     <NativeScoutStatus {...remote} message="Calculating native matchday report…"/>
     {report&&<>
     <div className="editor-diff-wrap" role="region" aria-label={t('Team training priorities')} tabIndex={0}><table className="compare-table matchday-training-team" aria-label={t('Team training priorities')}>

@@ -1,3 +1,4 @@
+import { hasExactKeys, isBoundedInteger } from './local-record-validation';
 import { calendarDateStamp } from './fm2013-calendar-age';
 import type { PlayerDataset } from './player-import';
 import { resolvePlanLineup, type SquadPlanConfig, type SquadPlanKey } from './squad-scenarios';
@@ -15,6 +16,24 @@ export interface MatchReviewInput {
   readonly intention: string;
   readonly observation: string;
   readonly nextAdjustment: string;
+}
+
+const REVIEW_KEYS = ['opponent', 'matchDate', 'goalsFor', 'goalsAgainst', 'shotsFor', 'shotsAgainst', 'possession', 'intention', 'observation', 'nextAdjustment'] as const;
+
+export function normalizeMatchReviewInput(input: unknown): MatchReviewInput | null {
+  if (!hasExactKeys(input, REVIEW_KEYS) || typeof input.opponent !== 'string' || typeof input.matchDate !== 'string' ||
+      typeof input.intention !== 'string' || typeof input.observation !== 'string' || typeof input.nextAdjustment !== 'string') return null;
+  const opponent = input.opponent.trim();
+  const observation = input.observation.trim();
+  const metric = (value: unknown, max: number): value is number | null => value === null || isBoundedInteger(value, 0, max);
+  if (!opponent || opponent.length > 120 || calendarDateStamp(input.matchDate) === null ||
+      !metric(input.goalsFor, 99) || !metric(input.goalsAgainst, 99) || (input.goalsFor === null) !== (input.goalsAgainst === null) ||
+      !metric(input.shotsFor, 999) || !metric(input.shotsAgainst, 999) || !metric(input.possession, 100) ||
+      [input.intention, input.observation, input.nextAdjustment].some(value => value.length > 2000) ||
+      (input.goalsFor === null && input.shotsFor === null && input.shotsAgainst === null && input.possession === null && !observation)) return null;
+  return { opponent, matchDate: input.matchDate, goalsFor: input.goalsFor, goalsAgainst: input.goalsAgainst,
+    shotsFor: input.shotsFor, shotsAgainst: input.shotsAgainst, possession: input.possession,
+    intention: input.intention.trim(), observation, nextAdjustment: input.nextAdjustment.trim() };
 }
 
 export interface MatchReviewContext {
@@ -46,18 +65,11 @@ export function buildMatchReviewContext(dataset: PlayerDataset, plan: SquadPlanC
 
 /** User observations, not native event decoding. Retain missing values as null. */
 export function buildMatchReviewFromContext(context: MatchReviewContext | null, input: MatchReviewInput) {
-  const opponent = input.opponent.trim();
-  const observation = input.observation.trim();
-  const validNumber = (value: number | null, max: number) => value === null || (Number.isInteger(value) && value >= 0 && value <= max);
-  if (!context || !opponent || opponent.length > 120 || calendarDateStamp(input.matchDate) === null ||
-      !validNumber(input.goalsFor, 99) || !validNumber(input.goalsAgainst, 99) ||
-      (input.goalsFor === null) !== (input.goalsAgainst === null) ||
-      !validNumber(input.shotsFor, 999) || !validNumber(input.shotsAgainst, 999) || !validNumber(input.possession, 100) ||
-      [input.intention, input.observation, input.nextAdjustment].some(value => value.length > 2000) ||
-      (input.goalsFor === null && input.shotsFor === null && input.shotsAgainst === null && input.possession === null && !observation)) return null;
+  const observations = normalizeMatchReviewInput(input);
+  if (!context || !observations) return null;
   return {
     ...context,
-    observations: { ...input, opponent, intention: input.intention.trim(), observation, nextAdjustment: input.nextAdjustment.trim() }
+    observations
   };
 }
 
@@ -79,3 +91,32 @@ export function createMatchReviewCsv(review: MatchReview): string {
   return encodeCsv(rows);
 }
 export function matchReviewFilename(fileName: string): string { return rosterReportFilename(fileName, 'match-review'); }
+
+/** Aggregate distinct manual observations only. Repeated date/opponent groups are ambiguous,
+ * not multiple matches; exclude those groups and any missing scores from results. */
+export function summarizeManualMatchReviews(inputs: readonly MatchReviewInput[]) {
+  const groups = new Map<string, MatchReviewInput[]>();
+  let invalid = 0;
+  for (const input of inputs) {
+    const review = normalizeMatchReviewInput(input);
+    if (!review) { invalid++; continue; }
+    const key = JSON.stringify([review.matchDate, review.opponent.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ')]);
+    const group = groups.get(key);
+    if (group) group.push(review);
+    else groups.set(key, [review]);
+  }
+  let ambiguous = 0, missingScore = 0, wins = 0, draws = 0, losses = 0, goalsFor = 0, goalsAgainst = 0;
+  for (const group of groups.values()) {
+    if (group.length !== 1) { ambiguous++; continue; }
+    const review = group[0]!;
+    if (review.goalsFor === null || review.goalsAgainst === null) { missingScore++; continue; }
+    if (review.goalsFor > review.goalsAgainst) wins++;
+    else if (review.goalsFor === review.goalsAgainst) draws++;
+    else losses++;
+    goalsFor += review.goalsFor;
+    goalsAgainst += review.goalsAgainst;
+  }
+  const scored = wins + draws + losses;
+  return { snapshots: inputs.length, distinctGroups: groups.size, invalid, ambiguous, missingScore, scored, wins, draws, losses,
+    goalsFor: scored ? goalsFor : null, goalsAgainst: scored ? goalsAgainst : null };
+}

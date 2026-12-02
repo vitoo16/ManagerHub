@@ -3,7 +3,7 @@ import { ATTRIBUTE_LABELS, type PlayerDataset, type PlayerExport } from './playe
 import { FORMATIONS, optimizeSquad } from './squad-optimizer';
 import { createDefaultSquadPlans } from './squad-scenarios';
 import { buildTrainingFocus } from './training-focus';
-import { buildMatchReview, createMatchReviewCsv, matchReviewFilename, type MatchReviewInput } from './match-review';
+import { buildMatchReview, createMatchReviewCsv, matchReviewFilename, summarizeManualMatchReviews, type MatchReviewInput } from './match-review';
 
 const plan = createDefaultSquadPlans().A;
 const attributes = Object.fromEntries(Object.keys(ATTRIBUTE_LABELS).map(key => [key, 15]));
@@ -68,5 +68,24 @@ describe('manual match review', () => {
     expect(buildMatchReview({ ...dataset, source: 'decoded_save' }, plan, 'A', solution, input)).toBeNull();
     expect(buildMatchReview(dataset, plan, 'A', null, input)).toBeNull();
     expect(buildMatchReview(dataset, { ...plan, excludedPlayerIds: ['gk'] }, 'A', solution, input)).toBeNull();
+  });
+});
+
+describe('manual review summary', () => {
+  it('counts only distinct scored observations and excludes ambiguous duplicate fixtures', () => {
+    const result = summarizeManualMatchReviews([
+      input, { ...input, opponent: 'HARBOR   CITY', goalsFor: 3 },
+      { ...input, matchDate: '2013-03-08', goalsFor: 0, goalsAgainst: 0 },
+      { ...input, matchDate: '2013-03-10', goalsFor: 0, goalsAgainst: 2 },
+      { ...input, matchDate: '2013-03-11', goalsFor: null, goalsAgainst: null },
+      { ...input, matchDate: '2013-03-12' }
+    ]);
+    expect(result).toMatchObject({ snapshots: 6, distinctGroups: 5, ambiguous: 1, missingScore: 1,
+      scored: 3, wins: 1, draws: 1, losses: 1, goalsFor: 2, goalsAgainst: 3, invalid: 0 });
+  });
+  it('keeps goal totals unknown without a unique scored observation', () => {
+    expect(summarizeManualMatchReviews([input, input, { ...input, matchDate: 'bad' }])).toMatchObject({
+      ambiguous: 1, invalid: 1, scored: 0, goalsFor: null, goalsAgainst: null
+    });
   });
 });

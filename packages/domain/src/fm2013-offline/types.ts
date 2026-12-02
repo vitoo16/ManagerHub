@@ -4,6 +4,7 @@ import type { EvidenceField } from '../types';
 export const DECODED_SAVE_DB_SCHEMA_VERSION = 1 as const;
 export const FM2013_OFFLINE_ADAPTER_VERSION = 'fm2013-offline-1.0.0' as const;
 export const FM2013_EXPERIMENTAL_WRITE_BUILD = '13.3.3f359652' as const;
+export const FM2013_EXPERIMENTAL_WRITE_DB_VERSION = 0x774 as const;
 export { FM2013_MIN_GAME_DB_VERSION, FM2013_MAX_GAME_DB_VERSION, OBSERVED_FM2013_GAME_DB_VERSIONS } from '../fm2013-schema';
 
 export type DecodedSaveMode = 'realism' | 'editor';
@@ -336,6 +337,12 @@ export interface DecodedSaveSourceMetadata {
   readonly decodedAt: string;
   readonly adapterVersion: typeof FM2013_OFFLINE_ADAPTER_VERSION;
   readonly writeCapability: false;
+}
+
+export function isExperimentalWriteProfile(source: DecodedSaveSourceMetadata): boolean {
+  return source.family === 'afe' && source.edition === 'FM2013' &&
+    source.compatibilityStatus === 'verified' && source.build === FM2013_EXPERIMENTAL_WRITE_BUILD &&
+    source.gameDbVersion === FM2013_EXPERIMENTAL_WRITE_DB_VERSION;
 }
 
 export interface DecodedSaveCoverage {

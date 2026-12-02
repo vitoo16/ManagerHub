@@ -8,6 +8,7 @@ import {
   buildMassEditClubsOverlay,
   buildPlayerPresetPatch,
   FM2013_EXPERIMENTAL_WRITE_BUILD,
+  isExperimentalWriteProfile,
   summarizeDraftChanges,
   type ClubDraftPatch,
   type ClubSquadPresetKind,
@@ -92,8 +93,7 @@ function SaveEntityEditorModal({
   useDialogFocus(dialogRef, !embedded, '.editor-record-tab__select[aria-pressed="true"]');
   const browsing = initialTarget.kind === 'browse' || isRecordTarget(initialTarget);
   const target = browsing ? recordState?.active ?? initialTarget : initialTarget;
-  const writerBuildSupported = import.meta.env.DEV && baseDatabase.source.compatibilityStatus === 'verified' &&
-    baseDatabase.source.build === FM2013_EXPERIMENTAL_WRITE_BUILD;
+  const writerBuildSupported = import.meta.env.DEV && isExperimentalWriteProfile(baseDatabase.source);
   const [diffPage, setDiffPage] = useState(0);
   const [outputName, setOutputName] = useState(() => buildEditedSaveFileName(baseDatabase.source.fileName));
   const [presetPreview, setPresetPreview] = useState<{
@@ -282,7 +282,7 @@ function SaveEntityEditorModal({
         {target.kind === 'save_as' && (
           <div className="editor-section">
             {!writerBuildSupported && <p role="status" className="inline-alert">{import.meta.env.DEV
-              ? t('Experimental Save As requires the exact FM2013 build {{build}}.', { build: FM2013_EXPERIMENTAL_WRITE_BUILD })
+              ? t('Experimental Save As requires FM2013 {{build}} and database layout 0x774.', { build: FM2013_EXPERIMENTAL_WRITE_BUILD })
               : t('Save As preview is available. Export requires a certified native writer.')}</p>}
             <div className="editor-presets">
               {writerBuildSupported && <Status tone={writerKeyReady ? 'positive' : 'warning'}>

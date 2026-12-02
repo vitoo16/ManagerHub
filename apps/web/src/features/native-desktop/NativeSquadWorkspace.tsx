@@ -119,7 +119,7 @@ export default function NativeSquadWorkspace({selected,plans,active,setPlans,set
         </div>}
         {visited.has('planning') && <div hidden={section!=='planning'}>
           <ClubPlanningPanel key={selected.sessionId+':'+(selected.context.managedClub?.uid??'all')}
-            native={selected} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer} visible={section==='planning'}/>
+            native={selected} plan={plan} active={active} solution={solution} onOpenPlayer={onOpenPlayer} visible={section==='planning'}/>
         </div>}
         {visited.has('matchday') && <div hidden={section!=='matchday'}>
           <MatchdayWorkspace key={lineupKey} native={selected} visible={section==='matchday'} plan={plan} active={active} solution={solution} onOpenPlayer={onOpenPlayer}/>

@@ -1,3 +1,5 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildLeadershipCandidates, type PlayerExport, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
@@ -7,7 +9,7 @@ import { useNativeMatchday } from '../native-desktop/useNativeMatchday';
 import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 
 type Props={readonly solution:SquadSolution|null}&
-  ({readonly roster:readonly PlayerExport[]}|{readonly native:NativeSourceSelection;readonly visible:boolean;readonly plan:SquadPlanConfig});
+  ({readonly roster:readonly PlayerExport[];readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean;readonly plan:SquadPlanConfig});
 export function LeadershipPanel(props:Props) {
   const {solution}=props;
   const roster='roster' in props?props.roster:undefined;
@@ -38,6 +40,8 @@ export function LeadershipPanel(props:Props) {
       </select></label>
     </div>
     <Button type="button" disabled={!captain && !vice} onClick={() => { setCaptain(''); setVice(''); }}>{t('Reset recommendations')}</Button>
+    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="leadership" value={{ captainId: currentCaptain, viceId: currentVice }}
+      canSave={report.candidates.length > 0} onRestore={value => { setCaptain(value.captainId); setVice(value.viceId); }}/>}
     <p>{t('Missing leadership inputs')}: {report.missing}</p>
     <div className="editor-diff-wrap" tabIndex={0} role="region" aria-label={t('Leadership candidates')}><table className="compare-table matchday-leadership-table" aria-label={t('Leadership candidates')}>
       <thead><tr><th scope="col">{t('Name')}</th><th scope="col">{t('Position')}</th><th scope="col">{t('Age')}</th><th scope="col">{t('Leadership')}</th><th scope="col">{t('Teamwork')}</th><th scope="col">{t('Proposed role')}</th></tr></thead>

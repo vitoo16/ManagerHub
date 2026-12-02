@@ -1,3 +1,4 @@
+import { hasExactKeys as exact, isPlainRecord as plain, isIsoTimestamp } from './local-record-validation';
 import { localContentSha256 } from './local-content-hash';
 import { FORMATIONS, declaredPositions, type LineupSlot } from './squad-optimizer';
 import type { PlayerDataset } from './player-import';
@@ -15,17 +16,6 @@ export interface SavedSquadPlans {
   readonly savedAt: string;
   readonly active: SquadPlanKey;
   readonly plans: SquadPlans;
-}
-
-function plain(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function exact(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return plain(value) && Reflect.ownKeys(value).length === keys.length &&
-    keys.every(key => Object.hasOwn(value, key));
 }
 
 export interface SquadPlanScope {
@@ -147,7 +137,7 @@ export function makeSavedSquadPlansForDigest(
 ): SavedSquadPlans {
   if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error('invalid_roster');
   if (active !== 'A' && active !== 'B') throw new Error('invalid_squad_plan');
-  if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) {
+  if (!isIsoTimestamp(savedAt)) {
     throw new Error('invalid_saved_time');
   }
   const validatedPlans = canonicalPlans(plans, scope);
@@ -173,9 +163,7 @@ export function restoreSavedSquadPlansForDigest(value: unknown,digest: string,sc
   if (!exact(value, ['schema', 'datasetSha256', 'savedAt', 'active', 'plans']) ||
       value.schema !== SAVED_SQUAD_PLAN_SCHEMA ||
       typeof value.datasetSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(value.datasetSha256) ||
-      typeof value.savedAt !== 'string' || value.savedAt.length > 40 ||
-      !Number.isFinite(Date.parse(value.savedAt)) ||
-      new Date(value.savedAt).toISOString() !== value.savedAt ||
+      !isIsoTimestamp(value.savedAt) ||
       (value.active !== 'A' && value.active !== 'B')) throw new Error('invalid_squad_plans');
 
   if (digest !== value.datasetSha256) throw new Error('different_player_export');

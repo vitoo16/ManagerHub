@@ -554,8 +554,7 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
 
   const onAuthorizeFmExe = useCallback(async (file: File) => {
     if (!import.meta.env.DEV || !saveSource || !activeRawSaveFile || saveMode !== 'editor' ||
-        saveSource.baseDatabase.source.build !== saveSource.tools.FM2013_EXPERIMENTAL_WRITE_BUILD ||
-        saveSource.baseDatabase.source.compatibilityStatus !== 'verified' || openPendingRef.current || writePendingRef.current) return;
+        !saveSource.tools.isExperimentalWriteProfile(saveSource.baseDatabase.source) || openPendingRef.current || writePendingRef.current) return;
     const revision = inspectionRevisionRef.current;
     const request = ++authorizationRequestRef.current;
     setRuntimeSigningKey(null);
@@ -582,7 +581,8 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
 
   const onSaveAsFm = useCallback(async (outputFileName: string) => {
     if (!import.meta.env.DEV || saveMode !== 'editor' || openPendingRef.current || writePendingRef.current ||
-        !saveSource || !baseDecodedSave || !activeRawSaveFile || !effectiveSigningKey) return;
+        !saveSource || !baseDecodedSave || !activeRawSaveFile || !effectiveSigningKey ||
+        !saveSource.tools.isExperimentalWriteProfile(saveSource.baseDatabase.source)) return;
     writePendingRef.current = true;
     const revision = inspectionRevisionRef.current;
     setWritingSave(true);

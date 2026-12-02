@@ -175,7 +175,7 @@ function SquadWorkspaceView({
           </div>}
           {visited.has('set-pieces') && <div hidden={section !== 'set-pieces'}><SetPiecePlanner key={lineupContextKey} roster={dataset.players} solution={solution}/></div>}
           {visited.has('planning') && <div hidden={section !== 'planning'}><ClubPlanningPanel key={(activeDecodedSave?.source.saveId ?? '') + ':' + clubFilterUid}
-            database={isDecodedSource ? activeDecodedSave : null} clubUid={clubFilterUid} dataset={dataset} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer}/></div>}
+            database={isDecodedSource ? activeDecodedSave : null} clubUid={clubFilterUid} dataset={dataset} plan={plan} active={active} solution={solution} onOpenPlayer={onOpenPlayer}/></div>}
         </Suspense>
       </div>
 

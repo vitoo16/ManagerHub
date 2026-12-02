@@ -1,3 +1,5 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildMatchdayContingency, MAX_MATCHDAY_ABSENCES, type ContingencyStrategy, type PlayerExport, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
@@ -8,7 +10,7 @@ import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 import SquadIssue from '../squad-planner/components/SquadIssue';
 
 type Props={readonly plan:SquadPlanConfig;readonly solution:SquadSolution|null}&
-  ({readonly roster:readonly PlayerExport[]}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+  ({readonly roster:readonly PlayerExport[];readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean});
 
 export function MatchdayContingency(props:Props) {
   const {plan,solution}=props;
@@ -42,6 +44,9 @@ export function MatchdayContingency(props:Props) {
       <option value="preserve-slots">{t('Preserve remaining positions')}</option><option value="reorganize">{t('Reorganize eligible players')}</option>
     </select></label>
     <Button type="button" onClick={() => setAbsent([])} disabled={absent.length === 0}>{t('Clear absences')}</Button>
+    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="contingency" value={{ absentIds: absent, strategy }}
+      onRestore={value => { setAbsent(value.absentIds); setStrategy(value.strategy); }}
+      describe={value => t('{{count}} selected absences', { count: value.absentIds.length })}/>}
     <NativeScoutStatus {...remote} message="Calculating native matchday report…"/>
     {result && <div role="status">
       <p><strong>{t(result.solution.complete ? 'Starting eleven ready' : 'Starting eleven incomplete')}</strong></p>

@@ -36,7 +36,7 @@
     "./player-import": "./src/player-import.ts",
     "./football-role-registry": "./src/football-role-registry.ts",
     "./format-bytes": "./src/format-bytes.ts",
-    "./fm2013-experimental-writer": "./src/fm2013-offline/writer.ts",
+    "./fm2013-experimental-writer": "./src/fm2013-offline/writer-dev.ts",
     "./fm2013-synthetic": "./src/fm2013-offline/synthetic.ts"
   }
 }

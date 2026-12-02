@@ -1,8 +1,9 @@
 import { useId } from 'react';
+import { useFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useVisitedTabs } from '../useVisitedTabs';
 import { useTranslation } from 'react-i18next';
 import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
-import type { PlayerDataset, SquadPlanConfig, SquadSolution } from '@managerhub/domain';
+import type { PlayerDataset, SquadPlanConfig, SquadPlanKey, SquadSolution } from '@managerhub/domain';
 import { SectionTabs, Surface } from '@managerhub/ui';
 import type { NativeSourceSelection } from '../native-desktop/native-contract';
 import { ContractRunway } from './ContractRunway';
@@ -18,6 +19,7 @@ const SECTIONS = [{ id: 'contracts', label: 'Contract runway & finances' }, { id
 type Section = typeof SECTIONS[number]['id'];
 type Props = {
   readonly plan: SquadPlanConfig;
+  readonly active: SquadPlanKey;
   readonly solution: SquadSolution | null;
   readonly onOpenPlayer?: (uid: number) => void;
 } & ({
@@ -33,6 +35,7 @@ export default function ClubPlanningPanel(props:Props) {
   const { section, visited, changeSection } = useVisitedTabs<Section>('contracts');
   const web='database' in props?props:null;
   const native='native' in props?props.native:null;
+  const binding=useFootballWorkbenchBinding(web?.dataset??null,plan,props.active,solution);
   const visible='visible' in props?props.visible:true;
   const club=web?.database?.clubs.find(item=>item.uid===web.clubUid);
   const clubName=native?.context.managedClub?.name??club?.fullName;
@@ -58,7 +61,7 @@ export default function ClubPlanningPanel(props:Props) {
         : web&&<YouthPipeline roster={web.dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/>}</div>}
       {visited.has('succession') && <div hidden={section !== 'succession'}>{native
         ? <SuccessionPanel native={native} visible={active('succession')} plan={plan} solution={solution}/>
-        : web&&<SuccessionPanel dataset={web.dataset} plan={plan} solution={solution}/>}</div>}
+        : web&&binding&&<SuccessionPanel key={props.active+plan.formation+solution?.lineup.map(slot=>slot.playerId).join(',')} binding={binding} dataset={web.dataset} plan={plan} solution={solution}/>}</div>}
     </div>
   </Surface>;
 }

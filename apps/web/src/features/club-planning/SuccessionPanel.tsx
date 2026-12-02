@@ -1,3 +1,5 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildClubContinuity, CONTINUITY_YEARS, type ContinuityYears, type PlayerDataset, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
@@ -13,7 +15,7 @@ const ISSUE_LABELS = {
 } as const;
 
 type Props={readonly plan:SquadPlanConfig;readonly solution:SquadSolution|null}&
-  ({readonly dataset:PlayerDataset}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+  ({readonly dataset:PlayerDataset;readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean});
 
 export function SuccessionPanel(props:Props) {
   const {plan,solution}=props;
@@ -49,6 +51,10 @@ export function SuccessionPanel(props:Props) {
         {Array.from({ length: 21 }, (_, i) => i * 5).map(value => <option key={value}>{value}</option>)}
       </select></label>
     </div>
+    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="continuity" value={{ years, maxAge, maximumWeeklyWageGbp, minimumAverageFit }}
+      canSave={!invalidWage && report !== null} onRestore={value => { setYears(value.years); setMaxAge(value.maxAge);
+        setMaximumWeeklyWage(value.maximumWeeklyWageGbp === null ? '' : String(value.maximumWeeklyWageGbp)); setMinimumAverageFit(value.minimumAverageFit); }}
+      describe={value => t('Planning horizon (years)') + ': ' + value.years}/>}
     {invalidWage && <p role="alert">{t('Enter whole numbers within the displayed ranges.')}</p>}
     <NativeScoutStatus {...remote} message="Calculating native club planning…"/>
     {!invalidWage && !report && !remote.loading && !remote.error && <p role="status">{t('A complete starting eleven and known save date are required.')}</p>}
