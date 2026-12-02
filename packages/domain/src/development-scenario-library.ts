@@ -1,3 +1,4 @@
+import { hasExactKeys as exact, isIsoTimestamp as isoDate } from './local-record-validation';
 import { ATTRIBUTE_LABELS, type AttributeKey, type PlayerExport } from './player-import';
 import { getRoleDutyProfile, type RoleDuty, type RolePosition } from './football-role-registry';
 import { evaluateDevelopmentScenario, type DevelopmentScenario } from './player-development';
@@ -31,10 +32,6 @@ export interface DevelopmentLibrary {
   readonly records: readonly SavedDevelopmentScenario[];
 }
 type Source = Pick<PlayerExport, 'id' | 'source' | 'nativeId' | 'attributes' | 'positions' | 'age' | 'leftFoot' | 'rightFoot'>;
-const exact = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) &&
-  (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null) &&
-  Reflect.ownKeys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const rating = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 20;
 const hasAsciiControl = (s: string): boolean => {
   for (let i = 0; i < s.length; i++) {
@@ -45,9 +42,6 @@ const hasAsciiControl = (s: string): boolean => {
 };
 const nameValid = (value: unknown): value is string => typeof value === 'string' && value === value.trim() &&
   value.length >= 1 && value.length <= 80 && !hasAsciiControl(value);
-const isoDate = (value: unknown): value is string => typeof value === 'string' && value.length <= 30 &&
-  Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
-
 export function developmentVisibleRevision(player: Source): string {
   // Canonical field order, excludes CA/PA, reputation, hidden traits, name and source bytes.
   return JSON.stringify([player.age, Object.entries(player.attributes).sort(([a], [b]) => a.localeCompare(b, 'en')),

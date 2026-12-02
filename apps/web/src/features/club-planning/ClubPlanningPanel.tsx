@@ -1,8 +1,9 @@
 import { useId } from 'react';
+import { useFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useVisitedTabs } from '../useVisitedTabs';
 import { useTranslation } from 'react-i18next';
 import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
-import type { PlayerDataset, SquadPlanConfig, SquadSolution } from '@managerhub/domain';
+import type { PlayerDataset, SquadPlanConfig, SquadPlanKey, SquadSolution } from '@managerhub/domain';
 import { SectionTabs, Surface } from '@managerhub/ui';
 import { ContractRunway } from './ContractRunway';
 import { TransferScenario } from './TransferScenario';
@@ -19,12 +20,14 @@ interface Props {
   readonly clubUid: number | null;
   readonly dataset: PlayerDataset;
   readonly plan: SquadPlanConfig;
+  readonly active: SquadPlanKey;
   readonly solution: SquadSolution | null;
   readonly onOpenPlayer?: (uid: number) => void;
 }
-export default function ClubPlanningPanel({ database, clubUid, dataset, plan, solution, onOpenPlayer }: Props) {
+export default function ClubPlanningPanel({ database, clubUid, dataset, plan, active, solution, onOpenPlayer }: Props) {
   const { t } = useTranslation();
   const id = useId();
+  const binding = useFootballWorkbenchBinding(dataset, plan, active, solution);
   const { section, visited, changeSection } = useVisitedTabs<Section>('contracts');
   const club = database?.clubs.find(item => item.uid === clubUid);
   if (!club || !database) return <Surface><p role="status">{t('Select one club in an active FM2013 save to plan contracts and finances.')}</p></Surface>;
@@ -37,7 +40,7 @@ export default function ClubPlanningPanel({ database, clubUid, dataset, plan, so
       <div hidden={section !== 'contracts'}><ContractRunway database={database} club={club}/></div>
       {visited.has('transfer') && <div hidden={section !== 'transfer'}><TransferScenario database={database} club={club} roster={dataset.players} formation={plan.formation}/></div>}
       {visited.has('youth') && <div hidden={section !== 'youth'}><YouthPipeline roster={dataset.players} formation={plan.formation} onOpenPlayer={onOpenPlayer}/></div>}
-      {visited.has('succession') && <div hidden={section !== 'succession'}><SuccessionPanel dataset={dataset} plan={plan} solution={solution}/></div>}
+      {visited.has('succession') && <div hidden={section !== 'succession'}><SuccessionPanel key={active + plan.formation + solution?.lineup.map(slot => slot.playerId).join(',')} binding={binding} dataset={dataset} plan={plan} solution={solution}/></div>}
     </div>
   </Surface>;
 }

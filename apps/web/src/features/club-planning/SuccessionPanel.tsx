@@ -1,3 +1,5 @@
+import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
+import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildClubContinuity, CONTINUITY_YEARS, type ContinuityYears, type PlayerDataset, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
@@ -9,7 +11,7 @@ const ISSUE_LABELS = {
   'age-limit': 'Above age ceiling', 'age-unknown': 'Unknown future age', 'wage-limit': 'Above wage ceiling', 'wage-unknown': 'Unknown wage', 'excluded': 'Excluded from plan'
 } as const;
 
-export function SuccessionPanel({ dataset, plan, solution }: { readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly solution: SquadSolution | null }) {
+export function SuccessionPanel({ dataset, plan, solution, binding }: { readonly binding: GetFootballWorkbenchBinding; readonly dataset: PlayerDataset; readonly plan: SquadPlanConfig; readonly solution: SquadSolution | null }) {
   const { t } = useTranslation();
   const [years, setYears] = useState<ContinuityYears>(3);
   const [maxAge, setMaxAge] = useState(34);
@@ -36,6 +38,10 @@ export function SuccessionPanel({ dataset, plan, solution }: { readonly dataset:
         {Array.from({ length: 21 }, (_, i) => i * 5).map(value => <option key={value}>{value}</option>)}
       </select></label>
     </div>
+    <SavedWorkbenchControls binding={binding} kind="continuity" value={{ years, maxAge, maximumWeeklyWageGbp, minimumAverageFit }}
+      canSave={!invalidWage && report !== null} onRestore={value => { setYears(value.years); setMaxAge(value.maxAge);
+        setMaximumWeeklyWage(value.maximumWeeklyWageGbp === null ? '' : String(value.maximumWeeklyWageGbp)); setMinimumAverageFit(value.minimumAverageFit); }}
+      describe={value => t('Planning horizon (years)') + ': ' + value.years}/>
     {invalidWage && <p role="alert">{t('Enter whole numbers within the displayed ranges.')}</p>}
     {!invalidWage && !report && <p role="status">{t('A complete starting eleven and known save date are required.')}</p>}
     {report && <>

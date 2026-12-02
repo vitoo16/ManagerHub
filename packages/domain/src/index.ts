@@ -45,3 +45,4 @@ export * from './staff-briefing';
 
 export * from './training-focus';
 export * from './match-review';
+export * from './football-workbench-library';

@@ -1,3 +1,4 @@
+import { hasExactKeys, isBoundedInteger } from './local-record-validation';
 import type { PlayerExport } from './player-import';
 import { calculateCalendarAge, calendarAnniversary, calendarDateStamp } from './fm2013-calendar-age';
 import { optimizeSquad, type SquadSolution } from './squad-optimizer';
@@ -11,6 +12,12 @@ export interface ContinuityCriteria {
   readonly maximumWeeklyWageGbp: number | null;
   readonly minimumAverageFit: number;
 }
+export function isContinuityCriteria(value: unknown): value is ContinuityCriteria {
+  return hasExactKeys(value, ['years', 'maxAge', 'maximumWeeklyWageGbp', 'minimumAverageFit']) &&
+    CONTINUITY_YEARS.some(year => year === value.years) && isBoundedInteger(value.maxAge, 18, 45) &&
+    isBoundedInteger(value.minimumAverageFit, 0, 100) &&
+    (value.maximumWeeklyWageGbp === null || isBoundedInteger(value.maximumWeeklyWageGbp, 0, 10_000_000));
+}
 type RetentionIssue = 'contract-ending' | 'contract-unknown' | 'loaned-in' | 'age-limit' | 'age-unknown' | 'wage-limit' | 'wage-unknown' | 'excluded';
 
 /** Snapshot sensitivity with unchanged visible attributes. No assumption of growth, renewal,
@@ -18,10 +25,7 @@ type RetentionIssue = 'contract-ending' | 'contract-unknown' | 'loaned-in' | 'ag
 export function buildClubContinuity(roster: readonly PlayerExport[], plan: SquadPlanConfig,
   baseline: SquadSolution | null, gameDate: string | null, criteria: ContinuityCriteria) {
   const current = resolvePlanLineup(roster, plan, baseline);
-  if (!baseline || !current || !gameDate ||
-      !CONTINUITY_YEARS.some(year => year === criteria.years) || !Number.isInteger(criteria.maxAge) || criteria.maxAge < 18 || criteria.maxAge > 45 ||
-      !Number.isInteger(criteria.minimumAverageFit) || criteria.minimumAverageFit < 0 || criteria.minimumAverageFit > 100 ||
-      (criteria.maximumWeeklyWageGbp !== null && (!Number.isSafeInteger(criteria.maximumWeeklyWageGbp) || criteria.maximumWeeklyWageGbp < 0 || criteria.maximumWeeklyWageGbp > 10_000_000))) return null;
+  if (!baseline || !current || !gameDate || !isContinuityCriteria(criteria)) return null;
   const horizon = calendarAnniversary(gameDate, criteria.years);
   if (horizon === null) return null;
   const excluded = new Set(plan.excludedPlayerIds);

@@ -1,3 +1,4 @@
+import { hasExactKeys } from './local-record-validation';
 import type { PlayerExport } from './player-import';
 import { optimizeSquad, resolveSquadLineup, type SquadSolution } from './squad-optimizer';
 import { compareSquadScenarios, resolvePlanLineup, type SquadPlanConfig } from './squad-scenarios';
@@ -5,15 +6,25 @@ import { compareSquadScenarios, resolvePlanLineup, type SquadPlanConfig } from '
 export const MAX_MATCHDAY_ABSENCES = 3;
 export type ContingencyStrategy = 'preserve-slots' | 'reorganize';
 
+export interface ContingencyAssumptions {
+  readonly absentIds: readonly string[];
+  readonly strategy: ContingencyStrategy;
+}
+
+export function isContingencyAssumptions(value: unknown, starterIds?: ReadonlySet<string>): value is ContingencyAssumptions {
+  return hasExactKeys(value, ['absentIds', 'strategy']) && Array.isArray(value.absentIds) &&
+    value.absentIds.length <= MAX_MATCHDAY_ABSENCES && new Set(value.absentIds).size === value.absentIds.length &&
+    value.absentIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 2048 && (!starterIds || starterIds.has(id))) &&
+    (value.strategy === 'preserve-slots' || value.strategy === 'reorganize');
+}
+
 /** Manual absence hypotheses, not automatic injury or match fitness inference. */
 export function buildMatchdayContingency(roster: readonly PlayerExport[], plan: SquadPlanConfig,
   baseline: SquadSolution | null, absentIds: readonly string[], strategy: ContingencyStrategy) {
   const lineup = resolvePlanLineup(roster, plan, baseline);
   const absent = new Set(absentIds);
   if (!baseline || !lineup || absent.size === 0 ||
-      absent.size !== absentIds.length || absent.size > MAX_MATCHDAY_ABSENCES ||
-      [...absent].some(id => !lineup.some(entry => entry.player.id === id)) ||
-      (strategy !== 'preserve-slots' && strategy !== 'reorganize')) return null;
+      !isContingencyAssumptions({ absentIds, strategy }, new Set(lineup.map(entry => entry.player.id)))) return null;
   const excluded = new Set([...plan.excludedPlayerIds, ...absent]);
   // Keep unaffected manual instructions in both modes. In the direct replacement
   // mode also hold every unaffected starting slot while matching the replacements.

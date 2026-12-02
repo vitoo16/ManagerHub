@@ -1,3 +1,4 @@
+import { hasExactKeys as exactKeys, isIsoTimestamp } from './local-record-validation';
 import { encodeCsv, rosterReportFilename } from './csv';
 import { analyzeRoles } from './player-analysis';
 import type { PlayerDataset } from './player-import';
@@ -13,16 +14,6 @@ export interface SavedScoutShortlist {
   readonly rosterSha256: string;
   readonly savedAt: string;
   readonly playerIds: readonly string[];
-}
-
-function plainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-
-function exactKeys(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return plainObject(value) && Reflect.ownKeys(value).length === keys.length &&
-    keys.every(key => Object.hasOwn(value, key));
 }
 
 function isSupportedShortlistSource(dataset: PlayerDataset): boolean {
@@ -57,7 +48,7 @@ export async function createSavedScoutShortlist(
   dataset: PlayerDataset, playerIds: readonly string[], savedAt = new Date().toISOString()
 ): Promise<SavedScoutShortlist> {
   const ids = validateScoutShortlistIds(playerIds, dataset);
-  if (!Number.isFinite(Date.parse(savedAt)) || new Date(savedAt).toISOString() !== savedAt) {
+  if (!isIsoTimestamp(savedAt)) {
     throw new Error('invalid_shortlist_time');
   }
   const record: SavedScoutShortlist = {
@@ -78,8 +69,7 @@ export async function restoreSavedScoutShortlist(
   if (!exactKeys(value, ['schema', 'rosterSha256', 'savedAt', 'playerIds']) ||
     value.schema !== SCOUT_SHORTLIST_SCHEMA ||
     typeof value.rosterSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(value.rosterSha256) ||
-    typeof value.savedAt !== 'string' || value.savedAt.length > 40 ||
-    !Number.isFinite(Date.parse(value.savedAt)) || new Date(value.savedAt).toISOString() !== value.savedAt) {
+    !isIsoTimestamp(value.savedAt)) {
     throw new Error('invalid_shortlist');
   }
   const digest = await squadDatasetSha256(dataset);
