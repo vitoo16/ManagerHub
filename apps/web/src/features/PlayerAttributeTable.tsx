@@ -9,10 +9,11 @@ const PAGE_SIZE = 14;
 
 interface Props {
   readonly attributes: PlayerExport['attributes'];
+  readonly emptyMessage?: string;
   readonly onChange?: (key: AttributeKey, raw: string, previous: number) => void;
 }
 
-function PlayerAttributeTable({ attributes, onChange }: Props) {
+function PlayerAttributeTable({ attributes, onChange, emptyMessage = 'No recognized, exact 1–20 attributes were included in the export.' }: Props) {
   const { t } = useTranslation();
   const groupId = useId();
   const sortId = useId();
@@ -44,7 +45,7 @@ function PlayerAttributeTable({ attributes, onChange }: Props) {
       </div>
     </div>
     <p className="module-disclaimer">{t('{{observed}} of {{total}} attributes observed', { observed, total: fields.length })}</p>
-    {observed === 0 && <p className="module-disclaimer">{t('No recognized, exact 1–20 attributes were included in the export.')}</p>}
+    {observed === 0 && <p className="module-disclaimer">{t(emptyMessage)}</p>}
     <AttributePropertyGroup title={t(group === 'all' ? 'All attributes' : group)} fields={visibleFields} onChange={onChange}/>
     {group === 'all' && <div className="save-db-actions" role="group" aria-label={t('Attribute page')}>
       <Button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t('Previous attributes')}</Button>

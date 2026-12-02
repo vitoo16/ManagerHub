@@ -46,3 +46,7 @@
 .native-compare-active { min-width: 0; }
 .native-comparison-scope { grid-column: 1/-1; display: flex; align-items: center; gap: 8px; }
 .native-comparison-scope input[type="checkbox"] { width: auto; height: auto; }
+
+.native-attribute-report { display: grid; gap: 12px; min-width: 0; }
+.native-save-selection__profile:has(.native-attribute-report) { max-height: none; overflow: visible; }
+.native-attribute-report>[role="tabpanel"] { min-width: 0; }
