@@ -1,0 +1,16 @@
+[package]
+name = "managerhub-domain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json = "=1.0.154"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile = "=3.27.0"

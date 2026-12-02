@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { PlayerDataset, PlayerExport } from './player-import';
 import { createDefaultSquadPlans } from './squad-scenarios';
 import {
-  defaultTacticalScenario, defaultTacticalScenarios, makeSavedTacticalScenarios,
+  defaultTacticalScenario, defaultTacticalScenarios, makeSavedTacticalScenarios, makeSavedTacticalScenariosForDigest,
+  nativeTacticalSourceDigest, restoreSavedTacticalScenariosForDigest,
   positionTacticalSlot, restoreSavedTacticalScenarios, tacticalPosition, tacticalScenarioForFormation,
   TACTICAL_SCHEMA
 } from './tactical-scenarios';
@@ -56,6 +57,20 @@ describe('MH-07 tactical scenarios', () => {
     await expect(restoreSavedTacticalScenarios(json, {
       ...dataset, players: [{ ...player, attributes: { passing: 15 } }]
     }, plans)).rejects.toThrow('different_player_export');
+  });
+
+  it('binds compact native tactical scenarios to the exact save and club without a roster', async () => {
+    const source = 'a'.repeat(64);
+    const digest = await nativeTacticalSourceDigest(source,42);
+    const plans = createDefaultSquadPlans();
+    const scenarios = defaultTacticalScenarios();
+    const saved = makeSavedTacticalScenariosForDigest(digest,scenarios,plans);
+    expect(JSON.stringify(saved)).not.toContain(source);
+    expect(await nativeTacticalSourceDigest(source,42)).toBe(digest);
+    expect(restoreSavedTacticalScenariosForDigest(JSON.stringify(saved),digest,plans).scenarios).toEqual(scenarios);
+    for (const other of [await nativeTacticalSourceDigest(source,null), await nativeTacticalSourceDigest('b'.repeat(64),42)]) {
+      expect(() => restoreSavedTacticalScenariosForDigest(JSON.stringify(saved),other,plans)).toThrow('different_player_export');
+    }
   });
 
   it('rejects corruption, unknown slots, prototype keys and mismatched formations', async () => {

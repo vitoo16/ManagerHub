@@ -22,57 +22,44 @@ export const SYNTHETIC_TEST_HMAC_KEY: Uint8Array = (() => {
  * — never containing or copying any real Sports Interactive save bytes.
  */
 class BinaryWriter {
-  private chunks: Uint8Array[] = [];
+  private buffer = new Uint8Array(4096);
+  private view = new DataView(this.buffer.buffer);
   private total = 0;
 
-  private push(arr: Uint8Array): void {
-    this.chunks.push(arr);
-    this.total += arr.byteLength;
+  private reserve(size: number): number {
+    const start = this.total;
+    const end = start + size;
+    if (end > this.buffer.length) {
+      const next = new Uint8Array(Math.max(end, this.buffer.length * 2));
+      next.set(this.buffer.subarray(0, start));
+      this.buffer = next;
+      this.view = new DataView(next.buffer);
+    }
+    this.total = end;
+    return start;
   }
 
   get length(): number { return this.total; }
 
-  u8(v: number): void { this.push(Uint8Array.of(v & 0xff)); }
-  i8(v: number): void { this.push(Uint8Array.of(v & 0xff)); }
-  u16(v: number): void {
-    const b = new Uint8Array(2);
-    new DataView(b.buffer).setUint16(0, v, true);
-    this.push(b);
-  }
-  i16(v: number): void {
-    const b = new Uint8Array(2);
-    new DataView(b.buffer).setInt16(0, v, true);
-    this.push(b);
-  }
-  u32(v: number): void {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setUint32(0, v >>> 0, true);
-    this.push(b);
-  }
-  i32(v: number): void {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setInt32(0, v | 0, true);
-    this.push(b);
-  }
-  f32(v: number): void {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setFloat32(0, v, true);
-    this.push(b);
-  }
-  zeros(n: number): void { if (n > 0) this.push(new Uint8Array(n)); }
-  raw(bytes: Uint8Array): void { this.push(bytes); }
+  u8(v: number): void { const offset = this.reserve(1); this.view.setUint8(offset, v); }
+  i8(v: number): void { const offset = this.reserve(1); this.view.setInt8(offset, v); }
+  u16(v: number): void { const offset = this.reserve(2); this.view.setUint16(offset, v, true); }
+  i16(v: number): void { const offset = this.reserve(2); this.view.setInt16(offset, v, true); }
+  u32(v: number): void { const offset = this.reserve(4); this.view.setUint32(offset, v >>> 0, true); }
+  i32(v: number): void { const offset = this.reserve(4); this.view.setInt32(offset, v | 0, true); }
+  f32(v: number): void { const offset = this.reserve(4); this.view.setFloat32(offset, v, true); }
+  zeros(n: number): void { if (n > 0) this.reserve(n); }
+  raw(bytes: Uint8Array): void { const offset = this.reserve(bytes.length); this.buffer.set(bytes, offset); }
 
   date4(doy: number, year: number): void { this.i16(doy); this.u16(year); }
   date5(flag: number, doy: number, year: number): void { this.u8(flag); this.i16(doy); this.u16(year); }
 
   siStr(text: string): void {
-    if (!text.length) { this.u32(0); return; }
     this.u32(text.length);
-    const buf = new Uint8Array(text.length * 2 + 2);
-    const dv = new DataView(buf.buffer);
-    for (let i = 0; i < text.length; i++) dv.setUint16(i * 2, text.charCodeAt(i), true);
-    dv.setUint16(text.length * 2, 0, true);
-    this.push(buf);
+    if (!text.length) return;
+    const offset = this.reserve(text.length * 2 + 2);
+    for (let i = 0; i < text.length; i++) this.view.setUint16(offset + i * 2, text.charCodeAt(i), true);
+    this.view.setUint16(offset + text.length * 2, 0, true);
   }
 
   dbRecord(rowId: number, uid: number): void {
@@ -88,21 +75,15 @@ class BinaryWriter {
     this.u32(0); this.u8(1); this.u32(nextUid);
   }
 
-  toUint8Array(): Uint8Array {
-    const out = new Uint8Array(this.total);
-    let pos = 0;
-    for (const chunk of this.chunks) {
-      out.set(chunk, pos);
-      pos += chunk.byteLength;
-    }
-    return out;
-  }
+  toUint8Array(): Uint8Array { return this.buffer.slice(0, this.total); }
 }
 
 export interface SyntheticPlayerSpec {
   readonly uid: number;
   readonly firstName: string;
   readonly lastName: string;
+  readonly commonName?: string;
+  readonly fullName?: string;
   readonly birthDoy: number;
   readonly birthYear: number;
   readonly nationRow: number;
@@ -119,7 +100,9 @@ export interface SyntheticPlayerSpec {
   readonly positions: Partial<DecodedPositionRatings>;
   readonly baseAttr: number; // 1..20 display value
   readonly hiddenBase?: number;
-  readonly personality?: readonly [number, number, number, number, number, number, number, number];
+  readonly playingDataBytes?: Uint8Array;
+  readonly personality?: readonly [number, number, number, number, number, number, number, number] | null;
+  readonly staffDataRow?: number;
 }
 
 export interface SyntheticClubSpec {
@@ -131,6 +114,20 @@ export interface SyntheticClubSpec {
   readonly balanceGbp: number;
   readonly transferBudgetGbp: number;
   readonly weeklyWageBudgetGbp: number;
+  readonly reputation: number;
+  readonly financeType?: 'basic' | 'full' | 'none';
+  readonly nickname?: string;
+  readonly facilities?: readonly [number, number, number, number];
+  readonly stadiumName?: string | null;
+  readonly coordinates?: readonly [number, number];
+  readonly nationalTeam?: boolean;
+  readonly teamType?: number;
+}
+
+interface SyntheticExtraTeam {
+  readonly clubRow: number;
+  readonly uid: number;
+  readonly teamType: number;
   readonly reputation: number;
 }
 
@@ -145,8 +142,12 @@ export interface SyntheticFm2013SaveSpec {
   readonly managerClubRow?: number;
   readonly clubs?: readonly SyntheticClubSpec[];
   readonly players?: readonly SyntheticPlayerSpec[];
+  readonly staffDataBytes?: readonly (Uint8Array | null)[];
   readonly signingKey?: Uint8Array;
   readonly omitSummary?: boolean;
+  readonly humanRowIds?: readonly number[] | null;
+  readonly competitionName?: string | null;
+  readonly extraTeams?: readonly SyntheticExtraTeam[];
 }
 
 async function deflateZlib(bytes: Uint8Array): Promise<Uint8Array> {
@@ -259,7 +260,7 @@ function defaultSyntheticPlayers(): readonly SyntheticPlayerSpec[] {
 function buildSyntheticGameDb(spec: Required<Pick<
   SyntheticFm2013SaveSpec,
   'gameDbVersion' | 'gameDateDoy' | 'gameDateYear' | 'managerName' | 'managerClubRow'
->> & { clubs: readonly SyntheticClubSpec[]; players: readonly SyntheticPlayerSpec[] }): Uint8Array {
+>> & { clubs: readonly SyntheticClubSpec[]; players: readonly SyntheticPlayerSpec[]; staffDataBytes?: readonly (Uint8Array | null)[]; competitionName?: string | null; extraTeams?: readonly SyntheticExtraTeam[] }): Uint8Array {
   const w = new BinaryWriter();
   const ver = spec.gameDbVersion;
   // Header: \x02\x01tad. + u16(ver) + u8(0)
@@ -288,36 +289,40 @@ function buildSyntheticGameDb(spec: Required<Pick<
   spec.clubs.forEach((club, rowId) => {
     w.u8(0); // tag=0 CLUB
     w.i32(club.nationRow); w.i32(-1); w.i32(club.nationRow); w.i32(rowId % 2); w.u8(0);
-    w.siStr(''); // nickname
-    w.u8(16); w.u8(15); w.u8(16); w.u16(club.yearFounded);
-    w.zeros(4); w.u8(1); w.u8(16); w.zeros(9);
+    w.siStr(club.nickname ?? '');
+    const [training, youth, coaching, recruitment] = club.facilities ?? [16, 15, 16, 16];
+    w.u8(training); w.u8(youth); w.u8(coaching); w.u16(club.yearFounded);
+    w.zeros(4); w.u8(1); w.u8(recruitment); w.zeros(9);
     w.i8(0); w.i8(0);
-    // fin_type = 1 (FINANCE_FULL)
-    w.i8(1);
-    w.i32(club.transferBudgetGbp);
-    w.i32(club.transferBudgetGbp);
-    w.zeros(21 * 4);
-    if (ver < 0x748) w.u8(0);
-    w.u8(0);
-    w.i32(0);
-    w.i32(Math.round(club.weeklyWageBudgetGbp * 0.8)); // weeklyWageBill
-    w.zeros(3 * 4);
-    if (ver >= 0x748) { w.i32(0); w.u8(0); }
-    w.zeros(4 * 4);
-    w.i32(club.weeklyWageBudgetGbp);
-    w.zeros(4 * 33 * 4 + 4 * 4 + 2);
-    w.i32(0); w.zeros(8 + 5); w.i32(0); w.zeros(3); w.date4(0, 1900); w.date4(0, 1900);
-    w.i8(0); w.i8(0);
-    w.date4(0, 1900); w.u8(0); w.zeros(13 * 4);
-    if (ver < 0x770) w.u8(0);
-    w.date4(0, 1900); w.i32(0);
-    if (ver >= 0x735) w.i32(0);
-    if (ver >= 0x770) w.i32(0);
-    // FINANCE_BASIC
-    w.i32(club.balanceGbp); w.zeros(4); w.date4(0, 1900); w.date4(0, 1900); w.date4(0, 1900);
-    if (ver >= 0x768) w.u8(0);
-    if (ver < 0x748) { w.i32(0); w.date4(0, 1900); }
-    w.i32(0); w.zeros(2); w.i32(0); w.i32(0); w.zeros(5 * 4); w.i32(0);
+    const finance = club.financeType ?? 'full';
+    w.i8({ full: 1, basic: 0, none: -1 }[finance]);
+    if (finance === 'full') {
+      w.i32(club.transferBudgetGbp);
+      w.i32(club.transferBudgetGbp);
+      w.zeros(21 * 4);
+      if (ver < 0x748) w.u8(0);
+      w.u8(0);
+      w.i32(0);
+      w.i32(Math.round(club.weeklyWageBudgetGbp * 0.8)); // weeklyWageBill
+      w.zeros(3 * 4);
+      if (ver >= 0x748) { w.i32(0); w.u8(0); }
+      w.zeros(4 * 4);
+      w.i32(club.weeklyWageBudgetGbp);
+      w.zeros(4 * 33 * 4 + 4 * 4 + 2);
+      w.i32(0); w.zeros(8 + 5); w.i32(0); w.zeros(3); w.date4(0, 1900); w.date4(0, 1900);
+      w.i8(0); w.i8(0);
+      w.date4(0, 1900); w.u8(0); w.zeros(13 * 4);
+      if (ver < 0x770) w.u8(0);
+      w.date4(0, 1900); w.i32(0);
+      if (ver >= 0x735) w.i32(0);
+      if (ver >= 0x770) w.i32(0);
+    }
+    if (finance !== 'none') {
+      w.i32(club.balanceGbp); w.zeros(4); w.date4(0, 1900); w.date4(0, 1900); w.date4(0, 1900);
+      if (ver >= 0x768) w.u8(0);
+      if (ver < 0x748) { w.i32(0); w.date4(0, 1900); }
+      w.i32(0); w.zeros(2); w.i32(0); w.i32(0); w.zeros(5 * 4); w.i32(0);
+    }
     // rest of CLUB
     w.i16(0); w.zeros(40);
     w.i8(0); w.i8(0); w.i8(0); w.i8(0);
@@ -341,8 +346,9 @@ function buildSyntheticGameDb(spec: Required<Pick<
 
   // T04 COMP (1)
   w.u32(1); w.u8(0);
-  w.u8(0); w.u8(0); w.u8(0); w.zeros(11); w.u8(4); // ct=4 inline name!
-  w.zeros(17); w.siStr('Premier Synthetic Division'); w.siStr('PSD');
+  w.u8(0); w.u8(0); w.u8(0); w.zeros(11); w.u8(spec.competitionName === null ? 0 : 4);
+  w.zeros(17);
+  if (spec.competitionName !== null) { w.siStr(spec.competitionName ?? 'Premier Synthetic Division'); w.siStr('PSD'); }
   w.zeros(16); w.u16(0); w.i16(0); w.u8(0); w.zeros(6);
   if (ver >= 0x758) w.i32(0);
   w.u8(0); w.i32(0); w.u8(0); w.u8(0); w.u8(0); w.i32(0);
@@ -399,27 +405,40 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const managerParts = spec.managerName.trim().split(/\s+/);
   const managerFirst = managerParts[0] || 'Alex';
   const managerLast = managerParts.slice(1).join(' ') || 'Manager';
-  const firstList: string[] = [];
-  const lastList: string[] = [];
-  const addFirst = (s: string) => { const idx = firstList.indexOf(s); if (idx >= 0) return idx; firstList.push(s); return firstList.length - 1; };
-  const addLast = (s: string) => { const idx = lastList.indexOf(s); if (idx >= 0) return idx; lastList.push(s); return lastList.length - 1; };
+  const firstNames = new Map<string, number>();
+  const lastNames = new Map<string, number>();
+  const commonNames = new Map<string, number>();
+  const intern = (names: Map<string, number>, name: string) => {
+    const existing = names.get(name);
+    if (existing !== undefined) return existing;
+    const row = names.size;
+    names.set(name, row);
+    return row;
+  };
+  const addFirst = (name: string) => intern(firstNames, name);
+  const addLast = (name: string) => intern(lastNames, name);
 
-  const playerNameIds = spec.players.map(p => [addFirst(p.firstName), addLast(p.lastName)] as const);
+  const playerNameIds = spec.players.map(p => [addFirst(p.firstName), addLast(p.lastName), p.commonName === undefined ? -1 : intern(commonNames, p.commonName)] as const);
   const coachFirstId = addFirst('Carlos');
   const coachLastId = addLast('Mendez');
   const mgrFirstId = addFirst(managerFirst);
   const mgrLastId = addLast(managerLast);
 
   // T11 NAME_FIRST
-  w.u32(firstList.length); w.u8(0);
-  firstList.forEach((s, i) => { w.u8(0); w.siStr(s); w.zeros(12); w.dbRecord(i, 30000 + i); });
+  w.u32(firstNames.size); w.u8(0);
+  firstNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 30000 + i); });
   w.tableFooter(31000);
   // T12 NAME_SECOND
-  w.u32(lastList.length); w.u8(0);
-  lastList.forEach((s, i) => { w.u8(0); w.siStr(s); w.zeros(12); w.dbRecord(i, 40000 + i); });
+  w.u32(lastNames.size); w.u8(0);
+  lastNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 40000 + i); });
   w.tableFooter(41000);
-  // T13 NAME_COMMON (0)
-  w.emptyTable();
+  // T13 NAME_COMMON
+  if (commonNames.size === 0) w.emptyTable();
+  else {
+    w.u32(commonNames.size); w.u8(0);
+    commonNames.forEach((i, name) => { w.u8(0); w.siStr(name); w.zeros(12); w.dbRecord(i, 42000 + i); });
+    w.tableFooter(43000);
+  }
   // T14 REGION, T15 LOCAL_REGION, T16 SPONSOR
   w.emptyTable(); w.emptyTable(); w.emptyTable();
 
@@ -433,10 +452,10 @@ function buildSyntheticGameDb(spec: Required<Pick<
     w.i32(55_000 - rowId * 15_000);
     w.i32(rowId); // ownerClubRowId
     w.zeros(1 + 4 + 4 + 3 + 4 + 10 + 1 + 40 + 1 + 4 + 4 + 2 + 2 + 2 + 2);
-    w.u8(0x10); // custom inline name flag
-    w.siStr(`${club.shortName} Park`);
+    w.u8(club.stadiumName === null ? 0 : 0x10);
+    if (club.stadiumName !== null) w.siStr(club.stadiumName ?? `${club.shortName} Park`);
     w.u8(0); w.i32(rowId % 2); w.i32(0); w.i16(200); w.date4(0, 1920);
-    w.f32(53.45); w.f32(-2.25);
+    w.f32(club.coordinates?.[0] ?? 53.45); w.f32(club.coordinates?.[1] ?? -2.25);
     w.dbRecord(rowId, 8000 + rowId);
   });
   w.tableFooter(8100);
@@ -444,17 +463,27 @@ function buildSyntheticGameDb(spec: Required<Pick<
   // T18 STADIUM_CHANGE, T19 STAGE_NAME
   w.emptyTable(); w.emptyTable();
 
-  // T20 TEAM (1 First Team per club)
+  // T20 TEAM
   const humanPersonRowId = spec.players.length + 1;
-  w.u32(spec.clubs.length); w.u8(0);
-  spec.clubs.forEach((club, rowId) => {
-    w.u8(10); // tag=10 TEAM
-    w.u8(0); // teamType=0 First Team
+  const teams = [
+    ...spec.clubs.map((club, clubRow) => ({ clubRow, uid: club.uid, teamType: club.teamType ?? 0, reputation: club.reputation })),
+    ...(spec.extraTeams ?? [])
+  ];
+  w.u32(teams.length); w.u8(0);
+  teams.forEach((team, rowId) => {
+    const club = spec.clubs[team.clubRow];
+    if (!club) throw new Error('Invalid synthetic team club row.');
+    w.u8(club.nationalTeam ? 11 : 10);
+    if (club.nationalTeam) {
+      w.zeros(18); w.i8(0); w.zeros(20);
+      w.zeros(98); w.i16(0); w.i8(0);
+    }
+    w.u8(team.teamType);
     w.u8(0);
-    w.i16(club.reputation); w.i16(club.reputation);
+    w.i16(team.reputation); w.i16(team.reputation);
     w.i32(0); // compRowId=0
     w.i32(0); w.i32(-1);
-    w.i32(rowId); // stadiumRowId
+    w.i32(team.clubRow); // stadiumRowId
     w.i32(rowId === spec.managerClubRow ? humanPersonRowId : -1); // manager
     w.i32(-1);
     w.zeros(29);
@@ -463,9 +492,9 @@ function buildSyntheticGameDb(spec: Required<Pick<
     w.i32(0); w.zeros(3);
     if (ver >= 0x766) w.i32(0);
     // TEAM_BASE
-    w.zeros(5); w.i32(rowId); // ownerClubRowId
+    w.zeros(5); w.i32(team.clubRow); // ownerClubRowId
     w.siStr(''); w.u8(0); w.siStr(''); w.u8(0);
-    w.dbRecord(rowId, club.uid);
+    w.dbRecord(rowId, team.uid);
   });
   w.tableFooter(9100);
 
@@ -508,8 +537,8 @@ function buildSyntheticGameDb(spec: Required<Pick<
     if (ver >= 0x73a) w.zeros(8);
   };
 
-  const writeActualPerson = (fnRow: number, lnRow: number, fullName: string, birthDoy: number, birthYear: number, nationRow: number, personDataRow: number) => {
-    w.i32(fnRow); w.i32(lnRow); w.i32(-1);
+  const writeActualPerson = (fnRow: number, lnRow: number, fullName: string, birthDoy: number, birthYear: number, nationRow: number, personDataRow: number, commonRow = -1) => {
+    w.i32(fnRow); w.i32(lnRow); w.i32(commonRow);
     w.siStr(fullName);
     w.date4(birthDoy, birthYear); w.zeros(3);
     w.i32(nationRow); w.i32(personDataRow); w.i32(0);
@@ -530,7 +559,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
   const totalPersons = spec.players.length + 2;
   w.u32(totalPersons); w.u8(0);
   spec.players.forEach((p, idx) => {
-    w.u8(2); // ACTUAL_PLAYER
+    w.u8(p.staffDataRow === undefined ? 2 : 3); // player or player/staff
     w.i16(p.rep); w.i16(p.rep); w.i16(p.rep - 400); w.i16(p.ca); w.i16(p.pa);
     w.i32(idx); // playingDataRowId
     w.i32(p.marketValueGbp);
@@ -549,6 +578,7 @@ function buildSyntheticGameDb(spec: Required<Pick<
     w.i32(0); w.i32(0);
     w.date4(0, 1900); w.date4(0, 1900); w.i32(0); w.u8(0); w.i32(0); w.u8(0); w.i32(0); w.zeros(2); w.i16(0); w.zeros(2);
 
+    if (p.staffDataRow !== undefined) writeNonPlayerBody(p.rep, p.ca, p.pa, p.staffDataRow);
     const contracts = p.loanFromClubRow !== undefined
       ? [
           { ctag: 0, wage: p.wageGbp, expYear: 2016, teamRow: p.loanFromClubRow, jobType: 1, squadNo: 255 },
@@ -556,8 +586,8 @@ function buildSyntheticGameDb(spec: Required<Pick<
         ]
       : [{ ctag: 0, wage: p.wageGbp, expYear: 2016, teamRow: p.clubRow, jobType: 1, squadNo: p.squadNumber }];
     writePersonJob(p.clubRow, contracts, idx);
-    const [fnRow, lnRow] = playerNameIds[idx]!;
-    writeActualPerson(fnRow, lnRow, `${p.firstName} ${p.lastName}`, p.birthDoy, p.birthYear, p.nationRow, idx);
+    const [fnRow, lnRow, commonRow] = playerNameIds[idx]!;
+    writeActualPerson(fnRow, lnRow, p.fullName ?? `${p.firstName} ${p.lastName}`, p.birthDoy, p.birthYear, p.nationRow, p.personality === null ? -1 : idx, commonRow);
     w.u32(0);
     w.dbRecord(idx, p.uid);
   });
@@ -647,14 +677,16 @@ function buildSyntheticGameDb(spec: Required<Pick<
     pd[40] = 20 * 5; // rightFoot
     const hb = Math.min(100, (p.hiddenBase ?? 14) * 5);
     pd[56] = hb; pd[59] = hb; pd[62] = hb; pd[63] = hb; pd[64] = hb;
-    w.raw(pd);
+    if (p.playingDataBytes && p.playingDataBytes.length !== pd.length) throw new Error("Invalid synthetic player attribute byte count.");
+    w.raw(p.playingDataBytes ?? pd);
     w.dbRecord(idx, p.uid);
   });
   w.tableFooter(70000);
 
   // T28 NON_PLAYING_DATA (2 records: coach + human)
-  w.u32(2); w.u8(0);
+  w.u32([0, 1].filter(i => spec.staffDataBytes?.[i] !== null).length); w.u8(0);
   for (let i = 0; i < 2; i++) {
+    if (spec.staffDataBytes?.[i] === null) continue;
     w.u8(0);
     const npd = new Uint8Array(0x29).fill(14);
     npd[2] = 15 + i; // adaptability (1..20)
@@ -662,7 +694,9 @@ function buildSyntheticGameDb(spec: Required<Pick<
     npd[12] = 17;    // workingWithYoungsters (1..20)
     npd[13] = 16 * 5; // determination (1..100)
     for (let k = 26; k <= 39; k++) npd[k] = (14 + (k % 5)) * 5;
-    w.raw(npd);
+    const staffOverride = spec.staffDataBytes?.[i];
+    if (staffOverride && staffOverride.length !== npd.length) throw new Error("Invalid synthetic staff attribute byte count.");
+    w.raw(staffOverride ?? npd);
     w.dbRecord(i, 50001 + i * 10000);
   }
   w.tableFooter(70000);
@@ -699,13 +733,12 @@ function buildSyntheticSummary(spec: {
   return w.toUint8Array();
 }
 
-function buildSyntheticHumans(humanPersonRowId: number): Uint8Array {
+function buildSyntheticHumans(humanPersonRowIds: readonly number[]): Uint8Array {
   const w = new BinaryWriter();
   w.raw(Uint8Array.of(0x02, 0x01, 0x74, 0x61, 0x64, 0x2e));
   w.u16(5); w.u8(0);
-  w.u16(1);
-  w.i32(humanPersonRowId);
-  w.i32(0);
+  w.u16(humanPersonRowIds.length);
+  for (const rowId of humanPersonRowIds) { w.i32(rowId); w.i32(0); }
   return w.toUint8Array();
 }
 
@@ -723,7 +756,7 @@ export async function buildSyntheticFm2013Save(spec: SyntheticFm2013SaveSpec = {
   const managerClubShort = clubs[managerClubRow]?.shortName ?? clubs[0]?.shortName ?? 'Northbridge';
 
   const signingKey = spec.signingKey ?? SYNTHETIC_TEST_HMAC_KEY;
-  const unsignedGameDb = buildSyntheticGameDb({ gameDbVersion, gameDateDoy, gameDateYear, managerName, managerClubRow, clubs, players });
+  const unsignedGameDb = buildSyntheticGameDb({ gameDbVersion, gameDateDoy, gameDateYear, managerName, managerClubRow, clubs, players, staffDataBytes: spec.staffDataBytes, competitionName: spec.competitionName, extraTeams: spec.extraTeams });
   const hmac = await computeGameDbHmacSha512(unsignedGameDb, signingKey);
   const signedGameDb = unsignedGameDb.slice();
   signedGameDb.set(hmac, signedGameDb.byteLength - 64);
@@ -736,10 +769,10 @@ export async function buildSyntheticFm2013Save(spec: SyntheticFm2013SaveSpec = {
       buildSyntheticSummary({ gameVersion, managerName, clubShortName: managerClubShort, gameDateDoy, gameDateYear })
     ]);
   }
-  rawMembers.push(
-    ['humans', '.dat', buildSyntheticHumans(players.length + 1)],
-    ['game_db', '.dat', signedGameDb]
-  );
+  if (spec.humanRowIds !== null) {
+    rawMembers.push(['humans', '.dat', buildSyntheticHumans(spec.humanRowIds ?? [players.length + 1])]);
+  }
+  rawMembers.push(['game_db', '.dat', signedGameDb]);
 
   const storedBlobs: Uint8Array[] = [];
   const dirWriter = new BinaryWriter();

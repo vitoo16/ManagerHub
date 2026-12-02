@@ -3,7 +3,7 @@ import { createDefaultSquadPlans } from './squad-scenarios';
 import type { PlayerDataset, PlayerExport } from './player-import';
 import {
   SAVED_SQUAD_PLAN_SCHEMA, decodeSavedSquadPlans, makeSavedSquadPlans,
-  restoreSavedSquadPlans, squadPlanStorageKey
+  restoreSavedSquadPlans, squadPlanStorageKey, makeSavedSquadPlansForDigest, restoreSavedSquadPlansForDigest, nativeSaveScopeDigest
 } from './squad-plan-library';
 
 function player(id: string, position: string): PlayerExport {
@@ -87,6 +87,20 @@ describe('Squad Planner user-controlled persistence', () => {
     await expect(restoreSavedSquadPlans({
       ...good, plans: { ...good.plans, A: { ...good.plans.A, excludedPlayerIds: ['foreign'] } }
     }, input)).rejects.toThrow();
+  });
+
+  it('binds native plans to exact save and club without reading a full roster', async () => {
+    const source='a'.repeat(64), digest=await nativeSaveScopeDigest(source,42);
+    const playerId=source.slice(0,12)+':42';
+    const scope={size:150_000,permits:(id:string)=>id===playerId};
+    const plans={...createDefaultSquadPlans(),A:{formation:'4-3-3' as const,lockedSlots:{gk:playerId},excludedPlayerIds:[]}};
+    const saved=makeSavedSquadPlansForDigest(digest,scope,plans,'A');
+    expect(restoreSavedSquadPlansForDigest(saved,digest,scope).plans).toEqual(plans);
+    for(const other of [await nativeSaveScopeDigest(source,null),await nativeSaveScopeDigest('b'.repeat(64),42)]) {
+      expect(()=>restoreSavedSquadPlansForDigest(saved,other,scope)).toThrow('different_player_export');
+    }
+    expect(()=>restoreSavedSquadPlansForDigest({...saved,plans:{...plans,A:{...plans.A,excludedPlayerIds:[playerId]}}},digest,scope)).toThrow();
+    expect(()=>makeSavedSquadPlansForDigest(digest,{size:150_000,permits:()=>true},{...plans,A:{...plans.A,excludedPlayerIds:Array.from({length:1000},(_,i)=>'a'.repeat(12)+':'+(100000+i))}},'A')).toThrow('plan_too_large');
   });
 
   it('does not mutate original state and keeps plan A/B independently owned', async () => {

@@ -1,0 +1,20 @@
+.staff-briefing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+}
+.staff-briefing-panel .staff-briefing-perspective {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  gap: 10px;
+}
+.staff-briefing-perspective h4 { color: var(--text); font-size: 14px; margin: 0; }
+.staff-briefing-panel .staff-briefing-perspective .editor-profile-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 115px), 1fr));
+}
+.staff-briefing-perspective .editor-profile-grid dt { line-height: 1.4; }
+.staff-briefing-perspective .editor-profile-grid dd { font-variant-numeric: tabular-nums; }
+.staff-briefing-perspective > button { margin-top: auto; }

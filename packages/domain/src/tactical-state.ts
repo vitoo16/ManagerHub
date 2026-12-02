@@ -18,3 +18,5 @@ export function defaultTacticalScenarios(): TacticalScenarios {
 export function tacticalScenarioForFormation(current: TacticalScenario, formation: FormationId): TacticalScenario {
   return current.formation === formation ? current : defaultTacticalScenario(formation);
 }
+
+export type TacticalAdjustmentHistory = Partial<Record<'A' | 'B', {before:TacticalScenario;after:TacticalScenario;kind:'shape'|'role'}>>;

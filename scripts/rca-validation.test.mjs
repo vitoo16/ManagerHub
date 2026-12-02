@@ -50,10 +50,15 @@ test('excludes every repeated identity in a partition and refuses absent real co
   assert.equal(validateRcaManifest({ schema: 1, kind: 'empirical', sources: [] }).status, 'missing-corpus');
 });
 
-test('version-controlled synthetic receipt matches the exact model source and manifest', () => {
+test('historical synthetic receipt preserves numeric results and the current model source matches migration evidence', () => {
   const raw = readFileSync(new URL('../docs/research/fmrte/fixtures/rca-synthetic-manifest.json', import.meta.url), 'utf8');
   const receipt = JSON.parse(readFileSync(new URL('../docs/research/fmrte/fixtures/rca-synthetic-results.json', import.meta.url), 'utf8'));
-  assert.deepEqual(receipt, { manifestSha256: createHash('sha256').update(raw).digest('hex'), ...validateRcaManifest(JSON.parse(raw)) });
+  const evidence = readFileSync(new URL('../docs/implementation/27-rust-desktop-d0-d1.md', import.meta.url), 'utf8');
+  const fingerprint = evidence.match(/Current TS RCA model source SHA-256: `([a-f0-9]{64})`/);
+  assert.ok(fingerprint, 'Current model fingerprint must be recorded in migration evidence.');
+  const actual = { manifestSha256: createHash('sha256').update(raw).digest('hex'), ...validateRcaManifest(JSON.parse(raw)) };
+  assert.equal(actual.modelSourceSha256, fingerprint[1]);
+  assert.deepEqual(actual, { ...receipt, modelSourceSha256: fingerprint[1] });
   assert.deepEqual(errorMetrics([2,2,0,-6,-3]), {
     n: 5, mae: 2.6, rmse: Math.sqrt(10.6), bias: -1, p50: 2, p90: 6, p95: 6, p99: 6, maxAbs: 6, within3: 4, within5: 4
   });

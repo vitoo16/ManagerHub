@@ -2,7 +2,7 @@
  * A notification-only channel for same-origin ManagerHub tabs.
  *
  * Never send snapshot IDs, filenames, player details, Editor data, or source JSON.
- * IndexedDB is authoritative; receiving tabs must reread and validate storage.
+ * The active browser or device backend is authoritative; receiving tabs must reread and validate storage.
  */
 const CHANNEL_NAME = 'managerhub-historical-library-v1';
 const UPDATE = 'historical-library-committed';

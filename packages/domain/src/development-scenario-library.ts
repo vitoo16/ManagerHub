@@ -1,7 +1,7 @@
 import { hasExactKeys as exact, isIsoTimestamp as isoDate } from './local-record-validation';
 import { ATTRIBUTE_LABELS, type AttributeKey, type PlayerExport } from './player-import';
 import { getRoleDutyProfile, type RoleDuty, type RolePosition } from './football-role-registry';
-import { evaluateDevelopmentScenario, type DevelopmentScenario } from './player-development';
+import type { DevelopmentScenario } from './player-development';
 import { localContentSha256 } from './local-content-hash';
 
 export const DEVELOPMENT_LIBRARY_SCHEMA = 'managerhub.development-library.v1' as const;
@@ -111,8 +111,12 @@ export function decodeDevelopmentLibrary(raw: string | null, binding: Developmen
 export function makeDevelopmentRecord(binding: DevelopmentBinding, player: Source, scenario: DevelopmentScenario,
   name: string, id: string, savedAt: string): SavedDevelopmentScenario {
   const canonical = canonicalScenario(scenario);
-  const evaluated = evaluateDevelopmentScenario(player, 'FM2013', null, canonical, 'realism');
-  if (!evaluated || evaluated.rejected.length || !nameValid(name) || !ID.test(id) || !isoDate(savedAt) ||
+  // Canonical structure/role membership is checked above; persistence needs only visible input validity, not scoring.
+  const invalidOverride = Object.entries(canonical.overrides).some(([key, value]) => {
+    const current = player.attributes[key as AttributeKey];
+    return !rating(current) || value < current;
+  });
+  if (invalidOverride || !nameValid(name) || !ID.test(id) || !isoDate(savedAt) ||
       canonical.locked.some(key => !rating(player.attributes[key]))) throw new Error('invalid_development_scenario');
   return { id, name, savedAt, revision: binding.revision, scenario: canonical };
 }

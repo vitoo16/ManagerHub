@@ -375,3 +375,12 @@ export function isHistoricalSnapshotSummary(value: unknown): value is Historical
   if (value.playerCount === 0) return false;
   return value.status !== 'ready' || value.coverageCount === 2;
 }
+
+/** Summary equality is order-independent and includes the complete wire schema. */
+export function sameHistoricalSnapshotSummary(a: HistoricalSnapshotSummary, b: HistoricalSnapshotSummary): boolean {
+  return a.schema === b.schema && a.schemaVersion === b.schemaVersion &&
+    a.id === b.id && a.mode === b.mode && a.fileName === b.fileName &&
+    a.sourceSize === b.sourceSize && a.sourceSha256 === b.sourceSha256 && a.importedAt === b.importedAt &&
+    a.capturedAt === b.capturedAt && a.careerLabel === b.careerLabel && a.edition === b.edition &&
+    a.build === b.build && a.status === b.status && a.playerCount === b.playerCount && a.coverageCount === b.coverageCount;
+}

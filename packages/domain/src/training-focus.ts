@@ -29,9 +29,9 @@ export function buildTrainingFocus(roster: readonly PlayerExport[], solution: Sq
       group.observed++;
       if (priority > 0) group.affected++;
       return { key: attribute, value, priority };
-    }).filter(row => row.priority > 0).sort((a, b) => b.priority - a.priority || a.key.localeCompare(b.key, 'en'));
+    }).filter(row => row.priority > 0).sort((a, b) => b.priority - a.priority || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     for (const key of fit.missing) metric(key).missing++;
     return { assignment, nativeId: player.nativeId ?? null, roleTitle: role.title, missing: fit.missing.length, priorities };
   });
-  return { benchmark, rows, team: [...team.values()].sort((a, b) => b.priority - a.priority || a.key.localeCompare(b.key, 'en')) };
+  return { benchmark, rows, team: [...team.values()].sort((a, b) => b.priority - a.priority || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) };
 }

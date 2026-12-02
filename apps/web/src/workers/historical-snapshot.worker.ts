@@ -3,6 +3,17 @@ import {
   type HistoricalSnapshotMode, type HistoricalSnapshotRecord, type LiveSnapshotContext
 } from '@managerhub/domain';
 
+import {
+  historicalArchiveHeader, HISTORICAL_ARCHIVE_LIMIT, INVALID_HISTORICAL_ARCHIVE,
+  MAX_HISTORICAL_ARCHIVE_BYTES, readHistoricalArchive, type HistoricalArchiveDescriptor
+} from '@managerhub/domain/historical-archive';
+
+interface ArchiveRequest {
+  readonly archive: true;
+  readonly file: File;
+  readonly mode: HistoricalSnapshotMode;
+  readonly includeRaw: boolean;
+}
 interface ImportRequest {
   readonly file: File;
   readonly snapshotId: string;
@@ -14,10 +25,11 @@ type ProgressStage = 'reading' | 'hashing' | 'parsing' | 'validating';
 type WorkerResponse =
   | { readonly type: 'progress'; readonly stage: ProgressStage }
   | { readonly type: 'success'; readonly record: HistoricalSnapshotRecord; readonly pairedRecord: HistoricalSnapshotRecord | null }
+  | { readonly type: 'archive'; readonly descriptor: HistoricalArchiveDescriptor; readonly raw: string | null }
   | { readonly type: 'error'; readonly message: string };
 
 const workerScope = self as unknown as {
-  onmessage: ((event: MessageEvent<ImportRequest>) => void) | null;
+  onmessage: ((event: MessageEvent<ImportRequest | ArchiveRequest>) => void) | null;
   postMessage: (message: WorkerResponse) => void;
 };
 
@@ -36,6 +48,18 @@ function errorMessage(error: unknown): string {
 workerScope.onmessage = async event => {
   try {
     const request = event.data;
+    if ('archive' in request) {
+      if (!(request.file instanceof File) || request.file.size<1 || request.file.size>MAX_HISTORICAL_ARCHIVE_BYTES)
+        throw new Error(HISTORICAL_ARCHIVE_LIMIT);
+      // Reject a different declared visibility mode before reading its payload.
+      historicalArchiveHeader(await request.file.slice(0,256).text(),request.mode);
+      let text:string;
+      try {text=new TextDecoder('utf-8',{fatal:true}).decode(await request.file.arrayBuffer());}
+      catch {throw new Error(INVALID_HISTORICAL_ARCHIVE);}
+      const {raw,summary,binding,pairIdentity}=await readHistoricalArchive(text,request.mode);
+      workerScope.postMessage({type:'archive',descriptor:{summary,binding,pairIdentity},raw:request.includeRaw?raw:null});
+      return;
+    }
     if (!(request.file instanceof File)) throw new TypeError('Choose a local JSON capture file.');
     if (!Number.isSafeInteger(request.file.size) || request.file.size < 1 || request.file.size > MAX_HISTORICAL_CAPTURE_BYTES) {
       throw new RangeError('The capture file must be between 1 byte and 48 MB.');

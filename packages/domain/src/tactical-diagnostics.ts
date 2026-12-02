@@ -60,6 +60,9 @@ const RULES = {
   }
 } as const satisfies Record<TacticalDiagnosticId, TacticalDiagnostic>;
 
+export function tacticalDiagnostic(id: TacticalDiagnosticId): TacticalDiagnostic { return RULES[id]; }
+export const tacticalShapeKey = (id: TacticalDiagnosticId) => 'shape:' + id;
+
 /** Deterministic shape checks on user-authored 1–19 pitch coordinates and scenario settings. */
 export function diagnoseTacticalScenario(
   scenario: TacticalScenario, solution: SquadSolution | null

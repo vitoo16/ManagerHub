@@ -2,27 +2,27 @@ import type { PlayerExport } from './player-import';
 import { scoreRole, type RoleProfile } from './player-analysis';
 import { resolveSquadLineup, type SquadSolution } from './squad-optimizer';
 
-const TAKERS = {
-  corner: { id: 'corner-taker', title: 'Corner taker', slot: 'SP', demands: { corners: 5, technique: 2, crossing: 2 } },
-  freeKick: { id: 'free-kick-taker', title: 'Free-kick taker', slot: 'SP', demands: { freeKickTaking: 5, technique: 2, composure: 2 } },
-  throwIn: { id: 'throw-in-taker', title: 'Throw-in taker', slot: 'SP', demands: { longThrows: 5, technique: 2, decisions: 2 } }
-} as const satisfies Record<string, RoleProfile>;
-const AERIAL: RoleProfile = { id: 'aerial-target', title: 'Aerial target', slot: 'SP', demands: { jumpingReach: 4, heading: 4, strength: 2, offTheBall: 2 } };
-const COVER: RoleProfile = { id: 'counter-cover', title: 'Counterattack cover', slot: 'SP', demands: { positioning: 4, anticipation: 3, pace: 2, tackling: 2 } };
-const MARKER: RoleProfile = { id: 'aerial-marker', title: 'Aerial marker', slot: 'SP', demands: { jumpingReach: 4, marking: 4, heading: 3, concentration: 2 } };
-const SCREEN: RoleProfile = { id: 'defensive-screen', title: 'Defensive screen', slot: 'SP', demands: { positioning: 4, decisions: 3, anticipation: 3, concentration: 2 } };
-const OUTLET: RoleProfile = { id: 'counter-outlet', title: 'Counterattack outlet', slot: 'SP', demands: { pace: 4, firstTouch: 3, offTheBall: 2, acceleration: 2 } };
-const RECEIVER: RoleProfile = { id: 'short-receiver', title: 'Short receiver', slot: 'SP', demands: { firstTouch: 4, passing: 3, decisions: 3, balance: 2 } };
+import catalogue from './set-piece-roles.json' with { type: 'json' };
 
+export type SetPieceRoutine = keyof typeof catalogue.routines;
+const specialistRole = (id: keyof typeof catalogue.roles): RoleProfile => {
+  const {title, demands} = catalogue.roles[id];
+  return {id,title,slot:'SP',demands:Object.fromEntries(demands)};
+};
+const routine = (id: SetPieceRoutine) => {
+  const {label,roles}=catalogue.routines[id];
+  return {label,roles:roles.map(role=>specialistRole(role as keyof typeof catalogue.roles))};
+};
 export const SET_PIECE_ROUTINES = {
-  'corner-attack': { label: 'Attacking corner', roles: [TAKERS.corner, AERIAL, COVER] },
-  'free-kick-attack': { label: 'Attacking free kick', roles: [TAKERS.freeKick, AERIAL, COVER] },
-  'throw-in-attack': { label: 'Attacking throw-in', roles: [TAKERS.throwIn, RECEIVER, COVER] },
-  'corner-defend': { label: 'Defending corner', roles: [MARKER, SCREEN, OUTLET] },
-  'free-kick-defend': { label: 'Defending free kick', roles: [MARKER, SCREEN, OUTLET] },
-  'throw-in-defend': { label: 'Defending throw-in', roles: [MARKER, SCREEN, OUTLET] }
-} as const;
-export type SetPieceRoutine = keyof typeof SET_PIECE_ROUTINES;
+  'corner-attack':routine('corner-attack'),
+  'free-kick-attack':routine('free-kick-attack'),
+  'throw-in-attack':routine('throw-in-attack'),
+  'corner-defend':routine('corner-defend'),
+  'free-kick-defend':routine('free-kick-defend'),
+  'throw-in-defend':routine('throw-in-defend')
+} satisfies Record<SetPieceRoutine,ReturnType<typeof routine>>;
+
+export type SetPiecePlan = NonNullable<ReturnType<typeof planSetPieceRoles>>;
 
 type Candidate = { readonly playerId: string; readonly name: string; readonly score: number;
   readonly evidence: ReturnType<typeof scoreRole>['evidence'] };

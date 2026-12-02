@@ -18,7 +18,7 @@ const { evaluatePlayerRca, FM2013_ADVISORY_COEFFICIENTS, FM2013_HISTORICAL_UNIVE
   await import('../packages/domain/src/rca-engine.ts');
 
 const { ATTRIBUTE_GROUP_BY_KEY } = await import('../packages/domain/src/rca-weights.ts');
-const modelFiles = ['rca-engine.ts','rca-editions.ts','rca-weights.ts','rca-diagnostics.ts','rca-types.ts'];
+const modelFiles = ['rca-engine.ts','rca-editions.ts','rca-weights.ts','rca-model.json','rca-diagnostics.ts','rca-types.ts'];
 const modelSourceSha256 = createHash('sha256').update(modelFiles.map(name =>
   name + '\n' + readFileSync(new URL(name, domain), 'utf8').replace(/\r\n/g, '\n')
 ).join('\n')).digest('hex');

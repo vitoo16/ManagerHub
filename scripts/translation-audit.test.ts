@@ -13,7 +13,15 @@ import matchdayVi from '../apps/web/src/i18n/matchday-vi';
 
 import briefingVi from '../apps/web/src/i18n/staff-briefing-vi';
 
-const bundles = [vi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
+import nativeDesktopVi from '../apps/web/src/i18n/native-desktop-vi';
+
+import playerArchiveVi from '../apps/web/src/i18n/player-archive-vi';
+
+import historicalArchiveVi from '../apps/web/src/i18n/historical-archive-vi';
+
+import artifactBackupVi from '../apps/web/src/i18n/artifact-backup-vi';
+
+const bundles = [vi,artifactBackupVi,historicalArchiveVi, nativeDesktopVi, playerArchiveVi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
 const vietnamese = Object.assign({}, ...bundles);
 
 type KeyUse = { key: string; file: string; line: number };

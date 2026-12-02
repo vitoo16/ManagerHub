@@ -1,24 +1,8 @@
-import { resolveSquadLineup, type SquadConstraints, type SquadSolution, type FormationId } from './squad-optimizer';
+import { resolveSquadLineup, type SquadSolution } from './squad-optimizer';
 import type { PlayerExport } from './player-import';
 
-export type SquadPlanKey = 'A' | 'B';
-
-export interface SquadPlanConfig extends SquadConstraints {
-  readonly formation: FormationId;
-  readonly lockedSlots: Readonly<Record<string,string>>;
-  readonly excludedPlayerIds: readonly string[];
-}
-
-export type SquadPlans = Readonly<Record<SquadPlanKey, SquadPlanConfig>>;
-
-/** Separate copies, never a shared mutable lock/exclusion collection. */
-export function createDefaultSquadPlans(): SquadPlans {
-  const create = (): SquadPlanConfig => ({
-    formation:'4-3-3',lockedSlots:{},excludedPlayerIds:[]
-  });
-  return {A:create(),B:create()};
-}
-
+import type { SquadPlanConfig } from './squad-plan-state';
+export { createDefaultSquadPlans, type SquadPlanKey, type SquadPlanConfig, type SquadPlans } from './squad-plan-state';
 
 /** Resolve an XI against both its roster and the explicit plan that produced it. */
 export function resolvePlanLineup(roster: readonly PlayerExport[], plan: SquadPlanConfig, solution: SquadSolution | null) {

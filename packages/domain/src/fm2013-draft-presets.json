@@ -1,0 +1,123 @@
+{
+  "inspire_morale": {
+    "target": "player",
+    "label": "Inspire morale",
+    "rules": [
+      {"field": "morale", "op": "set", "value": 20},
+      {"field": "hiddenPlaying.consistency", "op": "set", "value": 20},
+      {"field": "hiddenPlaying.importantMatches", "op": "set", "value": 20},
+      {"field": "hiddenPlaying.injuryProneness", "op": "set", "value": 1}
+    ]
+  },
+  "match_ca_to_pa": {
+    "target": "player",
+    "label": "Match CA to PA",
+    "when": {"field": "potentialAbility", "min": 1, "max": 200},
+    "rules": [
+      {"field": "actualCa", "op": "copy", "from": "potentialAbility"}
+    ]
+  },
+  "wonderkid_pa_200": {
+    "target": "player",
+    "label": "Wonderkid (PA 200)",
+    "when": {"field": "potentialAbility", "min": 1},
+    "rules": [
+      {"field": "potentialAbility", "op": "raise", "value": 200},
+      {"field": "actualCa", "op": "raise", "value": 155},
+      {"field": "attributes.determination", "op": "set", "value": 20},
+      {"field": "attributes.naturalFitness", "op": "set", "value": 19},
+      {"field": "attributes.workRate", "op": "set", "value": 18},
+      {"field": "personality.ambition", "op": "set", "value": 20},
+      {"field": "personality.professionalism", "op": "set", "value": 20}
+    ]
+  },
+  "perfect_model_professional": {
+    "target": "player",
+    "label": "Model Professional",
+    "rules": [
+      {"field": "attributes.determination", "op": "set", "value": 20},
+      {"field": "attributes.leadership", "op": "set", "value": 18},
+      {"field": "attributes.teamwork", "op": "set", "value": 19},
+      {"field": "attributes.workRate", "op": "set", "value": 19},
+      {"field": "hiddenPlaying.consistency", "op": "set", "value": 20},
+      {"field": "hiddenPlaying.importantMatches", "op": "set", "value": 20},
+      {"field": "hiddenPlaying.dirtiness", "op": "set", "value": 1},
+      {"field": "hiddenPlaying.injuryProneness", "op": "set", "value": 1},
+      {"field": "personality.adaptability", "op": "set", "value": 20},
+      {"field": "personality.ambition", "op": "set", "value": 20},
+      {"field": "personality.loyalty", "op": "set", "value": 20},
+      {"field": "personality.pressure", "op": "set", "value": 20},
+      {"field": "personality.professionalism", "op": "set", "value": 20},
+      {"field": "personality.sportsmanship", "op": "set", "value": 20},
+      {"field": "personality.temperament", "op": "set", "value": 20},
+      {"field": "personality.controversy", "op": "set", "value": 1}
+    ]
+  },
+  "natural_all_positions": {
+    "target": "player",
+    "label": "All positions 20",
+    "rules": [
+      {"field": "positions.GK", "op": "set", "value": 20, "when": {"field": "positions.GK", "min": 15}},
+      {"field": "positions.SW", "op": "set", "value": 20},
+      {"field": "positions.DL", "op": "set", "value": 20},
+      {"field": "positions.DC", "op": "set", "value": 20},
+      {"field": "positions.DR", "op": "set", "value": 20},
+      {"field": "positions.DM", "op": "set", "value": 20},
+      {"field": "positions.ML", "op": "set", "value": 20},
+      {"field": "positions.MC", "op": "set", "value": 20},
+      {"field": "positions.MR", "op": "set", "value": 20},
+      {"field": "positions.AML", "op": "set", "value": 20},
+      {"field": "positions.AMC", "op": "set", "value": 20},
+      {"field": "positions.AMR", "op": "set", "value": 20},
+      {"field": "positions.ST", "op": "set", "value": 20},
+      {"field": "positions.WBL", "op": "set", "value": 20},
+      {"field": "positions.WBR", "op": "set", "value": 20},
+      {"field": "leftFoot", "op": "set", "value": 20},
+      {"field": "rightFoot", "op": "set", "value": 20},
+      {"field": "hiddenPlaying.versatility", "op": "set", "value": 20}
+    ]
+  },
+  "extend_contract_5y": {
+    "target": "player",
+    "label": "Extend contract +5y",
+    "rules": [
+      {"field": "contractExpiresAt", "op": "extend", "years": 5}
+    ]
+  },
+  "inspire_team": {
+    "target": "squad",
+    "label": "Inspire squad",
+    "rules": [
+      {"field": "morale", "op": "set", "value": 20}
+    ]
+  },
+  "heal_fitness_morale_team": {
+    "target": "squad",
+    "label": "Heal & max fitness squad",
+    "rules": [
+      {"field": "morale", "op": "set", "value": 20},
+      {"field": "attributes.stamina", "op": "raise", "value": 18},
+      {"field": "attributes.naturalFitness", "op": "raise", "value": 18},
+      {"field": "hiddenPlaying.injuryProneness", "op": "set", "value": 1}
+    ]
+  },
+  "match_squad_ca_pa": {
+    "target": "squad",
+    "label": "Match squad CA to PA",
+    "use": "match_ca_to_pa"
+  },
+  "boost_finances_facilities": {
+    "target": "club",
+    "label": "Max facilities & £250M balance",
+    "rules": [
+      {"field": "trainingFacilities", "op": "raise", "value": 20},
+      {"field": "youthFacilities", "op": "raise", "value": 20},
+      {"field": "youthCoaching", "op": "raise", "value": 20},
+      {"field": "youthRecruitment", "op": "raise", "value": 20},
+      {"field": "balanceGbp", "op": "raise", "value": 250000000},
+      {"field": "transferBudgetGbp", "op": "raise", "value": 150000000},
+      {"field": "transferBudgetSeasonGbp", "op": "raise", "value": 150000000},
+      {"field": "weeklyWageBudgetGbp", "op": "raise", "value": 3500000}
+    ]
+  }
+}

@@ -57,6 +57,23 @@ export function buildLeadershipCandidates(roster: readonly PlayerExport[], solut
     leadership: observedAttribute(player.attributes.leadership), teamwork: observedAttribute(player.attributes.teamwork)
   }));
   const candidates = rows.filter(row => row.leadership !== null && row.teamwork !== null).sort((a, b) =>
-    b.leadership! - a.leadership! || b.teamwork! - a.teamwork! || a.id.localeCompare(b.id, 'en'));
+    b.leadership! - a.leadership! || b.teamwork! - a.teamwork! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { rows, candidates, missing: rows.length - candidates.length };
+}
+
+export const OPPONENT_LIMIT = 24;
+export interface OpponentClub { uid: number; fullName: string; shortName: string; playerCount: number }
+
+/** Deterministic bounded name search, identical for browser and native sources. */
+export function searchOpponentClubs(clubs: readonly OpponentClub[], managed: number, query: string): OpponentClub[] {
+  const needle=query.trim().toLowerCase();
+  if ([...needle].length < 2 || [...query].length > 128) return [];
+  const matches: OpponentClub[]=[];
+  for (const {uid,fullName,shortName,playerCount} of clubs) {
+    if (uid===managed || playerCount===0 || ![fullName,shortName].some(name=>name.toLowerCase().includes(needle))) continue;
+    matches.push({uid,fullName,shortName,playerCount});
+    matches.sort((a,b)=>a.uid-b.uid);
+    if(matches.length>OPPONENT_LIMIT)matches.pop();
+  }
+  return matches;
 }

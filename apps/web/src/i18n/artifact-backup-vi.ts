@@ -1,0 +1,20 @@
+export default {
+  'Artifact backup': 'Sao lưu dữ liệu người dùng',
+  'Back up saved assumptions, not current edits or game data. Import checks the exact source and never replaces a different saved record.': 'Sao lưu dữ liệu đã lưu, không phải chỉnh sửa hiện tại hay dữ liệu trò chơi. Nhập kiểm tra đúng nguồn và không ghi đè bản ghi khác.',
+  'Export artifact backup': 'Xuất bản sao lưu',
+  'Choose artifact backup': 'Chọn bản sao lưu',
+  'No saved artifact to back up. Save it locally first.': 'Chưa có dữ liệu để sao lưu. Hãy lưu cục bộ trước.',
+  'Artifact backup prepared.': 'Đã chuẩn bị tệp sao lưu.',
+  'Could not export the artifact backup. Saved data is unchanged.': 'Không thể xuất bản sao lưu. Dữ liệu đã lưu không thay đổi.',
+  'Backup rejected. Select a valid backup for this exact source and scope.': 'Bản sao lưu bị từ chối. Chọn bản sao lưu hợp lệ cho đúng nguồn và phạm vi.',
+  'Backup verified. One saved record can be imported.': 'Đã xác minh bản sao lưu. Có thể nhập một bản ghi.',
+  'This saved record already exists; nothing needs to change.': 'Bản ghi này đã tồn tại; không cần thay đổi.',
+  'A different saved record already exists. Nothing will be overwritten.': 'Đã có bản ghi khác. Không ghi đè dữ liệu.',
+  'Backup imported. Use Restore to apply it to the current workspace.': 'Đã nhập bản sao lưu. Dùng Khôi phục để áp dụng vào không gian làm việc hiện tại.',
+  'Could not import the backup. Saved data was not replaced; review the library again.': 'Không thể nhập bản sao lưu. Dữ liệu đã lưu không bị thay thế; hãy kiểm tra lại thư viện.',
+  'Confirm backup import': 'Xác nhận nhập bản sao lưu',
+  'Backup saved at: {{timestamp}}': 'Bản ghi lưu lúc: {{timestamp}}',
+  'Close backup preview': 'Đóng xem trước bản sao lưu',
+  'Export all saved scenarios': 'Xuất toàn bộ kịch bản đã lưu',
+  'Could not export the development backup. Saved scenarios are unchanged.': 'Không thể xuất bản sao lưu phát triển. Các kịch bản đã lưu không thay đổi.'
+} as const;

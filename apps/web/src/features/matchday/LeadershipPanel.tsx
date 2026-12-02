@@ -2,14 +2,26 @@ import { SavedWorkbenchControls } from '../SavedWorkbenchControls';
 import type { GetFootballWorkbenchBinding } from '../useFootballWorkbenchBinding';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { buildLeadershipCandidates, type PlayerExport, type SquadSolution } from '@managerhub/domain';
+import { buildLeadershipCandidates, type PlayerExport, type SquadPlanConfig, type SquadSolution } from '@managerhub/domain';
 import { Button } from '@managerhub/ui';
+import type { NativeSourceSelection } from '../native-desktop/native-contract';
+import { useNativeMatchday } from '../native-desktop/useNativeMatchday';
+import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 
-export function LeadershipPanel({ roster, solution, binding }: { readonly roster: readonly PlayerExport[]; readonly solution: SquadSolution | null; readonly binding: GetFootballWorkbenchBinding }) {
+type Props={readonly solution:SquadSolution|null}&
+  ({readonly roster:readonly PlayerExport[];readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean;readonly plan:SquadPlanConfig});
+export function LeadershipPanel(props:Props) {
+  const {solution}=props;
+  const roster='roster' in props?props.roster:undefined;
+  const native='native' in props?props.native:undefined;
   const { t } = useTranslation();
-  const report = useMemo(() => buildLeadershipCandidates(roster, solution), [roster, solution]);
+  const web = useMemo(() => roster?buildLeadershipCandidates(roster, solution):null, [roster, solution]);
+  const remote=useNativeMatchday<'leadership'>(native,'native' in props&&props.visible&&solution?.complete
+    ?{request:{kind:'leadership',plan:props.plan},baseline:solution}:null);
+  const report=web??remote.data;
   const [captain, setCaptain] = useState('');
   const [vice, setVice] = useState('');
+  if (remote.loading||remote.error) return <NativeScoutStatus {...remote} message="Calculating native matchday report…"/>;
   if (!report) return <p role="status">{t('A complete starting eleven is required.')}</p>;
   const rows = [...report.candidates, ...report.rows.filter(row => row.leadership === null || row.teamwork === null)];
   const suggestedCaptain = report.candidates[0]?.id ?? '';
@@ -28,10 +40,10 @@ export function LeadershipPanel({ roster, solution, binding }: { readonly roster
       </select></label>
     </div>
     <Button type="button" disabled={!captain && !vice} onClick={() => { setCaptain(''); setVice(''); }}>{t('Reset recommendations')}</Button>
-    <SavedWorkbenchControls binding={binding} kind="leadership" value={{ captainId: currentCaptain, viceId: currentVice }}
-      canSave={report.candidates.length > 0} onRestore={value => { setCaptain(value.captainId); setVice(value.viceId); }}/>
+    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="leadership" value={{ captainId: currentCaptain, viceId: currentVice }}
+      canSave={report.candidates.length > 0} onRestore={value => { setCaptain(value.captainId); setVice(value.viceId); }}/>}
     <p>{t('Missing leadership inputs')}: {report.missing}</p>
-    <div className="editor-diff-wrap"><table className="compare-table" aria-label={t('Leadership candidates')}>
+    <div className="editor-diff-wrap" tabIndex={0} role="region" aria-label={t('Leadership candidates')}><table className="compare-table matchday-leadership-table" aria-label={t('Leadership candidates')}>
       <thead><tr><th scope="col">{t('Name')}</th><th scope="col">{t('Position')}</th><th scope="col">{t('Age')}</th><th scope="col">{t('Leadership')}</th><th scope="col">{t('Teamwork')}</th><th scope="col">{t('Proposed role')}</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}><th scope="row">{row.name}</th><td>{row.slot}</td><td>{row.age ?? '—'}</td><td>{row.leadership ?? '—'}</td><td>{row.teamwork ?? '—'}</td><td>{row.id === currentCaptain ? t('Captain') : row.id === currentVice ? t('Vice captain') : '—'}</td></tr>)}</tbody>
     </table></div>

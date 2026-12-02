@@ -42,6 +42,7 @@ if (profile === 'release' && !startingGit.clean) {
 }
 const initialConfigSha256 = digest('ci/local-pipeline.json');
 const initialLockSha256 = digest('package-lock.json');
+const initialNativeInputs = Object.fromEntries((config.nativeInputs ?? []).map(path => [path, digest(path)]));
 const directory = join(root, '.local-ci');
 const lock = join(directory, 'running.lock');
 mkdirSync(directory, { recursive: true });
@@ -54,10 +55,10 @@ const runDir = join(directory, 'runs', stamp + '-' + profile);
 mkdirSync(runDir, { recursive: true });
 const report = {
   repository: config.repository, profile, startedAt: new Date().toISOString(),
-  finishedAt: null, success: false, acceptanceEligible: false, node: process.version,
+  finishedAt: null, success: false, acceptanceEligible: false, node: process.version, platform: process.platform,
   source: { gitHead: startingGit.head, branch: startingGit.branch, cleanAtStart: startingGit.clean,
     cleanAtEnd: null, sameGitHeadAtEnd: null, sameBranchAtEnd: null,
-    ciConfigSha256: initialConfigSha256, packageLockSha256: initialLockSha256,
+    ciConfigSha256: initialConfigSha256, packageLockSha256: initialLockSha256, nativeInputSha256: initialNativeInputs,
     sameInputsAtEnd: null },
   stages: stages.map((stage) => ({ id: stage.id, status: 'not-run' })),
 };
@@ -119,7 +120,8 @@ async function main() {
       report.source.sameGitHeadAtEnd = endingGit.head === startingGit.head;
       report.source.sameBranchAtEnd = endingGit.branch === startingGit.branch;
       report.source.sameInputsAtEnd = digest('ci/local-pipeline.json') === initialConfigSha256 &&
-        digest('package-lock.json') === initialLockSha256;
+        digest('package-lock.json') === initialLockSha256 &&
+        Object.entries(initialNativeInputs).every(([path, hash]) => digest(path) === hash);
     } catch {
       report.sourceError = 'Git or input identity unavailable after execution';
       failed = true;

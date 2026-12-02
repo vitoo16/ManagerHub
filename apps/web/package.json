@@ -9,15 +9,16 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
-    "@managerhub/domain": "*",
-    "@managerhub/ui": "*",
-    "@managerhub/motion": "*",
     "@gsap/react": "2.1.2",
+    "@managerhub/domain": "*",
+    "@managerhub/motion": "*",
+    "@managerhub/storage": "*",
+    "@managerhub/ui": "*",
+    "@tauri-apps/api": "2.13.0",
     "gsap": "3.15.0",
+    "i18next": "26.4.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "@managerhub/storage": "*",
-    "i18next": "26.4.3",
     "react-i18next": "17.0.15"
   }
 }

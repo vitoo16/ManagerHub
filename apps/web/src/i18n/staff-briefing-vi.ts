@@ -1,4 +1,5 @@
 export default {
+  'Calculating native staff briefing…': 'Đang tổng hợp báo cáo ban huấn luyện…',
   'Assistant Manager': 'Trợ lý HLV', 'Head Scout': 'Trưởng tuyển trạch',
   'Development Coach': 'HLV phát triển', 'Sporting Director': 'Giám đốc thể thao',
   'Select one club in the active save for a staff briefing.': 'Chọn một CLB trong save đang mở để xem báo cáo ban huấn luyện.',

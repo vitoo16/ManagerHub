@@ -1,3 +1,5 @@
+import { proposePreset } from './draft-presets';
+import draftFields from '../fm2013-draft-fields.json' with { type: 'json' };
 import type { AttributeKey } from '../player-import';
 import { isoToSiDate } from './binary-reader';
 import { formatPositionSummary } from './game-db-parser';
@@ -144,13 +146,27 @@ function assertValidIsoDate(name: string, value: string): void {
   }
 }
 
-export const PLAYER_DRAFT_NUMBER_RANGES = {
-  actualCa: [1, 200], potentialAbility: [1, 200],
-  homeReputation: [1, 10_000], currentReputation: [1, 10_000], worldReputation: [1, 10_000],
-  morale: [1, 20], marketValueGbp: [0, 1_500_000_000], heightCm: [130, 225], weightKg: [45, 135],
-  leftFoot: [1, 20], rightFoot: [1, 20], intCaps: [0, 250], intGoals: [0, 250],
-  weeklyWageGbp: [0, 10_000_000], squadNumber: [1, 99]
-} as const;
+type ScalarRanges<T> = {
+  readonly [K in keyof T as K extends `${string}.${string}` ? never : T[K] extends { range: number[] } ? K : never]: readonly [number, number]
+};
+function scalarRanges<T extends Record<string, { range: number[] | null }>>(fields: T): ScalarRanges<T> {
+  return Object.fromEntries(Object.entries(fields)
+    .filter(([id, definition]) => !id.includes('.') && definition.range !== null)
+    .map(([id, definition]) => [id, definition.range])) as unknown as ScalarRanges<T>;
+}
+
+function validateNestedDraftNumbers(kind: 'player' | 'staff', group: string, values: object): void {
+  const fields: Readonly<Record<string, { range: readonly number[] | null }>> = draftFields[kind];
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) continue;
+    const field = group + '.' + key;
+    const range = Object.hasOwn(fields, field) ? fields[field]?.range : null;
+    if (!range) throw new FM2013DecodeError('INVALID_FILE', 'Unknown draft field "' + field + '".');
+    assertSafeInt(field, value, range[0]!, range[1]!);
+  }
+}
+
+export const PLAYER_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.player);
 
 export type PlayerDraftNumberKey = keyof typeof PLAYER_DRAFT_NUMBER_RANGES;
 
@@ -189,35 +205,23 @@ export function validatePlayerDraftPatch(patch: PlayerDraftPatch, base?: Decoded
     assertValidIsoDate('contractExpiresAt', patch.contractExpiresAt);
   }
   if (patch.positions) {
-    for (const [k, v] of Object.entries(patch.positions)) {
-      if (v !== undefined) assertSafeInt(`positions.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'positions', patch.positions);
   }
   if (patch.attributes) {
-    for (const [k, v] of Object.entries(patch.attributes)) {
-      if (v !== undefined) assertSafeInt(`attributes.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'attributes', patch.attributes);
   }
   if (patch.hiddenPlaying) {
-    for (const [k, v] of Object.entries(patch.hiddenPlaying)) {
-      if (v !== undefined) assertSafeInt(`hiddenPlaying.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'hiddenPlaying', patch.hiddenPlaying);
   }
   if (patch.personality) {
     if (base && !base.personality) {
       throw new FM2013DecodeError('INVALID_FILE', 'Player does not have an editable PERSON_DATA personality record.');
     }
-    for (const [k, v] of Object.entries(patch.personality)) {
-      if (v !== undefined) assertSafeInt(`personality.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('player', 'personality', patch.personality);
   }
 }
 
-export const STAFF_DRAFT_NUMBER_RANGES = {
-  staffCa: [1, 200], staffPa: [1, 200], homeReputation: [1, 10_000],
-  currentReputation: [1, 10_000], worldReputation: [1, 10_000],
-  weeklyWageGbp: [0, 10_000_000]
-} as const;
+export const STAFF_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.staff);
 export type StaffDraftNumberKey = keyof typeof STAFF_DRAFT_NUMBER_RANGES;
 
 export function readStaffDraftNumber(staff: DecodedSaveStaff, key: StaffDraftNumberKey): number | null {
@@ -245,18 +249,11 @@ export function validateStaffDraftPatch(patch: StaffDraftPatch, base?: DecodedSa
     if (base && !base.attributes) {
       throw new FM2013DecodeError('INVALID_FILE', 'Staff member has no NON_PLAYING_DATA record to edit.');
     }
-    for (const [k, v] of Object.entries(patch.attributes)) {
-      if (v !== undefined) assertSafeInt(`staff.attributes.${k}`, v, 1, 20);
-    }
+    validateNestedDraftNumbers('staff', 'attributes', patch.attributes);
   }
 }
 
-export const CLUB_DRAFT_NUMBER_RANGES = {
-  balanceGbp: [-1_000_000_000, 1_500_000_000], transferBudgetGbp: [0, 1_500_000_000],
-  transferBudgetSeasonGbp: [0, 1_500_000_000], weeklyWageBudgetGbp: [0, 50_000_000],
-  trainingFacilities: [1, 20], youthFacilities: [1, 20], youthCoaching: [1, 20],
-  youthRecruitment: [1, 20], yearFounded: [1800, 2100]
-} as const;
+export const CLUB_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.club);
 export type ClubDraftNumberKey = keyof typeof CLUB_DRAFT_NUMBER_RANGES;
 
 export function readClubDraftNumber(club: DecodedSaveClub, key: ClubDraftNumberKey): number | null {
@@ -278,9 +275,7 @@ export function validateClubDraftPatch(patch: ClubDraftPatch, base?: DecodedSave
   }
 }
 
-export const STADIUM_DRAFT_NUMBER_RANGES = {
-  capacity: [100, 500_000], seatingCapacity: [0, 500_000], expansionCapacity: [0, 500_000]
-} as const;
+export const STADIUM_DRAFT_NUMBER_RANGES = scalarRanges(draftFields.stadium);
 export type StadiumDraftNumberKey = keyof typeof STADIUM_DRAFT_NUMBER_RANGES;
 
 export function validateStadiumDraftPatch(patch: StadiumDraftPatch): void {
@@ -863,71 +858,33 @@ export function summarizeDraftChanges(
 
 // --- FMRTE 13 Presets & Mass Edit Builders ---
 
-export function buildPlayerPresetPatch(
-  player: DecodedSavePlayer,
-  preset: PlayerPresetKind,
-  gameDateIso: string | null = null
-): PlayerDraftPatch {
-  switch (preset) {
-    case 'inspire_morale':
-      return {
-        ...(player.morale == null ? {} : { morale: 20 }),
-        hiddenPlaying: { consistency: 20, importantMatches: 20, injuryProneness: 1 }
-      };
-    case 'match_ca_to_pa': {
-      return player.potentialAbility >= 1 && player.potentialAbility <= 200
-        ? { actualCa: player.potentialAbility } : {};
-    }
-    case 'wonderkid_pa_200':
-      if (player.potentialAbility < 1) return {};
-      return {
-        ...(player.potentialAbility < 200 ? { potentialAbility: 200 } : {}),
-        ...(player.actualCa < 155 ? { actualCa: 155 } : {}),
-        attributes: { determination: 20, naturalFitness: 19, workRate: 18 },
-        ...(player.personality ? { personality: { ambition: 20, professionalism: 20 } } : {})
-      };
-    case 'perfect_model_professional':
-      return {
-        attributes: { determination: 20, leadership: 18, teamwork: 19, workRate: 19 },
-        hiddenPlaying: { consistency: 20, importantMatches: 20, dirtiness: 1, injuryProneness: 1 },
-        ...(player.personality
-          ? {
-              personality: {
-                adaptability: 20,
-                ambition: 20,
-                loyalty: 20,
-                pressure: 20,
-                professionalism: 20,
-                sportsmanship: 20,
-                temperament: 20,
-                controversy: 1
-              }
-            }
-          : {})
-      };
-    case 'natural_all_positions':
-      return {
-        positions: {
-          ...(player.positions.GK >= 15 ? { GK: 20 } : {}),
-          SW: 20, DL: 20, DC: 20, DR: 20, DM: 20,
-          ML: 20, MC: 20, MR: 20, AML: 20, AMC: 20, AMR: 20,
-          ST: 20, WBL: 20, WBR: 20
-        },
-        leftFoot: 20,
-        rightFoot: 20,
-        hiddenPlaying: { versatility: 20 }
-      };
-    case 'extend_contract_5y': {
-      const expiry = player.contract?.expiresAt;
-      if (!expiry || !isoToSiDate(expiry)) return {};
-      const anchor = gameDateIso && isoToSiDate(gameDateIso) && gameDateIso > expiry ? gameDateIso : expiry;
-      const year = Number(anchor.slice(0, 4)) + 5;
-      const monthDay = anchor.slice(4);
-      let next = `${year}${monthDay}`;
-      if (monthDay === '-02-29' && !isoToSiDate(next)) next = `${year}-02-28`;
-      return isoToSiDate(next) ? { contractExpiresAt: next } : {};
-    }
+function readPresetPlayer(player: DecodedSavePlayer, field: string): number | string | null | undefined {
+  if (field === 'contractExpiresAt') return player.contract?.expiresAt;
+  if (Object.hasOwn(PLAYER_DRAFT_NUMBER_RANGES, field)) return readPlayerDraftNumber(player, field as PlayerDraftNumberKey);
+  const [group, key] = field.split('.');
+  if (!key) return undefined;
+  switch (group) {
+    case 'positions': return player.positions[key as keyof DecodedPositionRatings];
+    case 'attributes': return player.attributes[key as AttributeKey];
+    case 'hiddenPlaying': return player.hiddenPlaying[key as keyof DecodedHiddenPlayingAttributes];
+    case 'personality': return player.personality?.[key as keyof DecodedPersonalityAttributes];
   }
+}
+
+function playerPresetPatch(player: DecodedSavePlayer, id: PlayerPresetKind | ClubSquadPresetKind, gameDate: string | null): PlayerDraftPatch {
+  const patch: Record<string, number | string | Record<string, number | string>> = {};
+  for (const [field, value] of proposePreset(id, field => readPresetPlayer(player, field), gameDate)) {
+    const [group, key] = field.split('.');
+    if (key && group) {
+      const nested = patch[group];
+      patch[group] = { ...(typeof nested === 'object' ? nested : {}), [key]: value };
+    } else patch[field] = value;
+  }
+  return patch as PlayerDraftPatch;
+}
+
+export function buildPlayerPresetPatch(player: DecodedSavePlayer, preset: PlayerPresetKind, gameDateIso: string | null = null): PlayerDraftPatch {
+  return playerPresetPatch(player, preset, gameDateIso);
 }
 
 export function buildClubSquadPresetOverlay(
@@ -938,54 +895,19 @@ export function buildClubSquadPresetOverlay(
 ): SaveDraftOverlay {
   const working = applyDraftOverlayToDatabase(baseDb, currentOverlay);
   const club = working.clubs.find(c => c.uid === clubUid);
-  if (!club) {
-    throw new FM2013DecodeError('INVALID_FILE', `Club UID ${clubUid} not found in active save.`);
-  }
-
+  if (!club) throw new FM2013DecodeError('INVALID_FILE', `Club UID ${clubUid} not found in active save.`);
   if (preset === 'boost_finances_facilities') {
-    const targets = {
-      trainingFacilities: 20, youthFacilities: 20, youthCoaching: 20, youthRecruitment: 20,
-      balanceGbp: 250_000_000, transferBudgetGbp: 150_000_000,
-      transferBudgetSeasonGbp: 150_000_000, weeklyWageBudgetGbp: 3_500_000
-    } satisfies Partial<Record<ClubDraftNumberKey, number>>;
-    const clubPatch: ClubDraftPatch = Object.fromEntries(
-      (Object.keys(targets) as (keyof typeof targets)[]).flatMap(key => {
-        const before = readClubDraftNumber(club, key);
-        return before !== null && before < targets[key] ? [[key, targets[key]]] : [];
-      })
-    );
-    if (Object.keys(clubPatch).length === 0) return currentOverlay;
-    return {
-      ...currentOverlay,
-      clubs: {
-        ...currentOverlay.clubs,
-        [clubUid]: { ...currentOverlay.clubs[clubUid], ...clubPatch }
-      }
-    };
+    const clubPatch: ClubDraftPatch = Object.fromEntries(proposePreset(preset, field => readClubDraftNumber(club, field as ClubDraftNumberKey)));
+    if (!Object.keys(clubPatch).length) return currentOverlay;
+    return { ...currentOverlay, clubs: { ...currentOverlay.clubs, [clubUid]: { ...currentOverlay.clubs[clubUid], ...clubPatch } } };
   }
-
   const nextPlayers: Record<number, PlayerDraftPatch> = { ...currentOverlay.players };
   for (const player of working.players) {
     if (player.clubUid !== clubUid) continue;
-    let delta: PlayerDraftPatch = {};
-    if (preset === 'inspire_team') {
-      delta = player.morale == null ? {} : { morale: 20 };
-    } else if (preset === 'heal_fitness_morale_team') {
-      delta = {
-        ...(player.morale == null ? {} : { morale: 20 }),
-        attributes: { stamina: Math.max(player.attributes.stamina, 18), naturalFitness: Math.max(player.attributes.naturalFitness, 18) },
-        hiddenPlaying: { injuryProneness: 1 }
-      };
-    } else if (preset === 'match_squad_ca_pa') {
-      delta = buildPlayerPresetPatch(player, 'match_ca_to_pa');
-    }
-    if (Object.keys(delta).length > 0) nextPlayers[player.uid] = mergePlayerPatch(nextPlayers[player.uid], delta);
+    const delta = playerPresetPatch(player, preset, working.source.gameDate);
+    if (Object.keys(delta).length) nextPlayers[player.uid] = mergePlayerPatch(nextPlayers[player.uid], delta);
   }
-
-  return {
-    ...currentOverlay,
-    players: nextPlayers
-  };
+  return { ...currentOverlay, players: nextPlayers };
 }
 
 export function buildMassEditPlayersOverlay(

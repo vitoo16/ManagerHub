@@ -4,10 +4,7 @@ import type { PlayerExport } from '@managerhub/domain';
 import { Surface } from '@managerhub/ui';
 import { POSITION_KEYS } from '../../player-attribute-fields';
 
-function formatCurrencyGbp(amount: number | null | undefined): string {
-  if (amount == null) return '—';
-  return `£${amount.toLocaleString()}`;
-}
+import { formatCurrencyGbp } from '../../format-save-values';
 
 function PlayerContractProfile({ player }: { player: PlayerExport }) {
   const { t } = useTranslation();

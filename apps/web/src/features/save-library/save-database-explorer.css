@@ -510,3 +510,25 @@
   padding-block: 4px;
   cursor: pointer;
 }
+
+.inspection-archive {
+  overflow-wrap: anywhere;
+}
+
+.inspection-archive__preview {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.inspection-archive p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.inspection-archive__preview .saved-decoded-library__list {
+  max-height: 280px;
+  overflow-y: auto;
+}

@@ -1,0 +1,323 @@
+//! Bounded, revision-bound reports on the shared native career. No writes.
+use super::{ActiveSelection, ReadMode, SelectionSession, SessionError};
+use managerhub_domain::{
+    matchday::{
+        Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
+        contingency_report, leadership_report,
+    },
+    squad::{Formation, Plan, Solution},
+    training::TrainingFocus,
+};
+use managerhub_fm_save::OpponentClub;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum MatchdayRequest {
+    Contingency {
+        plan: Plan,
+        absent_ids: Vec<String>,
+        strategy: Strategy,
+    },
+    Leadership {
+        plan: Plan,
+    },
+    Training {
+        plan: Plan,
+        benchmark: u8,
+    },
+    Review {
+        plan: Plan,
+        active: PlanKey,
+    },
+    Briefing {
+        plan: Plan,
+        active: PlanKey,
+        scenario: managerhub_domain::tactical::Scenario,
+    },
+    OpponentSearch {
+        query: String,
+    },
+    Opponent {
+        uid: i32,
+        formation: Formation,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+pub enum PlanKey {
+    A,
+    B,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IntendedStarter {
+    slot: String,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReviewContext {
+    source: &'static str,
+    file_name: String,
+    verification: &'static str,
+    edition: &'static str,
+    build: String,
+    save_date: Option<String>,
+    club_name: String,
+    plan: PlanKey,
+    formation: Formation,
+    intended_lineup: Vec<IntendedStarter>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Opposition {
+    club: OpponentClub,
+    solution: Solution,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum MatchdayData {
+    Contingency(Option<Box<Contingency>>),
+    Leadership(Option<Leadership>),
+    Training(Option<TrainingFocus>),
+    Review(Option<ReviewContext>),
+    Briefing(super::staff_briefing::StaffBriefing),
+    OpponentSearch(Vec<OpponentClub>),
+    Opponent(Box<Opposition>),
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionMatchday {
+    id: String,
+    mode: ReadMode,
+    club_uid: i32,
+    request: MatchdayRequest,
+    data: MatchdayData,
+}
+
+impl ActiveSelection {
+    fn matchday_baseline(&self, club: i32, plan: &Plan) -> Result<Solution, SessionError> {
+        self.validate_club_plan(club, plan)?;
+        let (_, _, mut solutions) =
+            self.evaluate_plans(Some(club), std::slice::from_ref(plan), &[])?;
+        solutions.pop().ok_or(SessionError::InvalidQuery)
+    }
+
+    fn matchday_contingency(
+        &self,
+        club: i32,
+        plan: &Plan,
+        absent_ids: &[String],
+        strategy: Strategy,
+    ) -> Result<Option<Box<Contingency>>, SessionError> {
+        if absent_ids.is_empty()
+            || absent_ids.len() > MAX_ABSENCES
+            || absent_ids
+                .iter()
+                .any(|id| id.len() > 24 || self.club_player_uid(club, id).is_none())
+            || absent_ids.iter().collect::<BTreeSet<_>>().len() != absent_ids.len()
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let alternate = contingency_plan(plan, &baseline, absent_ids, strategy)
+            .ok_or(SessionError::InvalidQuery)?;
+        let (_, _, mut solutions) = self.evaluate_plans(Some(club), &[alternate], &[])?;
+        let solution = solutions.pop().ok_or(SessionError::InvalidQuery)?;
+        Ok(Some(Box::new(contingency_report(
+            plan, &baseline, absent_ids, solution,
+        ))))
+    }
+
+    fn matchday_leadership(
+        &self,
+        club: i32,
+        plan: &Plan,
+    ) -> Result<Option<Leadership>, SessionError> {
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let mut rows = Vec::with_capacity(11);
+        for assignment in &baseline.lineup {
+            let uid = self
+                .club_player_uid(club, &assignment.player_id)
+                .ok_or(SessionError::InvalidQuery)?;
+            let football = self.football(uid).ok_or(SessionError::InvalidQuery)?;
+            rows.push(LeadershipRow::new(
+                assignment,
+                self.index.public_player_age(uid),
+                football.attribute("leadership"),
+                football.attribute("teamwork"),
+            ));
+        }
+        Ok(Some(leadership_report(rows)))
+    }
+    fn matchday_training(
+        &self,
+        club: i32,
+        plan: &Plan,
+        benchmark: u8,
+    ) -> Result<Option<TrainingFocus>, SessionError> {
+        if !(1..=20).contains(&benchmark) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let players = baseline
+            .lineup
+            .iter()
+            .map(|assignment| {
+                let uid = self.club_player_uid(club, &assignment.player_id)?;
+                let football = self.football(uid)?;
+                Some((assignment, uid, move |key: &str| football.attribute(key)))
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(SessionError::InvalidQuery)?;
+        TrainingFocus::build(benchmark, players)
+            .map(Some)
+            .ok_or(SessionError::InvalidQuery)
+    }
+
+    fn matchday_review(
+        &self,
+        club: i32,
+        plan: &Plan,
+        active: PlanKey,
+    ) -> Result<Option<ReviewContext>, SessionError> {
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let source = &self.selection.source;
+        let club_name = self
+            .selection
+            .context
+            .managed_club
+            .as_ref()
+            .ok_or(SessionError::InvalidQuery)?
+            .name
+            .clone();
+        Ok(Some(ReviewContext {
+            source: "decoded_save",
+            file_name: source.file_name.clone(),
+            verification: "provisional",
+            edition: "FM2013",
+            build: source
+                .summary
+                .as_ref()
+                .map(|summary| summary.game_version.trim())
+                .filter(|version| !version.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("game_db-0x{:x}", source.database.game_db_version)),
+            save_date: source
+                .summary
+                .as_ref()
+                .and_then(|summary| summary.game_date.clone())
+                .or_else(|| source.database.header_game_date.clone()),
+            club_name,
+            plan: active,
+            formation: plan.formation,
+            intended_lineup: baseline
+                .lineup
+                .iter()
+                .map(|row| IntendedStarter {
+                    slot: row.slot.label().to_owned(),
+                    name: row.name.clone(),
+                })
+                .collect(),
+        }))
+    }
+}
+
+impl SelectionSession {
+    pub fn matchday(
+        &self,
+        id: &str,
+        request: MatchdayRequest,
+    ) -> Result<SessionMatchday, SessionError> {
+        let active = self.active(id)?;
+        let club = active
+            .selection
+            .context
+            .managed_club
+            .as_ref()
+            .ok_or(SessionError::InvalidQuery)?
+            .uid;
+        let data = match &request {
+            MatchdayRequest::Contingency {
+                plan,
+                absent_ids,
+                strategy,
+            } => MatchdayData::Contingency(
+                active.matchday_contingency(club, plan, absent_ids, *strategy)?,
+            ),
+            MatchdayRequest::Leadership { plan } => {
+                MatchdayData::Leadership(active.matchday_leadership(club, plan)?)
+            }
+            MatchdayRequest::Training { plan, benchmark } => {
+                MatchdayData::Training(active.matchday_training(club, plan, *benchmark)?)
+            }
+            MatchdayRequest::Review { plan, active: key } => {
+                MatchdayData::Review(active.matchday_review(club, plan, *key)?)
+            }
+            MatchdayRequest::Briefing { plan, scenario, .. } => {
+                MatchdayData::Briefing(active.staff_briefing(club, plan, scenario)?)
+            }
+            MatchdayRequest::OpponentSearch { query } => {
+                if !(2..=128).contains(&query.trim().chars().count()) || query.chars().count() > 128
+                {
+                    return Err(SessionError::InvalidQuery);
+                }
+                MatchdayData::OpponentSearch(active.index.opponent_candidates(
+                    club,
+                    &query.trim().to_lowercase(),
+                    24,
+                ))
+            }
+            MatchdayRequest::Opponent { uid, formation } => {
+                let opponent = active
+                    .index
+                    .opponent_club(*uid)
+                    .filter(|row| row.uid != club)
+                    .ok_or(SessionError::InvalidQuery)?;
+                let plan = Plan {
+                    formation: *formation,
+                    locked_slots: Default::default(),
+                    excluded_player_ids: vec![],
+                };
+                // The browser dossier always uses the original Realism projection.
+                let (_, _, mut solutions) =
+                    active.evaluate_plans_projected(Some(*uid), &[plan], &[], true)?;
+                MatchdayData::Opponent(Box::new(Opposition {
+                    club: opponent,
+                    solution: solutions.pop().ok_or(SessionError::InvalidQuery)?,
+                }))
+            }
+        };
+        Ok(SessionMatchday {
+            id: id.to_owned(),
+            mode: active.selection.context.mode,
+            club_uid: club,
+            request,
+            data,
+        })
+    }
+}

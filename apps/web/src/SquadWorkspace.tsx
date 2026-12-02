@@ -139,7 +139,7 @@ function SquadWorkspaceView({
         dataset={dataset} plans={plans} active={active}
         onRestore={(nextPlans, nextActive) => { setPlans(nextPlans); setActive(nextActive); }}/>
       {solutions && <SquadReportActions dataset={dataset} solutions={solutions}/>}
-      <SquadControlBar formation={plan.formation} dataset={dataset} solution={solution} onChangeFormation={changeFormation}/>
+      <SquadControlBar formation={plan.formation} sourceName={dataset.fileName} playerCount={dataset.players.length} solution={solution} onChangeFormation={changeFormation}/>
       <SquadSummaryCards solution={solution} plan={plan} unknownPositions={unknownPositions}/>
 
       <SectionTabs<SquadSection> id={sectionId} label={t('Squad planner sections')}

@@ -36,20 +36,46 @@ export function normalizeMatchReviewInput(input: unknown): MatchReviewInput | nu
     intention: input.intention.trim(), observation, nextAdjustment: input.nextAdjustment.trim() };
 }
 
-/** User observations, not native event decoding. Retain missing values as null. */
-export function buildMatchReview(dataset: PlayerDataset, plan: SquadPlanConfig, active: SquadPlanKey,
-  solution: SquadSolution | null, input: MatchReviewInput) {
+export interface MatchReviewContext {
+  readonly source: PlayerDataset['source'];
+  readonly fileName: string;
+  readonly verification: NonNullable<PlayerDataset['saveVerification']>;
+  readonly edition: string | null;
+  readonly build: string | null;
+  readonly saveDate: string | null;
+  readonly clubName: string | null;
+  readonly plan: SquadPlanKey;
+  readonly formation: SquadPlanConfig['formation'];
+  readonly intendedLineup: readonly { readonly slot: string; readonly name: string }[];
+}
+
+/** Context is derived from the validated XI, never from manual notes. */
+export function buildMatchReviewContext(dataset: PlayerDataset, plan: SquadPlanConfig, active: SquadPlanKey,
+  solution: SquadSolution | null): MatchReviewContext | null {
   if (dataset.source === 'decoded_save' && (!dataset.saveId || dataset.clubFilterUid == null)) return null;
   const lineup = resolvePlanLineup(dataset.players, plan, solution);
-  const observations = normalizeMatchReviewInput(input);
-  if (!lineup || !observations) return null;
+  if (!lineup) return null;
   return {
     source: dataset.source, fileName: dataset.fileName, verification: dataset.saveVerification ?? 'provisional',
     edition: dataset.saveEdition ?? null, build: dataset.saveBuild ?? null, saveDate: dataset.saveGameDate ?? null,
     clubName: dataset.clubFilterName ?? null, plan: active, formation: plan.formation,
-    intendedLineup: lineup.map(({ assignment, player }) => ({ slot: assignment.slot.label, name: player.name })),
+    intendedLineup: lineup.map(({ assignment, player }) => ({ slot: assignment.slot.label, name: player.name }))
+  };
+}
+
+/** User observations, not native event decoding. Retain missing values as null. */
+export function buildMatchReviewFromContext(context: MatchReviewContext | null, input: MatchReviewInput) {
+  const observations = normalizeMatchReviewInput(input);
+  if (!context || !observations) return null;
+  return {
+    ...context,
     observations
   };
+}
+
+export function buildMatchReview(dataset: PlayerDataset, plan: SquadPlanConfig, active: SquadPlanKey,
+  solution: SquadSolution | null, input: MatchReviewInput) {
+  return buildMatchReviewFromContext(buildMatchReviewContext(dataset, plan, active, solution), input);
 }
 
 type MatchReview = NonNullable<ReturnType<typeof buildMatchReview>>;

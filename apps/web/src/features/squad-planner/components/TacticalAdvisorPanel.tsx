@@ -1,16 +1,14 @@
-import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { previewTacticalAlternatives, type RoleInteractionFinding, type SquadSolution, type TacticalDiagnosticId, type TacticalScenario } from '@managerhub/domain';
+import { type previewTacticalAlternatives, type RoleInteractionFinding, type TacticalDiagnosticId } from '@managerhub/domain';
 import { Button } from '@managerhub/ui';
 
-export function TacticalAdvisorPanel({ scenario, solution, busy, canUndo, undoAdjustment, applyAdjustment, applyRoleAdjustment }: {
-  readonly scenario: TacticalScenario; readonly solution: SquadSolution | null;
+export function TacticalAdvisorPanel({ report, busy, canUndo, undoAdjustment, applyAdjustment, applyRoleAdjustment }: {
+  readonly report: ReturnType<typeof previewTacticalAlternatives>;
   readonly busy: boolean; readonly canUndo: boolean; readonly undoAdjustment: () => void;
   readonly applyAdjustment: (id: TacticalDiagnosticId) => void;
   readonly applyRoleAdjustment: (finding: RoleInteractionFinding) => void;
 }) {
   const { t } = useTranslation();
-  const report = useMemo(() => previewTacticalAlternatives(scenario, solution), [scenario, solution]);
   return <section className="tactical-lab__diagnostics" aria-label={t('Tactical advisor')}>
     <h3>{t('Tactical advisor')}</h3>
     <p className="module-disclaimer">{t('Offline rule-based alternatives. Each adjustment is tested separately on the current drawn shape against both rule sets. Fewer cautions do not mean a higher chance of winning.')}</p>

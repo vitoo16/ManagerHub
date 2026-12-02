@@ -1,4 +1,11 @@
 export default {
+  'Previous browser data was not imported. Your current selections are unchanged.': 'Chưa nhập dữ liệu trình duyệt trước đây. Các lựa chọn hiện tại vẫn giữ nguyên.',
+  'A device record already exists. Restore it again; the previous browser data is unchanged.': 'Đã có bản lưu trên thiết bị. Hãy khôi phục lại; dữ liệu trình duyệt cũ vẫn giữ nguyên.',
+  'A previous browser record exists for this exact source. Copy it to native device storage? The old record stays unchanged.': 'Tìm thấy dữ liệu trước đây của đúng nguồn này. Sao chép sang bộ lưu trữ native trên thiết bị? Dữ liệu cũ vẫn giữ nguyên.',
+  'Could not save tactical scenarios. Check device storage.': 'Không lưu được phương án chiến thuật. Kiểm tra bộ lưu trữ thiết bị.',
+  'Could not save shortlist. Check device storage.': 'Không lưu được danh sách tuyển trạch. Kiểm tra bộ lưu trữ thiết bị.',
+  'Could not remove saved shortlist from device storage.': 'Không xóa được danh sách tuyển trạch đã lưu trên thiết bị.',
+
   "Set pieces": "Tình huống cố định",
   "Club planning": "Lập kế hoạch CLB",
   "Prioritize hypothetical growth": "Ưu tiên tăng chỉ số giả định",
@@ -19,8 +26,6 @@ export default {
   "Professional status code": "Mã trạng thái chuyên nghiệp",
   "Stadium editor sections": "Các mục chỉnh sửa sân vận động",
   "Seating cannot exceed total capacity. Reduce seating before reducing capacity.": "Số ghế không được vượt sức chứa. Hãy giảm số ghế trước khi giảm sức chứa.",
-  "Latitude": "Vĩ độ",
-  "Longitude": "Kinh độ",
   'Staff briefing': 'Báo cáo ban huấn luyện',
   'Tactical advisor': 'Cố vấn chiến thuật',
   'Offline rule-based alternatives. Each adjustment is tested separately on the current drawn shape against both rule sets. Fewer cautions do not mean a higher chance of winning.': 'Phương án theo quy tắc ngoại tuyến. Mỗi điều chỉnh được kiểm tra riêng trên sơ đồ hiện tại bằng cả hai bộ quy tắc. Ít cảnh báo hơn không đồng nghĩa dễ thắng hơn.',

@@ -1,0 +1,98 @@
+/* Shared native/browser club workbench, independent of the lazy Player Lab stylesheet. */
+.club-planning-panel {
+  min-width: 0;
+  padding: 16px;
+  gap: 12px;
+}
+.club-planning-panel > h3 {
+  font-size: 16px;
+  color: var(--text);
+  text-transform: none;
+}
+.club-planning-panel .module-disclaimer {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-sub);
+}
+.club-planning-panel .editor-profile-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: 8px;
+}
+.club-planning-panel .editor-profile-grid > div {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-up);
+}
+.club-planning-panel .editor-profile-grid dd {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.club-planning-panel .editor-field-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.club-planning-panel .editor-field > span { white-space: normal; overflow-wrap: anywhere; }
+.club-planning-panel .editor-field > select,
+.club-planning-panel .editor-field > input { min-width: 0; }
+.club-planning-panel .insight-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+  font-size: 13px;
+}
+.club-planning-panel .compare-table {
+  width: 100%;
+  min-width: 360px;
+  table-layout: auto;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.club-planning-panel .contract-runway-table { min-width: 520px; }
+.club-planning-panel .youth-pipeline-table { min-width: 800px; }
+.club-planning-panel .succession-table { min-width: 680px; }
+.club-planning-panel .compare-table th,
+.club-planning-panel .compare-table td {
+  text-align: start;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.club-planning-panel .compare-table th:first-child { width: auto; }
+.club-planning-panel .compare-table thead th {
+  color: var(--text-sub);
+  background: var(--surface-up);
+  position: sticky;
+  top: 0;
+}
+.club-planning-panel .compare-table tbody tr:last-child > * { border-bottom: 0; }
+.club-planning-panel .compare-table td { font-weight: 500; }
+.club-planning-panel .editor-diff-wrap { max-height: 360px; }
+.club-planning-panel .transfer-decisions-status {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-weight: 650;
+  font-size: 13px;
+}
+.club-planning-panel .transfer-decisions-status[data-status="exceeds"] {
+  border-inline-start: 3px solid var(--danger, #b24942);
+}
+@media (max-width: 680px) {
+  .club-planning-panel { padding: 12px; }
+  .club-planning-panel .editor-field-grid,
+  .club-planning-panel .editor-profile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .club-planning-panel .editor-profile-grid dd { font-size: 13px; }
+}
+@media (max-width: 370px) {
+  .club-planning-panel .editor-field-grid,
+  .club-planning-panel .editor-profile-grid { grid-template-columns: minmax(0, 1fr); }
+}

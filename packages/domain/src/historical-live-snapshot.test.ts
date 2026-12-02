@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import profile from './fm2013-live-profile.json' with { type: 'json' };
 import { LIVE_ATTRIBUTE_CATEGORIES, liveAttributeCategory, parseFm2013LiveCapture, type LiveSnapshotContext } from './live-snapshot';
+import {
+  assertHistoricalArchiveAddition, assertHistoricalArchiveCompanion, encodeHistoricalArchive,
+  historicalArchiveHeader, MAX_HISTORICAL_ARCHIVE_BYTES, portableHistoricalProjection, readHistoricalArchive,
+  verifyHistoricalArchive
+} from './historical-archive';
+import { localTextSha256 } from './local-content-hash';
 import { compareHistoricalObservations } from './historical-observation-comparison';
 import {
   alignEditorToSavedRealism, createHistoricalSnapshotRecord, isHistoricalSnapshotRecord, isHistoricalSnapshotSummary,
@@ -294,5 +300,47 @@ describe('historical evidence category registry', () => {
     expect(liveAttributeCategory('creativity')).toBe('mental');
     expect(liveAttributeCategory('leftFoot')).toBe('physical');
     expect(liveAttributeCategory('vision')).toBe('other');
+  });
+});
+
+describe('mode-isolated portable historical archive',()=>{
+  it('roundtrips exact projection bytes and requires the exact original redacted companion',async()=>{
+    const r=await portableHistoricalProjection(JSON.stringify(makeRecord('realism')),'realism',null);
+    const e=await portableHistoricalProjection(JSON.stringify(makeRecord('editor')),'editor',r.binding.sha256);
+    expect(await readHistoricalArchive(encodeHistoricalArchive(r),'realism')).toEqual(r);
+    expect(await readHistoricalArchive(encodeHistoricalArchive(e),'editor')).toEqual(e);
+    expect(()=>assertHistoricalArchiveCompanion(e,r)).not.toThrow();
+    expect(()=>assertHistoricalArchiveCompanion({...e,binding:{...e.binding,realismSha256:'0'.repeat(64)}},r)).toThrow('matching Realism');
+    expect(()=>assertHistoricalArchiveCompanion({...e,pairIdentity:'different'},r)).toThrow('matching Realism');
+    expect(JSON.parse(r.raw).snapshot.players[0].attributes.passing.value).toBeNull();
+  });
+  it('rejects cross-mode header, duplicate keys, hidden ratings and tampered checksums',async()=>{
+    const r=await portableHistoricalProjection(JSON.stringify(makeRecord('realism')),'realism',null);
+    const e=await portableHistoricalProjection(JSON.stringify(makeRecord('editor')),'editor',r.binding.sha256);
+    const raw=encodeHistoricalArchive(r);
+    expect(()=>historicalArchiveHeader(encodeHistoricalArchive(e).slice(0,256),'realism')).toThrow('another visibility mode');
+    await expect(readHistoricalArchive(encodeHistoricalArchive(e),'realism')).rejects.toThrow('another visibility mode');
+    await expect(readHistoricalArchive(raw.replace(r.binding.sha256,'0'.repeat(64)),'realism')).rejects.toThrow('Invalid');
+    await expect(readHistoricalArchive(raw.replace('archive.v1','archive.v2'),'realism')).rejects.toThrow('Invalid');
+    const duplicate=r.raw.replace('"value":null','"value":15,"value":null');
+    expect(duplicate).not.toBe(r.raw);
+    await expect(portableHistoricalProjection(duplicate,'realism',null)).rejects.toThrow('Invalid');
+    const hidden={...r,raw:r.raw.replace('"value":null','"value":15')};
+    hidden.binding={sha256:await localTextSha256(hidden.raw,MAX_HISTORICAL_ARCHIVE_BYTES),realismSha256:null};
+    await expect(readHistoricalArchive(encodeHistoricalArchive(hidden),'realism')).rejects.toThrow('Invalid');
+  });
+  it('refuses forged descriptor, collisions by source or ID, stale review and full capacity',async()=>{
+    const archive=await portableHistoricalProjection(JSON.stringify(makeRecord('realism')),'realism',null);
+    await expect(verifyHistoricalArchive({...archive,summary:{...archive.summary,fileName:'other.json'}})).rejects.toThrow('Invalid');
+    const source={...archive.summary,id:'different-id'};
+    const id={...archive.summary,sourceSha256:'b'.repeat(64)};
+    expect(()=>assertHistoricalArchiveAddition(archive,[source],[source])).toThrow('conflicting');
+    expect(()=>assertHistoricalArchiveAddition(archive,[id],[id])).toThrow('conflicting');
+    expect(()=>assertHistoricalArchiveAddition(archive,[],[source])).toThrow('changed');
+    const full=Array.from({length:10},(_,i)=>({...archive.summary,id:'other-'+i,sourceSha256:i.toString(16).repeat(64)}));
+    expect(()=>assertHistoricalArchiveAddition(archive,full,full)).toThrow('limit');
+  });
+  it('rejects an oversized envelope before parsing',async()=>{
+    await expect(readHistoricalArchive('x'.repeat(MAX_HISTORICAL_ARCHIVE_BYTES+1),'realism')).rejects.toThrow('limit');
   });
 });

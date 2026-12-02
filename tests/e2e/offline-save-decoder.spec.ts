@@ -156,11 +156,11 @@ test('complete offline FM2013 save workflow: decode, explore, Realism/Editor iso
   await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: /Save Library/ }).click();
   await expect(explorer).toBeVisible();
   await explorer.getByRole('button', { name: 'Save database on this browser' }).click();
-  await expect(page.locator('.saved-decoded-library')).toContainText('northbridge-career.fm');
+  await expect(page.getByRole('list', { name: 'Saved offline saves' })).toContainText('northbridge-career.fm');
 
   await page.reload();
-  await expect(page.locator('.saved-decoded-library')).toContainText('northbridge-career.fm');
-  await page.locator('.saved-decoded-library').getByRole('button', { name: 'Open save' }).click();
+  await expect(page.getByRole('list', { name: 'Saved offline saves' })).toContainText('northbridge-career.fm');
+  await page.getByRole('list', { name: 'Saved offline saves' }).getByRole('button', { name: 'Open save' }).click();
   await expect(page.locator('.save-db-explorer')).toContainText('northbridge-career.fm');
   await expect(page.locator('.save-db-explorer tbody')).toContainText('Owen Shaw');
 });
@@ -507,6 +507,9 @@ test('browser cache stores immutable source rather than dirty editor projection 
   await expect(toolbar).toBeVisible();
   await toolbar.getByRole('group', { name: 'Global display mode' }).getByRole('button', { name: 'Editor mode' }).click();
   await expect(row).toHaveText(originalText, { useInnerText: true });
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: /Squad Planner/ }).click();
+  const tabs = page.getByRole('tablist', { name: 'Squad planner sections' });
   await tabs.getByRole('tab', { name: 'Set pieces' }).click();
   await expect(page.getByRole('heading', { name: 'Set piece planning' })).toBeVisible();
   await page.getByLabel('Set piece routine').selectOption('corner-defend');
@@ -1185,7 +1188,7 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await sections.getByRole('tab', { name: 'Opposition dossier' }).click();
   await page.getByLabel('Find opponent club').fill('Harbor');
   await page.getByRole('combobox', { name: 'Opponent club', exact: true }).selectOption({ label: 'Harbor City FC' });
-  await expect(page.getByRole('heading', { name: 'Position coverage and blockers', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Opposition dossier' }).getByRole('heading', { name: 'Position coverage and blockers', exact: true })).toBeVisible();
   await sections.getByRole('tab', { name: 'Plan C' }).click();
   await expect(absence).toBeChecked();
   await tabs.getByRole('tab', { name: 'Starting eleven' }).click();

@@ -1,12 +1,15 @@
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Icon, SectionHeading, Status, Surface } from '@managerhub/ui';
+import type { useAppPreferences } from '../../useAppPreferences';
+import { AppearanceBackupPanel } from './AppearanceBackupPanel';
 
-function Architecture() {
+function Architecture({preferences}: {preferences: ReturnType<typeof useAppPreferences>}) {
   const { t } = useTranslation();
   return <div className="view-flow">
     <div className="page-title"><div className="mh-eyebrow">{t("TRANSPARENT BY DESIGN")}</div><h1>{t("Data & Trust")}</h1><p>{t("Here's how to tell the difference between numbers from Football Manager and scores calculated by ManagerHub.")}</p></div>
     <div className="trust-banner"><Icon name="shield" size={24}/><div><strong>{t("Read-only by default")}</strong><p>{t("Your original save remains untouched. A future editor will require independently verified compatibility, backups and full round-trip validation.")}</p></div><Status tone="positive">{t("Design policy")}</Status></div>
+    <AppearanceBackupPanel preferences={preferences}/>
     <SectionHeading eyebrow={t("ARCHITECTURE")} title={t("Evidence flows in one direction")}/>
     <div className="architecture-path">{[
       { n: '01', title: 'Original save', detail: 'Selected locally, no automatic upload' },

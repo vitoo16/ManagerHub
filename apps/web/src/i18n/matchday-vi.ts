@@ -1,4 +1,5 @@
 export default {
+  'Calculating native matchday report…': 'Đang tính báo cáo trận đấu từ save…',
   'Matchday sections': 'Các mục chuẩn bị trận đấu',
   'Matchday contingency': 'Phương án dự phòng trận đấu',
   'Mark up to three starters unavailable as a hypothetical pre-match scenario. Fitness, registration and live substitutions are not verified. Plan A/B and the save are unchanged.': 'Đánh dấu tối đa ba cầu thủ đá chính vắng mặt trong kịch bản trước trận giả định. Chưa xác minh thể lực, đăng ký và thay người trực tiếp. Phương án A/B và save không thay đổi.',

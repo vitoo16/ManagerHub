@@ -1,6 +1,6 @@
 import { encodeCsv, rosterReportFilename } from './csv';
 import { FORMATIONS, type SquadSolution } from './squad-optimizer';
-import { diagnoseTacticalScenario } from './tactical-diagnostics';
+import { diagnoseTacticalScenario, type TacticalDiagnosticReport } from './tactical-diagnostics';
 import { tacticalPosition, type TacticalScenario } from './tactical-scenarios';
 import type { SquadPlanKey } from './squad-scenarios';
 
@@ -14,10 +14,11 @@ const disclaimer = 'Manager-authored scenario, not native FM2013 tactics, CA/PA 
 
 
 export function createTacticalScenarioCsv(
-  plan: SquadPlanKey, scenario: TacticalScenario, solution: SquadSolution | null
+  plan: SquadPlanKey, scenario: TacticalScenario, solution: SquadSolution | null,
+  report: TacticalDiagnosticReport = diagnoseTacticalScenario(scenario, solution),
+  lineupSource = 'imported player export / heuristic XI'
 ): string {
   const slots = FORMATIONS[scenario.formation];
-  const report = diagnoseTacticalScenario(scenario, solution);
   const assigned = new Map(
     solution?.formation === scenario.formation ? solution.lineup.map(entry => [entry.slot.id, entry.name] as const) : []
   );
@@ -25,7 +26,7 @@ export function createTacticalScenarioCsv(
   const add = (section: string, phase: string, slot: string, player: string, value: string, evidence: string) =>
     rows.push([plan, scenario.formation, section, phase, slot, player, value, evidence, report.model, disclaimer]);
 
-  add('Lineup', '', '', '', report.lineupEvidence, 'imported player export / heuristic XI');
+  add('Lineup', '', '', '', report.lineupEvidence, lineupSource);
   for (const [key, value] of Object.entries(scenario.instructions)) {
     add('Instruction', '', '', '', key + '=' + value, 'manager-authored');
   }

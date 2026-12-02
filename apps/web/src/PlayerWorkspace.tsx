@@ -201,6 +201,8 @@ function PlayerWorkspaceView({
       importing={importing}
       savedCurrent={savedCurrent}
       activity={library.activity}
+      desktop={library.desktop}
+      ready={library.ready}
       onFile={onFile}
       onSave={onSaveDataset}
       onClear={onClearSession}
@@ -209,14 +211,10 @@ function PlayerWorkspaceView({
     {error && <div role="alert" className="inline-alert"><Icon name="warning" size={16}/>{t(error)}</div>}
 
     <SavedPlayerLibraryPanel
-      items={library.items}
-      loading={library.loading}
-      activity={library.activity}
-      error={library.error}
+      library={library}
       pendingDelete={pendingDelete}
       onOpenSaved={onOpenSaved}
       onDeleteSaved={onDeleteSaved}
-      onDismissError={library.clearError}
     />
 
     {!dataset ? <PlayerImportIntro/> : <>

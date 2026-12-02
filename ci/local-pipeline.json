@@ -39,19 +39,36 @@
       "command": "node scripts/fm2013-native-stage.mjs"
     },
     {
+      "id": "rust-toolchain",
+      "command": "rustc -Vv && cargo -V"
+    },
+    {
+      "id": "rust-format",
+      "command": "cargo fmt --all -- --check"
+    },
+    {
+      "id": "rust-clippy",
+      "command": "cargo clippy --workspace --all-targets --locked -- -D warnings"
+    },
+    {
+      "id": "rust-test",
+      "command": "cargo test --workspace --locked"
+    },
+    {
+      "id": "desktop-package",
+      "command": "npm run desktop:build"
+    },
+    {
+      "id": "desktop-smoke",
+      "command": "powershell.exe -NoProfile -File scripts/desktop-smoke.ps1"
+    },
+    {
       "id": "stage-release",
       "command": "node scripts/local-stage-release.mjs"
     }
   ],
   "profiles": {
-    "quick": [
-      "install",
-      "lint",
-      "format",
-      "typecheck",
-      "unit-and-node",
-      "build-budget"
-    ],
+    "quick": ["install", "lint", "format", "typecheck", "unit-and-node", "build-budget"],
     "full": [
       "install",
       "lint",
@@ -61,7 +78,11 @@
       "build-budget",
       "playwright-install",
       "desktop-mobile-e2e",
-      "native-windows"
+      "native-windows",
+      "rust-toolchain",
+      "rust-format",
+      "rust-clippy",
+      "rust-test"
     ],
     "release": [
       "install",
@@ -73,10 +94,19 @@
       "playwright-install",
       "desktop-mobile-e2e",
       "native-windows",
+      "rust-toolchain",
+      "rust-format",
+      "rust-clippy",
+      "rust-test",
+      "desktop-package",
+      "desktop-smoke",
       "stage-release"
     ]
   },
-  "releaseOutputs": [
-    "apps/web/dist"
-  ]
+  "releaseOutputs": ["apps/web/dist"],
+  "nativeInputs": ["Cargo.lock", "rust-toolchain.toml"],
+  "desktopBundle": {
+    "directory": "target/release/bundle",
+    "config": "apps/desktop/src-tauri/tauri.conf.json"
+  }
 }

@@ -1,0 +1,9 @@
+/* Use the shared compact planning styles, with local scroll for wide tables. */
+.matchday-panel .matchday-selection-table { min-width: 520px; }
+.matchday-panel .matchday-leadership-table { min-width: 600px; }
+.matchday-panel .editor-diff-wrap { max-height: 400px; }
+.matchday-panel input[type="checkbox"] { accent-color: var(--accent); }
+.matchday-panel .matchday-training-team { min-width: 590px; }
+.matchday-panel .matchday-training-players { min-width: 700px; }
+.matchday-review-notes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px),1fr)); }
+.matchday-review-notes textarea { resize: vertical; min-height: 84px; }

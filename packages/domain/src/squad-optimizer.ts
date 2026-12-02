@@ -1,3 +1,4 @@
+import rawFormations from './squad-formations.json' with {type: 'json'};
 import { type PlayerExport } from './player-import';
 import { ROLE_PROFILES, scoreRole } from './player-analysis';
 
@@ -13,38 +14,8 @@ export interface LineupSlot {
   readonly column: number;
 }
 
-const CB_ROLE = 'centre-back';
-const WB_ROLE = 'wing-back';
-const CM_PLAYMAKER = 'deep-playmaker';
-
-export const FORMATIONS: Record<FormationId, readonly LineupSlot[]> = {
-  '4-3-3': [
-    {id:'gk',label:'GK',position:'GK',roleId:'goalkeeper',row:3,column:2},
-    {id:'lb',label:'LB',position:'LB',roleId:WB_ROLE,row:2,column:0},
-    {id:'lcb',label:'LCB',position:'CB',roleId:CB_ROLE,row:2,column:1},
-    {id:'rcb',label:'RCB',position:'CB',roleId:CB_ROLE,row:2,column:3},
-    {id:'rb',label:'RB',position:'RB',roleId:WB_ROLE,row:2,column:4},
-    {id:'lcm',label:'LCM',position:'CM',roleId:'box-to-box',row:1,column:1},
-    {id:'cm',label:'CM',position:'CM',roleId:CM_PLAYMAKER,row:1,column:2},
-    {id:'rcm',label:'RCM',position:'CM',roleId:'ball-winner',row:1,column:3},
-    {id:'lw',label:'LW',position:'LW',roleId:'winger',row:0,column:0},
-    {id:'st',label:'ST',position:'ST',roleId:'advanced-forward',row:0,column:2},
-    {id:'rw',label:'RW',position:'RW',roleId:'winger',row:0,column:4}
-  ],
-  '4-2-3-1': [
-    {id:'gk',label:'GK',position:'GK',roleId:'goalkeeper',row:3,column:2},
-    {id:'lb',label:'LB',position:'LB',roleId:WB_ROLE,row:2,column:0},
-    {id:'lcb',label:'LCB',position:'CB',roleId:CB_ROLE,row:2,column:1},
-    {id:'rcb',label:'RCB',position:'CB',roleId:CB_ROLE,row:2,column:3},
-    {id:'rb',label:'RB',position:'RB',roleId:WB_ROLE,row:2,column:4},
-    {id:'ldm',label:'LDM',position:'DM',roleId:CM_PLAYMAKER,row:1,column:1},
-    {id:'rdm',label:'RDM',position:'DM',roleId:'ball-winner',row:1,column:3},
-    {id:'lw',label:'LW',position:'LW',roleId:'winger',row:0,column:0},
-    {id:'am',label:'AM',position:'AM',roleId:'advanced-playmaker',row:0,column:2},
-    {id:'rw',label:'RW',position:'RW',roleId:'winger',row:0,column:4},
-    {id:'st',label:'ST',position:'ST',roleId:'advanced-forward',row:-1,column:2}
-  ]
-};
+// Shared with the Rust optimizer; one formation/slot catalogue.
+export const FORMATIONS = rawFormations as Record<FormationId, readonly LineupSlot[]>;
 
 export interface SlotAssignment {
   readonly slot: LineupSlot;

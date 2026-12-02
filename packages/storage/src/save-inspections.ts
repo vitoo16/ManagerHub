@@ -1,19 +1,30 @@
 import { MAX_SAVED_SAVE_INSPECTIONS, isSaveIdentity, isSaveInspectionResult, toPersistedSaveIdentity } from '@managerhub/domain/save-library';
+import { mergeInspectionArchive, previewInspectionArchive, readInspectionArchive, type InspectionArchivePreview } from '@managerhub/domain/inspection-archive';
 import type { SaveIdentity } from '@managerhub/domain/types';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
-import { SAVE_INSPECTIONS, openDatabase, readRequest, transactionCompleted } from './database';
+import { SAVE_INSPECTIONS, openDatabase, openExistingDatabase, readRequest, transactionCompleted } from './database';
 
 /** Return only validated metadata; original .fm file bytes are never stored. */
-export async function listSavedSaveInspections(): Promise<SaveIdentity[]> {
-  const db = await openDatabase();
+async function readInspections(db: IDBDatabase): Promise<SaveIdentity[]> {
   try {
+    if (!db.objectStoreNames.contains(SAVE_INSPECTIONS)) return [];
     const tx = db.transaction(SAVE_INSPECTIONS, 'readonly');
-    const rows = await readRequest<unknown[]>(tx.objectStore(SAVE_INSPECTIONS).getAll());
-    if (!rows.every(isSaveIdentity)) {
+    const rows = await readRequest<unknown[]>(tx.objectStore(SAVE_INSPECTIONS).getAll(undefined, MAX_SAVED_SAVE_INSPECTIONS + 1));
+    if (rows.length > MAX_SAVED_SAVE_INSPECTIONS || !rows.every(isSaveIdentity)) {
       throw new Error('Saved save inspection metadata is not compatible with this version.');
     }
     return [...rows].sort((a, b) => b.importedAt.localeCompare(a.importedAt));
   } finally { db.close(); }
+}
+
+export async function listSavedSaveInspections(): Promise<SaveIdentity[]> {
+  return readInspections(await openDatabase());
+}
+
+/** Same-WebView-origin copy preview. Never upgrade or clear previous storage. */
+export async function listLegacySaveInspections(): Promise<SaveIdentity[]> {
+  const db = await openExistingDatabase();
+  return db ? readInspections(db) : [];
 }
 
 /** Explicit user action; persists the validated inspection record, never the source file. */
@@ -73,5 +84,32 @@ export async function clearSavedSaveInspectionMetadata(): Promise<void> {
     await completed;
   } catch {
     throw new Error('Unable to clear saved inspection metadata. Check browser storage permissions and try again.');
+  } finally { db.close(); }
+}
+
+/** Import is add-only, with the complete reviewed catalogue checked in one IDB transaction. */
+export async function importSavedInspectionArchive(preview: InspectionArchivePreview): Promise<SaveIdentity[]> {
+  // Crypto must finish before opening the IndexedDB transaction (which may auto-close on await).
+  const source = await readInspectionArchive(JSON.stringify(preview.archive));
+  const reviewed = previewInspectionArchive(source,preview.baseline);
+  const db = await openDatabase();
+  try {
+    const tx = db.transaction(SAVE_INSPECTIONS, 'readwrite');
+    const completed = transactionCompleted(tx);
+    const store = tx.objectStore(SAVE_INSPECTIONS);
+    try {
+      const existing = await readRequest<unknown[]>(store.getAll(undefined, MAX_SAVED_SAVE_INSPECTIONS + 1));
+      if (!existing.every(isSaveIdentity)) throw new Error('Invalid or incompatible inspection archive.');
+      const merged = mergeInspectionArchive(reviewed, existing);
+      const ids = new Set(existing.map(record => record.id));
+      for (const record of merged) if (!ids.has(record.id)) store.add(record);
+      await completed;
+      return [...merged].sort((a,b) => b.importedAt.localeCompare(a.importedAt));
+    } catch (cause) {
+      // A failed IndexedDB request may already have aborted the transaction.
+      try { tx.abort(); } catch { /* already closed */ }
+      await completed.catch(() => undefined);
+      throw cause;
+    }
   } finally { db.close(); }
 }

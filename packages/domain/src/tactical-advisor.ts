@@ -1,23 +1,21 @@
 import { hasCompleteSquadLineup, type SquadSolution } from './squad-optimizer';
-import { diagnoseTacticalScenario, applyTacticalDiagnosticAdjustment, type TacticalAdjustmentId } from './tactical-diagnostics';
-import { analyzeRoleInteractions, applyRoleInteractionAdjustment, isRoleAdjustmentId, type RoleInteractionFinding } from './role-interactions';
+import { diagnoseTacticalScenario, applyTacticalDiagnosticAdjustment, tacticalShapeKey, type TacticalAdjustmentId } from './tactical-diagnostics';
+import { analyzeRoleInteractions, applyRoleInteractionAdjustment, isRoleAdjustmentId, tacticalRoleKey, type RoleInteractionFinding } from './role-interactions';
 import type { TacticalScenario } from './tactical-scenarios';
 
 type Warning = { readonly key: string; readonly title: string; readonly players: readonly string[] };
 type Adjustment = { readonly kind: 'shape'; readonly id: TacticalAdjustmentId }
   | { readonly kind: 'role'; readonly finding: RoleInteractionFinding };
-const shapeKey = (id: string) => 'shape:' + id;
-const roleKey = (finding: RoleInteractionFinding) => 'role:' + finding.id + ':' + finding.slotIds.join(',');
 
 function inspect(scenario: TacticalScenario, solution: SquadSolution) {
   const candidates: { warning: Warning; adjustment: Adjustment; explanation: string }[] = [];
   for (const item of diagnoseTacticalScenario(scenario, solution).diagnostics) {
     if (item.id === 'incomplete-xi') continue;
-    candidates.push({ warning: { key: shapeKey(item.id), title: item.title, players: [] }, adjustment: { kind: 'shape', id: item.id }, explanation: item.adjustment });
+    candidates.push({ warning: { key: tacticalShapeKey(item.id), title: item.title, players: [] }, adjustment: { kind: 'shape', id: item.id }, explanation: item.adjustment });
   }
   for (const finding of analyzeRoleInteractions(scenario, solution).findings) {
     if (!isRoleAdjustmentId(finding.id)) continue;
-    candidates.push({ warning: { key: roleKey(finding), title: finding.title, players: finding.playerNames }, adjustment: { kind: 'role', finding }, explanation: finding.suggestion });
+    candidates.push({ warning: { key: tacticalRoleKey(finding), title: finding.title, players: finding.playerNames }, adjustment: { kind: 'role', finding }, explanation: finding.suggestion });
   }
   return candidates;
 }

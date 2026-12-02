@@ -67,3 +67,33 @@ export function transactionCompleted(transaction: IDBTransaction): Promise<void>
     transaction.onabort = () => reject(transaction.error ?? new Error('Local storage transaction aborted.'));
   });
 }
+
+/** Probe an existing same-origin legacy store without creating/upgrading a database.
+ * The aborted new-database transaction leaves no persisted schema behind.
+ */
+export function openExistingDatabase(name = DATABASE_NAME): Promise<IDBDatabase | null> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('Local browser storage is unavailable.'));
+      return;
+    }
+    const request = indexedDB.open(name);
+    let absent = false;
+    let blocked = false;
+    request.onupgradeneeded = () => {
+      absent = true;
+      request.transaction?.abort();
+    };
+    request.onerror = () => absent ? resolve(null) : reject(new Error('Could not open the previous browser library.'));
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Previous browser library is blocked. Close other tabs and retry.'));
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+  });
+}

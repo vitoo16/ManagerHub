@@ -1,8 +1,10 @@
-import { setAppLocale } from './i18n';
+import { isTauri } from '@tauri-apps/api/core';
+import { useAppPreferences } from './useAppPreferences';
+import type { PreferenceStartup } from './preferences';
 import { useTranslation } from 'react-i18next';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createDefaultSquadPlans, type SquadPlanKey, type SquadPlans } from '@managerhub/domain/squad-scenarios';
-import { defaultTacticalScenarios, tacticalScenarioForFormation } from '@managerhub/domain/tactical-state';
+import { createDefaultSquadPlans, type SquadPlanKey, type SquadPlans } from '@managerhub/domain/squad-plan-state';
+import { defaultTacticalScenarios, tacticalScenarioForFormation, type TacticalAdjustmentHistory } from '@managerhub/domain/tactical-state';
 import type { TacticalScenarios } from '@managerhub/domain/tactical-scenarios';
 import type { SaveIdentity, WorkspaceKey } from '@managerhub/domain/types';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
@@ -21,14 +23,18 @@ import { useReducedMotion } from '@managerhub/motion/reduced';
 import { readableSaveInspectionError } from './i18n/save-inspection-copy';
 import { SaveDecodeProgress } from './features/save-session/SaveDecodeProgress';
 import { useDialogFocus } from './useDialogFocus';
+import type { NativeSourceSelection } from './features/native-desktop/native-contract';
 import type { OpenPlayerDataset } from './usePlayerLibrary';
 import './app.css';
 
+const NativeSaveSelection = lazy(() => import('./features/native-desktop/NativeSaveSelection'));
 const Overview = lazy(() => import('./features/overview/Overview'));
+const NativeCareerOverview = lazy(() => import('./features/overview/NativeCareerOverview'));
 const SaveInspector = lazy(() => import('./features/save-library/SaveInspector'));
 const Systems = lazy(() => import('./features/systems/Systems'));
 const Architecture = lazy(() => import('./features/architecture/Architecture'));
 const PlayerWorkspace = lazy(() => import('./PlayerWorkspace').then(module => ({ default: module.PlayerWorkspace })));
+const NativeSquadWorkspace = lazy(() => import('./features/native-desktop/NativeSquadWorkspace'));
 const SquadWorkspace = lazy(() => import('./SquadWorkspace').then(module => ({ default: module.SquadWorkspace })));
 const HistoricalWorkspace = lazy(() => import('./features/historical-snapshots/HistoricalWorkspace'));
 const WorkspaceAnimator = lazy(() => import('./WorkspaceAnimator'));
@@ -46,7 +52,6 @@ const NAV: { key: WorkspaceKey; title: string; detail: string; icon: 'grid' | 'd
   { key: 'architecture', title: 'Data & Trust', detail: 'How it works', icon: 'shield' }
 ];
 
-type Theme = 'dark' | 'light';
 type OfflineDomainModule = typeof import('@managerhub/domain/fm2013-offline');
 
 interface SaveSessionSource {
@@ -65,14 +70,6 @@ type ActiveSource =
 interface SaveSession {
   readonly mode: DecodedSaveMode;
   readonly source: ActiveSource | null;
-}
-
-function loadPreference<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
-  try {
-    const value = localStorage.getItem(key);
-    if (value && allowed.includes(value as T)) return value as T;
-  } catch { /* Storage may be disabled. */ }
-  return fallback;
 }
 
 function routeFromHash(): WorkspaceKey {
@@ -149,14 +146,35 @@ function Rail({ current, onNavigate, onClose }: {
   </div>;
 }
 
-export default function App() {
-  const { t, i18n } = useTranslation();
+export default function App({ preferenceStartup }: { preferenceStartup: PreferenceStartup }) {
+  const { t } = useTranslation();
+  const desktop = isTauri();
+  // Only the native selection metadata is held by React. Rust owns all native facts and context.
+  const [nativeSelection, setNativeSelection] = useState<NativeSourceSelection | null | undefined>(() => desktop ? undefined : null);
+  const sourceGate = useRef({ initialized: !desktop, nativeActive: false, nativeBusy: false, browserResident: false });
+  const legacyOpenAllowed = useCallback(() => {
+    const gate = sourceGate.current;
+    return gate.initialized && !gate.nativeActive && !gate.nativeBusy;
+  }, []);
+  const onNativeSelectionChange = useCallback((selection: NativeSourceSelection | null | undefined) => {
+    sourceGate.current.initialized = selection !== undefined;
+    sourceGate.current.nativeActive = !!selection;
+    setNativeSelection(selection);
+  }, []);
+  const [nativeBusy, setNativeBusy] = useState(false);
+  const rebuildOriginalRef = useRef<((sha256: string) => void) | null>(null);
+  const onNativeBusyChange = useCallback((busy: boolean) => {
+    sourceGate.current.nativeBusy = busy;
+    setNativeBusy(busy);
+  }, []);
+  const rebuildOriginal = useCallback((sha256: string) => rebuildOriginalRef.current?.(sha256), []);
   const [view, setView] = useState<WorkspaceKey>(routeFromHash);
   const [visitedViews, setVisitedViews] = useState<ReadonlySet<WorkspaceKey>>(() => new Set([routeFromHash()]));
   const [menuOpen, setMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [theme, setTheme] = useState<Theme>(() => loadPreference('mh-theme', 'dark', ['dark', 'light']));
-  const [glass, setGlass] = useState(() => loadPreference('mh-glass', 'on', ['on', 'off']));
+  const preferences = useAppPreferences(preferenceStartup);
+  const { theme, glass, locale } = preferences.value;
+  const preferenceChoicePending = preferences.legacy !== null || preferences.copying;
   const [imports, setImports] = useState<SaveInspectionResult[]>([]);
   const [decodedSaves, setDecodedSaves] = useState<Record<string, DecodedSaveDatabase>>({});
   const [rawSaveFiles, setRawSaveFiles] = useState<Record<string, File>>({});
@@ -168,7 +186,16 @@ export default function App() {
   const [writingSave, setWritingSave] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [selectedPlayerIdForLab, setSelectedPlayerIdForLab] = useState<string | null>(null);
+  const [nativePlayerTarget,setNativePlayerTarget]=useState<{sessionId:string;uid:number}|null>(null);
   const [scoutShortlistIds, setScoutShortlistIds] = useState<string[]>([]);
+  const nativeSquadScope = nativeSelection ? nativeSelection.sessionId + ':' + (nativeSelection.context.managedClub?.uid ?? 'all') : null;
+  const [nativeSquadState, setNativeSquadState] = useState(() => ({
+    scope: nativeSquadScope, plans: createDefaultSquadPlans(), active: 'A' as SquadPlanKey, scenarios:defaultTacticalScenarios(), history:{} as TacticalAdjustmentHistory
+  }));
+  useEffect(() => {
+    setNativeSquadState(previous => previous.scope === nativeSquadScope ? previous :
+      {scope:nativeSquadScope, plans:createDefaultSquadPlans(), active:'A', scenarios:defaultTacticalScenarios(),history:{}});
+  }, [nativeSquadScope]);
   const [squadPlans, setSquadPlans] = useState<SquadPlans>(createDefaultSquadPlans);
   const [tacticalScenarios, setTacticalScenarios] = useState<TacticalScenarios>(defaultTacticalScenarios);
   const [activeSquadPlan, setActiveSquadPlan] = useState<SquadPlanKey>('A');
@@ -187,6 +214,14 @@ export default function App() {
   const viewScope = useRef<HTMLElement>(null);
   const commandDialogRef = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
+
+  const legacyResident = session.source !== null || Object.keys(decodedSaves).length > 0 || Object.keys(rawSaveFiles).length > 0;
+  useLayoutEffect(() => { sourceGate.current.browserResident = legacyResident; }, [legacyResident]);
+
+  const beforeNativeOpen = useCallback(() => {
+    const gate = sourceGate.current;
+    return gate.initialized && !gate.nativeBusy && !gate.browserResident && !openPendingRef.current && !writePendingRef.current;
+  }, []);
 
   const saveMode = session.mode;
   const saveSource = session.source?.kind === 'save' ? session.source : null;
@@ -240,9 +275,10 @@ export default function App() {
     );
   }, [decodedSaves, activeDecodedSave]);
 
-  useEffect(() => {
-    setVisitedViews(prev => (prev.has(view) ? prev : new Set([...prev, view])));
-  }, [view]);
+  const activateView = useCallback((key: WorkspaceKey) => {
+    setVisitedViews(prev => (prev.has(key) ? prev : new Set([...prev, key])));
+    setView(key);
+  }, []);
 
   useEffect(() => {
     setTacticalScenarios(previous => {
@@ -282,11 +318,11 @@ export default function App() {
   }, []);
 
   const onPlayerDatasetChange = useCallback<OpenPlayerDataset>(async load => {
-    if (writePendingRef.current || openPendingRef.current) return false;
+    if (!legacyOpenAllowed() || writePendingRef.current || openPendingRef.current) return false;
     const revision = inspectionRevisionRef.current;
     const request = ++exportRequestRef.current;
     const next = load ? await load() : null;
-    if (request !== exportRequestRef.current || revision !== inspectionRevisionRef.current ||
+    if (!legacyOpenAllowed() || request !== exportRequestRef.current || revision !== inspectionRevisionRef.current ||
         writePendingRef.current || (load && !next) || next?.source === 'decoded_save' ||
         !confirmDiscardRef.current()) return false;
     onCancelDecode();
@@ -294,11 +330,30 @@ export default function App() {
     setRuntimeSigningKey(null);
     setEditorModalTarget(null);
     setEditorRecords(null);
+    if (next) sourceGate.current.browserResident = true;
     setSession(current => ({ ...current, source: next ? { kind: 'export', dataset: next } : null }));
     resetSquadSessionState();
     resetPlayerLabSessionState();
     return true;
-  }, [onCancelDecode, resetSquadSessionState, resetPlayerLabSessionState]);
+  }, [legacyOpenAllowed, onCancelDecode, resetSquadSessionState, resetPlayerLabSessionState]);
+
+  const unloadLegacySession = useCallback(() => {
+    if (!legacyOpenAllowed() || openPendingRef.current || writePendingRef.current || !confirmDiscardRef.current()) return;
+    onCancelDecode();
+    exportRequestRef.current += 1;
+    langRequestRef.current += 1;
+    authorizationRequestRef.current += 1;
+    setDecodedSaves({});
+    setRawSaveFiles({});
+    setLangDbLookup(null);
+    setRuntimeSigningKey(null);
+    setEditorModalTarget(null);
+    setEditorRecords(null);
+    setWriteError(null);
+    setSession({ mode: 'realism', source: null });
+    resetSquadSessionState();
+    resetPlayerLabSessionState();
+  }, [legacyOpenAllowed, onCancelDecode, resetSquadSessionState, resetPlayerLabSessionState]);
 
   const loadOfflineTools = useCallback(
     (): Promise<OfflineDomainModule> => import('@managerhub/domain/fm2013-offline'), []
@@ -310,6 +365,7 @@ export default function App() {
     inspection: SaveInspectionResult,
     rawFile?: File
   ) => {
+    sourceGate.current.browserResident = true;
     const initialClubUid = defaultClubUidForSave(db);
     langRequestRef.current += 1;
     authorizationRequestRef.current += 1;
@@ -342,7 +398,7 @@ export default function App() {
   const openDecodedSave = useCallback(async (
     saveId: string, read: (saveId: string) => Promise<DecodedSaveDatabase | null>
   ) => {
-    if (writePendingRef.current) return;
+    if (!legacyOpenAllowed() || writePendingRef.current) return;
     if (saveId === activeSaveId) { onCancelDecode(); return; }
     if (!confirmDiscardIfDirty()) return;
     onCancelDecode();
@@ -365,7 +421,7 @@ export default function App() {
         setBusy(false);
       }
     }
-  }, [activeSaveId, confirmDiscardIfDirty, onCancelDecode, loadOfflineTools, commitDecodedSave]);
+  }, [activeSaveId, confirmDiscardIfDirty, onCancelDecode, loadOfflineTools, commitDecodedSave, legacyOpenAllowed]);
 
   const onSwitchDecodedSave = useCallback((saveId: string) => {
     const target = decodedSaves[saveId];
@@ -576,18 +632,10 @@ export default function App() {
     inspectionAbortRef.current?.abort();
   }, []);
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem('mh-theme', theme); } catch { /* blocked storage */ }
-  }, [theme]);
-  useEffect(() => {
-    document.documentElement.dataset.glass = glass;
-    try { localStorage.setItem('mh-glass', glass); } catch { /* blocked storage */ }
-  }, [glass]);
-  useEffect(() => {
-    const onHash = () => setView(routeFromHash());
+    const onHash = () => activateView(routeFromHash());
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  }, [activateView]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -602,13 +650,12 @@ export default function App() {
   useDialogFocus(commandDialogRef, commandOpen, '.command-item');
 
   const navigate = useCallback((key: WorkspaceKey) => {
-    setVisitedViews(prev => (prev.has(key) ? prev : new Set([...prev, key])));
     const next = '#/' + key;
-    if (window.location.hash === next) setView(key);
+    if (window.location.hash === next) activateView(key);
     else window.location.hash = next;
     setCommandOpen(false); setMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
+  }, [activateView]);
   const openSquad = useCallback(() => navigate('squad'), [navigate]);
   const openPlayers = useCallback(() => navigate('players'), [navigate]);
   const openSaves = useCallback(() => navigate('saves'), [navigate]);
@@ -662,7 +709,7 @@ export default function App() {
   }, []);
 
   const onInspect = useCallback(async (file: File) => {
-    if (writePendingRef.current) return;
+    if (!legacyOpenAllowed() || writePendingRef.current) return;
     openPendingRef.current = true;
     setEditorModalTarget(null);
     const revision = ++inspectionRevisionRef.current;
@@ -717,7 +764,7 @@ export default function App() {
         setDecodeProgress(null);
       }
     }
-  }, [activeSaveId, nativeDatabase, activeRawSaveFile, confirmDiscardIfDirty, loadOfflineTools, commitDecodedSave]);
+  }, [activeSaveId, nativeDatabase, activeRawSaveFile, confirmDiscardIfDirty, loadOfflineTools, commitDecodedSave, legacyOpenAllowed]);
 
   const remove = useCallback((id: string) => {
     if (writePendingRef.current) return;
@@ -793,17 +840,40 @@ export default function App() {
             <Icon name="search" size={15}/><span>{t("Quick navigate")}</span>
           </button>
           <div className="language-switch" role="group" aria-label={t('Change language')}>
-            <button type="button" lang="vi" aria-pressed={i18n.resolvedLanguage === 'vi'}
-              onClick={() => void setAppLocale('vi')}>VI<span className="visually-hidden"> {t('Switch language to Vietnamese')}</span></button>
-            <button type="button" lang="en" aria-pressed={i18n.resolvedLanguage !== 'vi'}
-              onClick={() => void setAppLocale('en')}>EN<span className="visually-hidden"> {t('Switch language to English')}</span></button>
+            <button type="button" lang="vi" aria-pressed={locale === 'vi'} disabled={preferenceChoicePending}
+              onClick={() => preferences.update({ locale: 'vi' })}>VI<span className="visually-hidden"> {t('Switch language to Vietnamese')}</span></button>
+            <button type="button" lang="en" aria-pressed={locale === 'en'} disabled={preferenceChoicePending}
+              onClick={() => preferences.update({ locale: 'en' })}>EN<span className="visually-hidden"> {t('Switch language to English')}</span></button>
           </div>
-          <button className="icon-action" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} onClick={() => setTheme(th => th === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18}/></button>
-          <button className="icon-action" aria-label={t(glass === 'on' ? 'Disable glass effects' : 'Enable glass effects')} title={t(glass === 'on' ? 'Disable glass' : 'Enable glass')} onClick={() => setGlass(s => s === 'on' ? 'off' : 'on')}><Icon name="settings" size={18}/></button>
+          <button className="icon-action" aria-label={t(theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode')} disabled={preferenceChoicePending} onClick={() => preferences.update({ theme: theme === 'dark' ? 'light' : 'dark' })}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={18}/></button>
+          <button className="icon-action" aria-label={t(glass === 'on' ? 'Disable glass effects' : 'Enable glass effects')} title={t(glass === 'on' ? 'Disable glass' : 'Enable glass')} disabled={preferenceChoicePending} onClick={() => preferences.update({ glass: glass === 'on' ? 'off' : 'on' })}><Icon name="settings" size={18}/></button>
           <div className="topbar-divider"/>
           <Status tone="positive">{t("Local first")}</Status>
         </div>
       </header>
+
+      {preferences.legacy && (
+        <section className="preference-notice mh-surface" aria-label={t('Previous appearance preferences')}>
+          <div>
+            <strong>{t('Previous appearance preferences')}</strong>
+            <p>{t('Copy the previous browser appearance settings to this device, or keep defaults. Your previous browser settings will not be changed.')}</p>
+            <p>{t('Theme: {{theme}} · Glass: {{glass}} · Language: {{locale}}', {
+              theme: t(preferences.legacy.theme === 'dark' ? 'Dark' : 'Light'),
+              glass: t(preferences.legacy.glass === 'on' ? 'On' : 'Off'),
+              locale: preferences.legacy.locale === 'vi' ? 'Tiếng Việt' : 'English'
+            })}</p>
+          </div>
+          <div className="preference-actions">
+            <Button disabled={preferences.copying} onClick={() => preferences.resolveLegacy(true)}>{t('Copy previous preferences')}</Button>
+            <Button disabled={preferences.copying} onClick={() => preferences.resolveLegacy(false)}>{t('Keep defaults')}</Button>
+          </div>
+        </section>
+      )}
+      {preferences.failed && (
+        <div className="preference-notice mh-surface" role="status">
+          {t('Device preferences could not be loaded or saved. Appearance changes apply only for this session. Reopen ManagerHub to load device settings again.')}
+        </div>
+      )}
 
       {activeDecodedSave && (
         <Suspense fallback={null}>
@@ -834,12 +904,27 @@ export default function App() {
       )}
 
       <main ref={viewScope} className="main-area" id="main-content" tabIndex={-1}>
+        {desktop && <div data-animate={nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') ? 'workspace' : undefined}>
+          {nativeSelection && (view === 'saves' || view === 'editor' || view === 'players') && <div className="page-title">
+            <h1>{t(view === 'saves' ? 'Save Library' : view === 'players' ? 'Player Lab' : 'Classic Editor')}</h1>
+            {view === 'players' && <p>{t('Native browsing, role analysis, player development and recruitment are available.')}</p>}
+            {view === 'editor' && <p>{t('Use the shared native browser to stage Editor drafts. Native writing is disabled.')}</p>}
+          </div>}
+          <Suspense fallback={<WorkspaceLoading/>}><NativeSaveSelection
+            selected={nativeSelection} onChange={onNativeSelectionChange} onBusyChange={onNativeBusyChange} beforeOpen={beforeNativeOpen} rebuildRef={rebuildOriginalRef}
+            legacyResident={legacyResident} legacyBusy={busy || writingSave} onUnloadLegacy={unloadLegacySession}
+            browse={view === 'saves' || view === 'editor' || view === 'players'} playersOnly={view === 'players'}
+            initialPlayerUid={nativePlayerTarget?.sessionId===nativeSelection?.sessionId?nativePlayerTarget?.uid:undefined} onBrowse={openSaves} onOpenSquad={openSquad}/></Suspense>
+        </div>}
         {view !== 'saves' && busy && <SaveDecodeProgress progress={decodeProgress} onCancel={onCancelDecode}/>}
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>
         )}
         <Suspense fallback={null}><WorkspaceAnimator scope={viewScope} view={view} reduced={reduced}/></Suspense>
-        {visitedViews.has('overview') && (
+        {nativeSelection && view === 'overview' && <div data-animate="workspace"><Suspense fallback={<WorkspaceLoading/>}>
+          <NativeCareerOverview selection={nativeSelection} go={navigate}/>
+        </Suspense></div>}
+        {visitedViews.has('overview') && nativeSelection === null && (
           <div hidden={view !== 'overview'} data-animate={view === 'overview' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <Overview
@@ -852,7 +937,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('players') && (
+        {visitedViews.has('players') && !nativeSelection && (
           <div hidden={view !== 'players'} data-animate={view === 'players' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <PlayerWorkspace
@@ -872,14 +957,36 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('history') && (
+        {visitedViews.has('history') && (!nativeSelection || view === 'history') && (
           <div hidden={view !== 'history'} data-animate={view === 'history' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <HistoricalWorkspace/>
             </Suspense>
           </div>
         )}
-        {visitedViews.has('squad') && (
+        {nativeSelection && view === 'squad' && nativeSquadState.scope === nativeSquadScope &&
+          <div data-animate="workspace">
+            <Suspense fallback={<WorkspaceLoading/>}>
+              <NativeSquadWorkspace key={nativeSquadScope} selected={nativeSelection}
+                onOpenPlayer={uid=>{setNativePlayerTarget({sessionId:nativeSelection.sessionId,uid});navigate('players');}}
+                plans={nativeSquadState.plans} active={nativeSquadState.active} scenarios={nativeSquadState.scenarios} history={nativeSquadState.history}
+                setScenarios={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,scenarios:typeof change === 'function' ? change(previous.scenarios) : change})}
+                setHistory={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,history:typeof change === 'function' ? change(previous.history) : change})}
+                setPlans={change => setNativeSquadState(previous => {
+                    if (previous.scope !== nativeSquadScope) return previous;
+                    const plans = typeof change === 'function' ? change(previous.plans) : change;
+                    return {...previous,plans,scenarios:{
+                      A:tacticalScenarioForFormation(previous.scenarios.A,plans.A.formation),
+                      B:tacticalScenarioForFormation(previous.scenarios.B,plans.B.formation)
+                    }};
+                  })}
+                setActive={change => setNativeSquadState(previous => previous.scope !== nativeSquadScope ? previous :
+                  {...previous,active:typeof change === 'function' ? change(previous.active) : change})}/>
+            </Suspense>
+          </div>}
+        {visitedViews.has('squad') && !nativeSelection && (
           <div hidden={view !== 'squad'} data-animate={view === 'squad' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <SquadWorkspace
@@ -901,7 +1008,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {visitedViews.has('saves') && (
+        {visitedViews.has('saves') && !nativeSelection && (
           <div hidden={view !== 'saves'} data-animate={view === 'saves' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <SaveInspector
@@ -922,6 +1029,8 @@ export default function App() {
                 saveMode={saveMode}
                 onSetSaveMode={onSetSaveMode}
                 onOpenDecodedSave={openDecodedSave}
+                onRebuildOriginal={desktop ? rebuildOriginal : undefined}
+                rebuildDisabled={nativeSelection !== null || nativeBusy || legacyResident || busy || writingSave}
                 onSwitchDecodedSave={onSwitchDecodedSave}
                 onOpenPlayerFromSave={onOpenPlayerFromSave}
                 onLoadClubInSquad={onLoadClubInSquad}
@@ -931,7 +1040,7 @@ export default function App() {
             </Suspense>
           </div>
         )}
-        {view === 'editor' && <div className="view-flow" data-animate="workspace">
+        {view === 'editor' && !nativeSelection && <div className="view-flow" data-animate="workspace">
           <div className="page-title">
             <h1>{t('Classic Editor')}</h1>
             <p>{t('Edit records from the active save without leaving your other workspaces.')}</p>
@@ -948,21 +1057,21 @@ export default function App() {
             </Suspense>
           )}
         </div>}
-        {visitedViews.has('modules') && (
+        {visitedViews.has('modules') && (!nativeSelection || view === 'modules') && (
           <div hidden={view !== 'modules'} data-animate={view === 'modules' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
               <Systems/>
             </Suspense>
           </div>
         )}
-        {visitedViews.has('architecture') && (
+        {visitedViews.has('architecture') && (!nativeSelection || view === 'architecture') && (
           <div hidden={view !== 'architecture'} data-animate={view === 'architecture' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
-              <Architecture/>
+              <Architecture preferences={preferences}/>
             </Suspense>
           </div>
         )}
-        <footer className="app-footer"><span>{t("MANAGERHUB  /  DEVELOPMENT WORKSPACE")}</span><span>{t("Read-only browser inspection · No source save changes")}</span></footer>
+        <footer className="app-footer"><span>{t("MANAGERHUB  /  DEVELOPMENT WORKSPACE")}</span><span>{t(nativeSelection ? 'Source file unchanged. Native writing is disabled.' : 'Read-only browser inspection · No source save changes')}</span></footer>
       </main>
     </div>
 
