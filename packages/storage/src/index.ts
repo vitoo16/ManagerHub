@@ -2,6 +2,7 @@ import {
   MAX_SAVED_PLAYER_EXPORTS, isSavedPlayerExport, makeSavedPlayerExport, summarizeSavedExport, sameSavedPlayerExportSummary,
   type PlayerDataset, type SavedPlayerExport, type SavedPlayerExportSummary
 } from '@managerhub/domain';
+import { assertPlayerArchiveAddition, portablePlayerRecordFromValue, verifyPortablePlayerRecord, PLAYER_ARCHIVE_CONFLICT, type PortablePlayerRecord } from '@managerhub/domain/player-archive';
 import { EXPORTS, SUMMARIES, openDatabase, openExistingDatabase, readRequest, transactionCompleted } from './database';
 
 function isSummary(value: unknown): value is SavedPlayerExportSummary {
@@ -111,4 +112,48 @@ export async function readLegacyPlayerExport(id: string): Promise<SavedPlayerExp
     }
     return record;
   } finally { db.close(); }
+}
+
+/** Read one selected saved roster and verify its existing summary, never all roster payloads. */
+export async function readSavedPlayerArchive(id:string, expected:SavedPlayerExportSummary):Promise<PortablePlayerRecord> {
+  const db=await openDatabase();
+  try {
+    const tx=db.transaction([EXPORTS,SUMMARIES],'readonly');
+    const [record,summary]=await Promise.all([
+      readRequest<unknown>(tx.objectStore(EXPORTS).get(id)),
+      readRequest<unknown>(tx.objectStore(SUMMARIES).get(id))
+    ]);
+    if (!isSavedPlayerExport(record) || !isSummary(summary) || record.id!==id ||
+        !sameSavedPlayerExportSummary(summary,expected) || !sameSavedPlayerExportSummary(summary,summarizeSavedExport(record)))
+      throw new Error(PLAYER_ARCHIVE_CONFLICT);
+    return await portablePlayerRecordFromValue(record);
+  } finally {db.close();}
+}
+
+/** One transaction preserves record+summary atomically and compares the reviewed catalogue. */
+export async function importSavedPlayerArchive(archive:PortablePlayerRecord,baseline:readonly SavedPlayerExportSummary[]):Promise<void> {
+  const record=await verifyPortablePlayerRecord(archive);
+  const db=await openDatabase();
+  try {
+    const tx=db.transaction([EXPORTS,SUMMARIES],'readwrite');
+    const completed=transactionCompleted(tx);
+    const summaries=tx.objectStore(SUMMARIES),exports=tx.objectStore(EXPORTS);
+    try {
+      const [rows,keys]=await Promise.all([
+        readRequest<unknown[]>(summaries.getAll(undefined,MAX_SAVED_PLAYER_EXPORTS+1)),
+        readRequest(exports.getAllKeys(undefined,MAX_SAVED_PLAYER_EXPORTS+1))
+      ]);
+      if (rows.length>MAX_SAVED_PLAYER_EXPORTS || !rows.every(isSummary) ||
+          rows.length!==keys.length || !rows.every(row=>keys.includes(row.id)) ||
+          new Set(rows.map(row=>row.id)).size!==rows.length) throw new Error(PLAYER_ARCHIVE_CONFLICT);
+      assertPlayerArchiveAddition(archive,baseline,rows);
+      exports.add(record);
+      summaries.add(archive.summary);
+      await completed;
+    } catch(cause) {
+      try {tx.abort();} catch { /* transaction may have aborted already */ }
+      await completed.catch(()=>undefined);
+      throw cause;
+    }
+  } finally {db.close();}
 }

@@ -15,7 +15,9 @@ import briefingVi from '../apps/web/src/i18n/staff-briefing-vi';
 
 import nativeDesktopVi from '../apps/web/src/i18n/native-desktop-vi';
 
-const bundles = [vi, nativeDesktopVi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
+import playerArchiveVi from '../apps/web/src/i18n/player-archive-vi';
+
+const bundles = [vi, nativeDesktopVi, playerArchiveVi, historicalVi, saveDbVi, workbenchVi, clubPlanningVi, setPieceVi, matchdayVi, briefingVi];
 const vietnamese = Object.assign({}, ...bundles);
 
 type KeyUse = { key: string; file: string; line: number };

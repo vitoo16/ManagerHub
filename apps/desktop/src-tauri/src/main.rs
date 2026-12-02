@@ -329,10 +329,20 @@ async fn save_native_player_export(
     expected: Option<String>,
     raw: String,
     legacy: bool,
+    archive_sha256: Option<String>,
 ) -> Result<PlayerLibrarySnapshot, SessionError> {
-    run_app_store(app, state.inner(), AppStore::PlayerLibrary, move |root| {
-        player_library::save(root, expected.as_deref(), &raw, legacy)
-    })
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::PlayerLibrary,
+        move |root| match archive_sha256 {
+            Some(sha256) if !legacy => {
+                player_library::import_archive(root, expected.as_deref(), &raw, &sha256)
+            }
+            Some(_) => Err(SessionError::InvalidQuery),
+            None => player_library::save(root, expected.as_deref(), &raw, legacy),
+        },
+    )
     .await
 }
 

@@ -1,0 +1,21 @@
+export default {
+  "Player export backup": "Sao lưu danh sách cầu thủ",
+  "Transfer one saved player list between browser and desktop. Original IDs and attributes are preserved; no game save or hidden ability data is included.": "Chuyển một danh sách đã lưu giữa trình duyệt và ứng dụng. Giữ nguyên ID và chỉ số; không bao gồm tệp save hoặc năng lực ẩn.",
+  "Backup or restore player list": "Sao lưu hoặc khôi phục danh sách",
+  "Player list to back up": "Danh sách cần sao lưu",
+  "Export player archive": "Xuất bản sao lưu cầu thủ",
+  "Choose player archive": "Chọn tệp sao lưu cầu thủ",
+  "New player list": "Danh sách mới",
+  "Identical saved player list": "Danh sách trùng khớp",
+  "Conflicting player list ID": "ID danh sách bị xung đột",
+  "Player library is full": "Thư viện cầu thủ đã đầy",
+  "Confirm player archive import": "Xác nhận nhập danh sách",
+  "Checking player archive…": "Đang kiểm tra bản sao lưu…",
+  "Import adds a saved list only. The current player selection and existing lists remain unchanged.": "Chỉ thêm danh sách đã lưu. Cầu thủ đang xem và các danh sách hiện có không thay đổi.",
+  "Player library changed or contains a conflicting record. Reload and preview the archive again.": "Thư viện đã thay đổi hoặc chứa bản ghi xung đột. Hãy tải lại và xem trước bản sao lưu.",
+  "Invalid or incompatible player archive.": "Bản sao lưu cầu thủ không hợp lệ hoặc không tương thích.",
+  "Player archive exceeds the storage limit.": "Bản sao lưu cầu thủ vượt giới hạn lưu trữ.",
+  "Could not read or export the player archive.": "Không thể đọc hoặc xuất bản sao lưu cầu thủ.",
+  "Player archive imported. Open the saved list when you are ready.": "Đã nhập bản sao lưu cầu thủ. Hãy mở danh sách đã lưu khi cần.",
+  "Player archive was not confirmed. Retry the library before importing again.": "Chưa xác nhận được bản sao lưu cầu thủ. Hãy tải lại thư viện trước khi nhập lại."
+} as const;

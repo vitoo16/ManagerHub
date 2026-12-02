@@ -3,7 +3,10 @@ use crate::{
     SessionError,
     artifacts::{lock_catalogue, persist_record, read_record, regular_file, timestamp},
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{self, MapAccess, Visitor},
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -77,6 +80,26 @@ fn required_nullable<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     Option::deserialize(d)
 }
 
+fn unique_attributes<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String, u8>, D::Error> {
+    struct Attributes;
+    impl<'de> Visitor<'de> for Attributes {
+        type Value = BTreeMap<String, u8>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("attribute map with unique keys")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut values = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry()? {
+                if values.insert(key, value).is_some() {
+                    return Err(de::Error::custom("duplicate attribute key"));
+                }
+            }
+            Ok(values)
+        }
+    }
+    d.deserialize_map(Attributes)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Summary {
@@ -101,6 +124,7 @@ struct Player {
     club: Option<String>,
     #[serde(deserialize_with = "required_nullable")]
     nationality: Option<String>,
+    #[serde(deserialize_with = "unique_attributes")]
     attributes: BTreeMap<String, u8>,
     source: String,
     verification: String,
@@ -424,6 +448,23 @@ pub fn save(
     persist(root, c, false)
 }
 
+/// Portable import is deliberately the same no-clobber transaction as ordinary saves.
+/// The Rust storage owner independently verifies the exact archive payload digest.
+pub fn import_archive(
+    root: &Path,
+    expected: Option<&str>,
+    raw: &str,
+    sha256: &str,
+) -> Result<Snapshot, SessionError> {
+    if raw.is_empty() || raw.len() > MAX_ROSTER_BYTES {
+        return Err(SessionError::StorageLimit);
+    }
+    if !hash(sha256) || digest(raw) != sha256 {
+        return Err(SessionError::InvalidQuery);
+    }
+    save(root, expected, raw, false)
+}
+
 pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
     if !valid_id(requested) {
         return Err(SessionError::InvalidQuery);
@@ -463,6 +504,56 @@ mod tests {
     }
     fn raw(key: &str) -> String {
         record(key).to_string()
+    }
+
+    #[test]
+    fn portable_archive_checks_digest_preserves_exact_bytes_and_never_clobbers() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("library");
+        let raw = record("legacy").to_string();
+        let sha = digest(&raw);
+        assert_eq!(
+            import_archive(&root, None, &raw, &"0".repeat(64)).unwrap_err(),
+            SessionError::InvalidQuery
+        );
+        assert!(read(&root).unwrap().is_none());
+        let first = import_archive(&root, None, &raw, &sha).unwrap();
+        assert_eq!(open(&root, "legacy").unwrap(), raw);
+        let second = record("second").to_string();
+        assert_eq!(
+            import_archive(&root, None, &second, &digest(&second)).unwrap_err(),
+            SessionError::StorageConflict
+        );
+        assert_eq!(
+            import_archive(&root, Some(&first.token), &raw, &sha).unwrap_err(),
+            SessionError::StorageConflict
+        );
+        let mut conflicting = record("legacy");
+        conflicting["dataset"]["players"][0]["attributes"]["passing"] = json!(13);
+        let conflicting = conflicting.to_string();
+        assert_eq!(
+            import_archive(
+                &root,
+                Some(&first.token),
+                &conflicting,
+                &digest(&conflicting)
+            )
+            .unwrap_err(),
+            SessionError::StorageConflict
+        );
+        let duplicated = raw.replace("\"passing\":12", "\"passing\":11,\"passing\":12");
+        assert_ne!(duplicated, raw);
+        assert_eq!(
+            import_archive(&root, Some(&first.token), &duplicated, &digest(&duplicated))
+                .unwrap_err(),
+            SessionError::InvalidQuery
+        );
+        assert_eq!(read(&root).unwrap().unwrap().token, first.token);
+        assert_eq!(open(&root, "legacy").unwrap(), raw);
+        let final_snapshot =
+            import_archive(&root, Some(&first.token), &second, &digest(&second)).unwrap();
+        assert_eq!(final_snapshot.items.len(), 2);
+        assert_eq!(open(&root, "second").unwrap(), second);
     }
 
     #[test]

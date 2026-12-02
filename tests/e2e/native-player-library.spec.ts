@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { encodePlayerArchive, portablePlayerRecordFromValue } from '../../packages/domain/src/player-archive';
 import { parsePlayerExport } from '../../packages/domain/src/player-import';
 import { makeSavedPlayerExport, summarizeSavedExport, type SavedPlayerExportSummary as Summary } from '../../packages/domain/src/player-library';
 import { squadDatasetSha256 } from '../../packages/domain/src/squad-plan-library';
@@ -49,15 +51,16 @@ async function host(page:Page,initial:Snapshot|null,options:{failCopy?:boolean;f
   let current=initial;
   const payloads=new Map<string,string>();
   let failCopy=options.failCopy??false,failRead=options.failRead??false,badAck=options.badAck??false;
-  const calls:Array<{cmd:string;id?:string;kind?:string;legacy?:boolean}>=[];
-  await page.exposeFunction('__playerLibraryHost',(cmd:string,args:{expected?:string|null;raw?:string;legacy?:boolean;id?:string;action?:{kind:string;summaries?:Summary[];id?:string}})=>{
-    calls.push({cmd,id:args.id,kind:args.action?.kind,legacy:args.legacy});
+  const calls:Array<{cmd:string;id?:string;kind?:string;legacy?:boolean;archiveSha256?:string}>=[];
+  await page.exposeFunction('__playerLibraryHost',(cmd:string,args:{expected?:string|null;raw?:string;legacy?:boolean;archiveSha256?:string;id?:string;action?:{kind:string;summaries?:Summary[];id?:string}})=>{
+    calls.push({cmd,id:args.id,kind:args.action?.kind,legacy:args.legacy,archiveSha256:args.archiveSha256});
     if(cmd==='read_native_player_library') {if(failRead)throw new Error('io');return current;}
     if(cmd==='open_native_player_export') return payloads.get(args.id!)??null;
     if(args.expected!==(current?.token??null))throw new Error('storage_conflict');
     const items=[...(current?.items??[])],pending=[...(current?.pending??[])];
     if(cmd==='save_native_player_export') {
       const r=JSON.parse(args.raw!);
+      if(args.archiveSha256 && (args.legacy || args.archiveSha256!==createHash('sha256').update(args.raw!).digest('hex') || items.some(row=>row.id===r.id)))throw new Error('storage_conflict');
       if(failCopy && r.id==='old-2') {failCopy=false;throw new Error('io');}
       payloads.set(r.id,args.raw!);items.push(summarizeSavedExport(r));
       current=snap(items,pending.filter(row=>row.id!==r.id));
@@ -227,4 +230,144 @@ test('malformed native roster response cannot replace the current player list',a
   await expect(rosterPanel(page).getByRole('alert')).toBeVisible();
   await expect(page.getByText('Current Player',{exact:true}).first()).toBeVisible();
   expect(await audit(page)).toEqual([]);
+});
+
+const archivePanel=(page:Page)=>page.getByRole('region',{name:'Player export backup'});
+const portable=makeSavedPlayerExport(parsePlayerExport('Name,Position,Passing,Finishing\nCharlie,ST,16,18','portable.csv',date),'portable-id',date);
+async function chooseArchive(page:Page,raw:string) {
+  await archivePanel(page).getByLabel('Choose player archive').setInputFiles({name:'archive.json',mimeType:'application/json',buffer:Buffer.from(raw)});
+}
+async function expandArchive(page:Page) {
+  await archivePanel(page).getByRole('button',{name:'Backup or restore player list'}).click();
+}
+
+test('browser archive roundtrip is add-only, explicit and preserves exact roster bytes',async({page})=>{
+  await seed(page);
+  await page.goto('/?archive=1#/players');
+  await expect(rosterPanel(page).getByText('2 saved')).toBeVisible();
+  await rosterPanel(page).getByRole('listitem').filter({hasText:'alpha.csv'}).getByRole('button',{name:'Open',exact:true}).click();
+  await expect(page.getByText('Alpha',{exact:true}).first()).toBeVisible();
+  await expandArchive(page);
+  await archivePanel(page).getByLabel('Player list to back up').selectOption('old-1');
+  const downloading=page.waitForEvent('download');
+  await archivePanel(page).getByRole('button',{name:'Export player archive'}).click();
+  const download=await downloading;
+  expect(await readFile((await download.path())!,'utf8')).toBe(encodePlayerArchive(await portablePlayerRecordFromValue(records[0])));
+  const archive=encodePlayerArchive(await portablePlayerRecordFromValue(portable));
+  await chooseArchive(page,archive);
+  await expect(archivePanel(page).getByText('New player list',{exact:true})).toBeVisible();
+  expect(await legacyState(page)).toEqual({...expectedLegacy,version:4});
+  await archivePanel(page).getByRole('button',{name:'Confirm player archive import'}).click();
+  await expect(rosterPanel(page).getByText('3 saved')).toBeVisible();
+  await expect(page.getByText('Alpha',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Charlie',{exact:true})).toHaveCount(0);
+  const state=await legacyState(page) as typeof expectedLegacy;
+  expect(state.records.find(row=>row.id===portable.id)).toEqual(portable);
+  expect(state.summaries.find(row=>row.id===portable.id)).toEqual(summarizeSavedExport(portable));
+  expect(state.other).toEqual(expectedLegacy.other);
+  await page.reload();
+  await expect(rosterPanel(page).getByText('3 saved')).toBeVisible();
+  await expandArchive(page);
+  await chooseArchive(page,archive);
+  await expect(archivePanel(page).getByText('Identical saved player list')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm player archive import'})).toBeDisabled();
+});
+
+test('native archive restores through single Rust owner and keeps browser source untouched',async({page})=>{
+  await seed(page);const store=await host(page,snap([],[]));
+  await page.goto('/?native=1#/players');
+  await expect(rosterPanel(page).getByText('No saved exports yet.',{exact:false})).toBeVisible();
+  await expandArchive(page);
+  const record=await portablePlayerRecordFromValue(portable);
+  await chooseArchive(page,encodePlayerArchive(record));
+  await expect(archivePanel(page).getByText('New player list',{exact:true})).toBeVisible();
+  expect(store.payloads.size).toBe(0);
+  await archivePanel(page).getByRole('button',{name:'Confirm player archive import'}).click();
+  await expect(rosterPanel(page).getByText('1 saved')).toBeVisible();
+  expect(store.payloads.get(portable.id)).toBe(record.raw);
+  expect(store.calls.filter(c=>c.cmd==='save_native_player_export')).toEqual([{cmd:'save_native_player_export',legacy:false,archiveSha256:record.sha256,id:undefined,kind:undefined}]);
+  expect(await audit(page)).toEqual([]);
+  expect(await legacyState(page)).toEqual(expectedLegacy);
+  await archivePanel(page).getByLabel('Player list to back up').selectOption(portable.id);
+  const downloading=page.waitForEvent('download');
+  await archivePanel(page).getByRole('button',{name:'Export player archive'}).click();
+  expect(await readFile((await (await downloading).path())!,'utf8')).toBe(encodePlayerArchive(record));
+});
+
+test('native archive rejects identical, same-summary collision and corrupted digest before writing',async({page})=>{
+  const store=await host(page,snap([summaries[0]!],[]));
+  const original=await portablePlayerRecordFromValue(records[0]);
+  store.payloads.set(records[0]!.id,original.raw);
+  await page.goto('/?native=1#/players');
+  await expandArchive(page);
+  await chooseArchive(page,encodePlayerArchive(original));
+  await expect(archivePanel(page).getByText('Identical saved player list')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm player archive import'})).toBeDisabled();
+  const base=records[0]!;
+  const conflict={...base,dataset:{...base.dataset,players:base.dataset.players.map(p=>({...p,attributes:{...p.attributes,passing:12}}))}};
+  await chooseArchive(page,encodePlayerArchive(await portablePlayerRecordFromValue(conflict)));
+  await expect(archivePanel(page).getByText('Conflicting player list ID')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm player archive import'})).toBeDisabled();
+  await chooseArchive(page,encodePlayerArchive(original).replace(original.sha256,'0'.repeat(64)));
+  await expect(archivePanel(page).getByRole('alert')).toContainText('Invalid or incompatible player archive');
+  expect(store.calls.filter(c=>c.cmd==='save_native_player_export')).toHaveLength(0);
+  expect(store.payloads.get(records[0]!.id)).toBe(original.raw);
+});
+
+test('Vietnamese archive preview remains accessible and fits both viewports',async({page})=>{
+  await host(page,snap([],[]),{locale:'vi'});
+  await page.goto('/?native=1#/players');
+  const panel=page.getByRole('region',{name:'Sao lưu danh sách cầu thủ'});
+  await panel.getByRole('button',{name:'Sao lưu hoặc khôi phục danh sách'}).click();
+  await panel.getByLabel('Chọn tệp sao lưu cầu thủ').setInputFiles({name:'archive.json',mimeType:'application/json',buffer:Buffer.from(encodePlayerArchive(await portablePlayerRecordFromValue(portable)))});
+  await expect(panel.getByText('Danh sách mới',{exact:true})).toBeVisible();
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const axe=await new AxeBuilder({page}).include('.player-archive').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(axe.violations).toEqual([]);
+  await panel.screenshot({path:test.info().outputPath('archive-panel-light-vi.png')});
+});
+
+test('browser archive confirmation detects catalogue changes from another connection',async({page})=>{
+  await seed(page);
+  await page.goto('/?archive=1#/players');
+  await expect(rosterPanel(page).getByText('2 saved')).toBeVisible();
+  await expandArchive(page);
+  await chooseArchive(page,encodePlayerArchive(await portablePlayerRecordFromValue(portable)));
+  await expect(archivePanel(page).getByText('New player list',{exact:true})).toBeVisible();
+  const external={...portable,id:'external-id'};
+  await page.evaluate(({record,summary})=>new Promise<void>((resolve,reject)=>{
+    const request=indexedDB.open('managerhub-local');
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result,tx=db.transaction(['player-exports','player-export-summaries'],'readwrite');
+      tx.objectStore('player-exports').add(record);tx.objectStore('player-export-summaries').add(summary);
+      tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};
+    };
+  }),{record:external,summary:summarizeSavedExport(external)});
+  await archivePanel(page).getByRole('button',{name:'Confirm player archive import'}).click();
+  await expect(archivePanel(page).getByRole('alert')).toContainText('not confirmed');
+  await expect(rosterPanel(page).getByText('3 saved')).toBeVisible();
+  const state=await legacyState(page) as typeof expectedLegacy;
+  expect(state.records.map(r=>r.id).sort()).toEqual(['external-id','old-1','old-2']);
+  expect(state.other).toEqual(expectedLegacy.other);
+});
+
+test('native archive acknowledgement failure requires authoritative retry before another import',async({page})=>{
+  const store=await host(page,snap([],[]),{badAck:true});
+  await page.goto('/?native=1#/players');
+  await expandArchive(page);
+  const record=await portablePlayerRecordFromValue(portable);
+  await chooseArchive(page,encodePlayerArchive(record));
+  await expect(archivePanel(page).getByText('New player list',{exact:true})).toBeVisible();
+  await archivePanel(page).getByRole('button',{name:'Confirm player archive import'}).click();
+  await expect(rosterPanel(page).getByRole('alert')).toContainText('operation could not be verified');
+  await expect(archivePanel(page)).toHaveCount(0);
+  expect(store.payloads.get(portable.id)).toBe(record.raw);
+  await rosterPanel(page).getByRole('button',{name:'Retry'}).click();
+  await expect(rosterPanel(page).getByText('1 saved')).toBeVisible();
+  await expandArchive(page);
+  await chooseArchive(page,encodePlayerArchive(record));
+  await expect(archivePanel(page).getByText('Identical saved player list')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm player archive import'})).toBeDisabled();
+  expect(store.calls.filter(c=>c.cmd==='save_native_player_export')).toHaveLength(1);
 });

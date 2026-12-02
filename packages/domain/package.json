@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./save-library": "./src/save-library.ts",
     "./inspection-archive": "./src/inspection-archive.ts",
+    "./player-archive": "./src/player-archive.ts",
     "./fm2013-calendar-age": "./src/fm2013-calendar-age.ts",
     "./club-continuity": "./src/club-continuity.ts",
     "./training-focus": "./src/training-focus.ts",

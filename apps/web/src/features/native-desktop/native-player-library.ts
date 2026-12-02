@@ -5,13 +5,14 @@ import {
   sameSavedPlayerExportSummary, summarizeSavedExport,
   type PlayerDataset, type SavedPlayerExport, type SavedPlayerExportSummary as Summary
 } from '@managerhub/domain';
+import { assertPlayerArchiveAddition, MAX_PLAYER_EXPORT_BYTES, portablePlayerRecord, type PortablePlayerRecord } from '@managerhub/domain/player-archive';
 import { listLegacyPlayerExports, readLegacyPlayerExport } from '@managerhub/storage';
 
-const LIMIT = 48 * 1024 * 1024;
+const LIMIT = MAX_PLAYER_EXPORT_BYTES;
 const ERROR = 'Could not access the device player library. Retry to check its current state. Previous browser records remain untouched.';
 const CONFLICT = 'Player library changed or the operation could not be verified. Retry to read current device metadata.';
 const LARGE = 'Player export exceeds the device storage limit. Previous records remain unchanged.';
-export type PlayerLibraryActivity = 'saving' | 'opening' | 'deleting' | 'migrating' | null;
+export type PlayerLibraryActivity = 'saving' | 'opening' | 'deleting' | 'migrating' | 'importing' | null;
 interface Snapshot { readonly token:string; readonly items:Summary[]; readonly pending:Summary[] }
 interface State {
   readonly loading:boolean; readonly ready:boolean; readonly activity:PlayerLibraryActivity;
@@ -132,6 +133,33 @@ async function open(id:string):Promise<PlayerDataset|null> {
   return result;
 }
 
+async function readArchive(id:string):Promise<PortablePlayerRecord|null> {
+  if (!available()) return null;
+  const expected=current().items.find(row=>row.id===id);
+  if (!expected) return null;
+  let result:PortablePlayerRecord|null=null;
+  await mutate('opening',async()=>{
+    const raw:unknown=await invoke('open_native_player_export',{id});
+    if (typeof raw!=='string') throw new Error(ERROR);
+    const record=await portablePlayerRecord(raw);
+    if (!sameSavedPlayerExportSummary(record.summary,expected)) throw new Error(CONFLICT);
+    result=record;
+  });
+  return result;
+}
+
+async function importArchive(record:PortablePlayerRecord,baseline:readonly Summary[]):Promise<boolean> {
+  if (!available()) return false;
+  return mutate('importing',async()=>{
+    const before=current();
+    assertPlayerArchiveAddition(record,baseline,before.items);
+    const result:unknown=await invoke('save_native_player_export',{
+      expected:before.token,raw:record.raw,legacy:false,archiveSha256:record.sha256
+    });
+    accept(result,[...before.items,record.summary],[]);
+  });
+}
+
 /** Shared by Overview, Player Lab and Squad Planner, including hidden retained views.
  * No second roster copy, no browser fallback after native errors, one action at a time. */
 export function useNativePlayerLibrary(enabled:boolean) {
@@ -140,7 +168,7 @@ export function useNativePlayerLibrary(enabled:boolean) {
   return {
     desktop:true, items:value.snapshot?.items??[], loading:value.loading, activity:value.activity,error:value.error,
     ready:value.ready && !value.legacy && !value.snapshot?.pending.length,
-    legacy:value.legacy, migrationPending:value.snapshot?.pending??[], migrate, retry, save, open, remove,
+    legacy:value.legacy, migrationPending:value.snapshot?.pending??[], migrate, retry, save, open, remove, readArchive, importArchive,
     clearError:retry
   };
 }

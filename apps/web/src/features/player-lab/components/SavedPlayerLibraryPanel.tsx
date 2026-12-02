@@ -2,6 +2,7 @@ import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { usePlayerLibrary } from '../../../usePlayerLibrary';
 import PlayerLibraryMigration from './PlayerLibraryMigration';
+import PlayerArchivePanel from './PlayerArchivePanel';
 import { Button, Icon, Status, Surface } from '@managerhub/ui';
 
 type Props = {
@@ -24,6 +25,7 @@ function SavedPlayerLibraryPanel({
       <Status tone={error ? 'warning' : 'neutral'}>{loading ? t('Loading…') : items.length + ' ' + t('saved')}</Status>
     </div>
     <PlayerLibraryMigration library={library}/>
+    {(!desktop || ready) && <PlayerArchivePanel library={library}/>}
     {error && <div role="alert" className="local-library-error">
       <Icon name="warning" size={16}/>{t(desktop?error:"Could not access your saved lists. Please check browser storage settings or try again.")}
       {desktop?<Button onClick={()=>void library.retry()}>{t("Retry")}</Button>:<button onClick={library.clearError} aria-label={t("Dismiss local library error")}><Icon name="close" size={15}/></button>}
