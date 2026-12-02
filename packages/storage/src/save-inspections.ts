@@ -1,4 +1,5 @@
 import { MAX_SAVED_SAVE_INSPECTIONS, isSaveIdentity, isSaveInspectionResult, toPersistedSaveIdentity } from '@managerhub/domain/save-library';
+import { mergeInspectionArchive, previewInspectionArchive, readInspectionArchive, type InspectionArchivePreview } from '@managerhub/domain/inspection-archive';
 import type { SaveIdentity } from '@managerhub/domain/types';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
 import { SAVE_INSPECTIONS, openDatabase, openExistingDatabase, readRequest, transactionCompleted } from './database';
@@ -83,5 +84,32 @@ export async function clearSavedSaveInspectionMetadata(): Promise<void> {
     await completed;
   } catch {
     throw new Error('Unable to clear saved inspection metadata. Check browser storage permissions and try again.');
+  } finally { db.close(); }
+}
+
+/** Import is add-only, with the complete reviewed catalogue checked in one IDB transaction. */
+export async function importSavedInspectionArchive(preview: InspectionArchivePreview): Promise<SaveIdentity[]> {
+  // Crypto must finish before opening the IndexedDB transaction (which may auto-close on await).
+  const source = await readInspectionArchive(JSON.stringify(preview.archive));
+  const reviewed = previewInspectionArchive(source,preview.baseline);
+  const db = await openDatabase();
+  try {
+    const tx = db.transaction(SAVE_INSPECTIONS, 'readwrite');
+    const completed = transactionCompleted(tx);
+    const store = tx.objectStore(SAVE_INSPECTIONS);
+    try {
+      const existing = await readRequest<unknown[]>(store.getAll(undefined, MAX_SAVED_SAVE_INSPECTIONS + 1));
+      if (!existing.every(isSaveIdentity)) throw new Error('Invalid or incompatible inspection archive.');
+      const merged = mergeInspectionArchive(reviewed, existing);
+      const ids = new Set(existing.map(record => record.id));
+      for (const record of merged) if (!ids.has(record.id)) store.add(record);
+      await completed;
+      return [...merged].sort((a,b) => b.importedAt.localeCompare(a.importedAt));
+    } catch (cause) {
+      // A failed IndexedDB request may already have aborted the transaction.
+      try { tx.abort(); } catch { /* already closed */ }
+      await completed.catch(() => undefined);
+      throw cause;
+    }
   } finally { db.close(); }
 }

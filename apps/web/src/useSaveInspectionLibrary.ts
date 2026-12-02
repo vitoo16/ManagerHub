@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
-import { loadNativeInspections, migrateNativeInspections, removeNativeInspection, saveNativeInspection, type InspectionSnapshot } from './features/native-desktop/native-inspection-library';
+import { importNativeInspectionArchive, loadNativeInspections, migrateNativeInspections, removeNativeInspection, saveNativeInspection, type InspectionSnapshot } from './features/native-desktop/native-inspection-library';
+import type { InspectionArchivePreview } from '@managerhub/domain/inspection-archive';
 import type { SaveIdentity } from '@managerhub/domain';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
 import {
   clearSavedSaveInspectionMetadata, deleteSavedSaveInspectionMetadata,
-  listSavedSaveInspections, saveSaveInspectionMetadata
+  importSavedInspectionArchive, listSavedSaveInspections, saveSaveInspectionMetadata
 } from '@managerhub/storage/save-inspections';
 
-type Activity = 'saving' | 'deleting' | 'migrating' | null;
+type Activity = 'saving' | 'deleting' | 'migrating' | 'importing' | null;
 
 /** Save metadata is persisted only after an explicit user action; the .fm bytes are never stored. */
 export function useSaveInspectionLibrary() {
@@ -97,6 +98,8 @@ export function useSaveInspectionLibrary() {
 
   const save = useCallback(async (identity: SaveInspectionResult): Promise<boolean> => {
     if (desktop) return legacy !== null ? false : mutateNative('saving', () => saveNativeInspection(nativeToken.current, identity));
+    if (pending.current) return false;
+    pending.current = true;
     setActivity('saving');
     setError(null);
     setCanClearIncompatible(false);
@@ -109,6 +112,7 @@ export function useSaveInspectionLibrary() {
       setCanClearIncompatible(isIncompatibleMetadataError(cause));
       return false;
     } finally {
+      pending.current = false;
       setActivity(null);
     }
   }, [desktop, legacy, mutateNative, reload]);
@@ -118,6 +122,8 @@ export function useSaveInspectionLibrary() {
       const expected = nativeToken.current;
       return legacy !== null || expected === null ? false : mutateNative('deleting', () => removeNativeInspection(expected, id));
     }
+    if (pending.current) return false;
+    pending.current = true;
     setActivity('deleting');
     setError(null);
     setCanClearIncompatible(false);
@@ -130,12 +136,15 @@ export function useSaveInspectionLibrary() {
       setCanClearIncompatible(isIncompatibleMetadataError(cause));
       return false;
     } finally {
+      pending.current = false;
       setActivity(null);
     }
   }, [desktop, legacy, mutateNative, reload]);
 
   const clearIncompatible = useCallback(async (): Promise<boolean> => {
     if (desktop) return false;
+    if (pending.current) return false;
+    pending.current = true;
     setActivity('deleting');
     setError(null);
     setCanClearIncompatible(false);
@@ -148,9 +157,32 @@ export function useSaveInspectionLibrary() {
       setCanClearIncompatible(isIncompatibleMetadataError(cause));
       return false;
     } finally {
+      pending.current = false;
       setActivity(null);
     }
   }, [desktop, reload]);
+
+  const importArchive = useCallback(async (preview: InspectionArchivePreview): Promise<boolean> => {
+    if (!ready || pending.current || activity !== null || legacy !== null) return false;
+    if (desktop) return mutateNative('importing', () => importNativeInspectionArchive(nativeToken.current,preview,items));
+    pending.current = true;
+    setActivity('importing');
+    setError(null);
+    try {
+      setItems(await importSavedInspectionArchive(preview));
+      return true;
+    } catch {
+      setError('Inspection metadata changed or could not be imported. Reload the library and preview the archive again.');
+      // Re-read before another preview; an external tab may have updated storage.
+      setReady(false);
+      setLoading(true);
+      setAttempt(n => n + 1);
+      return false;
+    } finally {
+      pending.current = false;
+      setActivity(null);
+    }
+  }, [ready, activity, legacy, desktop, mutateNative, items]);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -159,8 +191,8 @@ export function useSaveInspectionLibrary() {
 
   return useMemo(() => ({
     items, loading, activity, error, canClearIncompatible, clearIncompatible,
-    clearError, save, remove, desktop, ready, legacy, migrate, retry
-  }), [items, loading, activity, error, canClearIncompatible, clearIncompatible, clearError, save, remove, desktop, ready, legacy, migrate, retry]);
+    clearError, save, remove, desktop, ready, legacy, migrate, retry, importArchive
+  }), [items, loading, activity, error, canClearIncompatible, clearIncompatible, clearError, save, remove, desktop, ready, legacy, migrate, retry, importArchive]);
 }
 
 function isIncompatibleMetadataError(cause: unknown): boolean {

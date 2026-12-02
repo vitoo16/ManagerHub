@@ -13,6 +13,7 @@ import type {
 import { Button, Icon, SectionHeading, Status, Surface } from '@managerhub/ui';
 import { SaveDecodeProgress } from '../save-session/SaveDecodeProgress';
 import { useSaveInspectionLibrary } from '../../useSaveInspectionLibrary';
+import { InspectionArchivePanel } from './InspectionArchivePanel';
 import { useDecodedSaveLibrary } from '../../useDecodedSaveLibrary';
 import type { SaveInspectionResult } from '@managerhub/domain/save-library';
 import '../../i18n/register-save-db-i18n';
@@ -193,6 +194,9 @@ function SaveInspector({
         </div>
       </Surface>
     )}
+    <InspectionArchivePanel records={saveLibrary.items}
+      disabled={busy || !saveLibrary.ready || saveLibrary.activity !== null || saveLibrary.legacy !== null}
+      onImport={saveLibrary.importArchive}/>
     {saveLibrary.error && <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{t(saveLibrary.error)}</span>
       {saveLibrary.desktop && <button disabled={saveLibrary.loading || saveLibrary.activity !== null} onClick={saveLibrary.retry}>{t('Retry device library')}</button>}
       {!saveLibrary.desktop && (saveLibrary.canClearIncompatible

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { sameInspectionCatalogues, type InspectionArchive, type InspectionArchivePreview, mergeInspectionArchive } from '@managerhub/domain/inspection-archive';
 import type { SaveIdentity } from '@managerhub/domain';
 import { isSaveIdentity, isSaveInspectionResult, MAX_SAVED_SAVE_INSPECTIONS, toPersistedSaveIdentity, type SaveInspectionResult } from '@managerhub/domain/save-library';
 import { listLegacySaveInspections } from '@managerhub/storage/save-inspections';
@@ -17,6 +18,7 @@ export interface NativeInspectionLoad {
 }
 
 type Change = { readonly kind: 'copy'; readonly records: readonly SaveIdentity[] }
+  | { readonly kind: 'import'; readonly archive: InspectionArchive }
   | { readonly kind: 'save'; readonly record: SaveIdentity }
   | { readonly kind: 'remove'; readonly id: string };
 
@@ -55,7 +57,8 @@ function sameRecord(a: SaveIdentity, b: SaveIdentity): boolean {
   return JSON.stringify(toPersistedSaveIdentity(a)) === JSON.stringify(toPersistedSaveIdentity(b));
 }
 
-function acknowledges(snapshot: InspectionSnapshot, action: Change): boolean {
+function acknowledges(snapshot: InspectionSnapshot, action: Change, merged?: readonly SaveIdentity[]): boolean {
+  if (action.kind === 'import') return merged !== undefined && sameInspectionCatalogues(snapshot.records,merged);
   if (action.kind === 'remove') return !snapshot.records.some(record => record.id === action.id);
   const expected = action.kind === 'copy' ? action.records : [action.record];
   if (action.kind === 'copy' && snapshot.records.length !== expected.length) return false;
@@ -66,15 +69,15 @@ function acknowledges(snapshot: InspectionSnapshot, action: Change): boolean {
   });
 }
 
-async function change(expected: string | null, action: Change): Promise<InspectionSnapshot> {
+async function change(expected: string | null, action: Change, merged?: readonly SaveIdentity[]): Promise<InspectionSnapshot> {
   const raw = JSON.stringify(action);
-  if (new TextEncoder().encode(raw).length > MAX_BYTES) {
+  if (new TextEncoder().encode(raw).length > MAX_BYTES + (action.kind === 'import' ? 256 : 0)) {
     throw new Error('Device inspection metadata exceeds the storage limit. Previous records remain unchanged.');
   }
   try {
     const response: unknown = await invoke('change_native_inspections',{expected,raw});
     const snapshot = validateSnapshot(response);
-    if (!acknowledges(snapshot,action)) throw new Error(ERROR);
+    if (!acknowledges(snapshot,action,merged)) throw new Error(ERROR);
     return snapshot;
   } catch (cause) {
     if (cause === 'storage_limit') throw new Error('Device inspection metadata exceeds the storage limit. Previous records remain unchanged.');
@@ -93,4 +96,9 @@ export function saveNativeInspection(expected: string | null, record: SaveInspec
 
 export function removeNativeInspection(expected: string, id: string): Promise<InspectionSnapshot> {
   return change(expected,{kind:'remove',id});
+}
+
+export function importNativeInspectionArchive(expected: string | null, preview: InspectionArchivePreview, current: readonly SaveIdentity[]): Promise<InspectionSnapshot> {
+  const merged = mergeInspectionArchive(preview,current);
+  return change(expected,{kind:'import',archive:preview.archive},merged);
 }

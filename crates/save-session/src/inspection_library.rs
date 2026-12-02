@@ -10,6 +10,7 @@ use std::{collections::HashSet, path::Path};
 const FILE: &str = "save-inspections.json";
 const LOCK: &str = "save-inspections.lock";
 const SCHEMA: &str = "managerhub.save-inspections.v1";
+const ARCHIVE_SCHEMA: &str = "managerhub.inspection-archive.v1";
 pub const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RECORDS: usize = 50;
 const MAX_MEMBERS: usize = 1024;
@@ -119,11 +120,72 @@ pub struct Snapshot {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InspectionArchive {
+    schema: String,
+    records: Box<serde_json::value::RawValue>,
+    sha256: String,
+}
+
+impl InspectionArchive {
+    fn records(self) -> Result<Vec<Inspection>, SessionError> {
+        let raw = self.records.get();
+        if raw.len() > MAX_CATALOG_BYTES {
+            return Err(SessionError::StorageLimit);
+        }
+        if self.schema != ARCHIVE_SCHEMA || digest(raw) != self.sha256 {
+            return Err(SessionError::InvalidQuery);
+        }
+        let records: Vec<Inspection> =
+            serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+        validate(&records)?;
+        Ok(records)
+    }
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Change {
-    Copy { records: Vec<Inspection> },
-    Save { record: Box<Inspection> },
-    Remove { id: String },
+    Copy {
+        records: Vec<Inspection>,
+    },
+    #[serde(skip_deserializing)]
+    Import {
+        archive: InspectionArchive,
+    },
+    Save {
+        record: Box<Inspection>,
+    },
+    Remove {
+        id: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ImportKind {
+    Import,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportAction {
+    kind: ImportKind,
+    archive: InspectionArchive,
+}
+
+// A directly deserialized RawValue preserves the encoded archive records.
+// Internally tagged serde enums buffer values and cannot retain that raw JSON.
+fn parse_change(raw: &str) -> Result<Change, serde_json::Error> {
+    if let Ok(ImportAction {
+        kind: ImportKind::Import,
+        archive,
+    }) = serde_json::from_str(raw)
+    {
+        Ok(Change::Import { archive })
+    } else {
+        serde_json::from_str(raw)
+    }
 }
 
 fn length(value: &str, min: usize, max: usize) -> bool {
@@ -277,10 +339,20 @@ pub fn read(root: &Path) -> Result<Option<Snapshot>, SessionError> {
 /// Serialize within the host and acquire an advisory lock across hosts. Compare before modifying;
 /// only explicit copy can initialize with legacy records, and it must not clobber.
 pub fn change(root: &Path, expected: Option<&str>, raw: &str) -> Result<Snapshot, SessionError> {
-    if raw.len() > MAX_CATALOG_BYTES {
+    // The action wrapper adds a few bytes to the bounded portable archive.
+    if raw.len() > MAX_CATALOG_BYTES + 256 {
         return Err(SessionError::StorageLimit);
     }
-    let action: Change = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+    let action = parse_change(raw).map_err(|_| {
+        if raw.len() > MAX_CATALOG_BYTES {
+            SessionError::StorageLimit
+        } else {
+            SessionError::InvalidQuery
+        }
+    })?;
+    if raw.len() > MAX_CATALOG_BYTES && !matches!(&action, Change::Import { .. }) {
+        return Err(SessionError::StorageLimit);
+    }
     let _lock = lock_catalogue(root, LOCK)?;
     let current = read(root)?;
     if current.as_ref().map(|s| s.token.as_str()) != expected {
@@ -293,6 +365,17 @@ pub fn change(root: &Path, expected: Option<&str>, raw: &str) -> Result<Snapshot
                 return Err(SessionError::StorageConflict);
             }
             records = legacy;
+        }
+        Change::Import { archive } => {
+            for record in archive.records()? {
+                match records.iter().find(|item| item.id == record.id) {
+                    Some(existing) if existing != &record => {
+                        return Err(SessionError::StorageConflict);
+                    }
+                    Some(_) => {}
+                    None => records.push(record),
+                }
+            }
         }
         Change::Save { record } => {
             // New unhashable inspections use a fresh opaque CSPRNG key. Historical
@@ -366,6 +449,63 @@ mod tests {
     }
     fn remove(id: &str) -> String {
         json!({"kind":"remove","id":id}).to_string()
+    }
+
+    fn archive(records: Vec<Value>) -> String {
+        let records = json!(records);
+        let sha = digest(&records.to_string());
+        json!({"kind":"import","archive":{"schema":ARCHIVE_SCHEMA,"records":records,"sha256":sha}})
+            .to_string()
+    }
+
+    #[test]
+    fn portable_archive_is_add_only_atomic_and_revision_bound() {
+        let dir = tempdir().unwrap();
+        let first = change(dir.path(), None, &copy(vec![record('a')])).unwrap();
+        let mut unicode = record('b');
+        unicode["name"] = json!("Mùa giải 🎯.fm");
+        let raw = archive(vec![record('a'), unicode.clone()]);
+        let merged = change(dir.path(), Some(&first.token), &raw).unwrap();
+        assert_eq!(
+            serde_json::to_value(&merged.records).unwrap(),
+            json!([record('a'), unicode])
+        );
+        assert_eq!(
+            change(dir.path(), Some(&merged.token), &raw).unwrap().token,
+            merged.token
+        );
+        assert_eq!(
+            change(dir.path(), Some(&first.token), &raw).unwrap_err(),
+            SessionError::StorageConflict
+        );
+        let mut conflicting = record('a');
+        conflicting["name"] = json!("conflict.fm");
+        let before = fs::read(dir.path().join(FILE)).unwrap();
+        assert_eq!(
+            change(
+                dir.path(),
+                Some(&merged.token),
+                &archive(vec![record('c'), conflicting])
+            )
+            .unwrap_err(),
+            SessionError::StorageConflict
+        );
+        let damaged = raw.replace("Mùa giải", "Mua giai");
+        assert_eq!(
+            change(dir.path(), Some(&merged.token), &damaged).unwrap_err(),
+            SessionError::InvalidQuery
+        );
+        assert_eq!(
+            change(
+                dir.path(),
+                Some(&merged.token),
+                &archive(vec![record('c'), record('c')])
+            )
+            .unwrap_err(),
+            SessionError::InvalidQuery
+        );
+        assert_eq!(fs::read(dir.path().join(FILE)).unwrap(), before);
+        assert_eq!(read(dir.path()).unwrap().unwrap().token, merged.token);
     }
 
     #[test]
