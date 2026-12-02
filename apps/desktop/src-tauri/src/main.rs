@@ -8,6 +8,7 @@ use managerhub_save_session::{
 };
 use managerhub_save_session::{
     EntityKind,
+    file_export::{self, ExportSlot},
     historical_library::{
         self, Control as HistoryControl, Mode as HistoryMode, SaveResult as HistorySaveResult,
         Snapshot as HistorySnapshot,
@@ -40,6 +41,7 @@ struct Picker {
     inspections: Mutex<()>,
     player_library: Mutex<()>,
     historical_library: Mutex<()>,
+    exports: Mutex<ExportSlot>,
     operation: Mutex<Option<Arc<AtomicBool>>>,
     query_in_flight: AtomicBool,
 }
@@ -170,6 +172,104 @@ async fn pick_language_db(
     })
     .await
     .map_err(|_| SessionError::Io)?
+}
+
+// The renderer supplies a suggested leaf name, never a filesystem path. Only
+// the native dialog can grant a destination for one bounded staged transfer.
+#[tauri::command]
+async fn begin_native_export(
+    filename: String,
+    size: usize,
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+) -> Result<Option<String>, SessionError> {
+    let extension = file_export::export_extension(&filename)?;
+    let job = state.inner().begin()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = job
+            .picker
+            .exports
+            .try_lock()
+            .map_err(|_| SessionError::Busy)?;
+        slot.ready(size)?;
+        let Some(chosen) = app
+            .dialog()
+            .file()
+            .set_title("Save a new file / Lưu tệp mới")
+            .set_file_name(filename)
+            .add_filter(extension, &[extension])
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        if job.cancelled.load(Ordering::Relaxed) {
+            return Err(SessionError::Cancelled);
+        }
+        let path = chosen.into_path().map_err(|_| SessionError::InvalidPath)?;
+        let private_root = app
+            .path()
+            .app_local_data_dir()
+            .map_err(|_| SessionError::Io)?;
+        slot.begin(&path, extension, size, &private_root).map(Some)
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
+async fn run_export<T: Send + 'static>(
+    picker: Arc<Picker>,
+    action: impl FnOnce(&mut ExportSlot) -> Result<T, SessionError> + Send + 'static,
+) -> Result<T, SessionError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = picker.exports.try_lock().map_err(|_| SessionError::Busy)?;
+        action(&mut slot)
+    })
+    .await
+    .map_err(|_| SessionError::Io)?
+}
+
+#[tauri::command]
+async fn append_native_export(
+    request: tauri::ipc::Request<'_>,
+    state: State<'_, Arc<Picker>>,
+) -> Result<usize, SessionError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(SessionError::InvalidQuery);
+    };
+    if bytes.is_empty() || bytes.len() > file_export::MAX_EXPORT_CHUNK {
+        return Err(SessionError::StorageLimit);
+    }
+    let id = request
+        .headers()
+        .get("x-managerhub-export-id")
+        .and_then(|header| header.to_str().ok())
+        .filter(|id| {
+            !id.is_empty() && id.len() <= 20 && id.bytes().all(|byte| byte.is_ascii_digit())
+        })
+        .ok_or(SessionError::InvalidQuery)?
+        .to_owned();
+    let bytes = bytes.clone();
+    run_export(state.inner().clone(), move |slot| slot.append(&id, &bytes)).await
+}
+
+#[tauri::command]
+async fn finish_native_export(
+    id: String,
+    state: State<'_, Arc<Picker>>,
+) -> Result<usize, SessionError> {
+    run_export(state.inner().clone(), move |slot| slot.finish(&id)).await
+}
+
+#[tauri::command]
+async fn abort_native_export(
+    id: String,
+    state: State<'_, Arc<Picker>>,
+) -> Result<(), SessionError> {
+    run_export(state.inner().clone(), move |slot| {
+        slot.abort(&id);
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -910,6 +1010,10 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pick_save,
             pick_language_db,
+            begin_native_export,
+            append_native_export,
+            finish_native_export,
+            abort_native_export,
             selected_save,
             read_native_preferences,
             write_native_preferences,

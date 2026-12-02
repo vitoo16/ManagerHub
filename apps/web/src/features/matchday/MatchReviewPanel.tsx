@@ -8,7 +8,7 @@ import type {NativeSourceSelection} from '../native-desktop/native-contract';
 import {useNativeMatchday} from '../native-desktop/useNativeMatchday';
 import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 import { Button } from '@managerhub/ui';
-import { downloadContent } from '../../download-content';
+import { useReportExport } from '../../useReportExport';
 
 const NUMBERS = [
   ['goalsFor', 'Goals for', 99], ['goalsAgainst', 'Goals against', 99],
@@ -25,7 +25,7 @@ export function MatchReviewPanel(props:Props) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<MatchReviewInput>(() => ({ opponent: '', matchDate: '', goalsFor: null, goalsAgainst: null,
     shotsFor: null, shotsAgainst: null, possession: null, intention: '', observation: '', nextAdjustment: '' }));
-  const [error, setError] = useState(false);
+  const {exporting, exportError, exportNotice, exportReport} = useReportExport('Could not create this report. Your squad plans are unchanged.', native?.id ?? dataset);
   const web=useMemo(()=>dataset?buildMatchReviewContext(dataset,plan,active,solution):null,[dataset,plan,active,solution]);
   const remote=useNativeMatchday<'review'>(native,'native' in props&&props.visible&&solution?.complete?
     {request:{kind:'review',plan,active},baseline:solution}:null);
@@ -46,11 +46,11 @@ export function MatchReviewPanel(props:Props) {
     <div className="matchday-review-notes">{NOTES.map(([key, label]) => <label className="editor-field" key={key}><span>{t(label)}</span><textarea rows={3} maxLength={2000}
       value={draft[key]} onChange={event => setDraft(previous => ({ ...previous, [key]: event.target.value }))}/></label>)}</div>
     {context&&!report && <p role="status">{t('Enter an opponent, valid match date and at least one observation. Complete both score fields if recording a score.')}</p>}
-    <Button type="button" disabled={!report} onClick={() => {
+    <Button type="button" disabled={!report || exporting} onClick={() => {
       if (!report) return;
-      try { downloadContent(createMatchReviewCsv(report), 'text/csv;charset=utf-8', matchReviewFilename(report.fileName)); setError(false); }
-      catch { setError(true); }
+      void exportReport(() => createMatchReviewCsv(report), matchReviewFilename(report.fileName));
     }}>{t('Export match review as CSV')}</Button>
-    {error && <p role="alert">{t('Could not create this report. Your squad plans are unchanged.')}</p>}
+    {exportError && <p role="alert">{t(exportError)}</p>}
+    {exportNotice && <p role="status">{t(exportNotice)}</p>}
   </div>;
 }

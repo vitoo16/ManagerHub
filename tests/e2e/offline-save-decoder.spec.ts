@@ -156,11 +156,11 @@ test('complete offline FM2013 save workflow: decode, explore, Realism/Editor iso
   await page.getByRole('dialog', { name: 'Quick navigation' }).getByRole('button', { name: /Save Library/ }).click();
   await expect(explorer).toBeVisible();
   await explorer.getByRole('button', { name: 'Save database on this browser' }).click();
-  await expect(page.locator('.saved-decoded-library')).toContainText('northbridge-career.fm');
+  await expect(page.getByRole('list', { name: 'Saved offline saves' })).toContainText('northbridge-career.fm');
 
   await page.reload();
-  await expect(page.locator('.saved-decoded-library')).toContainText('northbridge-career.fm');
-  await page.locator('.saved-decoded-library').getByRole('button', { name: 'Open save' }).click();
+  await expect(page.getByRole('list', { name: 'Saved offline saves' })).toContainText('northbridge-career.fm');
+  await page.getByRole('list', { name: 'Saved offline saves' }).getByRole('button', { name: 'Open save' }).click();
   await expect(page.locator('.save-db-explorer')).toContainText('northbridge-career.fm');
   await expect(page.locator('.save-db-explorer tbody')).toContainText('Owen Shaw');
 });

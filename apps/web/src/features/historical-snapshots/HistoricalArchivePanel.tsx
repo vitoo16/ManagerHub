@@ -8,7 +8,7 @@ import {
   sameHistoricalArchiveBaseline, sameHistoricalArchiveDescriptor, type HistoricalArchiveDescriptor
 } from '@managerhub/domain/historical-archive';
 import { readHistoricalArchiveFile, HISTORICAL_ARCHIVE_TIMEOUT } from '../../read-historical-archive';
-import { downloadContent } from '../../download-content';
+import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../../download-content';
 import { registerTranslationBundle } from '../../i18n';
 import translations from '../../i18n/historical-archive-vi';
 import type { useHistoricalSnapshotLibrary } from '../../useHistoricalSnapshotLibrary';
@@ -40,7 +40,7 @@ export function HistoricalArchivePanel({library,mode,busy:blocked,onBusy}:Props)
     try {await operation(task.signal);}
     catch(cause){
       if(alive.current)setError(cause instanceof Error && [HISTORICAL_ARCHIVE_MODE,HISTORICAL_ARCHIVE_LIMIT,HISTORICAL_ARCHIVE_COMPANION,HISTORICAL_ARCHIVE_CONFLICT,INVALID_HISTORICAL_ARCHIVE,HISTORICAL_ARCHIVE_TIMEOUT].includes(cause.message)
-        ?cause.message:'Could not read or export the historical archive.');
+        ?cause.message:exportErrorMessage(cause,'Could not read or export the historical archive.'));
     }finally{
       pending.current=false;controller.current=null;
       if(alive.current){setWorking(false);onBusy(false);}
@@ -70,7 +70,9 @@ export function HistoricalArchivePanel({library,mode,busy:blocked,onBusy}:Props)
     void run(async()=>{
       const archive=await library.readArchive(selectedId);
       if(!archive)throw new Error(HISTORICAL_ARCHIVE_CONFLICT);
-      if(alive.current)downloadContent(new Blob(historicalArchiveParts(archive),{type:'application/json'}),'application/json',`managerhub-historical-${mode}-archive-v1.json`);
+      if (!alive.current) return;
+      const outcome = await downloadContent(new Blob(historicalArchiveParts(archive),{type:'application/json'}),'application/json',`managerhub-historical-${mode}-archive-v1.json`,()=>alive.current);
+      if (alive.current && outcome === 'saved') setNotice(NATIVE_EXPORT_SAVED);
     });
   }
   function confirm(){

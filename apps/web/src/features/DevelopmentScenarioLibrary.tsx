@@ -5,7 +5,7 @@ import { ATTRIBUTE_LABELS, bindDevelopmentSource, importDevelopmentLibrary, prev
   type DevelopmentBinding, type DevelopmentLibrary, type DevelopmentScenario, type PlayerExport,
   type SavedDevelopmentScenario } from '@managerhub/domain';
 import { Button } from '@managerhub/ui';
-import { downloadContent } from '../download-content';
+import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../download-content';
 import { ReportPagination, reportPage } from './ReportPagination';
 import { browserDevelopmentStorage, readBrowserDevelopmentLibrary, type DevelopmentLibrarySnapshot, type DevelopmentLibraryStorage } from './development-library-storage';
 
@@ -219,9 +219,15 @@ export function DevelopmentScenarioLibrary({ player, edition, build, sourceId, s
     setPage(0);
     setReviewRebase(false);
   });
-  const exportRecord = () => withRecord((current, item) => {
+  const exportRecord = () => withRecord(async (current, item, isCurrent) => {
     const raw = encodeDevelopmentLibrary({ ...current.library, records: [item] }, current.binding);
-    downloadContent(raw, 'application/json;charset=utf-8', 'managerhub-development-scenario.json');
+    setNotice('');
+    try {
+      const outcome = await downloadContent(raw, 'application/json;charset=utf-8', 'managerhub-development-scenario.json', isCurrent);
+      if (isCurrent() && outcome === 'saved') setNotice(NATIVE_EXPORT_SAVED);
+    } catch (error) {
+      if (isCurrent()) setNotice(exportErrorMessage(error, 'Could not export scenario JSON. Saved scenarios are unchanged.'));
+    }
   });
   const blocked = busy || reading;
   return <section className="development-library" aria-label={t('Saved development scenarios')}>

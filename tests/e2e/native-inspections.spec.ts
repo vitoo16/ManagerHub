@@ -1,3 +1,4 @@
+import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
@@ -91,6 +92,7 @@ async function host(page:Page, initial:Snapshot|null, options:{readFailure?:bool
     }
     saved=snapshot(records);return options.badAcknowledgement ? snapshot([]) : saved;
   });
+  await installNativeExportMock(page);
   await page.addInitScript(()=>{
     const accesses:string[]=[];
     const open=IDBFactory.prototype.open;
@@ -102,7 +104,8 @@ async function host(page:Page, initial:Snapshot|null, options:{readFailure?:bool
     Object.defineProperty(window,'isTauri',{value:true});
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
     Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
-      transformCallback:()=>1,invoke:async(command:string,args:object={})=>{
+      transformCallback:()=>1,invoke:async(command:string,args:object={},options?:unknown)=>{
+        if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
         if(command==='read_native_player_library')return {token:'0'.repeat(64),items:[],pending:[]};
         if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if(command==='write_native_preferences')return (args as {value:unknown}).value;
@@ -379,4 +382,30 @@ test('archive preview is bilingual and fits light-theme desktop and mobile',asyn
   const axe=await new AxeBuilder({page}).include('[aria-label="Sao lưu thông tin kiểm tra save"]').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
   expect(axe.violations).toEqual([]);
   await panel.screenshot({path:testInfo.outputPath('inspection-archive-vi-light.png')});
+});
+
+test('native inspection export cancels and refuses overwrite without browser fallback, then exports exact archive',async({page})=>{
+  await host(page,snapshot([legacy]));
+  await page.goto('/?native=1#/saves');
+  const panel=page.locator('[aria-label="Inspection metadata backup"]');
+  const button=panel.getByRole('button',{name:'Export inspection archive'});
+  await expect(button).toBeEnabled();
+  const downloads:string[]=[];
+  page.on('download',download=>downloads.push(download.suggestedFilename()));
+  await page.evaluate(()=>{(window as unknown as NativeExportWindow).__mhExportOutcome='cancel';});
+  await button.click();
+  await expect(button).toBeEnabled();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  await page.evaluate(()=>{(window as unknown as NativeExportWindow).__mhExportOutcome='conflict';});
+  await button.click();
+  await expect(panel.getByRole('alert')).toHaveText('Choose a new filename. Existing files are never replaced.');
+  await page.evaluate(()=>{(window as unknown as NativeExportWindow).__mhExportOutcome='save';});
+  const result=await nativeExport(page,()=>button.click());
+  expect(result.filename).toBe('managerhub-inspection-archive-v1.json');
+  const archive=JSON.parse(result.text);
+  expect(archive.records).toEqual([legacy]);
+  expect(archive.sha256).toBe(createHash('sha256').update(JSON.stringify(archive.records)).digest('hex'));
+  await expect(panel.getByRole('status').filter({hasText:'File saved to the selected location.'})).toBeVisible();
+  await expect(panel.getByRole('alert')).toHaveCount(0);
+  expect(downloads).toEqual([]);
 });

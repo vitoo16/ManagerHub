@@ -1,4 +1,5 @@
 mod artifacts;
+pub mod file_export;
 pub mod historical_library;
 mod historical_validation;
 pub mod inspection_library;
@@ -458,7 +459,7 @@ fn is_link(metadata: &Metadata) -> bool {
 }
 
 /// This accepts only paths obtained by the native dialog, not renderer-supplied paths.
-fn validate_path(path: &Path, extension: &str) -> Result<PathBuf, SessionError> {
+fn validate_path_shape(path: &Path, extension: &str) -> Result<(), SessionError> {
     if !path.is_absolute()
         || !path
             .extension()
@@ -484,11 +485,21 @@ fn validate_path(path: &Path, extension: &str) -> Result<PathBuf, SessionError> 
             return Err(SessionError::InvalidPath);
         }
     }
+    Ok(())
+}
+
+fn reject_link_ancestors(path: &Path) -> Result<(), SessionError> {
     for ancestor in path.ancestors().filter(|path| !path.as_os_str().is_empty()) {
         if is_link(&fs::symlink_metadata(ancestor)?) {
             return Err(SessionError::InvalidPath);
         }
     }
+    Ok(())
+}
+
+fn validate_path(path: &Path, extension: &str) -> Result<PathBuf, SessionError> {
+    validate_path_shape(path, extension)?;
+    reject_link_ancestors(path)?;
     let canonical = fs::canonicalize(path)?;
     if !fs::metadata(&canonical)?.is_file() {
         return Err(SessionError::InvalidPath);

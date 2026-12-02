@@ -8,7 +8,7 @@ import {
   scoutShortlistFilename, scoutShortlistStorageKey
 } from '@managerhub/domain';
 import { Button, Icon, SectionTabs, Surface } from '@managerhub/ui';
-import { downloadContent } from '../../../download-content';
+import { useReportExport } from '../../../useReportExport';
 import '../../../i18n/register-workbench-i18n';
 import type { NativeSourceSelection } from '../../native-desktop/native-contract';
 import { forgetNativeScout, nativeScoutCsv, restoreNativeScout, saveNativeScout } from '../../native-desktop/native-scout-storage';
@@ -42,6 +42,7 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
   const [candidatePage, setCandidatePage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const {exporting, exportError, exportNotice, exportReport} = useReportExport('Could not export shortlist. Current selections are unchanged.', native?.id ?? dataset);
   const [confirmForget, setConfirmForget] = useState(false);
   const mountedRef = useRef(true);
   const nativeId=useRef(native?.id);nativeId.current=native?.id;
@@ -133,18 +134,13 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
     }
   }, [dataset,native,isCurrent]);
 
-  const exportCsv = useCallback(() => {
-    if (!candidateIds.length) return;
+  const exportCsv = async () => {
+    if (!candidateIds.length || (native && !query.data)) return;
     setNotice(null);
-    try {
-      if(native&&!query.data)return;
-      downloadContent(native?nativeScoutCsv(native,query.data!.rows):createScoutShortlistCsv(dataset!,candidateIds),
-        'text/csv;charset=utf-8',scoutShortlistFilename(native?.source.fileName??dataset!.fileName));
-      setNotice('Shortlist CSV prepared. Scores are provisional role-fit heuristics, not CA/PA or transfer values.');
-    } catch {
-      setNotice('Could not export shortlist. Current selections are unchanged.');
-    }
-  }, [dataset,native,candidateIds,query.data]);
+    const saved = await exportReport(() => native ? nativeScoutCsv(native, query.data!.rows) : createScoutShortlistCsv(dataset!, candidateIds),
+      scoutShortlistFilename(native?.source.fileName ?? dataset!.fileName));
+    if (saved && isCurrent()) setNotice('Shortlist CSV prepared. Scores are provisional role-fit heuristics, not CA/PA or transfer values.');
+  };
 
   return <Surface className="scout-shortlist" role="region" aria-label={t('Scouting shortlist')}>
     <div className="scout-shortlist__heading">
@@ -161,7 +157,7 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
       </Button>
       <Button disabled={busy} onClick={() => void save()}>{t('Save shortlist locally')}</Button>
       <Button variant="quiet" disabled={busy} onClick={() => void restore()}>{t('Restore saved shortlist')}</Button>
-      <Button variant="quiet" disabled={busy || !candidateIds.length || (!!native&&!query.data)} onClick={exportCsv}>
+      <Button variant="quiet" disabled={busy || exporting || !candidateIds.length || (!!native&&!query.data)} onClick={exportCsv}>
         <Icon name="download" size={14}/>{t('Export shortlist CSV')}
       </Button>
       {confirmForget ? <>
@@ -197,6 +193,8 @@ function ScoutShortlistPanel({ dataset, native, selected, candidateIds, setCandi
         </div>}
       </Suspense>
     </div>
+    {exportError && <p role="alert">{t(exportError)}</p>}
+    {exportNotice && <p role="status">{t(exportNotice)}</p>}
     {notice && <p className="scout-shortlist__notice" role="status" aria-live="polite">{t(notice)}</p>}
     <p className="scout-shortlist__privacy"><Icon name="shield" size={14}/>{t('Only source-bound player IDs are saved locally. Player names, attributes and original files are not duplicated in shortlist storage.')}</p>
   </Surface>;

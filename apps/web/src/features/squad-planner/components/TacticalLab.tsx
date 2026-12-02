@@ -1,4 +1,4 @@
-import { downloadContent } from '../../../download-content';
+import { useReportExport } from '../../../useReportExport';
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type PointerEvent, type SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -42,6 +42,7 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
   const [selectedId, setSelectedId] = useState('gk');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const {exporting, exportError, exportNotice, exportReport} = useReportExport('Could not export tactical report. The plan is unchanged.', native?.id ?? dataset);
   const [confirmForget, setConfirmForget] = useState(false);
   const [localHistory, setLocalHistory] = useState<TacticalAdjustmentHistory>({});
   const adjustmentHistory = history ?? localHistory;
@@ -149,13 +150,7 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
 
   const exportTacticalReport = () => {
     setNotice(null);
-    try {
-      if (!report) return;
-      downloadContent(createTacticalScenarioCsv(active, scenario, solution, report, native ? 'native source / heuristic XI' : undefined), 'text/csv;charset=utf-8',
-        tacticalReportFilename(fileName, active));
-    } catch {
-      setNotice('Could not export tactical report. The plan is unchanged.');
-    }
+    if (report) void exportReport(() => createTacticalScenarioCsv(active, scenario, solution, report, native ? 'native source / heuristic XI' : undefined), tacticalReportFilename(fileName, active));
   };
 
   const save = async () => {
@@ -212,7 +207,7 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
       </div>
       <div className="tactical-lab__actions">
         <Button disabled={busy} onClick={() => void save()}>{t('Save tactical scenarios')}</Button>
-        <Button variant="quiet" disabled={busy || !report} onClick={exportTacticalReport}>{t('Export tactical plan as CSV')}</Button>
+        <Button variant="quiet" disabled={busy || exporting || !report} onClick={exportTacticalReport}>{t('Export tactical plan as CSV')}</Button>
         <Button variant="quiet" disabled={busy} onClick={() => void restore()}>{t('Restore tactical scenarios')}</Button>
         {confirmForget ? <>
           <Button variant="danger" disabled={busy} onClick={() => void forget()}>{t('Confirm forget tactics')}</Button>
@@ -220,6 +215,8 @@ function TacticalLab({ dataset, native, plans, active, solution, scenarios, setS
         </> : <Button variant="quiet" disabled={busy} onClick={() => setConfirmForget(true)}>{t('Forget tactical scenarios')}</Button>}
       </div>
     </div>
+    {exportError && <p role="alert">{t(exportError)}</p>}
+    {exportNotice && <p role="status">{t(exportNotice)}</p>}
     {notice && <p role="status" className="tactical-lab__notice">{t(notice)}</p>}
     <div className="tactical-lab__phases" role="group" aria-label={t('Tactical phase')}>
       {PHASES.map(item => <button key={item} type="button" aria-pressed={phase === item}

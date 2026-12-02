@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {buildStaffBriefing,createStaffBriefingCsv,staffBriefingFilename} from '@managerhub/domain/staff-briefing';
 import type {PlayerDataset} from '@managerhub/domain/player-import';
@@ -10,7 +10,7 @@ import {useNativeMatchday} from '../../native-desktop/useNativeMatchday';
 import NativeScoutStatus from '../../native-desktop/NativeScoutStatus';
 import type { DecodedSaveDatabase } from '@managerhub/domain/fm2013-offline';
 import { Button, Surface } from '@managerhub/ui';
-import { downloadContent } from '../../../download-content';
+import { useReportExport } from '../../../useReportExport';
 import { formatPounds } from '../../club-planning/club-planning-format';
 import { registerTranslationBundle } from '../../../i18n';
 import briefingVi from '../../../i18n/staff-briefing-vi';
@@ -38,7 +38,7 @@ export default function StaffBriefing(props: Props) {
   const dataset='dataset' in props?props.dataset:null;
   const database='database' in props?props.database:null;
   const {t}=useTranslation();
-  const [error,setError]=useState(false);
+  const {exporting, exportError, exportNotice, exportReport} = useReportExport('Could not create this report. Your squad plans are unchanged.', native?.id ?? dataset);
   const web=useMemo(()=>dataset?buildStaffBriefing(dataset,plan,active,solution,scenario,database):null,
     [dataset,plan,active,solution,scenario,database]);
   const remote=useNativeMatchday<'briefing'>(native,native?.context.managedClub&&solution?
@@ -64,10 +64,8 @@ export default function StaffBriefing(props: Props) {
       {(section.id === 'assistant' || section.id === 'scout' || report.clubName !== null) &&
         <Button variant="quiet" type="button" aria-label={`${t('Review supporting analysis')} · ${t(section.title)}`} onClick={() => onNavigate(DESTINATIONS[section.id])}>{t('Review supporting analysis')}</Button>}
     </section>)}</div>
-    <Button variant="quiet" type="button" onClick={() => {
-      try { downloadContent(createStaffBriefingCsv(report), 'text/csv;charset=utf-8', staffBriefingFilename(report.fileName)); setError(false); }
-      catch { setError(true); }
-    }}>{t('Export staff briefing as CSV')}</Button>
-    {error && <p role="alert">{t('Could not create this report. Your squad plans are unchanged.')}</p>}
+    <Button variant="quiet" type="button" disabled={exporting} onClick={() => void exportReport(() => createStaffBriefingCsv(report), staffBriefingFilename(report.fileName))}>{t('Export staff briefing as CSV')}</Button>
+    {exportError && <p role="alert">{t(exportError)}</p>}
+    {exportNotice && <p role="status">{t(exportNotice)}</p>}
   </Surface>;
 }

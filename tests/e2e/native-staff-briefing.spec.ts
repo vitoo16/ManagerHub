@@ -1,6 +1,6 @@
+import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import {expect,test} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import {readFile} from 'node:fs/promises';
 import {buildSyntheticFm2013Save} from '../../packages/domain/src/fm2013-offline/synthetic';
 import {parseFm2013Container,extractFm2013Member} from '../../packages/domain/src/fm2013-offline/afe-container';
 import {parseFm2013GameDb} from '../../packages/domain/src/fm2013-offline/game-db-parser';
@@ -49,6 +49,7 @@ test('native staff briefing is scoped to the active plan, exports compact eviden
     if(request.active==='B'&&failB){failB=false;return {...context,request,data:{...data,private:200}};}
     return {...context,request,data};
   });
+  await installNativeExportMock(page);
   await page.addInitScript(({sourceId,club,counts,headerGameDate})=>{
     const selected={id:'1',sessionId:'1',context:{mode:'realism',managedClub:club},draftPending:false,draft:null,
       source:{path:'C:/career.fm',fileName:'career.fm',size:100,sha256:sourceId,compressed:true,memberCount:3,
@@ -57,7 +58,8 @@ test('native staff briefing is scoped to the active plan, exports compact eviden
     Object.defineProperty(window,'isTauri',{value:true});
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
     Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
-      transformCallback:()=>1,invoke:async(command:string,args:Record<string,unknown>={})=>{
+      transformCallback:()=>1,invoke:async(command:string,args:Record<string,unknown>={},options?:unknown)=>{
+        if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
         if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if (command === 'write_native_preferences') return args.value;
         if (command === 'read_native_player_library') return {token:'0'.repeat(64),items:[],pending:[]};
@@ -92,11 +94,9 @@ test('native staff briefing is scoped to the active plan, exports compact eviden
   await expect(panel.getByRole('region',{name:'Head Scout'}).locator('dd')).toHaveText([String(expected.noScoredCandidate),String(expected.oneScoredCandidate)]);
   await expect(panel.getByRole('region',{name:'Development Coach'}).locator('dd')).toHaveText([String(expected.prospects),String(expected.prospectsWithFit),String(expected.unknownAge)]);
   await expect(panel.getByRole('region',{name:'Sporting Director'}).locator('dd')).toHaveCount(5);
-  const download=page.waitForEvent('download');
-  await exportReport.click();
-  const artifact=await download;
-  expect(artifact.suggestedFilename()).toBe('ManagerHub-career-staff-briefing.csv');
-  expect(await readFile((await artifact.path())!,'utf8')).toBe(createStaffBriefingCsv(composeStaffBriefing({
+  const artifact=await nativeExport(page,()=>exportReport.click());
+  expect(artifact.filename).toBe('ManagerHub-career-staff-briefing.csv');
+  expect(artifact.text).toBe(createStaffBriefingCsv(composeStaffBriefing({
     source:'decoded_save',fileName:'career.fm',edition:'FM2013',build:'13.3.3f359652',verification:'provisional',
     gameDate:db.headerGameDate,clubName:club.fullName,plan:'B',formation:request.plan.formation
   },expected)));

@@ -1,3 +1,4 @@
+import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
@@ -71,6 +72,7 @@ async function host(page:Page,initial:Snapshot|null,options:{failCopy?:boolean;f
     else throw new Error('unexpected operation');
     return current;
   });
+  await installNativeExportMock(page);
   await page.addInitScript(({locale})=>{
     const audit:string[]=[];
     const open=IDBFactory.prototype.open;
@@ -81,7 +83,8 @@ async function host(page:Page,initial:Snapshot|null,options:{failCopy?:boolean;f
     Object.defineProperty(window,'__rosterAudit',{value:audit});
     Object.defineProperty(window,'isTauri',{value:true});
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
-    Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:()=>1,invoke:async(command:string,args:object={})=>{
+    Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:()=>1,invoke:async(command:string,args:object={},options?:unknown)=>{
+        if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
       if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:locale==='vi'?'light':'dark',glass:'on',locale};
       if(command==='write_native_preferences')return (args as {value:unknown}).value;
       if(command==='selected_save')return null;
@@ -289,9 +292,9 @@ test('native archive restores through single Rust owner and keeps browser source
   expect(await audit(page)).toEqual([]);
   expect(await legacyState(page)).toEqual(expectedLegacy);
   await archivePanel(page).getByLabel('Player list to back up').selectOption(portable.id);
-  const downloading=page.waitForEvent('download');
-  await archivePanel(page).getByRole('button',{name:'Export player archive'}).click();
-  expect(await readFile((await (await downloading).path())!,'utf8')).toBe(encodePlayerArchive(record));
+  const artifact=await nativeExport(page,()=>archivePanel(page).getByRole('button',{name:'Export player archive'}).click());
+  expect(artifact.filename).toBe('managerhub-player-export-archive-v1.json');
+  expect(artifact.text).toBe(encodePlayerArchive(record));
 });
 
 test('native archive rejects identical, same-summary collision and corrupted digest before writing',async({page})=>{

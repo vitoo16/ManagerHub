@@ -6,7 +6,7 @@ import {
 } from '@managerhub/domain/inspection-archive';
 import type { SaveIdentity } from '@managerhub/domain';
 import { Button, Status, Surface } from '@managerhub/ui';
-import { downloadContent } from '../../download-content';
+import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../../download-content';
 
 export function InspectionArchivePanel({records, disabled, onImport}: {
   records: readonly SaveIdentity[];
@@ -37,7 +37,7 @@ export function InspectionArchivePanel({records, disabled, onImport}: {
     catch (cause) {
       if (active.current) setError(cause instanceof Error && [
         'Invalid or incompatible inspection archive.', 'Inspection archive exceeds the storage limit.'
-      ].includes(cause.message) ? cause.message : 'Could not read or export the inspection archive.');
+      ].includes(cause.message) ? cause.message : exportErrorMessage(cause, 'Could not read or export the inspection archive.'));
     } finally {
       pending.current = false;
       if (active.current) setWorking(false);
@@ -57,7 +57,9 @@ export function InspectionArchivePanel({records, disabled, onImport}: {
   function exportArchive() {
     void run(async () => {
       const raw = await createInspectionArchive(records);
-      if (active.current) downloadContent(raw,'application/json','managerhub-inspection-archive-v1.json');
+      if (!active.current) return;
+      const outcome = await downloadContent(raw,'application/json','managerhub-inspection-archive-v1.json',()=>active.current);
+      if (active.current && outcome === 'saved') setNotice(NATIVE_EXPORT_SAVED);
     });
   }
 

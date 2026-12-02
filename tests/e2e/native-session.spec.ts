@@ -1,3 +1,4 @@
+import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { bindDevelopmentSource, emptyDevelopmentLibrary, type DevelopmentLibrary } from '../../packages/domain/src/development-scenario-library';
@@ -70,6 +71,7 @@ test('native shell shares mode and managed club, disposes private records and ex
     return {scenario:request.candidateId?assessScoutClubScenario(scoutRoster,'Native Club',request.candidateId,request.formation):null,
       slotNeed:compareScoutCandidatesForSlot(scoutRoster,'Native Club',request.formation,request.slotId,request.ids,request.candidateId??undefined)};
   });
+  await installNativeExportMock(page);
   await page.addInitScript(({ attributes, positions, ranking, dutyScore, sourceBudget, proposedBudget, hiddenPlaying }) => {
     const club = { uid: 9001, rowId: 0, name: 'Native Club', clubUid: null };
     const player = { uid: 1001, rowId: 1, name: 'Native Player', clubUid: club.uid };
@@ -102,7 +104,8 @@ test('native shell shares mode and managed club, disposes private records and ex
     Object.defineProperty(window, '__TAURI_EVENT_PLUGIN_INTERNALS__', { value: { unregisterListener: () => undefined } });
     Object.defineProperty(window, '__TAURI_INTERNALS__', { value: {
       transformCallback: () => 1,
-      invoke: async (command: string, args: Record<string, unknown> = {}) => {
+      invoke: async (command: string, args: Record<string, unknown> = {},options?:unknown) => {
+        if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
         if (command === 'plugin:event|listen') return 1;
         if (command === 'plugin:event|unlisten' || command === 'cancel_selection') return;
         if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
@@ -344,8 +347,8 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(shortlist.getByRole('button',{name:'Try in XI',exact:true})).toBeDisabled();
   await shortlist.screenshot({path:testInfo.outputPath('native-scout-club.png')});
   await shortlist.getByRole('tab',{name:'Shortlisted players'}).click();
-  const download=page.waitForEvent('download');
-  await shortlist.getByRole('button',{name:'Export shortlist CSV'}).click(); expect((await download).suggestedFilename()).toContain('shortlist');
+  const shortlistFile=await nativeExport(page,()=>shortlist.getByRole('button',{name:'Export shortlist CSV'}).click());
+  expect(shortlistFile.filename).toContain('shortlist');
   await shortlist.getByRole('button',{name:'Remove selected player from shortlist'}).click();
   await expect(shortlist.locator('.scout-shortlist__count')).toHaveText('0 / 50');
   await shortlist.getByRole('button',{name:'Restore saved shortlist'}).click();
@@ -388,14 +391,9 @@ test('native shell shares mode and managed club, disposes private records and ex
   page.once('dialog', dialog=>dialog.accept());
   await development.getByRole('button',{name:'Restore into scenario B'}).click();
   await expect(development.getByLabel('Lock Passing')).toBeChecked();
-  const jsonDownload=page.waitForEvent('download');
-  await development.getByRole('button',{name:'Export scenario JSON'}).click();
-  const savedJson=await jsonDownload;
-  expect(savedJson.suggestedFilename()).toBe('managerhub-development-scenario.json');
-  const jsonStream=await savedJson.createReadStream();
-  const jsonChunks:Buffer[]=[];
-  for await (const chunk of jsonStream!) jsonChunks.push(Buffer.from(chunk));
-  const json=JSON.parse(Buffer.concat(jsonChunks).toString('utf8'));
+  const savedJson=await nativeExport(page,()=>development.getByRole('button',{name:'Export scenario JSON'}).click());
+  expect(savedJson.filename).toBe('managerhub-development-scenario.json');
+  const json=JSON.parse(savedJson.text);
   expect(json.records[0].scenario.locked).toEqual(['passing']);
   expect(JSON.stringify(json)).not.toMatch(/actualCa|potentialAbility|hiddenPlaying/);
   await library.getByRole('button',{name:'Old development plan'}).click();
@@ -430,14 +428,9 @@ test('native shell shares mode and managed club, disposes private records and ex
   expect(libraryAxe.violations.map(item=>({id:item.id,nodes:item.nodes.map(node=>node.target)}))).toEqual([]);
 
   await development.locator('summary').filter({hasText:'Saved development scenarios'}).click();
-  const csvDownload=page.waitForEvent('download');
-  await development.getByRole('button',{name:'Export development report'}).click();
-  const csv=await csvDownload;
-  expect(csv.suggestedFilename()).toBe('managerhub-development-report.csv');
-  const csvStream=await csv.createReadStream();
-  const csvChunks:Buffer[]=[];
-  for await (const chunk of csvStream!) csvChunks.push(Buffer.from(chunk));
-  const text=Buffer.concat(csvChunks).toString('utf8');
+  const csv=await nativeExport(page,()=>development.getByRole('button',{name:'Export development report'}).click());
+  expect(csv.filename).toBe('managerhub-development-report.csv');
+  const text=csv.text;
   expect(text).toContain('Native Player');
   expect(text).not.toMatch(/CA value|PA value|Advisory RCA/);
   const developmentAxe = await new AxeBuilder({page}).include('.development-panel').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
@@ -517,5 +510,5 @@ test('native shell shares mode and managed club, disposes private records and ex
   await expect(page.locator('.file-drop')).toHaveCount(0);
   await expect(panel.getByRole('alert')).toContainText('Native file inspection failed');
   await panel.getByRole('button', { name: 'Close selected file' }).click();
-  await expect(page.locator('.saved-decoded-library')).toContainText('browser.fm');
+  await expect(page.getByRole('list', { name: 'Saved offline saves' })).toContainText('browser.fm');
 });

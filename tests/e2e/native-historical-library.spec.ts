@@ -1,3 +1,4 @@
+import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
@@ -119,6 +120,7 @@ async function host(page:Page,options:{failCopy?:boolean;failRead?:boolean;badAc
     }
     throw new Error('Unexpected historical command: '+cmd);
   });
+  await installNativeExportMock(page);
   await page.addInitScript(({locale})=>{
     const audit:string[]=[];
     for(const name of ['get','getAll','getAllKeys','put','add','delete','clear'] as const){
@@ -131,7 +133,8 @@ async function host(page:Page,options:{failCopy?:boolean;failRead?:boolean;badAc
     Object.defineProperty(window,'__historyAudit',{value:audit});
     Object.defineProperty(window,'isTauri',{value:true});
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
-    Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:()=>1,invoke:async(command:string,args:object={})=>{
+    Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{transformCallback:()=>1,invoke:async(command:string,args:object={},options?:unknown)=>{
+        if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
       if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:locale==='vi'?'light':'dark',glass:'on',locale};
       if(command==='write_native_preferences')return (args as {value:unknown}).value;
       if(command==='selected_save')return null;
@@ -302,8 +305,12 @@ async function confirmArchive(page:Page){
 }
 async function downloadArchive(page:Page,id:string){
   await archivePanel(page).getByLabel('Snapshot to back up').selectOption(id);
+  const button=archivePanel(page).getByRole('button',{name:'Export historical archive'});
+  if(await page.evaluate(()=>!!(window as unknown as NativeExportWindow).__mhNativeExport)) {
+    return (await nativeExport(page,()=>button.click())).text;
+  }
   const downloading=page.waitForEvent('download');
-  await archivePanel(page).getByRole('button',{name:'Export historical archive'}).click();
+  await button.click();
   return readFile((await (await downloading).path())!,'utf8');
 }
 async function browserRecords(page:Page,mode:Mode){

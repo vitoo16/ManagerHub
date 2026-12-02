@@ -1,3 +1,4 @@
+import { installNativeExportMock, nativeExport, type NativeExportWindow } from './helpers/native-export';
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { ATTRIBUTE_LABELS } from '../../packages/domain/src/player-import';
@@ -80,6 +81,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
         .map(row=>({playerId:row.id,name:row.name,position:row.position,score:null,coverage:null}));
     return {...context,formation:args.formation,slotId:args.slotId,search,records,total:records.length};
   });
+  await installNativeExportMock(page);
   await page.addInitScript(({sourceId,total})=>{
     const club={uid:9001,name:'Native City',playerCount:total};
     const source={path:'C:/career.fm',fileName:'career.fm',size:100,sha256:sourceId,compressed:true,memberCount:3,
@@ -93,7 +95,8 @@ test('native squad plans share the source, keep A/B separate, search bounded can
     Object.defineProperty(window,'__TAURI_EVENT_PLUGIN_INTERNALS__',{value:{unregisterListener:()=>undefined}});
     Object.defineProperty(window,'__TAURI_INTERNALS__',{value:{
       transformCallback:()=>1,
-      invoke:async(command:string,args:Record<string,unknown>={})=>{
+      invoke:async(command:string,args:Record<string,unknown>={},options?:unknown)=>{
+        if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
         if (command === 'read_native_preferences') return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if (command === 'write_native_preferences') return args.value;
         if (command === 'read_native_player_library') return {token:'0'.repeat(64),items:[],pending:[]};
@@ -205,12 +208,9 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await expect(lineup.getByText('Player 12',{exact:true})).toBeVisible();
   await workspace.getByRole('tab',{name:'Position coverage and blockers'}).click();
   await expect(workspace.locator('.squad-coverage-row')).toHaveCount(11);
-  const download=page.waitForEvent('download');
-  await workspace.getByRole('button',{name:'Export both plans as CSV'}).click();
-  const artifact=await download;
-  expect(artifact.suggestedFilename()).toContain('plans.csv');
-  const {readFile}=await import('node:fs/promises');
-  const csv=await readFile((await artifact.path())!,'utf8');
+  const artifact=await nativeExport(page,()=>workspace.getByRole('button',{name:'Export both plans as CSV'}).click());
+  expect(artifact.filename).toContain('plans.csv');
+  const csv=artifact.text;
   expect(csv).toContain('Player 12');
   expect(csv).toContain('decoded_save (FM2013 13.3.3f359652 · editor)');
   expect(csv).not.toContain('potentialAbility');
@@ -254,9 +254,7 @@ test('native squad plans share the source, keep A/B separate, search bounded can
   await lab.getByRole('button',{name:'Restore tactical scenarios'}).click();
   await expect(lab.getByLabel('Proposed defensive line')).toHaveValue('high');
   await expect(diagnostics.getByText('High line with low pressing',{exact:true})).toBeVisible();
-  const reportDownload=page.waitForEvent('download');
-  await lab.getByRole('button',{name:'Export tactical plan as CSV'}).click();
-  const tacticalCsv=await readFile((await (await reportDownload).path())!,'utf8');
+  const tacticalCsv=(await nativeExport(page,()=>lab.getByRole('button',{name:'Export tactical plan as CSV'}).click())).text;
   expect(tacticalCsv).toContain('High line with low pressing');
   expect(tacticalCsv).toContain('native source / heuristic XI');
   expect(calls).toContain('query_native_tactical');

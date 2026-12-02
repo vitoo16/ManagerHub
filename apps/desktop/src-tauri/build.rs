@@ -3,6 +3,10 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "pick_save",
             "pick_language_db",
+            "begin_native_export",
+            "append_native_export",
+            "finish_native_export",
+            "abort_native_export",
             "selected_save",
             "read_native_preferences",
             "write_native_preferences",

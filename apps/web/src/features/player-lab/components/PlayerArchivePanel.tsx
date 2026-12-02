@@ -7,7 +7,7 @@ import {
   readPlayerArchive, samePlayerArchiveBaseline, type PortablePlayerRecord
 } from '@managerhub/domain/player-archive';
 import type { usePlayerLibrary } from '../../../usePlayerLibrary';
-import { downloadContent } from '../../../download-content';
+import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../../../download-content';
 import { registerTranslationBundle } from '../../../i18n';
 import vi from '../../../i18n/player-archive-vi';
 registerTranslationBundle(vi);
@@ -40,7 +40,7 @@ export default function PlayerArchivePanel({library}:{library:ReturnType<typeof 
     try {await action();}
     catch(cause){
       if(active.current)setError(cause instanceof Error && [INVALID_PLAYER_ARCHIVE,PLAYER_ARCHIVE_LIMIT].includes(cause.message)
-        ?cause.message:'Could not read or export the player archive.');
+        ?cause.message:exportErrorMessage(cause,'Could not read or export the player archive.'));
     }finally{
       pending.current=false;
       if(active.current)setWorking(false);
@@ -72,7 +72,9 @@ export default function PlayerArchivePanel({library}:{library:ReturnType<typeof 
     void run(async()=>{
       const record=await library.readArchive(selectedId);
       if(!record)throw new Error(INVALID_PLAYER_ARCHIVE);
-      if(active.current)downloadContent(encodePlayerArchive(record),'application/json','managerhub-player-export-archive-v1.json');
+      if (!active.current) return;
+      const outcome = await downloadContent(encodePlayerArchive(record),'application/json','managerhub-player-export-archive-v1.json',()=>active.current);
+      if (active.current && outcome === 'saved') setNotice(NATIVE_EXPORT_SAVED);
     });
   }
 

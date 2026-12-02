@@ -11,7 +11,7 @@ import type { DevelopmentBackend, DevelopmentResults } from './development-view-
 import { ReportPagination, reportPage } from './ReportPagination';
 import { DevelopmentScenarioLibrary } from './DevelopmentScenarioLibrary';
 import { DevelopmentPriorityPreview } from './DevelopmentPriorityPreview';
-import { downloadContent } from '../download-content';
+import { useReportExport } from '../useReportExport';
 import '../i18n/register-workbench-i18n';
 import './editor-form.css';
 
@@ -21,6 +21,7 @@ type Props = { readonly player: PlayerExport; readonly edition: string | null; r
 
 function DevelopmentWorkbench({ player, edition, build, sourceId, visibility, backend, nativeBudget }: Props) {
   const { t } = useTranslation();
+  const {exporting, exportError, exportNotice, exportReport} = useReportExport('Could not create this report. Your development scenarios are unchanged.', `${sourceId}:${visibility}:${player.id}`);
   const benchmarkId = useId();
   const [active, setActive] = useState<'A' | 'B'>('A');
   const [scenarios, setScenarios] = useState(() => ({ A: emptyScenario(), B: emptyScenario() }));
@@ -137,10 +138,11 @@ function DevelopmentWorkbench({ player, edition, build, sourceId, visibility, ba
       </>}
       <h3>{t('Compare development paths')}</h3>
       <div className="save-db-actions">
-        <Button type="button" disabled={!results.A || !results.B || !!results.A.rejected.length || !!results.B.rejected.length}
-          onClick={() => downloadContent(createDevelopmentReportCsvFromResults(player, sourceId, edition, build, scenarios, visibility, results),
-            'text/csv;charset=utf-8', 'managerhub-development-report.csv')}>{t('Export development report')}</Button>
+        <Button type="button" disabled={exporting || !results.A || !results.B || !!results.A.rejected.length || !!results.B.rejected.length}
+          onClick={() => void exportReport(() => createDevelopmentReportCsvFromResults(player, sourceId, edition, build, scenarios, visibility, results), 'managerhub-development-report.csv')}>{t('Export development report')}</Button>
       </div>
+      {exportError && <p role="alert">{t(exportError)}</p>}
+      {exportNotice && <p role="status">{t(exportNotice)}</p>}
       <div className="development-comparison" role="region" aria-label={t('Development scenario comparison')} tabIndex={0}><table className="compare-table" aria-label={t('Development scenario comparison')}>
         <thead><tr><th scope="col">{t('Scenario')}</th><th scope="col">{t('Target role')}</th><th scope="col">{t('Role fit before / after')}</th>{visibility === 'editor' && <th scope="col">{t('Advisory RCA Δ')}</th>}<th scope="col">{t('Changed attributes')}</th></tr></thead>
         <tbody>{(['A','B'] as const).map(id => {
