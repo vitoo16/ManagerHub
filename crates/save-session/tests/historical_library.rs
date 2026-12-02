@@ -498,7 +498,20 @@ fn portable_mode_archives_are_exact_add_only_and_require_matching_realism() {
         history::commit_archive(&store, &t, Mode::Realism, &r, &bad),
         Err(SessionError::InvalidQuery)
     ));
-    saved(history::commit_archive(&store, &t, Mode::Realism, &r, &r_binding).unwrap());
+    let request = serde_json::json!({
+        "mode": "realism", "expected": t, "primaryToken": r, "realismToken": null, "legacy": null,
+        "archive": {"sha256": r_binding.sha256, "realismSha256": null}
+    });
+    let mut forged = request.clone();
+    forged["realismToken"] = serde_json::json!("0".repeat(64));
+    assert!(matches!(
+        history::commit_request(&store, serde_json::from_value(forged).unwrap()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut unknown = request.clone();
+    unknown["extra"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<history::CommitRequest>(unknown).is_err());
+    saved(history::commit_request(&store, serde_json::from_value(request).unwrap()).unwrap());
     let t2 = token(&store, Mode::Editor);
     assert_ne!(t, t2);
     let e = stage(&store, &t2, Mode::Editor, &editor);

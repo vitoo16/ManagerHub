@@ -87,6 +87,42 @@ pub struct ArchiveBinding {
     pub realism_sha256: Option<String>,
 }
 
+/// One bounded commit DTO shared by normal save, migration and portable restore.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommitRequest {
+    mode: Mode,
+    expected: String,
+    primary_token: String,
+    realism_token: Option<String>,
+    legacy: Option<Summary>,
+    archive: Option<ArchiveBinding>,
+}
+pub fn commit_request(root: &Path, request: CommitRequest) -> Result<SaveResult, SessionError> {
+    let CommitRequest {
+        mode,
+        expected,
+        primary_token,
+        realism_token,
+        legacy,
+        archive,
+    } = request;
+    match archive {
+        Some(binding) if realism_token.is_none() && legacy.is_none() => {
+            commit_archive(root, &expected, mode, &primary_token, &binding)
+        }
+        Some(_) => invalid(),
+        None => commit(
+            root,
+            &expected,
+            mode,
+            &primary_token,
+            realism_token.as_deref(),
+            legacy.as_ref(),
+        ),
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SaveResult {

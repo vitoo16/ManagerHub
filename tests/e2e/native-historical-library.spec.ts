@@ -59,7 +59,9 @@ async function host(page:Page,options:{failCopy?:boolean;failRead?:boolean;badAc
   const token=()=>revision.toString(16).padStart(64,'0');
   const summaries=(mode:Mode)=>[...entries.values()].filter(r=>r.mode===mode).map(toHistoricalSnapshotSummary);
   const snapshot=(mode:Mode)=>({exists:revision>0,initialized:initialized[mode],token:token(),items:summaries(mode),pending:pending[mode]});
-  await page.exposeFunction('__historyHost',(cmd:string,args:Args)=>{
+  await page.exposeFunction('__historyHost',(cmd:string,wire:Args|{request:Args})=>{
+    const args='request' in wire?wire.request:wire;
+    if ((cmd==='commit_native_historical_snapshot')!==('request' in wire))throw new Error('unexpected IPC request envelope');
     const mode=args.mode;
     calls.push({cmd,mode,id:args.id,kind:args.action?.kind,legacy:args.legacy?.id,raw:args.raw,archive:args.archive});
     if(cmd==='read_native_historical_library') {

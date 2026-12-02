@@ -163,9 +163,9 @@ async function write(before:Snapshot,record:Record,paired:()=>Promise<Record>,le
       realismToken=await stage('realism',before.token,pair);
     }
     if (!active()) throw new Error(CONFLICT);
-    const result=parseResult(await invoke('commit_native_historical_snapshot',{
-      mode,expected:before.token,primaryToken,realismToken,legacy
-    }),mode);
+    const result=parseResult(await invoke('commit_native_historical_snapshot',{request:{
+      mode,expected:before.token,primaryToken,realismToken,legacy,archive:null
+    }}),mode);
     const expectedStatus=duplicate?'duplicate':existingRealism?'upgraded':'saved';
     if (result.status!==expectedStatus || !sameHistoricalSnapshotSummary(result.summary,duplicate??expectedSummary)) throw new Error(CONFLICT);
     // Independently reread the catalogue. An unexpected acknowledgement cannot mark a UI record saved.
@@ -317,9 +317,9 @@ export function useNativeHistoricalSnapshotLibrary(mode:Mode,enabled:boolean) {
       try {
         staged=await stageRaw(mode,current.token,archive.raw);
         if (!active()) throw new Error(CONFLICT);
-        const result=parseResult(await invoke('commit_native_historical_snapshot',{
+        const result=parseResult(await invoke('commit_native_historical_snapshot',{request:{
           expected:current.token,mode,primaryToken:staged,realismToken:null,legacy:null,archive:archive.binding
-        }),mode);
+        }}),mode);
         if (result.status!==(mode==='editor'?'upgraded':'saved') || !sameHistoricalSnapshotSummary(result.summary,archive.summary))
           throw new Error(CONFLICT);
         const after=accept(await read(mode),[...current.items,archive.summary],[]);
