@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { applyPreferences, samePreferences, storeBrowserPreferences, storeNativePreferences,
+import { applyPreferences, restoreBrowserPreferences, samePreferences, storeBrowserPreferences, storeNativePreferences,
   type Preferences, type PreferenceStartup } from './preferences';
 
 export function useAppPreferences(startup: PreferenceStartup) {
@@ -12,11 +12,15 @@ export function useAppPreferences(startup: PreferenceStartup) {
   const state = useRef({ desired: startup.value, saved: startup.saved, failed: startup.failed,
     legacy: startup.legacy, copying: false, queue: Promise.resolve() });
 
-  function change(next: Preferences) {
-    const current = state.current;
-    current.desired = next;
+  function display(next: Preferences) {
+    state.current.desired = next;
     setValue(next);
     void applyPreferences(next);
+  }
+
+  function change(next: Preferences) {
+    const current = state.current;
+    display(next);
     if (!startup.desktop) {
       storeBrowserPreferences(next);
     } else if (!current.failed) {
@@ -50,7 +54,7 @@ export function useAppPreferences(startup: PreferenceStartup) {
     // The previous browser keys are never changed, even on a failed copy.
     void storeNativePreferences(null, next).then(saved => {
       current.saved = saved;
-      change(saved); // No extra host write: the acknowledged snapshot is already current.
+      display(saved);
     }).catch(() => {
       current.failed = true;
       setFailed(true);
@@ -62,5 +66,35 @@ export function useAppPreferences(startup: PreferenceStartup) {
     });
   }
 
-  return { value, legacy, failed, copying, update, resolveLegacy };
+  async function restore(expected: Preferences, next: Preferences): Promise<'restored' | 'stale' | 'failed'> {
+    const current = state.current;
+    if (current.legacy || current.copying || current.desired !== expected) return 'stale';
+    if (current.failed) return 'failed';
+    current.copying = true;
+    setCopying(true);
+    try {
+      if (startup.desktop) {
+        // Drain ordinary changes before binding the explicit restore to the last acknowledged value.
+        await current.queue;
+        if (current.failed) return 'failed';
+        current.saved = await storeNativePreferences(current.saved, next);
+        display(current.saved);
+      } else {
+        if (!restoreBrowserPreferences(expected, next)) return 'stale';
+        display(next);
+      }
+      return 'restored';
+    } catch {
+      if (startup.desktop) {
+        current.failed = true;
+        setFailed(true);
+      }
+      return 'failed';
+    } finally {
+      current.copying = false;
+      setCopying(false);
+    }
+  }
+
+  return { value, legacy, failed, copying, update, resolveLegacy, restore };
 }

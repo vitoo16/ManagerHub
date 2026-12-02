@@ -22,15 +22,18 @@ function defaults(): Preferences {
     locale: resolveLocale(null, typeof navigator !== 'undefined' ? navigator.language : undefined) };
 }
 
+const BROWSER_KEYS = ['mh-theme', 'mh-glass', 'mh-locale'] as const;
+
 function browserKey(key: string): string | null {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 
 // Only used by the web app or after the host confirms device settings are absent.
 function legacyPreferences(): Preferences | null {
-  const theme = browserKey('mh-theme');
-  const glass = browserKey('mh-glass');
-  const locale = browserKey('mh-locale');
+  return fromBrowserKeys(BROWSER_KEYS.map(browserKey));
+}
+
+function fromBrowserKeys([theme, glass, locale]: readonly (string | null)[]): Preferences | null {
   const validTheme = theme === 'dark' || theme === 'light';
   const validGlass = glass === 'on' || glass === 'off';
   const validLocale = locale === 'en' || locale === 'vi';
@@ -77,10 +80,35 @@ export async function applyPreferences(value: Preferences): Promise<void> {
 
 export function storeBrowserPreferences(value: Preferences): void {
   try {
-    localStorage.setItem('mh-theme', value.theme);
-    localStorage.setItem('mh-glass', value.glass);
-    localStorage.setItem('mh-locale', value.locale);
+    const values = [value.theme, value.glass, value.locale];
+    BROWSER_KEYS.forEach((key, index) => localStorage.setItem(key, values[index]!));
   } catch { /* Keep in-memory appearance when browser storage is restricted. */ }
+}
+
+/** An explicit import must not report success for a restricted or stale browser store.
+ * The legacy three-key format is retained; rollback is best effort, not a cross-tab transaction.
+ */
+export function restoreBrowserPreferences(expected: Preferences, value: Preferences): boolean {
+  const read = () => BROWSER_KEYS.map(key => localStorage.getItem(key));
+  const baseline = read();
+  if (!samePreferences(fromBrowserKeys(baseline) ?? defaults(), expected)) return false;
+  const next = [value.theme, value.glass, value.locale];
+  try {
+    BROWSER_KEYS.forEach((key, index) => localStorage.setItem(key, next[index]!));
+    if (!read().every((item, index) => item === next[index])) throw new Error('Unverified browser preferences');
+    return true;
+  } catch (cause) {
+    for (const [index, key] of BROWSER_KEYS.entries()) {
+      try {
+        // Never roll back a value that no longer matches this attempted write.
+        if (localStorage.getItem(key) !== next[index]) continue;
+        const previous = baseline[index];
+        if (previous == null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch { /* A restricted store cannot guarantee rollback. Reload to inspect it. */ }
+    }
+    throw cause;
+  }
 }
 
 export async function storeNativePreferences(expected: Preferences | null, value: Preferences): Promise<Preferences> {

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { createPreferenceArchive } from '../../apps/web/src/preference-archive';
 import type { Preferences } from '../../apps/web/src/preferences';
 
 const defaults: Preferences = {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
@@ -8,10 +9,24 @@ const keys = ['mh-theme','mh-glass','mh-locale'] as const;
 
 // The fake host retains state across reloads and enforces the same snapshot CAS.
 // The actual bounded JSON store and failure paths are tested in preferences.rs.
-async function host(page: Page, options: {saved: unknown; legacy?: boolean; failRead?: boolean; failWrite?: boolean}) {
+async function host(page: Page, options: {saved: unknown; legacy?: boolean; failRead?: boolean; failWrite?: boolean; cancelExport?: boolean}) {
   let saved = options.saved;
+  const exports: Array<{filename:string; size:number; bytes:number[]}> = [];
   const writes: Array<{expected: Preferences | null; value: Preferences}> = [];
   await page.exposeFunction('__mhPreferenceStore', async (command: string, args: (typeof writes)[number]) => {
+    if (command === 'begin_native_export') {
+      if (options.cancelExport) return null;
+      const request = args as unknown as {filename:string;size:number};
+      exports.push({...request,bytes:[]});
+      return '1';
+    }
+    if (command === 'append_native_export') {
+      const values = args as unknown as number[];
+      exports.at(-1)!.bytes.push(...values);
+      return exports.at(-1)!.bytes.length;
+    }
+    if (command === 'finish_native_export') return exports.at(-1)!.bytes.length;
+    if (command === 'abort_native_export') return;
     if(command === 'read_native_preferences') {
       if(options.failRead) throw new Error('io');
       return saved;
@@ -55,15 +70,16 @@ async function host(page: Page, options: {saved: unknown; legacy?: boolean; fail
         if(command === 'selected_save') return null;
         if(command === 'plugin:event|listen') return 1;
         if(command === 'plugin:event|unlisten') return;
-        if(command === 'read_native_preferences' || command === 'write_native_preferences') {
+        if(command === 'read_native_preferences' || command === 'write_native_preferences' ||
+          ['begin_native_export','append_native_export','finish_native_export','abort_native_export'].includes(command)) {
           return (window as unknown as {__mhPreferenceStore:(command:string,args:object)=>Promise<unknown>})
-            .__mhPreferenceStore(command,args);
+            .__mhPreferenceStore(command,args instanceof ArrayBuffer ? Array.from(new Uint8Array(args)) : args);
         }
         throw new Error('Unexpected command: '+command);
       }
     }});
   },{legacy:options.legacy,keys});
-  return {writes, saved:()=>saved};
+  return {writes, exports, saved:()=>saved, replace:(value:Preferences)=> {saved=value;}};
 }
 
 async function audit(page:Page) {
@@ -195,4 +211,111 @@ test('browser keeps local theme, glass and language on reload without native IPC
   await appearance(page,previous);
   expect(await page.evaluate(()=>[localStorage.getItem('mh-theme'),localStorage.getItem('mh-glass'),localStorage.getItem('mh-locale')]))
     .toEqual(['light','off','vi']);
+});
+
+async function selectBackup(page:Page, value:Preferences) {
+  await page.getByLabel('Choose appearance backup',{exact:true}).setInputFiles({
+    name:'appearance.json',mimeType:'application/json',buffer:Buffer.from(await createPreferenceArchive(value))
+  });
+}
+
+test('native portable appearance backup previews without changing settings and restores only after acknowledgement',async({page})=>{
+  const store=await host(page,{saved:defaults,legacy:true});
+  await page.goto('/#/architecture');
+  const panel=page.getByRole('region',{name:'Appearance backup'});
+  await panel.getByRole('button',{name:'Export appearance backup'}).click();
+  await expect(panel.getByText('File saved to the selected location.')).toBeVisible();
+  expect(store.exports).toHaveLength(1);
+  const archive=store.exports[0]!;
+  expect(archive.filename).toBe('managerhub-appearance-backup-v1.json');
+  expect(Buffer.from(archive.bytes).toString()).toBe(await createPreferenceArchive(defaults));
+  expect(archive.bytes.length).toBe(archive.size);
+  await selectBackup(page,previous);
+  await expect(panel.getByText('Theme: Light · Glass: Off · Language: Tiếng Việt')).toBeVisible();
+  await appearance(page,defaults);
+  expect(store.writes).toEqual([]);
+  const scan=await new AxeBuilder({page}).include('.appearance-backup').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(scan.violations).toEqual([]);
+  await panel.getByRole('button',{name:'Cancel'}).click();
+  expect(store.writes).toEqual([]);
+  await selectBackup(page,previous);
+  await panel.getByRole('button',{name:'Restore appearance preferences'}).click();
+  await expect(page.getByText('Đã khôi phục tùy chọn giao diện.')).toBeVisible();
+  await appearance(page,previous);
+  expect(store.writes).toEqual([{expected:defaults,value:previous}]);
+  expect(await audit(page)).toEqual({reads:[],changes:[]});
+  const lightScan=await new AxeBuilder({page}).include('.appearance-backup').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(lightScan.violations).toEqual([]);
+  await page.reload();
+  await appearance(page,previous);
+  expect(store.writes).toHaveLength(1);
+});
+
+test('native appearance backup refuses invalid and stale previews and preserves a conflicting device record',async({page})=>{
+  const store=await host(page,{saved:defaults});
+  await page.goto('/#/architecture');
+  const panel=page.getByRole('region',{name:'Appearance backup'});
+  await page.getByLabel('Choose appearance backup',{exact:true}).setInputFiles({
+    name:'corrupt.json',mimeType:'application/json',buffer:Buffer.from((await createPreferenceArchive(previous)).replace('"light"','"dark"'))
+  });
+  await expect(panel.getByRole('alert')).toHaveText('Invalid or incompatible appearance backup.');
+  expect(store.writes).toEqual([]);
+  await selectBackup(page,previous);
+  await expect(panel.getByRole('button',{name:'Restore appearance preferences'})).toBeEnabled();
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await expect(panel.getByRole('button',{name:'Restore appearance preferences'})).toBeDisabled();
+  await expect.poll(store.saved).toEqual({...defaults,theme:'light'});
+  await selectBackup(page,previous);
+  const other={...defaults,glass:'off'} as const;
+  store.replace(other);
+  await panel.getByRole('button',{name:'Restore appearance preferences'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Could not restore appearance preferences. Reopen ManagerHub to check saved settings.');
+  await appearance(page,{...defaults,theme:'light'});
+  expect(store.saved()).toEqual(other);
+  expect(store.writes).toHaveLength(2);
+  expect((await audit(page)).changes).toEqual([]);
+  await expect(panel.getByRole('button',{name:'Choose appearance backup'})).toBeDisabled();
+});
+
+test('native appearance archive export cancellation is not reported as success',async({page})=>{
+  const store=await host(page,{saved:null,cancelExport:true});
+  await page.goto('/#/architecture');
+  const panel=page.getByRole('region',{name:'Appearance backup'});
+  await panel.getByRole('button',{name:'Export appearance backup'}).click();
+  await expect(panel.getByRole('button',{name:'Export appearance backup'})).toBeEnabled();
+  await expect(panel.getByText('File saved to the selected location.')).toHaveCount(0);
+  expect(store.exports).toEqual([]);
+  expect(store.writes).toEqual([]);
+  await selectBackup(page,defaults);
+  await expect(panel.getByText('The appearance settings are identical.')).toBeVisible();
+  await panel.getByRole('button',{name:'Restore appearance preferences'}).click();
+  await expect.poll(store.saved).toEqual(defaults);
+  expect(store.writes).toEqual([{expected:null,value:defaults}]);
+});
+
+test('browser portable appearance backup roundtrip and stale stored values',async({page})=>{
+  await page.goto('/#/architecture');
+  const panel=page.getByRole('region',{name:'Appearance backup'});
+  const downloadPromise=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'Export appearance backup'}).click();
+  const download=await downloadPromise;
+  expect(download.suggestedFilename()).toBe('managerhub-appearance-backup-v1.json');
+  const stream=await download.createReadStream();
+  const chunks: Buffer[]=[];
+  for await (const chunk of stream) chunks.push(chunk);
+  expect(Buffer.concat(chunks).toString()).toBe(await createPreferenceArchive(defaults));
+  await selectBackup(page,previous);
+  await expect(panel.getByRole('button',{name:'Restore appearance preferences'})).toBeEnabled();
+  await page.evaluate(()=>localStorage.setItem('mh-theme','light'));
+  await panel.getByRole('button',{name:'Restore appearance preferences'}).click();
+  await expect(panel.getByRole('alert')).toHaveText('Appearance preferences changed. Reopen ManagerHub and preview the backup again.');
+  await appearance(page,defaults);
+  await page.reload();
+  await appearance(page,{...defaults,theme:'light'});
+  await selectBackup(page,previous);
+  await panel.getByRole('button',{name:'Restore appearance preferences'}).click();
+  await expect(page.getByText('Đã khôi phục tùy chọn giao diện.')).toBeVisible();
+  await appearance(page,previous);
+  await page.reload();
+  await appearance(page,previous);
 });

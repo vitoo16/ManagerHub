@@ -1917,3 +1917,39 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.appearance-backup {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+}
+.appearance-backup p {
+  margin: 4px 0 0;
+  color: var(--text-sub);
+  font-size: 12px;
+}
+.appearance-backup__preview {
+  display: grid;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.appearance-backup__preview dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.appearance-backup__preview dl div {
+  display: grid;
+  grid-template-columns: minmax(80px, 1fr) 3fr;
+  gap: 8px;
+  align-items: start;
+  font-size: 12px;
+}
+.appearance-backup__preview dt {
+  color: var(--text-sub);
+}
+.appearance-backup__preview dd {
+  margin: 0;
+  font-weight: 600;
+}

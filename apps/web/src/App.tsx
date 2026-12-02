@@ -173,7 +173,7 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
   const [commandOpen, setCommandOpen] = useState(false);
   const preferences = useAppPreferences(preferenceStartup);
   const { theme, glass, locale } = preferences.value;
-  const preferenceChoicePending = preferences.legacy !== null;
+  const preferenceChoicePending = preferences.legacy !== null || preferences.copying;
   const [imports, setImports] = useState<SaveInspectionResult[]>([]);
   const [decodedSaves, setDecodedSaves] = useState<Record<string, DecodedSaveDatabase>>({});
   const [rawSaveFiles, setRawSaveFiles] = useState<Record<string, File>>({});
@@ -1064,7 +1064,7 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
         {visitedViews.has('architecture') && (!nativeSelection || view === 'architecture') && (
           <div hidden={view !== 'architecture'} data-animate={view === 'architecture' ? 'workspace' : undefined}>
             <Suspense fallback={<WorkspaceLoading/>}>
-              <Architecture/>
+              <Architecture preferences={preferences}/>
             </Suspense>
           </div>
         )}
