@@ -4,6 +4,11 @@ import {
   type HistoricalSnapshotSummary
 } from '@managerhub/domain';
 import {
+  assertHistoricalArchiveAddition, assertHistoricalArchiveCompanion, describeHistoricalProjection,
+  HISTORICAL_ARCHIVE_COMPANION, HISTORICAL_ARCHIVE_CONFLICT, matchingHistoricalArchiveCompanion,
+  historicalProjectionHash, portableHistoricalProjection, INVALID_HISTORICAL_ARCHIVE, type HistoricalArchive, type HistoricalArchiveDescriptor
+} from '@managerhub/domain/historical-archive';
+import {
   HISTORICAL_EDITOR_SNAPSHOTS, HISTORICAL_EDITOR_SUMMARIES,
   HISTORICAL_REALISM_SNAPSHOTS, HISTORICAL_REALISM_SUMMARIES,
   openDatabase, openExistingDatabase, readRequest, transactionCompleted
@@ -238,4 +243,97 @@ export async function clearHistoricalSnapshotLibrary(): Promise<void> {
   } catch {
     throw new Error('Unable to clear the incompatible historical snapshot library.');
   } finally { db.close(); }
+}
+
+// A mode-specific read verifies payload and metadata in the same transaction.
+async function archiveRaw(tx:IDBTransaction,mode:HistoricalSnapshotMode,id:string,expected:HistoricalSnapshotSummary):Promise<string|null> {
+  const names=storeNames(mode);
+  const [value,summary]=await Promise.all([
+    readRequest<unknown>(tx.objectStore(names.data).get(id)),
+    readRequest<unknown>(tx.objectStore(names.summaries).get(id))
+  ]);
+  if (value===undefined && summary===undefined) return null;
+  if (!isHistoricalSnapshotRecord(value) || !isHistoricalSnapshotSummary(summary) ||
+      !sameHistoricalSnapshotSummary(summary,expected) ||
+      !sameHistoricalSnapshotSummary(toHistoricalSnapshotSummary(value),summary))
+    throw new Error(HISTORICAL_ARCHIVE_CONFLICT);
+  return JSON.stringify(value);
+}
+async function readArchiveRaw(expected:HistoricalSnapshotSummary):Promise<string|null> {
+  const db=await openDatabase();
+  const names=storeNames(expected.mode);
+  try {return await archiveRaw(db.transaction([names.data,names.summaries],'readonly'),expected.mode,expected.id,expected);}
+  finally {db.close();}
+}
+async function readCompanion(editor:HistoricalSnapshotSummary):Promise<HistoricalArchive|null> {
+  const raw=await readArchiveRaw({...editor,mode:'realism'});
+  return raw===null?null:portableHistoricalProjection(raw,'realism',null);
+}
+async function readCompanionDescriptor(editor:HistoricalSnapshotSummary):Promise<HistoricalArchiveDescriptor|null> {
+  const companion=await readCompanion(editor);
+  return companion?{summary:companion.summary,binding:companion.binding,pairIdentity:companion.pairIdentity}:null;
+}
+/** Export the selected mode, reading the redacted sibling before the Editor projection. */
+export async function readSavedHistoricalArchive(expected:HistoricalSnapshotSummary):Promise<HistoricalArchive> {
+  // Retain only binding metadata while opening the second projection.
+  const descriptor=expected.mode==='editor'?await readCompanionDescriptor(expected):null;
+  if (expected.mode==='editor' && !descriptor) throw new Error(HISTORICAL_ARCHIVE_COMPANION);
+  const raw=await readArchiveRaw(expected);
+  if (raw===null) throw new Error(HISTORICAL_ARCHIVE_CONFLICT);
+  const archive=await portableHistoricalProjection(raw,expected.mode,descriptor?.binding.sha256??null);
+  if (descriptor) assertHistoricalArchiveCompanion(archive,descriptor);
+  return archive;
+}
+async function verifiedCompanion(archive:HistoricalArchiveDescriptor):Promise<HistoricalArchive|null> {
+  if (archive.summary.mode==='realism') return null;
+  const sibling=await readCompanion(archive.summary);
+  if (!sibling) throw new Error(HISTORICAL_ARCHIVE_COMPANION);
+  assertHistoricalArchiveCompanion(archive,sibling);
+  return sibling;
+}
+export async function checkSavedHistoricalArchiveCompanion(archive:HistoricalArchiveDescriptor):Promise<boolean> {
+  try {await verifiedCompanion(archive);return true;}
+  catch(cause) {
+    if (cause instanceof Error && [HISTORICAL_ARCHIVE_COMPANION,HISTORICAL_ARCHIVE_CONFLICT].includes(cause.message)) return false;
+    throw cause;
+  }
+}
+
+/** Add the reviewed projection only. No alignment, replacement or hidden-mode fallback. */
+export async function importSavedHistoricalArchive(archive:HistoricalArchive,baseline:readonly HistoricalSnapshotSummary[]):Promise<void> {
+  if (archive.summary.mode==='realism' && archive.binding.realismSha256!==null) throw new Error(INVALID_HISTORICAL_ARCHIVE);
+  if (await historicalProjectionHash(archive.raw)!==archive.binding.sha256) throw new Error(INVALID_HISTORICAL_ARCHIVE);
+  let companion=await verifiedCompanion(archive);
+  const mode=archive.summary.mode,names=storeNames(mode),realism=storeNames('realism');
+  const db=await openDatabase();
+  try {
+    const tx=db.transaction(mode==='editor'?[names.data,names.summaries,realism.data,realism.summaries]:[names.data,names.summaries],'readwrite');
+    const completed=transactionCompleted(tx);
+    try {
+      const [rows,keys]=await Promise.all([
+        readRequest<unknown[]>(tx.objectStore(names.summaries).getAll(undefined,MAX_HISTORICAL_SNAPSHOTS+1)),
+        readRequest(tx.objectStore(names.data).getAllKeys(undefined,MAX_HISTORICAL_SNAPSHOTS+1))
+      ]);
+      if (rows.length>MAX_HISTORICAL_SNAPSHOTS || rows.length!==keys.length || !rows.every(isHistoricalSnapshotSummary) ||
+          rows.some(row=>row.mode!==mode||!keys.includes(row.id)) ||
+          new Set(rows.map(row=>row.sourceSha256)).size!==rows.length)
+        throw new Error(HISTORICAL_ARCHIVE_CONFLICT);
+      assertHistoricalArchiveAddition(archive,baseline,rows);
+      // A crypto promise cannot run inside a live IDB transaction. Compare
+      // exact reviewed companion bytes again under the same write lock instead.
+      if (companion && (!matchingHistoricalArchiveCompanion(archive.summary,companion.summary) ||
+          await archiveRaw(tx,'realism',companion.summary.id,companion.summary)!==companion.raw))
+        throw new Error(HISTORICAL_ARCHIVE_COMPANION);
+      companion=null;
+      const {record,summary,pairIdentity}=describeHistoricalProjection(archive.raw,mode);
+      if (!sameHistoricalSnapshotSummary(summary,archive.summary)||pairIdentity!==archive.pairIdentity) throw new Error(INVALID_HISTORICAL_ARCHIVE);
+      tx.objectStore(names.data).add(record);
+      tx.objectStore(names.summaries).add(archive.summary);
+      await completed;
+    } catch(cause) {
+      try {tx.abort();} catch { /* already aborted */ }
+      await completed.catch(()=>undefined);
+      throw cause;
+    }
+  } finally {db.close();}
 }

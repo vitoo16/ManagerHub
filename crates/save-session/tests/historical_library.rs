@@ -1,8 +1,9 @@
 use managerhub_save_session::{
     SessionError,
-    historical_library::{self as history, Control, Mode, SaveResult, Summary},
+    historical_library::{self as history, ArchiveBinding, Control, Mode, SaveResult, Summary},
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
 fn fixtures(root: &Path) {
@@ -265,7 +266,11 @@ fn maximum_projection_is_staged_and_reopened_without_loading_a_pair() {
     assert!(projection.len() <= history::MAX_PROJECTION_BYTES);
     let t = token(&store, Mode::Realism);
     let r = stage(&store, &t, Mode::Realism, &projection);
-    let summary = saved(history::commit(&store, &t, Mode::Realism, &r, None, None).unwrap());
+    let binding = ArchiveBinding {
+        sha256: format!("{:x}", Sha256::digest(projection.as_bytes())),
+        realism_sha256: None,
+    };
+    let summary = saved(history::commit_archive(&store, &t, Mode::Realism, &r, &binding).unwrap());
     assert_eq!(summary.player_count, 10_000);
     assert_eq!(
         history::open(&store, Mode::Realism, "snapshot-test")
@@ -447,5 +452,107 @@ fn mode_specific_consent_resume_and_atomic_migration() {
             .unwrap()
             .unwrap(),
         realism
+    );
+}
+
+#[test]
+fn portable_mode_archives_are_exact_add_only_and_require_matching_realism() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixtures(root);
+    let store = root.join("native");
+    initialize(&store);
+    let editor = raw(root, "editor");
+    let realism = raw(root, "realism");
+    let e_binding: ArchiveBinding = serde_json::from_str(&raw(root, "editor-binding")).unwrap();
+    let r_binding: ArchiveBinding = serde_json::from_str(&raw(root, "realism-binding")).unwrap();
+    let t = token(&store, Mode::Editor);
+    let e = stage(&store, &t, Mode::Editor, &editor);
+    assert!(matches!(
+        history::commit_archive(&store, &t, Mode::Editor, &e, &e_binding),
+        Err(SessionError::StorageConflict)
+    ));
+    assert!(
+        history::read(&store, Mode::Editor)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(
+        history::read(&store, Mode::Realism)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    history::abort(&store, &t, Mode::Editor, &e).unwrap();
+    let r = stage(&store, &t, Mode::Realism, &realism);
+    assert!(matches!(
+        history::commit_archive(&store, &t, Mode::Realism, &r, &e_binding),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut bad = ArchiveBinding {
+        sha256: "0".repeat(64),
+        realism_sha256: None,
+    };
+    assert!(matches!(
+        history::commit_archive(&store, &t, Mode::Realism, &r, &bad),
+        Err(SessionError::InvalidQuery)
+    ));
+    saved(history::commit_archive(&store, &t, Mode::Realism, &r, &r_binding).unwrap());
+    let t2 = token(&store, Mode::Editor);
+    assert_ne!(t, t2);
+    let e = stage(&store, &t2, Mode::Editor, &editor);
+    assert!(matches!(
+        history::commit_archive(&store, &t, Mode::Editor, &e, &e_binding),
+        Err(SessionError::StorageConflict)
+    ));
+    bad.sha256 = e_binding.sha256.clone();
+    bad.realism_sha256 = Some("0".repeat(64));
+    assert!(matches!(
+        history::commit_archive(&store, &t2, Mode::Editor, &e, &bad),
+        Err(SessionError::StorageConflict)
+    ));
+    let wrong = stage(&store, &t2, Mode::Editor, &raw(root, "changed"));
+    let wrong_binding = ArchiveBinding {
+        sha256: format!("{:x}", Sha256::digest(raw(root, "changed").as_bytes())),
+        realism_sha256: e_binding.realism_sha256.clone(),
+    };
+    assert!(matches!(
+        history::commit_archive(&store, &t2, Mode::Editor, &wrong, &wrong_binding),
+        Err(SessionError::StorageConflict)
+    ));
+    let e = stage(&store, &t2, Mode::Editor, &editor);
+    saved(history::commit_archive(&store, &t2, Mode::Editor, &e, &e_binding).unwrap());
+    let final_token = token(&store, Mode::Editor);
+    let e = stage(&store, &final_token, Mode::Editor, &editor);
+    assert!(matches!(
+        history::commit_archive(&store, &final_token, Mode::Editor, &e, &e_binding),
+        Err(SessionError::StorageConflict)
+    ));
+    let r = stage(&store, &final_token, Mode::Realism, &realism);
+    assert!(matches!(
+        history::commit_archive(&store, &final_token, Mode::Realism, &r, &r_binding),
+        Err(SessionError::StorageConflict)
+    ));
+    assert_eq!(token(&store, Mode::Editor), final_token);
+    for (mode, name, original) in [
+        (Mode::Realism, "realism", realism),
+        (Mode::Editor, "editor", editor),
+    ] {
+        let restored = history::open(&store, mode, "snapshot-test")
+            .unwrap()
+            .unwrap();
+        assert_eq!(restored, original);
+        fs::write(root.join(format!("{name}-restored.json")), restored).unwrap();
+    }
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/generate-historical-library-fixtures.mjs")
+            .arg(root)
+            .arg("verify")
+            .status()
+            .unwrap()
+            .success()
     );
 }

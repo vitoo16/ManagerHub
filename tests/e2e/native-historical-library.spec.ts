@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { encodeHistoricalArchive, portableHistoricalProjection, type HistoricalArchiveBinding } from '../../packages/domain/src/historical-archive';
 import profile from '../../packages/domain/src/fm2013-live-profile.json' with { type: 'json' };
 import { parseFm2013LiveCapture } from '../../packages/domain/src/live-snapshot';
 import { createHistoricalSnapshotRecord, parseHistoricalSnapshotRecord, toHistoricalSnapshotSummary,
@@ -48,18 +50,18 @@ async function seed(page:Page) {
 }
 
 type Args={mode:Mode;expected?:string;id?:string;raw?:string;token?:string;primaryToken?:string;realismToken?:string|null;
-  legacy?:Summary|null;action?:{kind:string;summaries?:Summary[]}};
+  legacy?:Summary|null;archive?:HistoricalArchiveBinding;action?:{kind:string;summaries?:Summary[]}};
 async function host(page:Page,options:{failCopy?:boolean;failRead?:boolean;badAck?:boolean;locale?:'en'|'vi';badOpen?:boolean}={}) {
   const entries=new Map<string,SnapshotRecord>(),staged=new Map<Mode,{token:string;record:SnapshotRecord}>();
   const initialized={realism:false,editor:false},pending:{realism:Summary[];editor:Summary[]}={realism:[],editor:[]};
   let revision=0,failCopy=!!options.failCopy,failRead=!!options.failRead,badAck=!!options.badAck,badOpen=!!options.badOpen;
-  const calls:Array<{cmd:string;mode:Mode;id?:string;kind?:string;legacy?:string;raw?:string}>=[];
+  const calls:Array<{cmd:string;mode:Mode;id?:string;kind?:string;legacy?:string;raw?:string;archive?:HistoricalArchiveBinding}>=[];
   const token=()=>revision.toString(16).padStart(64,'0');
   const summaries=(mode:Mode)=>[...entries.values()].filter(r=>r.mode===mode).map(toHistoricalSnapshotSummary);
   const snapshot=(mode:Mode)=>({exists:revision>0,initialized:initialized[mode],token:token(),items:summaries(mode),pending:pending[mode]});
   await page.exposeFunction('__historyHost',(cmd:string,args:Args)=>{
     const mode=args.mode;
-    calls.push({cmd,mode,id:args.id,kind:args.action?.kind,legacy:args.legacy?.id,raw:args.raw});
+    calls.push({cmd,mode,id:args.id,kind:args.action?.kind,legacy:args.legacy?.id,raw:args.raw,archive:args.archive});
     if(cmd==='read_native_historical_library') {
       if(failRead)throw new Error('io');
       return snapshot(mode);
@@ -92,6 +94,13 @@ async function host(page:Page,options:{failCopy?:boolean;failRead?:boolean;badAc
       if(!initialized[mode])throw new Error('not initialized');
       const duplicate=summaries(mode).find(row=>row.sourceSha256===primary.record.sourceSha256);
       const existing=summaries('realism').find(row=>row.sourceSha256===primary.record.sourceSha256);
+      if(args.archive){
+        if(args.legacy||args.realismToken||args.archive.sha256!==primary.token||duplicate||entries.has(mode+':'+primary.record.id))throw new Error('storage_conflict');
+        if(mode==='editor'){
+          const sibling=entries.get('realism:'+primary.record.id);
+          if(!sibling||args.archive.realismSha256!==createHash('sha256').update(JSON.stringify(sibling)).digest('hex'))throw new Error('storage_conflict');
+        }else if(args.archive.realismSha256!==null)throw new Error('invalid_query');
+      }
       let status='saved',summary=toHistoricalSnapshotSummary(primary.record);
       if(duplicate){status='duplicate';summary=duplicate;}
       else {
@@ -273,4 +282,163 @@ test('wrong-mode payload from native host is not displayed in Realism',async({pa
   await expect(page.getByRole('alert')).toContainText('The historical library changed');
   await expect(page.getByText('Synthetic Nation',{exact:true})).toHaveCount(0);
   expect(await audit(page)).toEqual([]);
+});
+
+const archivePanel=(page:Page)=>page.getByRole('region',{name:'Historical snapshot backup'});
+async function expandArchive(page:Page){await archivePanel(page).getByRole('button',{name:'Back up or restore snapshot'}).click();}
+async function chooseArchive(page:Page,raw:string){
+  await archivePanel(page).getByLabel('Choose historical archive').setInputFiles({name:'archive.json',mimeType:'application/json',buffer:Buffer.from(raw)});
+}
+async function archives(index=0){
+  const r=await portableHistoricalProjection(JSON.stringify(originals[index]),'realism',null);
+  const e=await portableHistoricalProjection(JSON.stringify(originals[index+1]),'editor',r.binding.sha256);
+  return {r,e,realism:encodeHistoricalArchive(r),editor:encodeHistoricalArchive(e)};
+}
+async function confirmArchive(page:Page){
+  await expect(archivePanel(page).getByText('New historical snapshot',{exact:true})).toBeVisible();
+  await archivePanel(page).getByRole('button',{name:'Confirm historical archive restore'}).click();
+}
+async function downloadArchive(page:Page,id:string){
+  await archivePanel(page).getByLabel('Snapshot to back up').selectOption(id);
+  const downloading=page.waitForEvent('download');
+  await archivePanel(page).getByRole('button',{name:'Export historical archive'}).click();
+  return readFile((await (await downloading).path())!,'utf8');
+}
+async function browserRecords(page:Page,mode:Mode){
+  return page.evaluate(mode=>new Promise<SnapshotRecord[]>((resolve,reject)=>{
+    const request=indexedDB.open('managerhub-local');
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result,tx=db.transaction('historical-'+mode+'-snapshots','readonly');
+      const rows=tx.objectStore('historical-'+mode+'-snapshots').getAll();
+      tx.oncomplete=()=>{db.close();resolve(rows.result);};tx.onerror=()=>{db.close();reject(tx.error);};
+    };
+  }),mode);
+}
+
+test('browser archive restores each mode separately with exact bytes and leaves selected snapshot open',async({page})=>{
+  await page.goto('/?archive=1#/history');
+  await expect(page.getByText('No historical snapshots saved')).toBeVisible();
+  const a=await archives();
+  await expandArchive(page);
+  await chooseArchive(page,a.editor);
+  await expect(archivePanel(page).getByRole('alert')).toContainText('another visibility mode');
+  await expect(rows(page)).toHaveCount(0);
+  await page.getByRole('button',{name:'Editor',exact:true}).click();await expandArchive(page);
+  await chooseArchive(page,a.editor);
+  await expect(archivePanel(page).getByText('Matching Realism archive required')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm historical archive restore'})).toBeDisabled();
+  await page.getByRole('button',{name:'Realism',exact:true}).click();await expandArchive(page);
+  await chooseArchive(page,a.realism);
+  await expect(archivePanel(page).getByText('New historical snapshot',{exact:true})).toBeVisible();
+  expect(await browserRecords(page,'realism')).toEqual([]);
+  expect(await browserRecords(page,'editor')).toEqual([]);
+  await confirmArchive(page);
+  await expect(rows(page)).toHaveCount(1);
+  expect(await downloadArchive(page,'older')).toBe(a.realism);
+  await rows(page).first().getByRole('button',{name:'Open',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Older career'})).toBeVisible();
+  const second=await archives(2);
+  await chooseArchive(page,second.realism);
+  await confirmArchive(page);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByRole('heading',{name:'Older career'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Newer career'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Editor',exact:true}).click();
+  await expandArchive(page);
+  await chooseArchive(page,a.editor);
+  await confirmArchive(page);
+  await expect(rows(page)).toHaveCount(1);
+  expect(await downloadArchive(page,'older')).toBe(a.editor);
+  expect(await browserRecords(page,'realism')).toEqual([originals[2],originals[0]]);
+  expect(await browserRecords(page,'editor')).toEqual([originals[1]]);
+  await chooseArchive(page,a.editor);
+  await expect(archivePanel(page).getByText('Identical historical snapshot')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm historical archive restore'})).toBeDisabled();
+});
+
+test('native archive rejects wrong mode and missing or mismatched companion then restores exact mode-specific records',async({page})=>{
+  const store=await host(page);await start(page);
+  const a=await archives();
+  await expandArchive(page);
+  await chooseArchive(page,a.editor);
+  await expect(archivePanel(page).getByRole('alert')).toContainText('another visibility mode');
+  expect(store.calls.every(call=>call.mode==='realism'&&call.cmd==='read_native_historical_library')).toBe(true);
+  await page.getByRole('button',{name:'Editor',exact:true}).click();await expandArchive(page);
+  await chooseArchive(page,a.editor);
+  await expect(archivePanel(page).getByText('Matching Realism archive required')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm historical archive restore'})).toBeDisabled();
+  expect(store.entries.size).toBe(0);
+  await page.getByRole('button',{name:'Realism',exact:true}).click();await expandArchive(page);
+  await chooseArchive(page,a.realism);
+  await expect(archivePanel(page).getByText('New historical snapshot',{exact:true})).toBeVisible();
+  expect(store.entries.size).toBe(0);
+  await confirmArchive(page);await expect(rows(page)).toHaveCount(1);
+  expect(store.entries.get('realism:older')).toEqual(originals[0]);
+  expect(store.entries.size).toBe(1);
+  expect(await downloadArchive(page,'older')).toBe(a.realism);
+  await page.getByRole('button',{name:'Editor',exact:true}).click();await expandArchive(page);
+  await chooseArchive(page,a.editor.replace(a.r.binding.sha256,'0'.repeat(64)));
+  await expect(archivePanel(page).getByText('Matching Realism archive required')).toBeVisible();
+  await chooseArchive(page,a.editor);await confirmArchive(page);await expect(rows(page)).toHaveCount(1);
+  expect(store.entries.get('editor:older')).toEqual(originals[1]);
+  expect(await downloadArchive(page,'older')).toBe(a.editor);
+  const commits=store.calls.filter(c=>c.cmd==='commit_native_historical_snapshot');
+  expect(commits.map(c=>[c.mode,c.archive])).toEqual([['realism',a.r.binding],['editor',a.e.binding]]);
+  expect(store.calls.filter(c=>c.cmd==='stage_native_historical_snapshot').map(c=>c.mode)).toEqual(['realism','editor']);
+  expect(await audit(page)).toEqual([]);
+});
+
+test('browser historical archive rejects stale reviewed catalogue and same-source conflicting IDs',async({page})=>{
+  await page.goto('/?archive=1#/history');
+  await expect(page.getByText('No historical snapshots saved')).toBeVisible();
+  const a=await archives();
+  await expandArchive(page);await chooseArchive(page,a.realism);
+  await expect(archivePanel(page).getByText('New historical snapshot',{exact:true})).toBeVisible();
+  await page.evaluate(({record,summary})=>new Promise<void>((resolve,reject)=>{
+    const request=indexedDB.open('managerhub-local');
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result,tx=db.transaction(['historical-realism-snapshots','historical-realism-summaries'],'readwrite');
+      tx.objectStore('historical-realism-snapshots').add(record);tx.objectStore('historical-realism-summaries').add(summary);
+      tx.oncomplete=()=>{db.close();resolve();};tx.onerror=()=>{db.close();reject(tx.error);};
+    };
+  }),{record:originals[2],summary:list[2]});
+  await archivePanel(page).getByRole('button',{name:'Confirm historical archive restore'}).click();
+  await expect(page.getByRole('alert')).toContainText('historical library changed');
+  expect(await browserRecords(page,'realism')).toEqual([originals[2]]);
+  await page.reload();
+  await expandArchive(page);
+  // Same source, different valid ID and timestamps: never align to the existing record.
+  const second=fixture('realism','different-id','Newer career',80);
+  await chooseArchive(page,encodeHistoricalArchive(await portableHistoricalProjection(JSON.stringify(second),'realism',null)));
+  await expect(archivePanel(page).getByText('Conflicting historical snapshot')).toBeVisible();
+  await expect(archivePanel(page).getByRole('button',{name:'Confirm historical archive restore'})).toBeDisabled();
+});
+
+test('native archive bad acknowledgement blocks retry until the authoritative catalogue is read',async({page})=>{
+  const store=await host(page,{badAck:true});await start(page);
+  const a=await archives();
+  await expandArchive(page);await chooseArchive(page,a.realism);await confirmArchive(page);
+  await expect(page.getByRole('alert')).toContainText('The historical library changed');
+  expect(store.entries.get('realism:older')).toEqual(originals[0]);
+  await expect(archivePanel(page)).toHaveCount(0);
+  await page.getByRole('button',{name:'Retry device library'}).click();
+  await expect(rows(page)).toHaveCount(1);
+  await expandArchive(page);await chooseArchive(page,a.realism);
+  await expect(archivePanel(page).getByText('Identical historical snapshot')).toBeVisible();
+  expect(store.calls.filter(c=>c.cmd==='commit_native_historical_snapshot')).toHaveLength(1);
+});
+
+test('Vietnamese historical archive preview fits light desktop and mobile, with scoped accessibility',async({page},testInfo)=>{
+  await host(page,{locale:'vi'});await page.goto('/?native=1#/history');
+  const panel=page.getByRole('region',{name:'Sao lưu snapshot lịch sử'});
+  await panel.getByRole('button',{name:'Sao lưu hoặc khôi phục snapshot'}).click();
+  const a=await archives();
+  await panel.getByLabel('Chọn tệp sao lưu lịch sử').setInputFiles({name:'archive.json',mimeType:'application/json',buffer:Buffer.from(a.realism)});
+  await expect(panel.getByText('Snapshot lịch sử mới',{exact:true})).toBeVisible();
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBe(true);
+  const result=await new AxeBuilder({page}).include('.historical-archive').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect(result.violations).toEqual([]);
+  await panel.screenshot({path:testInfo.outputPath('historical-archive-vi.png')});
 });

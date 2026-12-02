@@ -416,20 +416,25 @@ async fn commit_native_historical_snapshot(
     primary_token: String,
     realism_token: Option<String>,
     legacy: Option<HistorySummary>,
+    archive: Option<historical_library::ArchiveBinding>,
 ) -> Result<HistorySaveResult, SessionError> {
     run_app_store(
         app,
         state.inner(),
         AppStore::HistoricalLibrary,
-        move |root| {
-            historical_library::commit(
+        move |root| match archive {
+            Some(binding) if realism_token.is_none() && legacy.is_none() => {
+                historical_library::commit_archive(root, &expected, mode, &primary_token, &binding)
+            }
+            Some(_) => Err(SessionError::InvalidQuery),
+            None => historical_library::commit(
                 root,
                 &expected,
                 mode,
                 &primary_token,
                 realism_token.as_deref(),
                 legacy.as_ref(),
-            )
+            ),
         },
     )
     .await

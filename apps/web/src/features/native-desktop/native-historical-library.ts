@@ -7,18 +7,23 @@ import {
   type HistoricalSnapshotSummary as Summary
 } from '@managerhub/domain';
 import {
+  assertHistoricalArchiveAddition, assertHistoricalArchiveCompanion, HISTORICAL_ARCHIVE_COMPANION,
+  HISTORICAL_ARCHIVE_CONFLICT, HISTORICAL_ARCHIVE_LIMIT, MAX_HISTORICAL_PROJECTION_BYTES, portableHistoricalProjection,
+  type HistoricalArchive, type HistoricalArchiveDescriptor
+} from '@managerhub/domain/historical-archive';
+import {
   getHistoricalSnapshot, listLegacyHistoricalSnapshots, readLegacyHistoricalSnapshot,
   type HistoricalSnapshotSaveResult as SaveResult
 } from '@managerhub/storage/historical-live-snapshots';
 import { announceHistoricalLibraryCommit, onHistoricalLibraryCommit } from '../../historical-library-sync';
 
-const LIMIT = 192 * 1024 * 1024;
+const LIMIT = MAX_HISTORICAL_PROJECTION_BYTES;
 const ERROR = 'Could not access the device historical library. Retry to check current data. Previous browser records remain untouched.';
 const CONFLICT = 'The historical library changed or the operation could not be verified. Retry to read current device metadata.';
 const CAPACITY = 'The device already holds 10 historical snapshots in a required mode. No existing snapshot was replaced.';
 const LARGE = 'The historical projection exceeds the device storage limit.';
 const isToken = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value);
-type Activity = 'opening' | 'saving' | 'deleting' | 'clearing' | 'migrating' | null;
+type Activity = 'opening' | 'saving' | 'deleting' | 'clearing' | 'migrating' | 'importing' | null;
 interface Snapshot {
   readonly token: string;
   readonly exists: boolean;
@@ -69,7 +74,7 @@ async function control(mode:Mode,before:Snapshot,action:{kind:'begin';summaries:
 }
 function message(cause:unknown):string {
   if (cause==='storage_limit') return CAPACITY;
-  if (cause instanceof Error && [CONFLICT,LARGE].includes(cause.message)) return cause.message;
+  if (cause instanceof Error && [CONFLICT,LARGE,HISTORICAL_ARCHIVE_COMPANION,HISTORICAL_ARCHIVE_CONFLICT,HISTORICAL_ARCHIVE_LIMIT].includes(cause.message)) return cause.message;
   return ERROR;
 }
 async function readRecord(mode:Mode,summary:Summary):Promise<Record> {
@@ -90,13 +95,31 @@ export async function openHistoricalSnapshot(id:string,mode:Mode):Promise<Record
 }
 async function stage(mode:Mode,expected:string,record:Record):Promise<string> {
   if (record.mode!==mode) throw new Error(CONFLICT);
-  const raw=JSON.stringify(record);
+  return stageRaw(mode,expected,JSON.stringify(record));
+}
+async function stageRaw(mode:Mode,expected:string,raw:string):Promise<string> {
   // Rust enforces the exact UTF-8 byte ceiling. Avoid another full-sized
   // TextEncoder allocation solely for a redundant client-side byte count.
   if (raw.length>LIMIT) throw new Error(LARGE);
   const token:unknown=await invoke('stage_native_historical_snapshot',{mode,expected,raw});
   if (!isToken(token)) throw new Error(CONFLICT);
   return token;
+}
+async function readArchiveProjection(summary:Summary,companionSha:string|null):Promise<HistoricalArchive> {
+  const raw:unknown=await invoke('open_native_historical_snapshot',{mode:summary.mode,id:summary.id});
+  if (typeof raw!=='string') throw new Error(CONFLICT);
+  const archive=await portableHistoricalProjection(raw,summary.mode,companionSha);
+  if (!sameHistoricalSnapshotSummary(archive.summary,summary)) throw new Error(CONFLICT);
+  return archive;
+}
+/** Read only the redacted sibling, then release its payload before opening Editor. */
+async function companionDescriptor(editor:Summary,expected:string):Promise<HistoricalArchiveDescriptor|null> {
+  const catalogue=await read('realism');
+  if (catalogue.token!==expected) throw new Error(CONFLICT);
+  const sibling=catalogue.items.find(row=>row.id===editor.id);
+  if (!sibling || !sameHistoricalSnapshotSummary({...editor,mode:'realism'},sibling)) return null;
+  const {summary,binding,pairIdentity}=await readArchiveProjection(sibling,null);
+  return {summary,binding,pairIdentity};
 }
 function parseResult(value:unknown,mode:Mode):SaveResult {
   if (!value || typeof value!=='object' || Object.keys(value).length!==2) throw new Error(CONFLICT);
@@ -261,6 +284,54 @@ export function useNativeHistoricalSnapshotLibrary(mode:Mode,enabled:boolean) {
       return readRecord(mode,summary);
     });
   },[available,mode,mutate]);
+  const readArchive=useCallback(async(id:string):Promise<HistoricalArchive|null>=>{
+    if (!available()) return null;
+    return mutate('opening',async(before,active)=>{
+      const summary=before.items.find(row=>row.id===id);
+      if (!summary) throw new Error(CONFLICT);
+      const companion=mode==='editor'?await companionDescriptor(summary,before.token):null;
+      if (!active()) throw new Error(CONFLICT);
+      if (mode==='editor' && !companion) throw new Error(HISTORICAL_ARCHIVE_COMPANION);
+      const archive=await readArchiveProjection(summary,companion?.binding.sha256??null);
+      if (companion) assertHistoricalArchiveCompanion(archive,companion);
+      return archive;
+    });
+  },[available,mode,mutate]);
+  const checkArchiveCompanion=useCallback(async(archive:HistoricalArchiveDescriptor):Promise<boolean>=>{
+    if (!available() || archive.summary.mode!==mode) return false;
+    if (mode==='realism') return true;
+    return (await mutate('opening',async before=>{
+      const companion=await companionDescriptor(archive.summary,before.token);
+      if (!companion) return false;
+      try {assertHistoricalArchiveCompanion(archive,companion);return true;}
+      catch {return false;}
+    }))===true;
+  },[available,mode,mutate]);
+  const importArchive=useCallback(async(archive:HistoricalArchive,baseline:readonly Summary[]):Promise<boolean>=>{
+    if (!available() || archive.summary.mode!==mode) return false;
+    return (await mutate('importing',async(before,active)=>{
+      assertHistoricalArchiveAddition(archive,baseline,before.items);
+      const current=await ensureInitialized(before,active);
+      if (!current || !active()) return false;
+      let staged:string|null=null;
+      try {
+        staged=await stageRaw(mode,current.token,archive.raw);
+        if (!active()) throw new Error(CONFLICT);
+        const result=parseResult(await invoke('commit_native_historical_snapshot',{
+          expected:current.token,mode,primaryToken:staged,realismToken:null,legacy:null,archive:archive.binding
+        }),mode);
+        if (result.status!==(mode==='editor'?'upgraded':'saved') || !sameHistoricalSnapshotSummary(result.summary,archive.summary))
+          throw new Error(CONFLICT);
+        const after=accept(await read(mode),[...current.items,archive.summary],[]);
+        if (active()) patch({snapshot:after});
+        announceHistoricalLibraryCommit();
+        return true;
+      } catch(cause) {
+        if (staged) await invoke('abort_native_historical_snapshot',{mode,expected:current.token,token:staged}).catch(()=>undefined);
+        throw cause;
+      }
+    }))===true;
+  },[available,mode,mutate,ensureInitialized,patch]);
   const remove=useCallback(async(id:string):Promise<boolean>=>{
     if (!available()) return false;
     return (await mutate('deleting',async(before,active)=>{
@@ -306,6 +377,6 @@ export function useNativeHistoricalSnapshotLibrary(mode:Mode,enabled:boolean) {
     desktop:true,ready,items:visible.snapshot?.items??[],loading:visible.loading,activity:visible.activity,
     error:visible.error,legacy:visible.legacy,migrationPending:visible.snapshot?.pending??[],
     syncedExternalRevision:visible.syncedExternalRevision,canClearIncompatible:false,
-    save,open,remove,migrate,retry,clearError:retry,reload:async()=>retry(),clearIncompatible:async()=>false
+    save,open,remove,migrate,retry,readArchive,checkArchiveCompanion,importArchive,clearError:retry,reload:async()=>retry(),clearIncompatible:async()=>false
   };
 }

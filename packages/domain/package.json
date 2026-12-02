@@ -24,6 +24,7 @@
     "./role-interactions": "./src/role-interactions.ts",
     "./tactical-state": "./src/tactical-state.ts",
     "./types": "./src/types.ts",
+    "./historical-archive": "./src/historical-archive.ts",
     "./historical-live-snapshot": "./src/historical-live-snapshot.ts",
     "./fm2013-offline": "./src/fm2013-offline/index.ts",
     "./fm2013-draft-fields": "./src/fm2013-draft-fields.json",

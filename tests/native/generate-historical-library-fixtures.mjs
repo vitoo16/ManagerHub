@@ -1,6 +1,7 @@
 import './register-typescript.mjs';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { writeFile, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import profile from '../../packages/domain/src/fm2013-live-profile.json' with { type: 'json' };
 const { parseFm2013LiveCapture } = await import('../../packages/domain/src/live-snapshot.ts');
@@ -117,3 +118,20 @@ for (const [name, record] of Object.entries({ editor, realism, changed, aligned 
   await writeFile(join(root, name + '.json'), JSON.stringify(record));
   await writeFile(join(root, name + '-summary.json'), JSON.stringify(toHistoricalSnapshotSummary(record)));
 }
+
+const {portableHistoricalProjection,readHistoricalArchive,encodeHistoricalArchive}=await import('../../packages/domain/src/historical-archive.ts');
+const r=await portableHistoricalProjection(JSON.stringify(realism),'realism',null);
+const e=await portableHistoricalProjection(JSON.stringify(editor),'editor',r.binding.sha256);
+for(const [mode,archive] of Object.entries({realism:r,editor:e})){
+  assert.equal(archive.binding.sha256,createHash('sha256').update(archive.raw).digest('hex'));
+  const encoded=encodeHistoricalArchive(archive);
+  assert.deepEqual(await readHistoricalArchive(encoded,mode),archive);
+  await writeFile(join(root,mode+'-archive.json'),encoded);
+  await writeFile(join(root,mode+'-binding.json'),JSON.stringify(archive.binding));
+  if(process.argv[3]==='verify'){
+    const reopened=await readFile(join(root,mode+'-restored.json'),'utf8');
+    assert.equal(reopened,archive.raw);
+    assert.equal(encodeHistoricalArchive(await portableHistoricalProjection(reopened,mode,archive.binding.realismSha256)),encoded);
+  }
+}
+if(process.argv[3]==='verify')console.log('Actual Rust restored exact mode-specific archive bytes and TypeScript re-export, independent SHA-256 and companion binding agree.');

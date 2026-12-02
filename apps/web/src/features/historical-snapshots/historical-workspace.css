@@ -160,3 +160,8 @@
 .historical-migration li small{white-space:nowrap}
 .historical-migration-actions{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
 .historical-migration-actions .mh-button{flex:1 1 100%;min-width:0;max-width:100%;white-space:normal;text-align:center;line-height:1.35;padding-block:8px}
+.historical-archive{overflow-wrap:anywhere}
+.historical-archive-select{display:grid;gap:6px;min-width:0;font-size:12px;font-weight:600;color:var(--text-sub)}
+.historical-archive-select select{min-height:36px;width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-up);color:var(--text)}
+.historical-archive-preview{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--surface-up);min-width:0}
+.historical-archive-preview .mh-status{justify-self:start}

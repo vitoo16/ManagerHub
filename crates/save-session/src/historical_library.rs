@@ -79,6 +79,14 @@ pub struct Snapshot {
     pub pending: Vec<Summary>,
 }
 
+/// Bind a portable single-mode restore to exact validated projection bytes.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ArchiveBinding {
+    pub sha256: String,
+    pub realism_sha256: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SaveResult {
@@ -422,6 +430,46 @@ pub fn commit(
     realism_token: Option<&str>,
     legacy: Option<&Summary>,
 ) -> Result<SaveResult, SessionError> {
+    commit_bound(
+        root,
+        expected,
+        mode,
+        primary_token,
+        realism_token,
+        legacy,
+        None,
+    )
+}
+
+/// Archive restore is add-only. Editor requires the original redacted companion
+/// already present; it cannot rewrite it, align metadata, or publish another mode.
+pub fn commit_archive(
+    root: &Path,
+    expected: &str,
+    mode: Mode,
+    primary_token: &str,
+    binding: &ArchiveBinding,
+) -> Result<SaveResult, SessionError> {
+    commit_bound(
+        root,
+        expected,
+        mode,
+        primary_token,
+        None,
+        None,
+        Some(binding),
+    )
+}
+
+fn commit_bound(
+    root: &Path,
+    expected: &str,
+    mode: Mode,
+    primary_token: &str,
+    realism_token: Option<&str>,
+    legacy: Option<&Summary>,
+    archive: Option<&ArchiveBinding>,
+) -> Result<SaveResult, SessionError> {
     let _lock = lock_catalogue(root, LOCK)?;
     let (mut c, exists) = check(root, expected)?;
     if mode == Mode::Realism && realism_token.is_some() {
@@ -429,6 +477,25 @@ pub fn commit(
     }
     let primary = staged(root, expected, mode, primary_token)?;
     let s = &primary.summary;
+    if let Some(binding) = archive {
+        if !hash(&binding.sha256) || binding.sha256 != primary.sha256 {
+            return invalid();
+        }
+        match (mode, &binding.realism_sha256) {
+            (Mode::Realism, None) => {}
+            (Mode::Editor, Some(sha)) if hash(sha) => {
+                let sibling = c.entries.iter().find(|r| {
+                    pair(&primary, r)
+                        && r.summary.coverage_count == primary.summary.coverage_count
+                        && r.sha256 == *sha
+                });
+                if sibling.is_none() {
+                    return conflict();
+                }
+            }
+            _ => return invalid(),
+        }
+    }
     if !planned(&c, mode, s, legacy) {
         return conflict();
     }
@@ -437,6 +504,9 @@ pub fn commit(
         .iter()
         .find(|e| e.summary.mode == mode && e.summary.source_sha256 == s.source_sha256)
     {
+        if archive.is_some() {
+            return conflict();
+        }
         if legacy.is_some()
             && (existing.pair_digest != primary.pair_digest
                 || existing.summary.source_size != s.source_size

@@ -1,23 +1,28 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { useNativeHistoricalSnapshotLibrary } from './features/native-desktop/native-historical-library';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   HistoricalSnapshotMode, HistoricalSnapshotRecord, HistoricalSnapshotSummary
 } from '@managerhub/domain';
+import type { HistoricalArchive, HistoricalArchiveDescriptor } from '@managerhub/domain/historical-archive';
 import { announceHistoricalLibraryCommit, onHistoricalLibraryCommit } from './historical-library-sync';
 import {
   clearHistoricalSnapshotLibrary, deleteHistoricalSnapshot, getHistoricalSnapshot,
   listHistoricalSnapshotSummaries, saveEditorHistoricalSnapshotPair, saveRealismHistoricalSnapshot,
+  readSavedHistoricalArchive, checkSavedHistoricalArchiveCompanion, importSavedHistoricalArchive,
   type HistoricalSnapshotSaveResult
 } from '@managerhub/storage/historical-live-snapshots';
 
-type Activity = 'opening' | 'saving' | 'deleting' | 'clearing' | null;
+type Activity = 'opening' | 'saving' | 'deleting' | 'clearing' | 'importing' | null;
 
 function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabled:boolean) {
   const [items, setItems] = useState<HistoricalSnapshotSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadedMode, setLoadedMode] = useState<HistoricalSnapshotMode | null>(null);
   const [activity, setActivity] = useState<Activity>(null);
+  const pending=useRef(false);
+  const currentMode=useRef(mode);
+  currentMode.current=mode;
   const [error, setError] = useState<string | null>(null);
   const [canClearIncompatible, setCanClearIncompatible] = useState(false);
   const [externalRevision, setExternalRevision] = useState(0);
@@ -60,6 +65,8 @@ function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabl
   const save = useCallback(async (
     record: HistoricalSnapshotRecord, pairedRecord: HistoricalSnapshotRecord | null
   ): Promise<HistoricalSnapshotSaveResult | null> => {
+    if (pending.current) return null;
+    pending.current=true;
     setActivity('saving');
     setError(null);
     setCanClearIncompatible(false);
@@ -77,11 +84,14 @@ function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabl
       setCanClearIncompatible(cause instanceof Error && /incompatible with this version/u.test(cause.message));
       return null;
     } finally {
+      pending.current=false;
       setActivity(null);
     }
   }, [reload]);
 
   const open = useCallback(async (id: string): Promise<HistoricalSnapshotRecord | null> => {
+    if (pending.current) return null;
+    pending.current=true;
     setActivity('opening');
     setError(null);
     try {
@@ -91,11 +101,14 @@ function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabl
       setCanClearIncompatible(cause instanceof Error && /incompatible with this version/u.test(cause.message));
       return null;
     } finally {
+      pending.current=false;
       setActivity(null);
     }
   }, [mode]);
 
   const remove = useCallback(async (id: string): Promise<boolean> => {
+    if (pending.current) return false;
+    pending.current=true;
     setActivity('deleting');
     setError(null);
     try {
@@ -107,11 +120,14 @@ function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabl
       setError(message(cause));
       return false;
     } finally {
+      pending.current=false;
       setActivity(null);
     }
   }, [reload]);
 
   const clearIncompatible = useCallback(async (): Promise<boolean> => {
+    if (pending.current) return false;
+    pending.current=true;
     setActivity('clearing');
     setError(null);
     setCanClearIncompatible(false);
@@ -125,10 +141,40 @@ function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabl
       setCanClearIncompatible(true);
       return false;
     } finally {
+      pending.current=false;
       setActivity(null);
     }
   }, [reload]);
 
+  const readArchive=useCallback(async(id:string):Promise<HistoricalArchive|null>=>{
+    const summary=loadedMode===mode?items.find(row=>row.id===id):undefined;
+    if (!summary || pending.current || loading) return null;
+    pending.current=true;setActivity('opening');setError(null);
+    try {return await readSavedHistoricalArchive(summary);}
+    catch(cause){setError(message(cause));return null;}
+    finally {pending.current=false;setActivity(null);}
+  },[mode,items,loadedMode,loading]);
+  const checkArchiveCompanion=useCallback(async(archive:HistoricalArchiveDescriptor):Promise<boolean>=>{
+    if (archive.summary.mode!==mode || pending.current || loading || loadedMode!==mode) return false;
+    pending.current=true;setActivity('opening');setError(null);
+    try {return await checkSavedHistoricalArchiveCompanion(archive);}
+    catch(cause){setError(message(cause));return false;}
+    finally {pending.current=false;setActivity(null);}
+  },[mode,loadedMode,loading]);
+  const importArchive=useCallback(async(archive:HistoricalArchive,baseline:readonly HistoricalSnapshotSummary[]):Promise<boolean>=>{
+    if (archive.summary.mode!==mode || currentMode.current!==mode || pending.current || loading || loadedMode!==mode) return false;
+    pending.current=true;setActivity('importing');setError(null);setCanClearIncompatible(false);
+    try {
+      await importSavedHistoricalArchive(archive,baseline);
+      announceHistoricalLibraryCommit();
+      await reload();
+      return true;
+    } catch(cause){
+      setError(message(cause));
+      try {await reload();} catch(readError){setError(message(readError));}
+      return false;
+    } finally {pending.current=false;setActivity(null);}
+  },[mode,loadedMode,loading,reload]);
   const clearError = useCallback(() => {
     setError(null);
     setCanClearIncompatible(false);
@@ -143,8 +189,8 @@ function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabl
     error: loadedMode === mode ? error : null,
     canClearIncompatible: loadedMode === mode && canClearIncompatible,
     syncedExternalRevision: loadedMode === mode && !loading ? syncedExternalRevision : null,
-    reload, save, open, remove, clearIncompatible, clearError
-  }), [items, loading, loadedMode, mode, activity, error, canClearIncompatible, syncedExternalRevision, reload, save, open, remove, clearIncompatible, clearError]);
+    reload, save, open, remove, clearIncompatible, clearError, readArchive, checkArchiveCompanion, importArchive
+  }), [items, loading, loadedMode, mode, activity, error, canClearIncompatible, syncedExternalRevision, reload, save, open, remove, clearIncompatible, clearError, readArchive, checkArchiveCompanion, importArchive]);
 }
 
 export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {

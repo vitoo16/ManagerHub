@@ -14,6 +14,7 @@ import { HistoricalObservationComparison } from './HistoricalObservationComparis
 import { HistoricalPlayerDetail } from './HistoricalPlayerDetail';
 import { HistoricalCoveragePanel } from './HistoricalCoveragePanel';
 import { HistoricalSnapshotList } from './HistoricalSnapshotList';
+import { HistoricalArchivePanel } from './HistoricalArchivePanel';
 import { HistoricalLibraryMigration } from './HistoricalLibraryMigration';
 import { fieldText, formatBytes, formatDate } from './historical-format';
 import { ReportPagination, reportPage } from '../ReportPagination';
@@ -53,6 +54,7 @@ export default function HistoricalWorkspace() {
   const [activeSaved, setActiveSaved] = useState(false);
   const [importing, setImporting] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
+  const [archiveBusy,setArchiveBusy] = useState(false);
   const [stage, setStage] = useState<HistoricalImportStage>('reading');
   const [importError, setImportError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -98,7 +100,7 @@ export default function HistoricalWorkspace() {
 
   const onImport = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (importing || switchingMode || library.activity !== null) return;
+    if (importing || switchingMode || archiveBusy || library.activity !== null) return;
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
     setImportError(null);
@@ -146,12 +148,12 @@ export default function HistoricalWorkspace() {
         setImporting(false);
       }
     }
-  }, [file, careerLabel, capturedAtInput, mode, t, importing, switchingMode, library.activity]);
+  }, [file, careerLabel, capturedAtInput, mode, t, importing, switchingMode, archiveBusy, library.activity]);
 
   const onCancel = useCallback(() => abortRef.current?.abort(), []);
 
   const onSave = useCallback(async () => {
-    if (!record || !library.ready || importing || switchingMode || library.activity !== null) return;
+    if (!record || !library.ready || importing || switchingMode || archiveBusy || library.activity !== null) return;
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
     const result = await library.save(record, pairedRecord);
@@ -185,10 +187,10 @@ export default function HistoricalWorkspace() {
     }
     setActiveSaved(true);
     setPairedRecord(null);
-  }, [record, pairedRecord, library.save, library.open, mode, t, importing, switchingMode, library.activity, library.ready]);
+  }, [record, pairedRecord, library.save, library.open, mode, t, importing, switchingMode, archiveBusy, library.activity, library.ready]);
 
   const onOpenSaved = useCallback(async (id: string) => {
-    if (!library.ready || importing || switchingMode || library.activity !== null || library.loading) return;
+    if (!library.ready || importing || switchingMode || archiveBusy || library.activity !== null || library.loading) return;
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
     const opened = await library.open(id);
@@ -202,10 +204,10 @@ export default function HistoricalWorkspace() {
     setPlayerPage(0);
     setNotice(null);
     setImportError(null);
-  }, [library.open, library.activity, library.loading, importing, switchingMode, mode, library.ready]);
+  }, [library.open, library.activity, library.loading, importing, switchingMode, archiveBusy, mode, library.ready]);
 
   const onDelete = useCallback(async (id: string) => {
-    if (!library.ready || importing || switchingMode || library.activity !== null || library.loading) return;
+    if (!library.ready || importing || switchingMode || archiveBusy || library.activity !== null || library.loading) return;
     if (pendingDelete !== id) { setPendingDelete(id); return; }
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
@@ -219,10 +221,10 @@ export default function HistoricalWorkspace() {
         setActiveSaved(false);
       }
     }
-  }, [pendingDelete, library.remove, library.activity, library.loading, activeId, importing, switchingMode, library.ready]);
+  }, [pendingDelete, library.remove, library.activity, library.loading, activeId, importing, switchingMode, archiveBusy, library.ready]);
 
   const onModeChange = useCallback(async (next: HistoricalSnapshotMode) => {
-    if (next === mode || switchingMode || library.activity !== null) return;
+    if (next === mode || switchingMode || archiveBusy || library.activity !== null) return;
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
     setPendingClear(false);
@@ -274,7 +276,7 @@ export default function HistoricalWorkspace() {
     } finally {
       setSwitchingMode(false);
     }
-  }, [mode, switchingMode, record, pairedRecord, activeId, activeSaved, t, library.activity]);
+  }, [mode, switchingMode, archiveBusy, record, pairedRecord, activeId, activeSaved, t, library.activity]);
 
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const deferredSearch = useDeferredValue(normalizedSearch);
@@ -293,7 +295,7 @@ export default function HistoricalWorkspace() {
     filteredPlayers.find(player => player.id === selectedPlayerId) ?? filteredPlayers[0] ?? null,
   [filteredPlayers, selectedPlayerId]);
 
-  return <div className="view-flow historical-workspace" aria-busy={importing || switchingMode || library.loading || library.activity !== null}>
+  return <div className="view-flow historical-workspace" aria-busy={importing || switchingMode || archiveBusy || library.loading || library.activity !== null}>
     <div className="page-title">
       <span className="mh-eyebrow">{t('FM2013 · Historical capture · Read-only')}</span>
       <h1>{t('Historical snapshots')}</h1>
@@ -322,15 +324,15 @@ export default function HistoricalWorkspace() {
         <fieldset className="historical-mode-fieldset">
           <legend>{t('Visibility mode')}</legend>
           <div className="historical-mode-switch">
-            <button type="button" aria-pressed={mode === 'realism'} onClick={() => void onModeChange('realism')} disabled={importing || switchingMode || library.activity !== null}>{t('Realism')}</button>
-            <button type="button" aria-pressed={mode === 'editor'} onClick={() => void onModeChange('editor')} disabled={importing || switchingMode || library.activity !== null}>{t('Editor')}</button>
+            <button type="button" aria-pressed={mode === 'realism'} onClick={() => void onModeChange('realism')} disabled={importing || switchingMode || archiveBusy || library.activity !== null}>{t('Realism')}</button>
+            <button type="button" aria-pressed={mode === 'editor'} onClick={() => void onModeChange('editor')} disabled={importing || switchingMode || archiveBusy || library.activity !== null}>{t('Editor')}</button>
           </div>
           <small>{mode === 'realism'
             ? t('Hidden ratings, birth date, primary-nation link and derived age stay redacted before display and persistence.')
             : t('Exact observed values remain provisional. Saving also creates a separately redacted Realism projection in another local store.')}</small>
         </fieldset>
         <div className="historical-import-actions">
-          <Button variant="primary" type="submit" disabled={importing || switchingMode || library.activity !== null || !file}>{importing ? t('Importing…') : t('Validate and import')}</Button>
+          <Button variant="primary" type="submit" disabled={importing || switchingMode || archiveBusy || library.activity !== null || !file}>{importing ? t('Importing…') : t('Validate and import')}</Button>
           {importing && <Button variant="quiet" type="button" onClick={onCancel}>{t('Cancel import')}</Button>}
         </div>
       </form>
@@ -352,7 +354,7 @@ export default function HistoricalWorkspace() {
     </section>
 
     <div className="historical-library-layout">
-      <HistoricalSnapshotList desktop={library.desktop} migration={<HistoricalLibraryMigration library={library} mode={mode} busy={importing || switchingMode}/>} items={library.items} loading={library.loading} disabled={!library.ready || importing || switchingMode || library.activity !== null || library.error !== null} selectedId={activeId}
+      <HistoricalSnapshotList desktop={library.desktop} migration={<><HistoricalLibraryMigration library={library} mode={mode} busy={importing || switchingMode || archiveBusy}/>{library.ready && !library.error && <HistoricalArchivePanel key={mode} library={library} mode={mode} busy={importing || switchingMode} onBusy={setArchiveBusy}/>}</>} items={library.items} loading={library.loading} disabled={!library.ready || importing || switchingMode || archiveBusy || library.activity !== null || library.error !== null} selectedId={activeId}
         pendingDelete={pendingDelete} onOpen={id => void onOpenSaved(id)} onDelete={id => void onDelete(id)}
         onCancelDelete={() => setPendingDelete(null)}/>
       <section className="historical-detail-column">
@@ -385,7 +387,7 @@ export default function HistoricalWorkspace() {
               <Status tone="warning">{record.mode === 'editor' ? t('Editor projection') : t('Realism projection')}</Status>
               {activeSaved
                 ? <Button variant="quiet" disabled>{t(library.desktop?'Saved on this device':'Saved on this browser')}</Button>
-                : <Button variant="primary" onClick={() => void onSave()} disabled={!library.ready || importing || switchingMode || library.activity !== null}>{t('Save snapshot locally')}</Button>}
+                : <Button variant="primary" onClick={() => void onSave()} disabled={!library.ready || importing || switchingMode || archiveBusy || library.activity !== null}>{t('Save snapshot locally')}</Button>}
             </div>
             <p className="historical-footnote">{t('The capture is historical. PID, file hash, declared career label and timestamp do not prove a currently running process, loaded save lineage or authenticated runtime image bytes.')}</p>
           </section>
@@ -429,7 +431,7 @@ export default function HistoricalWorkspace() {
           {selectedPlayer && <HistoricalPlayerDetail key={`${record.id}:${record.mode}:${selectedPlayer.id}`} player={selectedPlayer}/>}
           </>}
           {section === 'compare' && selectedPlayer && <HistoricalObservationComparison key={`${record.id}:${record.mode}`} record={record} player={selectedPlayer}
-            items={library.items} busy={!library.ready || importing || switchingMode || library.loading || library.activity !== null || library.error !== null}
+            items={library.items} busy={!library.ready || importing || switchingMode || archiveBusy || library.loading || library.activity !== null || library.error !== null}
             revision={library.syncedExternalRevision}/>}
           {section === 'compare' && !selectedPlayer && <p className="historical-muted">{t('No player selected for comparison.')}</p>}
           {section === 'coverage' && <>
