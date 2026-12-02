@@ -1,6 +1,6 @@
 use managerhub_save_session::{
     SessionError,
-    historical_library::{self as history, Mode, SaveResult, Summary},
+    historical_library::{self as history, Control, Mode, SaveResult, Summary},
 };
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
@@ -25,9 +25,15 @@ fn token(root: &Path, mode: Mode) -> String {
 fn stage(root: &Path, t: &str, mode: Mode, raw: &str) -> String {
     history::stage(root, t, mode, raw).unwrap()
 }
+fn initialize(root: &Path) {
+    for mode in [Mode::Realism, Mode::Editor] {
+        let t = token(root, mode);
+        history::control(root, &t, mode, Control::Begin { summaries: vec![] }).unwrap();
+    }
+}
 fn saved(result: SaveResult) -> Summary {
     match result {
-        SaveResult::Saved { summary } => summary,
+        SaveResult::Saved { summary } | SaveResult::Upgraded { summary } => summary,
         _ => panic!("not saved"),
     }
 }
@@ -40,8 +46,9 @@ fn pair_roundtrip_privacy_integrity_atomicity_and_upgrade() {
     let store = root.join("native");
     let editor = raw(root, "editor");
     let realism = raw(root, "realism");
-    let t = token(&store, Mode::Realism);
     assert!(!history::read(&store, Mode::Editor).unwrap().exists);
+    initialize(&store);
+    let t = token(&store, Mode::Realism);
     assert_eq!(
         history::stage(&store, &t, Mode::Realism, &editor),
         Err(SessionError::InvalidQuery)
@@ -76,17 +83,17 @@ fn pair_roundtrip_privacy_integrity_atomicity_and_upgrade() {
             .is_none()
     );
     assert!(matches!(
-        history::commit(&store, &t, Mode::Editor, &e, None),
+        history::commit(&store, &t, Mode::Editor, &e, None, None),
         Err(SessionError::InvalidQuery)
     ));
     let r = stage(&store, &t, Mode::Realism, &realism);
     let wrong = stage(&store, &t, Mode::Editor, &raw(root, "changed"));
     assert!(matches!(
-        history::commit(&store, &t, Mode::Editor, &wrong, Some(&r)),
+        history::commit(&store, &t, Mode::Editor, &wrong, Some(&r), None),
         Err(SessionError::StorageConflict)
     ));
     let e = stage(&store, &t, Mode::Editor, &editor);
-    let summary = saved(history::commit(&store, &t, Mode::Editor, &e, Some(&r)).unwrap());
+    let summary = saved(history::commit(&store, &t, Mode::Editor, &e, Some(&r), None).unwrap());
     let expected: Summary = serde_json::from_str(&raw(root, "editor-summary")).unwrap();
     assert_eq!(summary, expected);
     assert_eq!(
@@ -131,7 +138,7 @@ fn pair_roundtrip_privacy_integrity_atomicity_and_upgrade() {
     );
     let t = token(&store, Mode::Realism);
     let r = stage(&store, &t, Mode::Realism, &realism);
-    saved(history::commit(&store, &t, Mode::Realism, &r, None).unwrap());
+    saved(history::commit(&store, &t, Mode::Realism, &r, None, None).unwrap());
     assert!(
         history::open(&store, Mode::Editor, "snapshot-test")
             .unwrap()
@@ -140,11 +147,11 @@ fn pair_roundtrip_privacy_integrity_atomicity_and_upgrade() {
     let t = token(&store, Mode::Editor);
     let wrong = stage(&store, &t, Mode::Editor, &raw(root, "changed"));
     assert!(matches!(
-        history::commit(&store, &t, Mode::Editor, &wrong, None),
+        history::commit(&store, &t, Mode::Editor, &wrong, None, None),
         Err(SessionError::StorageConflict)
     ));
     let e = stage(&store, &t, Mode::Editor, &raw(root, "aligned"));
-    saved(history::commit(&store, &t, Mode::Editor, &e, None).unwrap());
+    saved(history::commit(&store, &t, Mode::Editor, &e, None, None).unwrap());
     assert_eq!(
         history::open(&store, Mode::Realism, "snapshot-test")
             .unwrap()
@@ -160,7 +167,7 @@ fn pair_roundtrip_privacy_integrity_atomicity_and_upgrade() {
     let t = token(&store, Mode::Editor);
     let e = stage(&store, &t, Mode::Editor, &raw(root, "changed"));
     assert!(
-        matches!(history::commit(&store,&t,Mode::Editor,&e,None).unwrap(),SaveResult::Duplicate{summary} if summary.id=="snapshot-test")
+        matches!(history::commit(&store,&t,Mode::Editor,&e,None,None).unwrap(),SaveResult::Duplicate{summary} if summary.id=="snapshot-test")
     );
     assert_eq!(token(&store, Mode::Editor), t);
     // Missing manifest must not cause the next write to erase published records.
@@ -187,6 +194,7 @@ fn bounded_capacity_and_aborted_stage_preserve_committed_records() {
     let dir = tempfile::tempdir().unwrap();
     fixtures(dir.path());
     let store = dir.path().join("native");
+    initialize(&store);
     let mut original: Value = serde_json::from_str(&raw(dir.path(), "realism")).unwrap();
     for i in 0..=10 {
         let id = format!("snapshot-{i}");
@@ -200,10 +208,10 @@ fn bounded_capacity_and_aborted_stage_preserve_committed_records() {
         let t = token(&store, Mode::Realism);
         let r = stage(&store, &t, Mode::Realism, &raw);
         if i < 10 {
-            saved(history::commit(&store, &t, Mode::Realism, &r, None).unwrap());
+            saved(history::commit(&store, &t, Mode::Realism, &r, None, None).unwrap());
         } else {
             assert!(matches!(
-                history::commit(&store, &t, Mode::Realism, &r, None),
+                history::commit(&store, &t, Mode::Realism, &r, None, None),
                 Err(SessionError::StorageLimit)
             ));
             history::abort(&store, &t, Mode::Realism, &r).unwrap();
@@ -227,6 +235,7 @@ fn maximum_projection_is_staged_and_reopened_without_loading_a_pair() {
     let dir = tempfile::tempdir().unwrap();
     fixtures(dir.path());
     let store = dir.path().join("native");
+    initialize(&store);
     let mut record: Value = serde_json::from_str(&raw(dir.path(), "realism")).unwrap();
     let players = record["snapshot"]["players"].as_array().unwrap().clone();
     record["snapshot"]["players"] = Value::Array(Vec::new());
@@ -256,7 +265,7 @@ fn maximum_projection_is_staged_and_reopened_without_loading_a_pair() {
     assert!(projection.len() <= history::MAX_PROJECTION_BYTES);
     let t = token(&store, Mode::Realism);
     let r = stage(&store, &t, Mode::Realism, &projection);
-    let summary = saved(history::commit(&store, &t, Mode::Realism, &r, None).unwrap());
+    let summary = saved(history::commit(&store, &t, Mode::Realism, &r, None, None).unwrap());
     assert_eq!(summary.player_count, 10_000);
     assert_eq!(
         history::open(&store, Mode::Realism, "snapshot-test")
@@ -271,4 +280,172 @@ fn maximum_projection_is_staged_and_reopened_without_loading_a_pair() {
             < 1024
     );
     println!("validated and reopened {} bytes", projection.len());
+}
+
+#[test]
+fn mode_specific_consent_resume_and_atomic_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixtures(root);
+    let store = root.join("native");
+    let editor = raw(root, "editor");
+    let realism = raw(root, "realism");
+    let es: Summary = serde_json::from_str(&raw(root, "editor-summary")).unwrap();
+    let rs: Summary = serde_json::from_str(&raw(root, "realism-summary")).unwrap();
+    let t = token(&store, Mode::Editor);
+    assert!(
+        history::control(
+            &store,
+            &t,
+            Mode::Realism,
+            Control::Begin {
+                summaries: vec![es.clone()]
+            }
+        )
+        .is_err()
+    );
+    let e = stage(&store, &t, Mode::Editor, &editor);
+    let r = stage(&store, &t, Mode::Realism, &realism);
+    assert!(matches!(
+        history::commit(&store, &t, Mode::Editor, &e, Some(&r), None),
+        Err(SessionError::StorageConflict)
+    ));
+    let begun = history::control(
+        &store,
+        &t,
+        Mode::Editor,
+        Control::Begin {
+            summaries: vec![es.clone()],
+        },
+    )
+    .unwrap();
+    assert_eq!(begun.pending, vec![es.clone()]);
+    let realism_state = history::read(&store, Mode::Realism).unwrap();
+    assert!(!realism_state.initialized);
+    assert!(realism_state.pending.is_empty());
+    let t = begun.token;
+    let e = stage(&store, &t, Mode::Editor, &editor);
+    let r = stage(&store, &t, Mode::Realism, &realism);
+    assert!(matches!(
+        history::commit(&store, &t, Mode::Editor, &e, Some(&r), None),
+        Err(SessionError::StorageConflict)
+    ));
+    let mut wrong = es.clone();
+    wrong.file_name = "Changed.json".into();
+    assert!(matches!(
+        history::commit(&store, &t, Mode::Editor, &e, Some(&r), Some(&wrong)),
+        Err(SessionError::StorageConflict)
+    ));
+    saved(history::commit(&store, &t, Mode::Editor, &e, Some(&r), Some(&es)).unwrap());
+    assert!(
+        history::read(&store, Mode::Editor)
+            .unwrap()
+            .pending
+            .is_empty()
+    );
+    let realism_state = history::read(&store, Mode::Realism).unwrap();
+    assert!(!realism_state.initialized);
+    assert_eq!(realism_state.items, vec![rs.clone()]);
+    // The later Realism consent may deduplicate a sibling copied by Editor.
+    let t = history::control(
+        &store,
+        &realism_state.token,
+        Mode::Realism,
+        Control::Begin {
+            summaries: vec![rs.clone()],
+        },
+    )
+    .unwrap()
+    .token;
+    let r = stage(&store, &t, Mode::Realism, &realism);
+    assert!(
+        matches!(history::commit(&store,&t,Mode::Realism,&r,None,Some(&rs)).unwrap(),SaveResult::Duplicate{summary} if summary==rs)
+    );
+    assert!(
+        history::read(&store, Mode::Realism)
+            .unwrap()
+            .pending
+            .is_empty()
+    );
+    assert_eq!(
+        history::open(&store, Mode::Realism, "snapshot-test")
+            .unwrap()
+            .unwrap(),
+        realism
+    );
+    assert_eq!(
+        history::open(&store, Mode::Editor, "snapshot-test")
+            .unwrap()
+            .unwrap(),
+        editor
+    );
+    assert_ne!(token(&store, Mode::Realism), t);
+
+    // The explicit finish-partial decision is durable; existing native rows stay.
+    let other = root.join("another");
+    let t = token(&other, Mode::Realism);
+    let s = history::control(
+        &other,
+        &t,
+        Mode::Realism,
+        Control::Begin {
+            summaries: vec![rs],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        history::read(&other, Mode::Realism).unwrap().pending.len(),
+        1
+    );
+    let result = history::control(&other, &s.token, Mode::Realism, Control::FinishPartial).unwrap();
+    assert!(result.initialized && result.pending.is_empty());
+    assert!(!history::read(&other, Mode::Editor).unwrap().initialized);
+
+    // A legacy Editor record with different caller declarations may add the
+    // missing projection only after verified alignment to saved Realism.
+    let upgrade = root.join("upgrade");
+    let t = token(&upgrade, Mode::Realism);
+    let t = history::control(
+        &upgrade,
+        &t,
+        Mode::Realism,
+        Control::Begin { summaries: vec![] },
+    )
+    .unwrap()
+    .token;
+    let r = stage(&upgrade, &t, Mode::Realism, &realism);
+    saved(history::commit(&upgrade, &t, Mode::Realism, &r, None, None).unwrap());
+    let legacy: Summary = serde_json::from_str(&raw(root, "changed-summary")).unwrap();
+    let t = token(&upgrade, Mode::Editor);
+    let t = history::control(
+        &upgrade,
+        &t,
+        Mode::Editor,
+        Control::Begin {
+            summaries: vec![legacy.clone()],
+        },
+    )
+    .unwrap()
+    .token;
+    let wrong = stage(&upgrade, &t, Mode::Editor, &raw(root, "changed"));
+    assert!(matches!(
+        history::commit(&upgrade, &t, Mode::Editor, &wrong, None, Some(&legacy)),
+        Err(SessionError::StorageConflict)
+    ));
+    let aligned = stage(&upgrade, &t, Mode::Editor, &raw(root, "aligned"));
+    assert!(
+        matches!(history::commit(&upgrade, &t, Mode::Editor, &aligned, None, Some(&legacy)).unwrap(), SaveResult::Upgraded { summary } if summary.id == "snapshot-test")
+    );
+    assert!(
+        history::read(&upgrade, Mode::Editor)
+            .unwrap()
+            .pending
+            .is_empty()
+    );
+    assert_eq!(
+        history::open(&upgrade, Mode::Realism, "snapshot-test")
+            .unwrap()
+            .unwrap(),
+        realism
+    );
 }

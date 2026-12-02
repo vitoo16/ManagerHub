@@ -26,6 +26,36 @@ struct Catalogue {
     schema: String,
     revision: u64,
     entries: Vec<Validated>,
+    #[serde(default)]
+    realism: Migration,
+    #[serde(default)]
+    editor: Migration,
+}
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Migration {
+    initialized: bool,
+    pending: Vec<Summary>,
+}
+impl Catalogue {
+    fn migration(&self, mode: Mode) -> &Migration {
+        match mode {
+            Mode::Realism => &self.realism,
+            Mode::Editor => &self.editor,
+        }
+    }
+    fn migration_mut(&mut self, mode: Mode) -> &mut Migration {
+        match mode {
+            Mode::Realism => &mut self.realism,
+            Mode::Editor => &mut self.editor,
+        }
+    }
+}
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Control {
+    Begin { summaries: Vec<Summary> },
+    FinishPartial,
 }
 impl Default for Catalogue {
     fn default() -> Self {
@@ -33,6 +63,8 @@ impl Default for Catalogue {
             schema: SCHEMA.into(),
             revision: 0,
             entries: vec![],
+            realism: Migration::default(),
+            editor: Migration::default(),
         }
     }
 }
@@ -43,6 +75,8 @@ pub struct Snapshot {
     pub token: String,
     pub exists: bool,
     pub items: Vec<Summary>,
+    pub initialized: bool,
+    pub pending: Vec<Summary>,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,6 +84,7 @@ pub struct Snapshot {
 pub enum SaveResult {
     Saved { summary: Summary },
     Duplicate { summary: Summary },
+    Upgraded { summary: Summary },
 }
 
 fn invalid<T>() -> Result<T, SessionError> {
@@ -78,6 +113,14 @@ fn pair(editor: &Validated, realism: &Validated) -> bool {
         && editor.pair_digest == realism.pair_digest
         && editor.career_digest == realism.career_digest
 }
+fn valid_pending(mode: Mode, rows: &[Summary]) -> bool {
+    let mut ids = HashSet::new();
+    let mut sources = HashSet::new();
+    rows.len() <= MAX_PER_MODE
+        && rows.iter().all(|s| {
+            s.mode == mode && s.valid() && ids.insert(&s.id) && sources.insert(&s.source_sha256)
+        })
+}
 fn valid(c: &Catalogue) -> bool {
     if c.schema != SCHEMA || c.entries.len() > MAX_PER_MODE * 2 {
         return false;
@@ -85,6 +128,12 @@ fn valid(c: &Catalogue) -> bool {
     let mut ids = HashSet::new();
     let mut sources = HashSet::new();
     for mode in [Mode::Realism, Mode::Editor] {
+        let migration = c.migration(mode);
+        if (!migration.initialized && !migration.pending.is_empty())
+            || !valid_pending(mode, &migration.pending)
+        {
+            return false;
+        }
         if c.entries.iter().filter(|e| e.summary.mode == mode).count() > MAX_PER_MODE {
             return false;
         }
@@ -218,8 +267,16 @@ pub fn abort(root: &Path, expected: &str, mode: Mode, token: &str) -> Result<(),
     clear_stage(root, mode)
 }
 fn publish_record(root: &Path, e: &Validated) -> Result<(), SessionError> {
-    let (raw, actual) = read_validated(root, &stage_path(root, e.summary.mode))?;
-    if &actual != e {
+    // The caller already validated this staged projection under the catalogue
+    // lock. Recheck exact bytes before publishing instead of parsing every
+    // expanded player a second time.
+    let raw = read_record(
+        root,
+        &stage_path(root, e.summary.mode),
+        MAX_PROJECTION_BYTES,
+    )?
+    .ok_or(SessionError::StorageConflict)?;
+    if digest(&raw) != e.sha256 {
         return conflict();
     }
     let path = record_path(root, e);
@@ -237,6 +294,8 @@ fn publish_record(root: &Path, e: &Validated) -> Result<(), SessionError> {
 /// Realism. The opaque token is for optimistic catalogue concurrency, not identity.
 pub fn read(root: &Path, mode: Mode) -> Result<Snapshot, SessionError> {
     let (c, token, exists) = load(root)?;
+    let initialized = c.migration(mode).initialized;
+    let pending = c.migration(mode).pending.clone();
     let mut items: Vec<_> = c
         .entries
         .into_iter()
@@ -252,7 +311,75 @@ pub fn read(root: &Path, mode: Mode) -> Result<Snapshot, SessionError> {
         token,
         exists,
         items,
+        initialized,
+        pending,
     })
+}
+
+/// Persist a mode-specific consent plan, or explicitly leave remaining legacy
+/// summaries behind. No browser records are touched by the native layer.
+pub fn control(
+    root: &Path,
+    expected: &str,
+    mode: Mode,
+    action: Control,
+) -> Result<Snapshot, SessionError> {
+    let _lock = lock_catalogue(root, LOCK)?;
+    let (mut c, _) = check(root, expected)?;
+    let migration = c.migration_mut(mode);
+    match action {
+        Control::Begin { summaries } => {
+            if migration.initialized || !valid_pending(mode, &summaries) {
+                return conflict();
+            }
+            migration.initialized = true;
+            migration.pending = summaries;
+        }
+        Control::FinishPartial => {
+            if !migration.initialized || migration.pending.is_empty() {
+                return conflict();
+            }
+            migration.pending.clear();
+        }
+    }
+    c.revision = c
+        .revision
+        .checked_add(1)
+        .ok_or(SessionError::StorageLimit)?;
+    clear_stage(root, Mode::Realism)?;
+    clear_stage(root, Mode::Editor)?;
+    commit_manifest(root, &c)?;
+    read(root, mode)
+}
+
+fn planned(c: &Catalogue, mode: Mode, record: &Summary, legacy: Option<&Summary>) -> bool {
+    let migration = c.migration(mode);
+    if !migration.initialized {
+        return false;
+    }
+    match legacy {
+        None => migration.pending.is_empty(),
+        Some(previous) => {
+            migration.pending.contains(previous)
+                && previous.mode == mode
+                && previous.source_sha256 == record.source_sha256
+                && previous.source_size == record.source_size
+                && previous.status == record.status
+                && previous.player_count == record.player_count
+                && previous.coverage_count == record.coverage_count
+                && (previous == record
+                    || (mode == Mode::Editor
+                        && c.entries.iter().any(|e| {
+                            e.summary.mode == Mode::Realism
+                                && e.summary.source_sha256 == record.source_sha256
+                        })))
+        }
+    }
+}
+fn finish_item(c: &mut Catalogue, mode: Mode, legacy: Option<&Summary>) {
+    if let Some(previous) = legacy {
+        c.migration_mut(mode).pending.retain(|s| s != previous);
+    }
 }
 
 /// Retrieve exactly one mode, checking the record hash, strict validation and
@@ -293,6 +420,7 @@ pub fn commit(
     mode: Mode,
     primary_token: &str,
     realism_token: Option<&str>,
+    legacy: Option<&Summary>,
 ) -> Result<SaveResult, SessionError> {
     let _lock = lock_catalogue(root, LOCK)?;
     let (mut c, exists) = check(root, expected)?;
@@ -301,21 +429,47 @@ pub fn commit(
     }
     let primary = staged(root, expected, mode, primary_token)?;
     let s = &primary.summary;
+    if !planned(&c, mode, s, legacy) {
+        return conflict();
+    }
     if let Some(existing) = c
         .entries
         .iter()
         .find(|e| e.summary.mode == mode && e.summary.source_sha256 == s.source_sha256)
     {
+        if legacy.is_some()
+            && (existing.pair_digest != primary.pair_digest
+                || existing.summary.source_size != s.source_size
+                || existing.summary.status != s.status
+                || existing.summary.player_count != s.player_count)
+        {
+            return conflict();
+        }
         read_entry(root, existing)?;
+        if mode == Mode::Editor {
+            let sibling = c
+                .entries
+                .iter()
+                .find(|r| pair(existing, r))
+                .ok_or(SessionError::StorageConflict)?;
+            read_entry(root, sibling)?;
+        }
         clear_stage(root, mode)?;
         if let Some(token) = realism_token {
             // Never erase a slot owned by a different transaction.
             staged(root, expected, Mode::Realism, token)?;
             clear_stage(root, Mode::Realism)?;
         }
-        return Ok(SaveResult::Duplicate {
-            summary: existing.summary.clone(),
-        });
+        let summary = existing.summary.clone();
+        if legacy.is_some() {
+            finish_item(&mut c, mode, legacy);
+            c.revision = c
+                .revision
+                .checked_add(1)
+                .ok_or(SessionError::StorageLimit)?;
+            commit_manifest(root, &c)?;
+        }
+        return Ok(SaveResult::Duplicate { summary });
     }
     if c.entries
         .iter()
@@ -324,6 +478,7 @@ pub fn commit(
         return conflict();
     }
     let mut additions = Vec::new();
+    let mut upgraded = false;
     if mode == Mode::Editor {
         let existing = c.entries.iter().find(|e| {
             e.summary.mode == Mode::Realism && e.summary.source_sha256 == s.source_sha256
@@ -333,6 +488,7 @@ pub fn commit(
                 return conflict();
             }
             read_entry(root, r)?;
+            upgraded = true;
         } else {
             let Some(token) = realism_token else {
                 return invalid();
@@ -376,12 +532,17 @@ pub fn commit(
     clear_stage(root, Mode::Realism)?;
     clear_stage(root, Mode::Editor)?;
     c.entries.extend(additions);
+    finish_item(&mut c, mode, legacy);
     c.revision = c
         .revision
         .checked_add(1)
         .ok_or(SessionError::StorageLimit)?;
     commit_manifest(root, &c)?;
-    Ok(SaveResult::Saved { summary })
+    Ok(if upgraded {
+        SaveResult::Upgraded { summary }
+    } else {
+        SaveResult::Saved { summary }
+    })
 }
 
 /// Delete only an ID visible in the specified mode (both projections if paired).
@@ -389,10 +550,12 @@ pub fn commit(
 pub fn remove(root: &Path, expected: &str, mode: Mode, id: &str) -> Result<(), SessionError> {
     let _lock = lock_catalogue(root, LOCK)?;
     let (mut c, _) = check(root, expected)?;
-    if !c
-        .entries
-        .iter()
-        .any(|e| e.summary.mode == mode && e.summary.id == id)
+    if !c.migration(mode).initialized
+        || !c.migration(mode).pending.is_empty()
+        || !c
+            .entries
+            .iter()
+            .any(|e| e.summary.mode == mode && e.summary.id == id)
     {
         return conflict();
     }

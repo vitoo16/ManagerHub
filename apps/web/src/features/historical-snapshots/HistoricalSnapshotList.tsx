@@ -1,23 +1,24 @@
-import { memo, useState } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MAX_HISTORICAL_SNAPSHOTS, type HistoricalSnapshotSummary } from '@managerhub/domain';
 import { Button, Icon, SectionHeading, Status } from '@managerhub/ui';
 import { formatDate } from './historical-format';
 import { ReportPagination, reportPage } from '../ReportPagination';
 
-export const HistoricalSnapshotList = memo(function HistoricalSnapshotList({ items, loading, disabled, selectedId, pendingDelete, onOpen, onDelete, onCancelDelete }:
-  { items: readonly HistoricalSnapshotSummary[]; loading: boolean; disabled: boolean; selectedId: string | null; pendingDelete: string | null;
+export const HistoricalSnapshotList = memo(function HistoricalSnapshotList({ items, loading, disabled, desktop, migration, selectedId, pendingDelete, onOpen, onDelete, onCancelDelete }:
+  { items: readonly HistoricalSnapshotSummary[]; loading: boolean; disabled: boolean; desktop:boolean; migration:ReactNode; selectedId: string | null; pendingDelete: string | null;
     onOpen: (id: string) => void; onDelete: (id: string) => void; onCancelDelete: () => void }) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState(0);
   const range = reportPage(items.length, page, MAX_HISTORICAL_SNAPSHOTS);
   return <section className="historical-panel historical-library" aria-labelledby="historical-library-title">
     <SectionHeading id="historical-library-title" eyebrow={t('Local historical library')} title={t('Saved snapshots')}/>
+    {migration}
     {loading ? <p className="historical-muted" role="status">{t('Loading saved snapshots…')}</p> :
       items.length === 0 ? <div className="historical-empty">
         <Icon name="database" size={22}/>
         <strong>{t('No historical snapshots saved')}</strong>
-        <p>{t('Import a capture, review its coverage, then save it on this browser. The source JSON is never stored.')}</p>
+        <p>{t(desktop?'Import a capture, review its coverage, then save it on this device. The source JSON is never stored.':'Import a capture, review its coverage, then save it on this browser. The source JSON is never stored.')}</p>
       </div> :
       <ul className="historical-snapshot-list" aria-label={t('Saved historical snapshots')}>
         {items.slice(range.start, range.end).map(item => <li key={item.id} className={selectedId === item.id ? 'historical-snapshot-row historical-snapshot-row--active' : 'historical-snapshot-row'}>

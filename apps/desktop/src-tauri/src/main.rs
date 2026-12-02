@@ -8,6 +8,10 @@ use managerhub_save_session::{
 };
 use managerhub_save_session::{
     EntityKind,
+    historical_library::{
+        self, Control as HistoryControl, Mode as HistoryMode, SaveResult as HistorySaveResult,
+        Snapshot as HistorySnapshot, Summary as HistorySummary,
+    },
     inspection_library::{self, Snapshot as InspectionSnapshot},
     player_library::{self, Control as PlayerLibraryControl, Snapshot as PlayerLibrarySnapshot},
     preferences::{self, Preferences},
@@ -35,6 +39,7 @@ struct Picker {
     preferences: Mutex<()>,
     inspections: Mutex<()>,
     player_library: Mutex<()>,
+    historical_library: Mutex<()>,
     operation: Mutex<Option<Arc<AtomicBool>>>,
     query_in_flight: AtomicBool,
 }
@@ -195,6 +200,7 @@ enum AppStore {
     Preferences,
     Inspections,
     PlayerLibrary,
+    HistoricalLibrary,
 }
 
 async fn run_app_store<T: Send + 'static>(
@@ -207,6 +213,7 @@ async fn run_app_store<T: Send + 'static>(
         AppStore::Preferences => "settings-v1",
         AppStore::Inspections => "library-v1",
         AppStore::PlayerLibrary => "player-library-v1",
+        AppStore::HistoricalLibrary => "historical-library-v1",
     };
     let root = app
         .path()
@@ -219,6 +226,7 @@ async fn run_app_store<T: Send + 'static>(
             AppStore::Preferences => &picker.preferences,
             AppStore::Inspections => &picker.inspections,
             AppStore::PlayerLibrary => &picker.player_library,
+            AppStore::HistoricalLibrary => &picker.historical_library,
         };
         let _guard = lock.lock().map_err(|_| SessionError::Io)?;
         action(&root)
@@ -325,6 +333,130 @@ async fn save_native_player_export(
     run_app_store(app, state.inner(), AppStore::PlayerLibrary, move |root| {
         player_library::save(root, expected.as_deref(), &raw, legacy)
     })
+    .await
+}
+
+#[tauri::command]
+async fn read_native_historical_library(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+) -> Result<HistorySnapshot, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| historical_library::read(root, mode),
+    )
+    .await
+}
+#[tauri::command]
+async fn change_native_historical_library(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+    expected: String,
+    action: HistoryControl,
+) -> Result<HistorySnapshot, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| historical_library::control(root, &expected, mode, action),
+    )
+    .await
+}
+#[tauri::command]
+async fn open_native_historical_snapshot(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+    id: String,
+) -> Result<Option<String>, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| historical_library::open(root, mode, &id),
+    )
+    .await
+}
+#[tauri::command]
+async fn stage_native_historical_snapshot(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+    expected: String,
+    raw: String,
+) -> Result<String, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| historical_library::stage(root, &expected, mode, &raw),
+    )
+    .await
+}
+#[tauri::command]
+async fn commit_native_historical_snapshot(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+    expected: String,
+    primary_token: String,
+    realism_token: Option<String>,
+    legacy: Option<HistorySummary>,
+) -> Result<HistorySaveResult, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| {
+            historical_library::commit(
+                root,
+                &expected,
+                mode,
+                &primary_token,
+                realism_token.as_deref(),
+                legacy.as_ref(),
+            )
+        },
+    )
+    .await
+}
+#[tauri::command]
+async fn abort_native_historical_snapshot(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+    expected: String,
+    token: String,
+) -> Result<(), SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| historical_library::abort(root, &expected, mode, &token),
+    )
+    .await
+}
+#[tauri::command]
+async fn remove_native_historical_snapshot(
+    app: AppHandle,
+    state: State<'_, Arc<Picker>>,
+    mode: HistoryMode,
+    expected: String,
+    id: String,
+) -> Result<HistorySnapshot, SessionError> {
+    run_app_store(
+        app,
+        state.inner(),
+        AppStore::HistoricalLibrary,
+        move |root| {
+            historical_library::remove(root, &expected, mode, &id)?;
+            historical_library::read(root, mode)
+        },
+    )
     .await
 }
 
@@ -790,6 +922,13 @@ fn main() {
             open_native_player_export,
             change_native_player_library,
             save_native_player_export,
+            read_native_historical_library,
+            change_native_historical_library,
+            open_native_historical_snapshot,
+            stage_native_historical_snapshot,
+            commit_native_historical_snapshot,
+            abort_native_historical_snapshot,
+            remove_native_historical_snapshot,
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,

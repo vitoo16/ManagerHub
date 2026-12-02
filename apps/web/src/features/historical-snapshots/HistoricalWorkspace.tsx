@@ -6,7 +6,7 @@ import {
   type HistoricalSnapshotMode, type HistoricalSnapshotRecord
 } from '@managerhub/domain';
 import { Button, Icon, SectionHeading, SectionTabs, Status } from '@managerhub/ui';
-import { getHistoricalSnapshot } from '@managerhub/storage/historical-live-snapshots';
+import { openHistoricalSnapshot } from '../native-desktop/native-historical-library';
 import { importHistoricalCapture, type HistoricalImportStage } from '../../import-historical-capture';
 import { useHistoricalSnapshotLibrary } from '../../useHistoricalSnapshotLibrary';
 import { HistoricalCaptureGuide } from './HistoricalCaptureGuide';
@@ -14,6 +14,7 @@ import { HistoricalObservationComparison } from './HistoricalObservationComparis
 import { HistoricalPlayerDetail } from './HistoricalPlayerDetail';
 import { HistoricalCoveragePanel } from './HistoricalCoveragePanel';
 import { HistoricalSnapshotList } from './HistoricalSnapshotList';
+import { HistoricalLibraryMigration } from './HistoricalLibraryMigration';
 import { fieldText, formatBytes, formatDate } from './historical-format';
 import { ReportPagination, reportPage } from '../ReportPagination';
 import './historical-workspace.css';
@@ -150,7 +151,7 @@ export default function HistoricalWorkspace() {
   const onCancel = useCallback(() => abortRef.current?.abort(), []);
 
   const onSave = useCallback(async () => {
-    if (!record || importing || switchingMode || library.activity !== null) return;
+    if (!record || !library.ready || importing || switchingMode || library.activity !== null) return;
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
     const result = await library.save(record, pairedRecord);
@@ -184,10 +185,10 @@ export default function HistoricalWorkspace() {
     }
     setActiveSaved(true);
     setPairedRecord(null);
-  }, [record, pairedRecord, library.save, library.open, mode, t, importing, switchingMode, library.activity]);
+  }, [record, pairedRecord, library.save, library.open, mode, t, importing, switchingMode, library.activity, library.ready]);
 
   const onOpenSaved = useCallback(async (id: string) => {
-    if (importing || switchingMode || library.activity !== null || library.loading) return;
+    if (!library.ready || importing || switchingMode || library.activity !== null || library.loading) return;
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
     const opened = await library.open(id);
@@ -201,10 +202,10 @@ export default function HistoricalWorkspace() {
     setPlayerPage(0);
     setNotice(null);
     setImportError(null);
-  }, [library.open, library.activity, library.loading, importing, switchingMode, mode]);
+  }, [library.open, library.activity, library.loading, importing, switchingMode, mode, library.ready]);
 
   const onDelete = useCallback(async (id: string) => {
-    if (importing || switchingMode || library.activity !== null || library.loading) return;
+    if (!library.ready || importing || switchingMode || library.activity !== null || library.loading) return;
     if (pendingDelete !== id) { setPendingDelete(id); return; }
     const revision = ++selectionRevisionRef.current;
     setPendingDelete(null);
@@ -218,7 +219,7 @@ export default function HistoricalWorkspace() {
         setActiveSaved(false);
       }
     }
-  }, [pendingDelete, library.remove, library.activity, library.loading, activeId, importing, switchingMode]);
+  }, [pendingDelete, library.remove, library.activity, library.loading, activeId, importing, switchingMode, library.ready]);
 
   const onModeChange = useCallback(async (next: HistoricalSnapshotMode) => {
     if (next === mode || switchingMode || library.activity !== null) return;
@@ -254,7 +255,7 @@ export default function HistoricalWorkspace() {
       }
       if (currentId && wasSaved) {
         try {
-          const counterpart = await getHistoricalSnapshot(currentId, next);
+          const counterpart = await openHistoricalSnapshot(currentId, next);
           if (selectionRevisionRef.current !== revision) return;
           setRecord(counterpart);
           setActiveId(counterpart.id);
@@ -344,14 +345,14 @@ export default function HistoricalWorkspace() {
           }}>{t('Confirm clear historical library')}</Button>
           <Button variant="quiet" disabled={library.activity !== null} onClick={() => setPendingClear(false)}>{t('Cancel')}</Button>
         </div> : <Button variant="quiet" onClick={() => setPendingClear(true)}>{t('Clear incompatible historical library')}</Button>)}
-        <Button variant="quiet" onClick={() => { setPendingClear(false); library.clearError(); }}>{t('Dismiss')}</Button>
+        <Button variant="quiet" onClick={() => { setPendingClear(false); library.clearError(); }}>{t(library.desktop?'Retry device library':'Dismiss')}</Button>
       </div>}
       {notice && <p className="historical-notice" role="status">{notice}</p>}
       <p className="historical-footnote">{t('Only valid address-free wire JSON for the supported FM2013 build is accepted. Optional biography and position fields may remain unknown. The source file is hashed and parsed in a Web Worker; raw wire data is never persisted. Unsupported builds, truncated transport and unrecognized fields are rejected.')}</p>
     </section>
 
     <div className="historical-library-layout">
-      <HistoricalSnapshotList items={library.items} loading={library.loading} disabled={importing || switchingMode || library.activity !== null || library.error !== null} selectedId={activeId}
+      <HistoricalSnapshotList desktop={library.desktop} migration={<HistoricalLibraryMigration library={library} mode={mode} busy={importing || switchingMode}/>} items={library.items} loading={library.loading} disabled={!library.ready || importing || switchingMode || library.activity !== null || library.error !== null} selectedId={activeId}
         pendingDelete={pendingDelete} onOpen={id => void onOpenSaved(id)} onDelete={id => void onDelete(id)}
         onCancelDelete={() => setPendingDelete(null)}/>
       <section className="historical-detail-column">
@@ -383,8 +384,8 @@ export default function HistoricalWorkspace() {
             <div className="historical-overview-actions">
               <Status tone="warning">{record.mode === 'editor' ? t('Editor projection') : t('Realism projection')}</Status>
               {activeSaved
-                ? <Button variant="quiet" disabled>{t('Saved on this browser')}</Button>
-                : <Button variant="primary" onClick={() => void onSave()} disabled={importing || switchingMode || library.activity !== null}>{t('Save snapshot locally')}</Button>}
+                ? <Button variant="quiet" disabled>{t(library.desktop?'Saved on this device':'Saved on this browser')}</Button>
+                : <Button variant="primary" onClick={() => void onSave()} disabled={!library.ready || importing || switchingMode || library.activity !== null}>{t('Save snapshot locally')}</Button>}
             </div>
             <p className="historical-footnote">{t('The capture is historical. PID, file hash, declared career label and timestamp do not prove a currently running process, loaded save lineage or authenticated runtime image bytes.')}</p>
           </section>
@@ -428,7 +429,7 @@ export default function HistoricalWorkspace() {
           {selectedPlayer && <HistoricalPlayerDetail key={`${record.id}:${record.mode}:${selectedPlayer.id}`} player={selectedPlayer}/>}
           </>}
           {section === 'compare' && selectedPlayer && <HistoricalObservationComparison key={`${record.id}:${record.mode}`} record={record} player={selectedPlayer}
-            items={library.items} busy={importing || switchingMode || library.loading || library.activity !== null || library.error !== null}
+            items={library.items} busy={!library.ready || importing || switchingMode || library.loading || library.activity !== null || library.error !== null}
             revision={library.syncedExternalRevision}/>}
           {section === 'compare' && !selectedPlayer && <p className="historical-muted">{t('No player selected for comparison.')}</p>}
           {section === 'coverage' && <>
@@ -439,7 +440,7 @@ export default function HistoricalWorkspace() {
               {record.diagnostics.map((item, index) => <li key={index}>{t(item)}</li>)}
               <li>{t('CA and PA remain unknown; no contract values are decoded.')}</li>
               <li>{t('Observed position familiarity is not tactical eligibility.')}</li>
-              <li>{t('No native save writer, live process watcher or desktop IPC is active.')}</li>
+              <li>{t(library.desktop?'Native historical storage is active, but no native save writer or live process watcher is enabled.':'No native save writer, live process watcher or desktop IPC is active.')}</li>
             </ul>
           </section>
           </>}

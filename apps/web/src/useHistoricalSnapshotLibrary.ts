@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core';
+import { useNativeHistoricalSnapshotLibrary } from './features/native-desktop/native-historical-library';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   HistoricalSnapshotMode, HistoricalSnapshotRecord, HistoricalSnapshotSummary
@@ -11,7 +13,7 @@ import {
 
 type Activity = 'opening' | 'saving' | 'deleting' | 'clearing' | null;
 
-export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
+function useBrowserHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode, enabled:boolean) {
   const [items, setItems] = useState<HistoricalSnapshotSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadedMode, setLoadedMode] = useState<HistoricalSnapshotMode | null>(null);
@@ -21,7 +23,7 @@ export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
   const [externalRevision, setExternalRevision] = useState(0);
   const [syncedExternalRevision, setSyncedExternalRevision] = useState(0);
 
-  useEffect(() => onHistoricalLibraryCommit(() => setExternalRevision(value => value + 1)), []);
+  useEffect(() => enabled ? onHistoricalLibraryCommit(() => setExternalRevision(value => value + 1)) : undefined, [enabled]);
 
   const reload = useCallback(async () => {
     const rows = await listHistoricalSnapshotSummaries(mode);
@@ -30,6 +32,7 @@ export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
   }, [mode]);
 
   useEffect(() => {
+    if (!enabled) return;
     let active = true;
     setLoading(true);
     setLoadedMode(null);
@@ -52,7 +55,7 @@ export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [mode, externalRevision]);
+  }, [mode, externalRevision, enabled]);
 
   const save = useCallback(async (
     record: HistoricalSnapshotRecord, pairedRecord: HistoricalSnapshotRecord | null
@@ -132,6 +135,8 @@ export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
   }, []);
 
   return useMemo(() => ({
+    desktop:false, ready:loadedMode===mode && !loading, legacy:null, migrationPending:[] as HistoricalSnapshotSummary[],
+    migrate:async (_copy:boolean)=>false, retry:clearError,
     items: loadedMode === mode ? items : [],
     loading: loading || loadedMode !== mode,
     activity,
@@ -140,6 +145,13 @@ export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
     syncedExternalRevision: loadedMode === mode && !loading ? syncedExternalRevision : null,
     reload, save, open, remove, clearIncompatible, clearError
   }), [items, loading, loadedMode, mode, activity, error, canClearIncompatible, syncedExternalRevision, reload, save, open, remove, clearIncompatible, clearError]);
+}
+
+export function useHistoricalSnapshotLibrary(mode: HistoricalSnapshotMode) {
+  const desktop=isTauri();
+  const native=useNativeHistoricalSnapshotLibrary(mode,desktop);
+  const browser=useBrowserHistoricalSnapshotLibrary(mode,!desktop);
+  return desktop?native:browser;
 }
 
 function message(cause: unknown): string {

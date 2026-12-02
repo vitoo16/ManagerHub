@@ -4,7 +4,7 @@ import {
   compareHistoricalObservations, liveAttributeCategory, type HistoricalObservationDifference,
   type HistoricalSnapshotRecord, type HistoricalSnapshotSummary, type LivePlayer
 } from '@managerhub/domain';
-import { getHistoricalSnapshot } from '@managerhub/storage/historical-live-snapshots';
+import { openHistoricalSnapshot } from '../native-desktop/native-historical-library';
 import { SectionHeading, Status } from '@managerhub/ui';
 import { HistoricalEvidenceSelector, type HistoricalEvidenceGroup } from './HistoricalEvidenceSelector';
 
@@ -64,7 +64,7 @@ export function HistoricalObservationComparison({ record, player, items, busy, r
       return () => { cancelled = true; };
     }
     setLoading(true);
-    void getHistoricalSnapshot(comparisonId, record.mode).then(loaded => {
+    void openHistoricalSnapshot(comparisonId, record.mode).then(loaded => {
       if (!cancelled) setOtherRecord(loaded);
     }).catch(() => {
       if (!cancelled) setError('Could not open the comparison snapshot.');

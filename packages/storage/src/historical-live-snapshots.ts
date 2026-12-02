@@ -1,12 +1,12 @@
 import {
   MAX_HISTORICAL_SNAPSHOTS, alignEditorToSavedRealism, isHistoricalSnapshotRecord, isHistoricalSnapshotSummary, parseHistoricalSnapshotRecord,
-  toHistoricalSnapshotSummary, type HistoricalSnapshotMode, type HistoricalSnapshotRecord,
+  sameHistoricalSnapshotSummary, toHistoricalSnapshotSummary, type HistoricalSnapshotMode, type HistoricalSnapshotRecord,
   type HistoricalSnapshotSummary
 } from '@managerhub/domain';
 import {
   HISTORICAL_EDITOR_SNAPSHOTS, HISTORICAL_EDITOR_SUMMARIES,
   HISTORICAL_REALISM_SNAPSHOTS, HISTORICAL_REALISM_SUMMARIES,
-  openDatabase, readRequest, transactionCompleted
+  openDatabase, openExistingDatabase, readRequest, transactionCompleted
 } from './database';
 
 export type HistoricalSnapshotSaveResult =
@@ -44,6 +44,50 @@ export async function getHistoricalSnapshot(id: string, mode: HistoricalSnapshot
     const record = parseHistoricalSnapshotRecord(value);
     if (record.mode !== mode || record.id !== id) {
       throw new Error('This historical snapshot is missing, damaged or incompatible. Reimport the source capture.');
+    }
+    return record;
+  } finally { db.close(); }
+}
+
+/** Device migration preview: inspect only one visibility mode, summaries and keys, no schema upgrade. */
+export async function listLegacyHistoricalSnapshots(mode: HistoricalSnapshotMode): Promise<HistoricalSnapshotSummary[]> {
+  const db = await openExistingDatabase();
+  if (!db) return [];
+  const names = storeNames(mode);
+  try {
+    const data = db.objectStoreNames.contains(names.data), summaries = db.objectStoreNames.contains(names.summaries);
+    if (!data && !summaries) return [];
+    if (!data || !summaries) throw new Error('Previous historical library metadata is incompatible.');
+    const tx = db.transaction([names.data, names.summaries], 'readonly');
+    const [rows, keys] = await Promise.all([
+      readRequest<unknown[]>(tx.objectStore(names.summaries).getAll(undefined, MAX_HISTORICAL_SNAPSHOTS + 1)),
+      readRequest(tx.objectStore(names.data).getAllKeys(undefined, MAX_HISTORICAL_SNAPSHOTS + 1))
+    ]);
+    if (rows.length > MAX_HISTORICAL_SNAPSHOTS || rows.length !== keys.length ||
+        !rows.every(isHistoricalSnapshotSummary) || rows.some(row => row.mode !== mode || !keys.includes(row.id)) ||
+        new Set(rows.map(row => row.id)).size !== rows.length ||
+        new Set(rows.map(row => row.sourceSha256)).size !== rows.length) {
+      throw new Error('Previous historical library metadata is incompatible.');
+    }
+    return rows.sort((a, b) => b.importedAt.localeCompare(a.importedAt));
+  } finally { db.close(); }
+}
+
+/** Only called during explicitly approved migration, one projection at a time. */
+export async function readLegacyHistoricalSnapshot(id: string, mode: HistoricalSnapshotMode): Promise<HistoricalSnapshotRecord> {
+  const db = await openExistingDatabase();
+  if (!db) throw new Error('Previous historical library is unavailable.');
+  const names = storeNames(mode);
+  try {
+    const tx = db.transaction([names.data, names.summaries], 'readonly');
+    const [value, summary] = await Promise.all([
+      readRequest<unknown>(tx.objectStore(names.data).get(id)),
+      readRequest<unknown>(tx.objectStore(names.summaries).get(id))
+    ]);
+    const record = parseHistoricalSnapshotRecord(value);
+    if (record.id !== id || record.mode !== mode || !isHistoricalSnapshotSummary(summary) ||
+        !sameHistoricalSnapshotSummary(summary, toHistoricalSnapshotSummary(record))) {
+      throw new Error('Previous historical snapshot does not match its metadata.');
     }
     return record;
   } finally { db.close(); }
