@@ -4593,6 +4593,27 @@ fn native_workbench_is_source_plan_revision_and_token_bound() {
         .id
         .clone();
     assert_eq!(read(&session, &undone, &a)["revision"], base["revision"]);
+    let private = session
+        .preview_draft(
+            &undone,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid: 50000,
+                field: "actualCa".into(),
+                value: DraftValue::Number(131),
+            }],
+        )
+        .unwrap();
+    let private_id = session
+        .apply_draft(&undone, &private.token)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        read(&session, &private_id, &a)["revision"],
+        base["revision"]
+    );
+    assert_eq!(read(&session, &private_id, &a)["raw"], contingency["raw"]);
     let mut restarted = SelectionSession::default();
     let new = restarted
         .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
@@ -4635,8 +4656,19 @@ fn native_workbench_is_source_plan_revision_and_token_bound() {
     assert!(restarted.read_workbench(&new, &training, &root).is_err());
     assert!(save(&restarted, &new, &training, &removed, "new", json!(9)).is_err());
     assert_eq!(fs::read(&damaged).unwrap(), b"damaged");
+    let other = restarted
+        .set_context(&new, ReadMode::Realism, Some(9029))
+        .unwrap()
+        .id
+        .clone();
+    let other_request: WorkbenchRequest = serde_json::from_value(json!({
+        "kind":"training","active":"A","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]}
+    })).unwrap();
+    let other_snapshot = read(&restarted, &other, &other_request);
+    assert_ne!(other_snapshot["scope"], base["scope"]);
+    assert_eq!(other_snapshot["raw"], Value::Null);
     let all = restarted
-        .set_context(&new, ReadMode::Realism, None)
+        .set_context(&other, ReadMode::Realism, None)
         .unwrap()
         .id
         .clone();

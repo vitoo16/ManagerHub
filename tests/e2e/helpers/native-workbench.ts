@@ -35,9 +35,9 @@ export function createWorkbenchOracle(sourceSha256: string) {
 }
 export async function saveWorkbench(panel: Locator) {
   await panel.getByRole('button',{name:'Save workbench snapshot',exact:true}).click();
-  await expect(panel.getByText('Workbench snapshot saved locally.',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('region',{name:'Saved workbench snapshots',exact:true}).getByText('Workbench snapshot saved locally.',{exact:true})).toBeVisible();
 }
 export async function restoreWorkbench(panel: Locator) {
   await panel.getByRole('button',{name:'Restore selected snapshot',exact:true}).click();
-  await expect(panel.getByText('Saved assumptions restored. The original save is unchanged.',{exact:true})).toBeVisible();
+  await expect(panel.getByRole('region',{name:'Saved workbench snapshots',exact:true}).getByText('Saved assumptions restored. The original save is unchanged.',{exact:true})).toBeVisible();
 }
