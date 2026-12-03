@@ -17,5 +17,8 @@ tempfile = "=3.27.0"
 [dev-dependencies]
 managerhub-fm-save = { path = "../fm-save", features = ["writer-candidate"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+managerhub-windows-fixture-ops = { path = "../../tests/native/windows-file-ops" }
+
 [lints]
 workspace = true
