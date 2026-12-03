@@ -1,0 +1,474 @@
+//! D4 isolated transaction candidate. Compiled only by the test harness, never by the host.
+//! The only destination is a newly created, owned temporary fixture directory.
+use crate::artifacts::{lock_catalogue, persist_record, read_record, regular_file};
+use crate::{
+    MAX_SAVE_BYTES, SessionError, check_cancel, fingerprint, open_readonly, reject_link_ancestors,
+    verify_unchanged,
+};
+use same_file::Handle;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
+    time::SystemTime,
+};
+use tempfile::{Builder, TempDir, TempPath};
+
+const SOURCE: &str = "source.fm";
+const CANDIDATE: &str = "candidate.fm";
+const BACKUP: &str = "backup.fm";
+const JOURNAL: &str = "intent.json";
+const JOURNAL_LIMIT: usize = 4096;
+
+type Result<T> = std::result::Result<T, SessionError>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Digest {
+    size: u64,
+    sha256: String,
+}
+
+impl Digest {
+    fn valid(&self) -> bool {
+        (1..=MAX_SAVE_BYTES).contains(&self.size)
+            && self.sha256.len() == 64
+            && self
+                .sha256
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp {
+    digest: Digest,
+    identity: Handle,
+    modified: SystemTime,
+}
+
+fn stamp(path: &Path, cancel: &AtomicBool) -> Result<Option<Stamp>> {
+    let Some(initial) = regular_file(path)? else {
+        return Ok(None);
+    };
+    if !(1..=MAX_SAVE_BYTES).contains(&initial.len()) {
+        return Err(SessionError::StorageLimit);
+    }
+    let mut file = open_readonly(path)?;
+    let identity = Handle::from_path(path)?;
+    if Handle::from_file(file.try_clone()?)? != identity {
+        return Err(SessionError::SourceChanged);
+    }
+    let digest = Digest {
+        size: initial.len(),
+        sha256: fingerprint(&mut file, initial.len(), cancel)?,
+    };
+    verify_unchanged(path, path, "fm", &file, &initial)?;
+    Ok(Some(Stamp {
+        digest,
+        identity,
+        modified: initial.modified()?,
+    }))
+}
+
+fn required(path: &Path, cancel: &AtomicBool) -> Result<Stamp> {
+    stamp(path, cancel)?.ok_or(SessionError::SourceChanged)
+}
+
+fn sync_directory(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+/// Bounded streaming staging, with cancellation and no mutation of the selected file.
+/// Closing the writable handle before validation avoids holding a write handle during reparse.
+fn stage(root: &Path, mut input: impl Read, cancel: &AtomicBool) -> Result<TempPath> {
+    let mut temp = Builder::new().suffix(".fm").tempfile_in(root)?;
+    let mut total = 0u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        check_cancel(cancel)?;
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        if total > MAX_SAVE_BYTES {
+            return Err(SessionError::StorageLimit);
+        }
+        temp.write_all(&buffer[..count])?;
+    }
+    if total == 0 {
+        return Err(SessionError::InvalidQuery);
+    }
+    temp.as_file().sync_all()?;
+    Ok(temp.into_temp_path())
+}
+
+fn publish_new(temp: TempPath, target: &Path) -> Result<()> {
+    temp.persist_noclobber(target).map_err(|error| {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            SessionError::StorageConflict
+        } else {
+            SessionError::Io
+        }
+    })?;
+    sync_directory(target.parent().ok_or(SessionError::InvalidPath)?)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    version: u8,
+    original: Digest,
+    replacement: Digest,
+}
+
+impl Intent {
+    fn valid(&self) -> bool {
+        self.version == 1
+            && self.original.valid()
+            && self.replacement.valid()
+            && self.original != self.replacement
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recovery {
+    Unprepared,
+    UnjournaledStage,
+    Prepared,
+    BackupReady,
+    ReplacementBytesMatch,
+    OriginalPreserved,
+    RestoreAvailable,
+    Conflict,
+}
+
+/// Recovery is based on disk evidence, not the last in-memory step or an optimistic flag.
+#[derive(Debug, PartialEq, Eq)]
+struct Inspection {
+    intent: Option<Intent>,
+    source: Option<Stamp>,
+    candidate: Option<Stamp>,
+    backup: Option<Stamp>,
+}
+
+impl Inspection {
+    fn state(&self) -> Recovery {
+        let Some(intent) = &self.intent else {
+            return if self.source.is_none() || self.backup.is_some() {
+                Recovery::Conflict
+            } else if self.candidate.is_some() {
+                Recovery::UnjournaledStage
+            } else {
+                Recovery::Unprepared
+            };
+        };
+        let source = self.source.as_ref().map(|s| &s.digest);
+        let candidate = self.candidate.as_ref().map(|s| &s.digest);
+        let backup = self.backup.as_ref().map(|s| &s.digest);
+        // Never trust aliased files or silently ignore corrupt evidence.
+        let stamps: Vec<_> = [&self.source, &self.candidate, &self.backup]
+            .into_iter()
+            .flatten()
+            .collect();
+        if stamps.iter().enumerate().any(|(i, s)| {
+            stamps[i + 1..]
+                .iter()
+                .any(|other| s.identity == other.identity)
+        }) || candidate.is_some_and(|s| s != &intent.replacement)
+            || backup.is_some_and(|s| s != &intent.original)
+        {
+            return Recovery::Conflict;
+        }
+        if source == Some(&intent.original) {
+            return match (candidate.is_some(), backup.is_some()) {
+                (true, false) => Recovery::Prepared,
+                (true, true) => Recovery::BackupReady,
+                (false, true) => Recovery::OriginalPreserved,
+                (false, false) => Recovery::Conflict,
+            };
+        }
+        if backup != Some(&intent.original) {
+            return Recovery::Conflict;
+        }
+        match source {
+            Some(s) if s == &intent.replacement => Recovery::ReplacementBytesMatch,
+            None => Recovery::RestoreAvailable,
+            _ => Recovery::Conflict,
+        }
+    }
+}
+
+// Explicit unlock before closing the descriptor. A concurrent subprocess creation can
+// temporarily inherit the open file description until exec, delaying close-only unlock.
+struct TransactionLock(File);
+
+impl Drop for TransactionLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// No method accepts a caller-chosen destination or opens an actual career for writing.
+struct Fixture {
+    _directory: TempDir,
+    root: PathBuf,
+    identity: Handle,
+}
+
+impl Fixture {
+    fn new(input: impl Read, cancel: &AtomicBool) -> Result<Self> {
+        Self::create(tempfile::tempdir()?, input, cancel)
+    }
+
+    fn create(directory: TempDir, input: impl Read, cancel: &AtomicBool) -> Result<Self> {
+        let root = fs::canonicalize(directory.path())?;
+        reject_link_ancestors(&root)?;
+        let identity = Handle::from_path(&root)?;
+        let fixture = Self {
+            _directory: directory,
+            root,
+            identity,
+        };
+        publish_new(stage(&fixture.root, input, cancel)?, &fixture.path(SOURCE))?;
+        Ok(fixture)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn verify_root(&self) -> Result<()> {
+        reject_link_ancestors(&self.root)?;
+        if Handle::from_path(&self.root)? != self.identity {
+            return Err(SessionError::StorageConflict);
+        }
+        Ok(())
+    }
+
+    fn lock(&self) -> Result<TransactionLock> {
+        self.verify_root()?;
+        let lock = TransactionLock(lock_catalogue(&self.root, "transaction.lock")?);
+        self.verify_root()?;
+        Ok(lock)
+    }
+
+    fn inspect_locked(&self, cancel: &AtomicBool) -> Result<Inspection> {
+        self.verify_root()?;
+        let intent = read_record(&self.root, &self.path(JOURNAL), JOURNAL_LIMIT)?
+            .map(|raw| {
+                let intent: Intent =
+                    serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+                if !intent.valid() {
+                    return Err(SessionError::InvalidQuery);
+                }
+                Ok(intent)
+            })
+            .transpose()?;
+        Ok(Inspection {
+            intent,
+            source: stamp(&self.path(SOURCE), cancel)?,
+            candidate: stamp(&self.path(CANDIDATE), cancel)?,
+            backup: stamp(&self.path(BACKUP), cancel)?,
+        })
+    }
+
+    fn inspect(&self, cancel: &AtomicBool) -> Result<Inspection> {
+        let _lock = self.lock()?;
+        self.inspect_locked(cancel)
+    }
+
+    fn prepare<'a, V>(
+        &'a self,
+        opened: &Stamp,
+        input: impl Read,
+        verify: V,
+        cancel: &AtomicBool,
+    ) -> Result<Prepared<'a, V>>
+    where
+        V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
+    {
+        let _lock = self.lock()?;
+        let observed = self.inspect_locked(cancel)?;
+        if observed.state() != Recovery::Unprepared || observed.source.as_ref() != Some(opened) {
+            return Err(SessionError::SourceChanged);
+        }
+        let temp = stage(&self.root, input, cancel)?;
+        let staged = required(temp.as_ref(), cancel)?;
+        if staged.digest == opened.digest {
+            return Err(SessionError::InvalidQuery);
+        }
+        verify(
+            &mut open_readonly(&self.path(SOURCE))?,
+            &mut open_readonly(temp.as_ref())?,
+            cancel,
+        )?;
+        if required(&self.path(SOURCE), cancel)? != *opened
+            || required(temp.as_ref(), cancel)? != staged
+        {
+            return Err(SessionError::SourceChanged);
+        }
+        self.verify_root()?;
+        publish_new(temp, &self.path(CANDIDATE))?;
+        let candidate = required(&self.path(CANDIDATE), cancel)?;
+        if candidate != staged {
+            return Err(SessionError::StorageConflict);
+        }
+        let intent = Intent {
+            version: 1,
+            original: opened.digest.clone(),
+            replacement: candidate.digest.clone(),
+        };
+        let raw = serde_json::to_string(&intent).map_err(|_| SessionError::InvalidQuery)?;
+        persist_record(&self.root, &self.path(JOURNAL), &raw, true)?;
+        let snapshot = self.inspect_locked(cancel)?;
+        if snapshot.state() != Recovery::Prepared
+            || snapshot.source.as_ref() != Some(opened)
+            || snapshot.candidate.as_ref() != Some(&candidate)
+            || snapshot.intent.as_ref() != Some(&intent)
+        {
+            return Err(SessionError::StorageConflict);
+        }
+        Ok(Prepared {
+            fixture: self,
+            snapshot,
+            verify,
+        })
+    }
+
+    /// Explicit confirmed restore from a previously inspected, still identical recovery state.
+    /// Missing source is restored add-only; a changed unknown source is never overwritten.
+    fn restore(&self, confirmed: &Inspection, cancel: &AtomicBool) -> Result<Inspection> {
+        let _lock = self.lock()?;
+        let observed = self.inspect_locked(cancel)?;
+        if &observed != confirmed
+            || !matches!(
+                observed.state(),
+                Recovery::ReplacementBytesMatch | Recovery::RestoreAvailable
+            )
+        {
+            return Err(SessionError::StorageConflict);
+        }
+        let temp = stage(&self.root, open_readonly(&self.path(BACKUP))?, cancel)?;
+        let staged = required(temp.as_ref(), cancel)?;
+        if Some(&staged.digest) != observed.backup.as_ref().map(|s| &s.digest)
+            || self.inspect_locked(cancel)? != observed
+        {
+            return Err(SessionError::StorageConflict);
+        }
+        check_cancel(cancel)?;
+        self.verify_root()?;
+        if observed.source.is_some() {
+            temp.persist(self.path(SOURCE))
+                .map_err(|_| SessionError::Io)?;
+            sync_directory(&self.root)?;
+        } else {
+            publish_new(temp, &self.path(SOURCE))?;
+        }
+        let restored = self.inspect_locked(&AtomicBool::new(false))?;
+        if restored.source.as_ref() != Some(&staged)
+            || restored.backup != observed.backup
+            || restored.intent != observed.intent
+            || !matches!(
+                restored.state(),
+                Recovery::OriginalPreserved | Recovery::BackupReady
+            )
+        {
+            return Err(SessionError::StorageConflict);
+        }
+        Ok(restored)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    IntentDurable,
+    BackupDurable,
+    Replaced,
+    Verified,
+}
+
+struct Prepared<'a, V> {
+    fixture: &'a Fixture,
+    snapshot: Inspection,
+    verify: V,
+}
+
+impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
+    /// Consumes the exact preview. In this fixture-only candidate, calling commit represents
+    /// confirmation. After interruption a fresh inspection is required, never automatic retry.
+    fn commit(
+        self,
+        cancel: &AtomicBool,
+        mut checkpoint: impl FnMut(Cut) -> Result<()>,
+    ) -> Result<Inspection> {
+        let fixture = self.fixture;
+        let _lock = fixture.lock()?;
+        if fixture.inspect_locked(cancel)? != self.snapshot {
+            return Err(SessionError::SourceChanged);
+        }
+        checkpoint(Cut::IntentDurable)?;
+        let source = fixture.path(SOURCE);
+        let candidate = fixture.path(CANDIDATE);
+        let backup = fixture.path(BACKUP);
+        let temp = stage(&fixture.root, open_readonly(&source)?, cancel)?;
+        let staged = required(temp.as_ref(), cancel)?;
+        if Some(&staged.digest) != self.snapshot.source.as_ref().map(|s| &s.digest)
+            || fixture.inspect_locked(cancel)? != self.snapshot
+        {
+            return Err(SessionError::SourceChanged);
+        }
+        publish_new(temp, &backup)?;
+        let ready = fixture.inspect_locked(cancel)?;
+        if ready.state() != Recovery::BackupReady
+            || ready.source != self.snapshot.source
+            || ready.candidate != self.snapshot.candidate
+            || ready.intent != self.snapshot.intent
+            || ready.backup.as_ref() != Some(&staged)
+        {
+            return Err(SessionError::StorageConflict);
+        }
+        checkpoint(Cut::BackupDurable)?;
+        // Recheck after the potentially long backup copy. No cancellation after replacement
+        // until verification; ambiguous outcomes leave the original backup and journal intact.
+        if fixture.inspect_locked(cancel)? != ready {
+            return Err(SessionError::SourceChanged);
+        }
+        check_cancel(cancel)?;
+        fixture.verify_root()?;
+        // Same-directory replacement for disposable files ONLY. This is not the Windows
+        // ReplaceFileW implementation or a guarantee against a hostile filesystem race.
+        fs::rename(&candidate, &source)?;
+        sync_directory(&fixture.root)?;
+        checkpoint(Cut::Replaced)?;
+        let verify_cancel = AtomicBool::new(false);
+        let installed = fixture.inspect_locked(&verify_cancel)?;
+        if installed.state() != Recovery::ReplacementBytesMatch
+            || installed.source != ready.candidate
+            || installed.backup != ready.backup
+            || installed.intent != ready.intent
+            || installed.candidate.is_some()
+        {
+            return Err(SessionError::StorageConflict);
+        }
+        (self.verify)(
+            &mut open_readonly(&backup)?,
+            &mut open_readonly(&source)?,
+            &verify_cancel,
+        )?;
+        if fixture.inspect_locked(&verify_cancel)? != installed {
+            return Err(SessionError::StorageConflict);
+        }
+        checkpoint(Cut::Verified)?;
+        Ok(installed)
+    }
+}
+
+mod tests;
