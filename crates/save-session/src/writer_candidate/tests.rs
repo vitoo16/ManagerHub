@@ -1,0 +1,719 @@
+use super::*;
+use std::io::{Cursor, Error, ErrorKind, Seek, SeekFrom};
+use std::sync::atomic::Ordering;
+
+const OLD: &[u8] = b"synthetic transaction source, not FM data";
+const NEW: &[u8] = b"synthetic transaction target, not FM data";
+
+fn unchanged(fixture: &Fixture) {
+    assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), OLD);
+}
+
+fn validate_pair(source: &mut File, candidate: &mut File, _: &AtomicBool) -> Result<()> {
+    let mut original = Vec::new();
+    let mut modified = Vec::new();
+    source.read_to_end(&mut original)?;
+    candidate.read_to_end(&mut modified)?;
+    if original == OLD && modified == NEW {
+        Ok(())
+    } else {
+        Err(SessionError::InvalidQuery)
+    }
+}
+
+fn setup() -> (Fixture, Stamp) {
+    let cancel = AtomicBool::new(false);
+    let fixture = Fixture::new(OLD, &cancel).unwrap();
+    let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+    (fixture, opened)
+}
+
+fn ready<'a>(
+    fixture: &'a Fixture,
+    opened: &Stamp,
+    cancel: &AtomicBool,
+) -> Prepared<'a, impl Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> {
+    fixture.prepare(opened, NEW, validate_pair, cancel).unwrap()
+}
+
+#[test]
+fn explicit_commit_verifies_backup_and_restore_retains_evidence() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let prepared = ready(&fixture, &opened, &cancel);
+    unchanged(&fixture);
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Prepared
+    );
+    assert!(!fixture.path(BACKUP).exists());
+    let installed = prepared.commit(&cancel, |_| Ok(())).unwrap();
+    assert_eq!(installed.state(), Recovery::ReplacementBytesMatch);
+    assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), NEW);
+    assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+    assert!(!fixture.path(CANDIDATE).exists());
+    let restored = fixture.restore(&installed, &cancel).unwrap();
+    assert_eq!(restored.state(), Recovery::OriginalPreserved);
+    unchanged(&fixture);
+    assert_eq!(restored.backup, installed.backup);
+    assert!(fixture.path(JOURNAL).exists());
+    assert_eq!(
+        fixture.restore(&installed, &cancel),
+        Err(SessionError::StorageConflict)
+    );
+}
+
+#[test]
+fn interrupted_commit_inspects_durable_state_without_automatic_mutation() {
+    for (cut, state) in [
+        (Cut::IntentDurable, Recovery::Prepared),
+        (Cut::BackupDurable, Recovery::BackupReady),
+        (Cut::Replaced, Recovery::ReplacementBytesMatch),
+        (Cut::Verified, Recovery::ReplacementBytesMatch),
+    ] {
+        let cancel = AtomicBool::new(false);
+        let (fixture, opened) = setup();
+        let result = ready(&fixture, &opened, &cancel).commit(&cancel, |stage| {
+            if stage == cut {
+                Err(SessionError::Io)
+            } else {
+                Ok(())
+            }
+        });
+        assert_eq!(result, Err(SessionError::Io));
+        let observed = fixture.inspect(&cancel).unwrap();
+        assert_eq!(observed.state(), state);
+        match state {
+            Recovery::Prepared | Recovery::BackupReady => unchanged(&fixture),
+            Recovery::ReplacementBytesMatch => {
+                assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), NEW);
+                assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+                fixture.restore(&observed, &cancel).unwrap();
+                unchanged(&fixture);
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn refuses_noop_unsupported_validation_and_cancel_before_journal() {
+    let (fixture, opened) = setup();
+    let cancel = AtomicBool::new(false);
+    assert!(matches!(
+        fixture.prepare(&opened, OLD, validate_pair, &cancel),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        fixture.prepare(&opened, &b"wrong bytes"[..], validate_pair, &cancel),
+        Err(SessionError::InvalidQuery)
+    ));
+    cancel.store(true, Ordering::Relaxed);
+    assert!(matches!(
+        fixture.prepare(&opened, NEW, validate_pair, &cancel),
+        Err(SessionError::Cancelled)
+    ));
+    cancel.store(false, Ordering::Relaxed);
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Unprepared
+    );
+    unchanged(&fixture);
+    assert!(!fixture.path(JOURNAL).exists());
+    assert!(!fixture.path(BACKUP).exists());
+}
+
+#[test]
+fn stale_source_and_replaced_identity_fail_closed_before_backup() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let prepared = ready(&fixture, &opened, &cancel);
+    // A byte-identical replacement is still a different file identity.
+    let temp = stage(&fixture.root, OLD, &cancel).unwrap();
+    temp.persist(fixture.path(SOURCE)).unwrap();
+    assert_eq!(
+        prepared.commit(&cancel, |_| Ok(())),
+        Err(SessionError::SourceChanged)
+    );
+    unchanged(&fixture);
+    assert!(!fixture.path(BACKUP).exists());
+}
+
+#[test]
+fn source_changed_after_backup_never_overwritten_and_backup_is_kept() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let result = ready(&fixture, &opened, &cancel).commit(&cancel, |cut| {
+        if cut == Cut::BackupDurable {
+            fs::write(fixture.path(SOURCE), b"external change")?;
+        }
+        Ok(())
+    });
+    assert_eq!(result, Err(SessionError::SourceChanged));
+    assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), b"external change");
+    assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+    let observed = fixture.inspect(&cancel).unwrap();
+    assert_eq!(observed.state(), Recovery::Conflict);
+    assert_eq!(
+        fixture.restore(&observed, &cancel),
+        Err(SessionError::StorageConflict)
+    );
+}
+
+#[test]
+fn cancellation_after_backup_keeps_original_and_no_unverified_success() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    assert_eq!(
+        ready(&fixture, &opened, &cancel).commit(&cancel, |cut| {
+            if cut == Cut::BackupDurable {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        }),
+        Err(SessionError::Cancelled)
+    );
+    cancel.store(false, Ordering::Relaxed);
+    unchanged(&fixture);
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::BackupReady
+    );
+}
+
+#[test]
+fn corrupt_candidate_backup_and_journal_never_restore_or_replace() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let prepared = ready(&fixture, &opened, &cancel);
+    fs::write(fixture.path(CANDIDATE), b"bad candidate").unwrap();
+    assert_eq!(
+        prepared.commit(&cancel, |_| Ok(())),
+        Err(SessionError::SourceChanged)
+    );
+    unchanged(&fixture);
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Conflict
+    );
+
+    let (fixture, opened) = setup();
+    let installed = ready(&fixture, &opened, &cancel)
+        .commit(&cancel, |_| Ok(()))
+        .unwrap();
+    fs::write(fixture.path(BACKUP), b"bad backup").unwrap();
+    assert_eq!(
+        fixture.restore(&installed, &cancel),
+        Err(SessionError::StorageConflict)
+    );
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Conflict
+    );
+    fs::write(fixture.path(JOURNAL), b"{\"version\":1}").unwrap();
+    assert_eq!(fixture.inspect(&cancel), Err(SessionError::InvalidQuery));
+    assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), NEW);
+}
+
+#[test]
+fn missing_source_restore_is_add_only_and_rechecks_confirmation() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    ready(&fixture, &opened, &cancel)
+        .commit(&cancel, |_| Ok(()))
+        .unwrap();
+    fs::remove_file(fixture.path(SOURCE)).unwrap();
+    let missing = fixture.inspect(&cancel).unwrap();
+    assert_eq!(missing.state(), Recovery::RestoreAvailable);
+    fs::write(fixture.path(SOURCE), b"new external file").unwrap();
+    assert_eq!(
+        fixture.restore(&missing, &cancel),
+        Err(SessionError::StorageConflict)
+    );
+    assert_eq!(
+        fs::read(fixture.path(SOURCE)).unwrap(),
+        b"new external file"
+    );
+    fs::remove_file(fixture.path(SOURCE)).unwrap();
+    let missing = fixture.inspect(&cancel).unwrap();
+    assert_eq!(
+        fixture.restore(&missing, &cancel).unwrap().state(),
+        Recovery::OriginalPreserved
+    );
+    unchanged(&fixture);
+}
+
+#[test]
+fn unjournaled_candidate_and_preexisting_backup_are_not_clobbered() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    fs::write(fixture.path(CANDIDATE), NEW).unwrap();
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::UnjournaledStage
+    );
+    assert!(matches!(
+        fixture.prepare(&opened, NEW, validate_pair, &cancel),
+        Err(SessionError::SourceChanged)
+    ));
+    fs::remove_file(fixture.path(CANDIDATE)).unwrap();
+    let prepared = ready(&fixture, &opened, &cancel);
+    fs::write(fixture.path(BACKUP), b"existing backup").unwrap();
+    assert_eq!(
+        prepared.commit(&cancel, |_| Ok(())),
+        Err(SessionError::SourceChanged)
+    );
+    assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), b"existing backup");
+    unchanged(&fixture);
+}
+
+#[test]
+fn competing_lock_rejects_mutation() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let prepared = ready(&fixture, &opened, &cancel);
+    let guard = fixture.lock().unwrap();
+    assert_eq!(
+        prepared.commit(&cancel, |_| Ok(())),
+        Err(SessionError::StorageConflict)
+    );
+    drop(guard);
+    unchanged(&fixture);
+}
+
+#[test]
+fn failed_stream_does_not_publish_partial_candidate() {
+    struct Broken(bool);
+    impl Read for Broken {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.0 {
+                return Err(Error::new(
+                    ErrorKind::StorageFull,
+                    "injected staging failure",
+                ));
+            }
+            self.0 = true;
+            buf[..4].copy_from_slice(b"part");
+            Ok(4)
+        }
+    }
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    assert!(matches!(
+        fixture.prepare(&opened, Broken(false), validate_pair, &cancel),
+        Err(SessionError::Io)
+    ));
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Unprepared
+    );
+    unchanged(&fixture);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_and_same_file_alias_are_rejected() {
+    use std::os::unix::fs::symlink;
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let outside = tempfile::tempdir().unwrap();
+    let other = outside.path().join("other.fm");
+    fs::write(&other, b"external fixture").unwrap();
+    symlink(&other, fixture.path(CANDIDATE)).unwrap();
+    assert!(matches!(
+        fixture.prepare(&opened, NEW, validate_pair, &cancel),
+        Err(SessionError::InvalidPath)
+    ));
+    assert_eq!(fs::read(&other).unwrap(), b"external fixture");
+    fs::remove_file(fixture.path(CANDIDATE)).unwrap();
+    let prepared = ready(&fixture, &opened, &cancel);
+    fs::hard_link(fixture.path(SOURCE), fixture.path(BACKUP)).unwrap();
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Conflict
+    );
+    assert_eq!(
+        prepared.commit(&cancel, |_| Ok(())),
+        Err(SessionError::SourceChanged)
+    );
+    unchanged(&fixture);
+}
+
+#[test]
+fn post_replace_semantic_failure_keeps_recoverable_backup() {
+    use std::cell::Cell;
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let calls = Cell::new(0);
+    let prepared = fixture
+        .prepare(
+            &opened,
+            NEW,
+            |source, candidate, cancel| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    validate_pair(source, candidate, cancel)
+                } else {
+                    Err(SessionError::InvalidQuery)
+                }
+            },
+            &cancel,
+        )
+        .unwrap();
+    assert_eq!(
+        prepared.commit(&cancel, |_| Ok(())),
+        Err(SessionError::InvalidQuery)
+    );
+    let observed = fixture.inspect(&cancel).unwrap();
+    // Disk bytes are known; this is not a semantic-success receipt.
+    assert_eq!(observed.state(), Recovery::ReplacementBytesMatch);
+    fixture.restore(&observed, &cancel).unwrap();
+    unchanged(&fixture);
+}
+
+#[test]
+fn streaming_fixture_roundtrip_keeps_full_content() {
+    let cancel = AtomicBool::new(false);
+    let bytes = vec![0x55; 2 * 1024 * 1024 + 17];
+    let mut candidate = bytes.clone();
+    *candidate.last_mut().unwrap() = 0x77;
+    let fixture = Fixture::new(Cursor::new(&bytes), &cancel).unwrap();
+    let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+    let verified = fixture
+        .prepare(
+            &opened,
+            Cursor::new(&candidate),
+            |a, b, _| {
+                assert_eq!(a.metadata()?.len(), b.metadata()?.len());
+                a.seek(SeekFrom::End(-1))?;
+                b.seek(SeekFrom::End(-1))?;
+                let mut old = [0];
+                let mut new = [0];
+                a.read_exact(&mut old)?;
+                b.read_exact(&mut new)?;
+                assert_eq!((old, new), ([0x55], [0x77]));
+                Ok(())
+            },
+            &cancel,
+        )
+        .unwrap()
+        .commit(&cancel, |_| Ok(()))
+        .unwrap();
+    assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), candidate);
+    fixture.restore(&verified, &cancel).unwrap();
+    assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), bytes);
+}
+
+/// Independent Rust structural/HMAC/semantic readback of the existing experimental
+/// TypeScript writer's synthetic output. No offsets or proprietary keys in the kernel.
+#[test]
+fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
+    use managerhub_fm_save::{Archive, MAX_GAME_DB_BYTES, parse_game_db_index, parse_summary};
+    use std::process::Command;
+
+    let oracle = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("--experimental-transform-types")
+            .arg("tests/native/generate-writer-transaction-fixtures.mjs")
+            .arg(oracle.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let key = fs::read(oracle.path().join("synthetic-key.bin")).unwrap();
+    let cancel = AtomicBool::new(false);
+    let verify = |before: &mut File, after: &mut File, verify_cancel: &AtomicBool| -> Result<()> {
+        let a = Archive::read(before, before.metadata()?.len())?;
+        let b = Archive::read(after, after.metadata()?.len())?;
+        if a.compressed() != b.compressed()
+            || !a
+                .members()
+                .iter()
+                .map(|m| &m.path)
+                .eq(b.members().iter().map(|m| &m.path))
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let summary = a
+            .read_member(before, "save_game_summary.dat", 1024 * 1024)?
+            .ok_or(SessionError::InvalidQuery)?;
+        if parse_summary(&summary)?.game_version != "13.3.3f359652" {
+            return Err(SessionError::InvalidQuery);
+        }
+        for member in a.members().iter().filter(|m| m.path != "game_db.dat") {
+            let old = a.read_member(before, &member.path, MAX_GAME_DB_BYTES)?;
+            let new = b.read_member(after, &member.path, MAX_GAME_DB_BYTES)?;
+            if old != new {
+                return Err(SessionError::InvalidQuery);
+            }
+        }
+        let original = a
+            .read_member(before, "game_db.dat", MAX_GAME_DB_BYTES)?
+            .ok_or(SessionError::InvalidQuery)?;
+        let candidate = b
+            .read_member(after, "game_db.dat", MAX_GAME_DB_BYTES)?
+            .ok_or(SessionError::InvalidQuery)?;
+        // Exact-build single-byte attribute patch, apart from the independently verified HMAC.
+        if original.len() != candidate.len()
+            || original.len() < 77
+            || original[..original.len() - 64]
+                .iter()
+                .zip(&candidate[..candidate.len() - 64])
+                .filter(|(x, y)| x != y)
+                .count()
+                != 1
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let old = parse_game_db_index(&original, Some(&key), verify_cancel)?;
+        let new = parse_game_db_index(&candidate, Some(&key), verify_cancel)?;
+        let mut expected = old
+            .public_player_attributes(10011)
+            .ok_or(SessionError::InvalidQuery)?;
+        let before_value = expected
+            .insert("finishing", 20)
+            .ok_or(SessionError::InvalidQuery)?;
+        if !(1..20).contains(&before_value) || new.public_player_attributes(10011) != Some(expected)
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(())
+    };
+    for (prefix, candidate, expected) in [
+        ("summaryless", "plain-candidate", SessionError::InvalidQuery),
+        ("wrong-build", "plain-candidate", SessionError::InvalidQuery),
+        (
+            "wrong-key-source",
+            "wrong-key-candidate",
+            SessionError::Decode(managerhub_fm_save::DecodeError::TamperedChecksum),
+        ),
+    ] {
+        let source = oracle.path().join(format!("{prefix}.fm"));
+        let fixture = Fixture::new(File::open(&source).unwrap(), &cancel).unwrap();
+        let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+        assert!(matches!(
+            fixture.prepare(&opened, File::open(oracle.path().join(format!("{candidate}.fm"))).unwrap(), verify, &cancel),
+            Err(err) if err == expected
+        ));
+        assert_eq!(
+            fixture.inspect(&cancel).unwrap().state(),
+            Recovery::Unprepared
+        );
+        assert_eq!(required(&fixture.path(SOURCE), &cancel).unwrap(), opened);
+    }
+    for prefix in ["plain", "compressed"] {
+        let source_path = oracle.path().join(format!("{prefix}-source.fm"));
+        let source_bytes = fs::read(&source_path).unwrap();
+        let fixture = Fixture::new(File::open(&source_path).unwrap(), &cancel).unwrap();
+        let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+        assert!(matches!(
+            fixture.prepare(
+                &opened,
+                File::open(oracle.path().join(format!("{prefix}-unrelated.fm"))).unwrap(),
+                verify,
+                &cancel
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert_eq!(
+            fixture.inspect(&cancel).unwrap().state(),
+            Recovery::Unprepared
+        );
+        let candidate_path = oracle.path().join(format!("{prefix}-candidate.fm"));
+        let installed = fixture
+            .prepare(
+                &opened,
+                File::open(&candidate_path).unwrap(),
+                verify,
+                &cancel,
+            )
+            .unwrap()
+            .commit(&cancel, |_| Ok(()))
+            .unwrap();
+        assert_eq!(
+            fs::read(fixture.path(SOURCE)).unwrap(),
+            fs::read(candidate_path).unwrap()
+        );
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), source_bytes);
+        fixture.restore(&installed, &cancel).unwrap();
+        assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), source_bytes);
+        assert_eq!(fs::read(source_path).unwrap(), source_bytes);
+    }
+}
+
+#[test]
+fn staging_limit_refuses_oversized_stream_without_publication() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let too_large = std::io::repeat(0).take(MAX_SAVE_BYTES + 1);
+    assert!(matches!(
+        fixture.prepare(&opened, too_large, validate_pair, &cancel),
+        Err(SessionError::StorageLimit)
+    ));
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Unprepared
+    );
+    unchanged(&fixture);
+}
+
+#[test]
+fn abrupt_child_exit_recovers_from_disk_without_live_preview() {
+    const PARENT_ENV: &str = "MANAGERHUB_D4_TEST_PARENT";
+    const CUT_ENV: &str = "MANAGERHUB_D4_TEST_CUT";
+    const EXIT_CODE: i32 = 77;
+    let cancel = AtomicBool::new(false);
+
+    // The subprocess creates a NEW private random subdirectory, never attaches to an
+    // existing career. exit() bypasses destructors, including TempDir and lock cleanup.
+    if let Some(parent) = std::env::var_os(PARENT_ENV) {
+        let cut = match std::env::var(CUT_ENV).unwrap().as_str() {
+            "intent" => Cut::IntentDurable,
+            "backup" => Cut::BackupDurable,
+            "replaced" => Cut::Replaced,
+            _ => panic!("unexpected cut"),
+        };
+        let fixture = Fixture::create(tempfile::tempdir_in(parent).unwrap(), OLD, &cancel).unwrap();
+        let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+        ready(&fixture, &opened, &cancel)
+            .commit(&cancel, |point| {
+                if point == cut {
+                    std::process::exit(EXIT_CODE);
+                }
+                Ok(())
+            })
+            .unwrap();
+        panic!("child did not reach requested cut");
+    }
+
+    for (cut, expected) in [
+        ("intent", Recovery::Prepared),
+        ("backup", Recovery::BackupReady),
+        ("replaced", Recovery::ReplacementBytesMatch),
+    ] {
+        let parent = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "writer_candidate::tests::abrupt_child_exit_recovers_from_disk_without_live_preview"])
+            .env(PARENT_ENV, parent.path())
+            .env(CUT_ENV, cut)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(EXIT_CODE), "{:?}", output);
+        let entries = fs::read_dir(parent.path())
+            .unwrap()
+            .collect::<std::io::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(entries.len(), 1);
+        let root = entries[0].path().canonicalize().unwrap();
+        assert_eq!(
+            root.parent(),
+            Some(parent.path().canonicalize().unwrap().as_path())
+        );
+        // Attach only to the child fixture inside the directory owned by this test.
+        // No retained in-memory preview, lock or prior file handles from the child.
+        let identity = Handle::from_path(&root).unwrap();
+        let fixture = Fixture {
+            _directory: parent,
+            root,
+            identity,
+        };
+        let observed = fixture.inspect(&cancel).unwrap();
+        assert_eq!(observed.state(), expected);
+        if expected == Recovery::ReplacementBytesMatch {
+            assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), NEW);
+            assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+            fixture.restore(&observed, &cancel).unwrap();
+        }
+        unchanged(&fixture);
+    }
+}
+
+#[test]
+fn cancellation_after_replacement_cannot_interrupt_disk_verification() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let prepared = fixture
+        .prepare(
+            &opened,
+            NEW,
+            |source, candidate, verify_cancel| {
+                check_cancel(verify_cancel)?;
+                validate_pair(source, candidate, verify_cancel)
+            },
+            &cancel,
+        )
+        .unwrap();
+    let installed = prepared
+        .commit(&cancel, |point| {
+            if point == Cut::Replaced {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(installed.state(), Recovery::ReplacementBytesMatch);
+    assert!(cancel.load(Ordering::Relaxed));
+    cancel.store(false, Ordering::Relaxed);
+    fixture.restore(&installed, &cancel).unwrap();
+    unchanged(&fixture);
+}
+
+#[test]
+#[ignore = "Run the 64 MiB streamed transaction resource probe explicitly in Release"]
+fn streamed_transaction_resource_probe() {
+    use std::time::Instant;
+    const BYTES: u64 = 64 * 1024 * 1024;
+    let input = |last| {
+        std::io::repeat(0x55)
+            .take(BYTES - 1)
+            .chain(Cursor::new([last]))
+    };
+    let cancel = AtomicBool::new(false);
+    let start = Instant::now();
+    let fixture = Fixture::new(input(0x55), &cancel).unwrap();
+    let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+    let open_ms = start.elapsed().as_millis();
+
+    let start = Instant::now();
+    let prepared = fixture
+        .prepare(
+            &opened,
+            input(0x77),
+            |a, b, _| {
+                assert_eq!((a.metadata()?.len(), b.metadata()?.len()), (BYTES, BYTES));
+                a.seek(SeekFrom::End(-1))?;
+                b.seek(SeekFrom::End(-1))?;
+                let mut old = [0];
+                let mut new = [0];
+                a.read_exact(&mut old)?;
+                b.read_exact(&mut new)?;
+                assert_eq!((old, new), ([0x55], [0x77]));
+                Ok(())
+            },
+            &cancel,
+        )
+        .unwrap();
+    let preview_ms = start.elapsed().as_millis();
+
+    let start = Instant::now();
+    let installed = prepared.commit(&cancel, |_| Ok(())).unwrap();
+    let commit_ms = start.elapsed().as_millis();
+    assert_eq!(installed.backup.as_ref().unwrap().digest, opened.digest);
+    let start = Instant::now();
+    let restored = fixture.restore(&installed, &cancel).unwrap();
+    let restore_ms = start.elapsed().as_millis();
+    assert_eq!(restored.source.as_ref().unwrap().digest, opened.digest);
+    println!(
+        "fixture_bytes={BYTES} open_ms={open_ms} preview_ms={preview_ms} commit_ms={commit_ms} restore_ms={restore_ms}"
+    );
+    #[cfg(target_os = "linux")]
+    for line in fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("VmRSS:") || line.starts_with("VmHWM:"))
+    {
+        println!("{line}");
+    }
+}

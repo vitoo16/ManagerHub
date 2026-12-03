@@ -1,6 +1,8 @@
 mod artifacts;
 mod workbench;
 mod workbench_legacy;
+#[cfg(test)]
+mod writer_candidate;
 pub use workbench::{
     WorkbenchChange, WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot,
 };
