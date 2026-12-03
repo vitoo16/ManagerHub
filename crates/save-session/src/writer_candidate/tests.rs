@@ -1088,19 +1088,29 @@ fn windows_sharing_locks_refuse_native_replace_without_fallback() {
     for name in [SOURCE, CANDIDATE] {
         let (fixture, opened) = setup();
         let mut held = None;
-        let result = ready(&fixture, &opened, &cancel).commit(&cancel, |cut| {
-            if cut == Cut::BackupDurable {
-                // Allow readback, but deny write/delete and the exclusive incoming open.
+        let mut native_error = None;
+        let result = ready(&fixture, &opened, &cancel).commit_with_replace(
+            &cancel,
+            |_| Ok(()),
+            |source, candidate, displaced| {
+                // Acquire the handle after final preflight, then actually invoke
+                // ReplaceFileW. A preflight refusal alone would not prove the API test.
                 held = Some(
                     OpenOptions::new()
                         .read(true)
                         .share_mode(1)
-                        .open(fixture.path(name))?,
+                        .open(if name == SOURCE { source } else { candidate })?,
                 );
-            }
-            Ok(())
-        });
+                let result = replace_file(source, candidate, displaced);
+                native_error = result.as_ref().err().and_then(Error::raw_os_error);
+                result
+            },
+        );
         assert_eq!(result, Err(SessionError::Io));
+        assert!(
+            native_error.is_some(),
+            "native replacement must actually return an OS error"
+        );
         drop(held);
         assert_eq!(
             fixture.inspect(&cancel).unwrap().state(),
