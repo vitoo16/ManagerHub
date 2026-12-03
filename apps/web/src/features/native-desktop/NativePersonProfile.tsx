@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AttributePropertyGroup } from '@managerhub/ui';
-import { ATTRIBUTE_GROUPS, ATTRIBUTE_LABELS } from '@managerhub/domain/player-import';
 import { HIDDEN_KEYS, PERSONALITY_KEYS, POSITION_KEYS } from '../player-attribute-fields';
 import { STAFF_ATTR_KEYS } from '../save-session/staff-attribute-fields';
 import { formatCurrencyGbp } from '../format-save-values';
@@ -70,12 +69,6 @@ export default function NativePersonProfile({ detail: active }: { readonly detai
         {active.mode === 'editor' && <p>{t('Role scores use staged attributes; positional familiarity is from the source.')}</p>}
         {showRoles && <Suspense fallback={<p role="status">{t('Loading native role analysis…')}</p>}><NativeRoleAnalysis id={active.id} player={active.record}/></Suspense>}
       </details>
-      {Object.entries(ATTRIBUTE_GROUPS).map(([group, keys]) => <details key={group}>
-        <summary>{t(group)}</summary>
-        <AttributePropertyGroup title={t(group)} fields={keys.map(key => ({
-          key, label: t(ATTRIBUTE_LABELS[key]), value: active.record.attributes[key]
-        }))}/>
-      </details>)}
       <details><summary>{t('Positions & Feet')}</summary>
         <AttributePropertyGroup title={t('Positional familiarity (1–20)')} fields={POSITION_KEYS.map(key => ({
           key, label: key, value: active.record.positions[key]
