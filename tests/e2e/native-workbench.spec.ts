@@ -269,3 +269,53 @@ test('native player attribute report reuses source detail with bounded views and
   await localized.screenshot({path:testInfo.outputPath('native-attribute-overview-light-vi.png')});
   expect(await localized.evaluate(element=>element.scrollWidth<=element.clientWidth+1)).toBe(true);
 });
+
+test('native workspace motion survives repeated navigation and respects reduced motion', async ({page}) => {
+  await installHost(page);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const warnings:string[]=[];
+  page.on('console',message=>{
+    if(message.type()==='warning'&&/GSAP target .*not found/u.test(message.text())) warnings.push(message.text());
+  });
+  await page.goto('/#/saves');
+  const target=page.locator('main [data-animate="workspace"]');
+  const title=target.locator('.page-title h1');
+  await expect(title).toHaveText('Save Library');
+  await target.evaluate(node=>{
+    (node as HTMLElement).style.setProperty('--motion-test','retained');
+    const transforms:string[]=[];
+    Object.assign(window,{__mhWorkspaceTransforms:transforms});
+    new MutationObserver(()=>{
+      const transform=(node as HTMLElement).style.transform;
+      if(transform) transforms.push(transform);
+    }).observe(node,{attributes:true,attributeFilter:['style']});
+  });
+  const transforms=()=>page.evaluate(()=>(window as unknown as {__mhWorkspaceTransforms:string[]}).__mhWorkspaceTransforms.length);
+  await page.goto('/#/players');
+  await expect(title).toHaveText('Player Lab');
+  await expect.poll(transforms).toBeGreaterThan(0);
+  await expect.poll(()=>target.evaluate(node=>(node as HTMLElement).style.transform)).toBe('');
+  await expect(target).toHaveCSS('--motion-test','retained');
+
+  // Interrupt in-flight transitions without reopening or replacing the shared career.
+  for(let i=0;i<50;i++){
+    await page.goto(i%2===0?'/#/saves':'/#/players');
+    await expect(title).toHaveText(i%2===0?'Save Library':'Player Lab');
+  }
+  await expect.poll(()=>target.evaluate(node=>(node as HTMLElement).style.transform)).toBe('');
+  await expect(target).toHaveCSS('--motion-test','retained');
+
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await expect.poll(()=>page.evaluate(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
+  const before=await transforms();
+  await page.goto('/#/saves');
+  await expect(title).toHaveText('Save Library');
+  // Two frames allow the deferred callback to execute if the media preference was ignored.
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  expect(await transforms()).toBe(before);
+  await expect(target).toHaveCSS('--motion-test','retained');
+  await page.goto('/#/overview');
+  await expect(page.locator('.native-career-overview')).toContainText('native-career.fm');
+  expect((await commands(page)).filter(row=>row.command==='pick_save')).toEqual([]);
+  expect(warnings).toEqual([]);
+});
