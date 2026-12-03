@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@managerhub/ui';
 import { decodeFootballWorkbench, encodeFootballWorkbench, footballWorkbenchStorageKey, makeWorkbenchRecord, restoreWorkbenchRecord,
   MAX_WORKBENCH_RECORDS, type WorkbenchKind, type WorkbenchRecord, type WorkbenchValues } from '@managerhub/domain';
+import { createWorkbenchArchive, previewWorkbenchArchive, MAX_WORKBENCH_ARCHIVE_BYTES, type WorkbenchArchivePreview } from '@managerhub/domain/football-workbench-archive';
+import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../download-content';
 import { readNativeWorkbench, changeNativeWorkbench } from './native-desktop/native-workbench-storage';
 import type { GetFootballWorkbenchBinding } from './useFootballWorkbenchBinding';
 import '../i18n/register-workbench-i18n';
@@ -17,6 +19,11 @@ interface Props<K extends WorkbenchKind> {
   readonly renderSummary?: (records: readonly WorkbenchRecord<K>[]) => ReactNode;
 }
 type Action = 'save' | 'list' | 'restore' | 'remove' | 'clear';
+interface PendingArchive<K extends WorkbenchKind> {
+  readonly preview: WorkbenchArchivePreview<K>;
+  readonly raw: string | null;
+  readonly revision: string;
+}
 
 export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind, value, canSave = true, onRestore, describe, renderSummary }: Props<K>) {
   const { t } = useTranslation();
@@ -30,15 +37,18 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const revision = useRef(0);
+  const archiveInput = useRef<HTMLInputElement>(null);
+  const archiveInputId = useId();
+  const [pendingArchive, setPendingArchive] = useState<PendingArchive<K> | null>(null);
 
   useLayoutEffect(() => {
-    setRecords([]); setSelected(''); setOpened(false); setLoadedRevision(''); setDamaged(false); setConfirmClear(false); setConfirmRemove(false); setBusy(false); setNotice('');
+    setPendingArchive(null); setRecords([]); setSelected(''); setOpened(false); setLoadedRevision(''); setDamaged(false); setConfirmClear(false); setConfirmRemove(false); setBusy(false); setNotice('');
     return () => { revision.current++; };
   }, [binding, kind]);
 
   const run = async (action: Action) => {
     const current = ++revision.current;
-    setBusy(true); setNotice(''); setConfirmRemove(false); setConfirmClear(false);
+    setBusy(true); setNotice(''); setConfirmRemove(false); setConfirmClear(false); setPendingArchive(null);
     try {
       if (typeof binding !== 'function') {
         const currentAction = () => revision.current === current;
@@ -128,6 +138,64 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
     }
   };
 
+  async function runArchive(action: 'export' | 'preview' | 'confirm', file?: File) {
+    const current = ++revision.current;
+    const isCurrent = () => revision.current === current;
+    setBusy(true); setNotice(''); setConfirmRemove(false); setConfirmClear(false);
+    if (action !== 'confirm') setPendingArchive(null);
+    try {
+      const browser = typeof binding === 'function';
+      const native = typeof binding !== 'function' ? await readNativeWorkbench(binding, kind, isCurrent) : null;
+      const scope = typeof binding === 'function' ? await binding() : native!.binding;
+      if (!isCurrent()) return;
+      const key = footballWorkbenchStorageKey(scope, kind);
+      const raw = native ? native.raw : localStorage.getItem(key);
+      const existing = native ? native.records : decodeFootballWorkbench(raw, kind, scope);
+      const storage = browser ? 'browser' : 'native';
+      if (action === 'export') {
+        if (!raw || !existing.length) {
+          setNotice('No saved snapshots for this workbench source and plan.');
+          return;
+        }
+        const archive = await createWorkbenchArchive(raw, storage, kind, scope);
+        if (!isCurrent()) return;
+        const outcome = await downloadContent(archive, 'application/json', `managerhub-${kind}-workbench-v1.json`, isCurrent);
+        if (isCurrent() && outcome !== 'cancelled') setNotice(outcome === 'saved' ? NATIVE_EXPORT_SAVED : 'Snapshot archive download started.');
+      } else if (action === 'preview') {
+        if (!file || file.size > MAX_WORKBENCH_ARCHIVE_BYTES) throw new Error('workbench_capacity');
+        const archive = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+        if (!isCurrent()) return;
+        const preview = await previewWorkbenchArchive(archive, storage, kind, scope, existing);
+        if (!isCurrent()) return;
+        setPendingArchive({preview,raw,revision:scope.revision});
+      } else {
+        if (!pendingArchive || pendingArchive.raw !== raw || pendingArchive.revision !== scope.revision) throw 'storage_conflict';
+        const preview = await previewWorkbenchArchive(pendingArchive.preview.archive, storage, kind, scope, existing);
+        if (!isCurrent()) return;
+        if (preview.conflicts || preview.exceedsCapacity || !preview.additions.length) throw new Error('invalid_workbench_archive');
+        let next = preview.merged;
+        if (native && typeof binding !== 'function') {
+          next = (await changeNativeWorkbench(binding,kind,native,{action:'import',archive:preview.archive},next,isCurrent)).records;
+        } else {
+          // Recheck the observed Browser library after asynchronous hashing.
+          if (localStorage.getItem(key) !== raw) throw 'storage_conflict';
+          localStorage.setItem(key,encodeFootballWorkbench(next,kind,scope));
+        }
+        if (!isCurrent()) return;
+        setPendingArchive(null); setRecords(next); setSelected(''); setOpened(true); setLoadedRevision(scope.revision);
+        setNotice('Snapshot archive imported. Existing snapshots and the original save are unchanged.');
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      setPendingArchive(null);
+      setNotice(error === 'storage_conflict' ? 'Snapshots changed in another session. View them again before editing.'
+        : error === 'storage_limit' || (error instanceof Error && error.message === 'workbench_capacity') ? 'Snapshot archive exceeds the storage limit.'
+        : exportErrorMessage(error,'Invalid or incompatible snapshot archive. Current assumptions are unchanged.'));
+    } finally {
+      if (isCurrent()) setBusy(false);
+    }
+  }
+
   const selectedRecord = records.find(record => record.id === selected);
   const stale = selectedRecord && selectedRecord.revision !== loadedRevision;
   return <section className="squad-plan-library" aria-label={t('Saved workbench snapshots')}>
@@ -140,6 +208,31 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
       <Button type="button" disabled={busy || !canSave} onClick={() => void run('save')}>{t('Save workbench snapshot')}</Button>
       <Button type="button" variant="quiet" disabled={busy} onClick={() => void run('list')}>{t('View saved snapshots')}</Button>
     </div>
+    <div className="squad-plan-library__actions">
+      <Button type="button" variant="quiet" disabled={busy} onClick={() => void runArchive('export')}>{t('Export snapshot backup')}</Button>
+      <label htmlFor={archiveInputId} className="visually-hidden">{t('Choose snapshot archive')}</label>
+      <input id={archiveInputId} ref={archiveInput} type="file" className="visually-hidden" accept=".json" tabIndex={-1} disabled={busy}
+        onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void runArchive('preview',file); }}/>
+      <Button type="button" variant="quiet" disabled={busy} onClick={() => archiveInput.current?.click()}>{t('Import snapshot backup')}</Button>
+    </div>
+    {pendingArchive && <div className="squad-plan-library__archive">
+      <strong>{t('Snapshot archive preview')}</strong>
+      <p role="status">{t('{{add}} new · {{duplicate}} identical · {{conflict}} conflicting', {add:pendingArchive.preview.additions.length,duplicate:pendingArchive.preview.duplicates,conflict:pendingArchive.preview.conflicts})}</p>
+      {pendingArchive.preview.additions.length > 0 && <ul className="squad-plan-library__archive-list">
+        {pendingArchive.preview.additions.map(record => <li key={record.id}>
+          {describe ? describe(record.value) + ' · ' : ''}{new Date(record.savedAt).toLocaleString()}
+          {record.revision !== pendingArchive.revision ? ' · ' + t('Different squad revision') : ''}
+        </li>)}
+      </ul>}
+      {pendingArchive.preview.stale > 0 && <p>{t('{{count}} new snapshots belong to an older revision and cannot be restored to the current plan.',{count:pendingArchive.preview.stale})}</p>}
+      <p>{t('Import adds new records only. Existing records are never replaced.')}</p>
+      {pendingArchive.preview.conflicts > 0 && <p role="alert">{t('Snapshot archive contains conflicting records.')}</p>}
+      {pendingArchive.preview.exceedsCapacity && <p role="alert">{t('Snapshot archive exceeds the storage limit.')}</p>}
+      <div className="squad-plan-library__actions">
+        <Button type="button" disabled={busy || !!pendingArchive.preview.conflicts || pendingArchive.preview.exceedsCapacity || !pendingArchive.preview.additions.length} onClick={() => void runArchive('confirm')}>{t('Confirm snapshot import')}</Button>
+        <Button type="button" variant="quiet" disabled={busy} onClick={() => setPendingArchive(null)}>{t('Cancel')}</Button>
+      </div>
+    </div>}
     {opened && (records.length ? <>
       <label className="editor-field saved-workbench-choice"><span>{t('Saved snapshot')}</span><select value={selected} disabled={busy} onChange={event => { setSelected(event.target.value); setConfirmRemove(false); }}>
         <option value="">—</option>{records.map(record => <option key={record.id} value={record.id}>

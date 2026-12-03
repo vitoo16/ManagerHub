@@ -21,6 +21,8 @@ const SCHEMA: &str = "managerhub.football-workbench.v1";
 const MAX_CHARS: usize = 96_000;
 const MAX_BYTES: usize = 288_000;
 const MAX_RECORDS: usize = 12;
+const ARCHIVE_SCHEMA: &str = "managerhub.football-workbench-archive.v1";
+const MAX_ARCHIVE_BYTES: usize = 600_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,8 +67,11 @@ pub enum WorkbenchChange {
     Remove {
         record_id: String,
     },
+    Import {
+        archive: String,
+    },
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Record {
     id: String,
@@ -81,6 +86,15 @@ struct Library {
     scope: String,
     kind: WorkbenchKind,
     records: Vec<Record>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    schema: String,
+    storage: String,
+    kind: WorkbenchKind,
+    raw: String,
+    sha256: String,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -434,6 +448,49 @@ impl SelectionSession {
                     .position(|record| record.id == record_id)
                     .ok_or(SessionError::InvalidQuery)?;
                 library.records.remove(i);
+            }
+            WorkbenchChange::Import { archive } => {
+                if archive.is_empty() || archive.len() > MAX_ARCHIVE_BYTES {
+                    return Err(SessionError::StorageLimit);
+                }
+                let archive: Archive =
+                    serde_json::from_str(&archive).map_err(|_| SessionError::InvalidQuery)?;
+                if archive.schema != ARCHIVE_SCHEMA
+                    || archive.storage != "native"
+                    || archive.kind != request.kind
+                    || archive.raw.len() > MAX_BYTES
+                    || archive.raw.encode_utf16().count() > MAX_CHARS
+                    || archive.sha256
+                        != digest(&json_bytes(&(
+                            ARCHIVE_SCHEMA,
+                            "native",
+                            request.kind,
+                            &archive.raw,
+                        ))?)
+                {
+                    return Err(SessionError::InvalidQuery);
+                }
+                let incoming: Library =
+                    serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)?;
+                self.validate_workbench(id, request.kind, &binding, &incoming)?;
+                let mut added = 0;
+                for record in incoming.records {
+                    if let Some(existing) = library.records.iter().find(|old| old.id == record.id) {
+                        if existing != &record {
+                            return Err(SessionError::StorageConflict);
+                        }
+                    } else {
+                        if library.records.len() >= MAX_RECORDS {
+                            return Err(SessionError::StorageLimit);
+                        }
+                        library.records.push(record);
+                        added += 1;
+                    }
+                }
+                // A duplicate-only import is a read, not a new write.
+                if added == 0 {
+                    return Ok(snapshot(id, binding, raw));
+                }
             }
         }
         self.validate_workbench(id, request.kind, &binding, &library)?;

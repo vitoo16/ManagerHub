@@ -4505,6 +4505,61 @@ fn native_workbench_is_source_plan_revision_and_token_bound() {
             *value
         );
         assert_eq!(read(&session, &id, &req), stored);
+
+        // Portable backup: exact bytes and scheme, add-only CAS, no source mutation.
+        let schema = "managerhub.football-workbench-archive.v1";
+        let make_archive = |raw: &str, storage: &str| {
+            json!({"schema":schema,"storage":storage,"kind":kind,"raw":raw,
+                "sha256":hash(&serde_json::to_vec(&json!([schema,storage,kind,raw])).unwrap())})
+            .to_string()
+        };
+        let backup = tempfile::tempdir().unwrap();
+        let backup_root = backup.path().join("artifacts-v1");
+        let import = |archive: String, previous: &Value| {
+            session.change_workbench(
+                &id,
+                &req,
+                &backup_root,
+                &rev(previous),
+                token(previous).as_deref(),
+                WorkbenchChange::Import { archive },
+            )
+        };
+        let empty = json!(session.read_workbench(&id, &req, &backup_root).unwrap());
+        assert!(matches!(
+            import(make_archive(raw, "browser"), &empty),
+            Err(SessionError::InvalidQuery)
+        ));
+        let mut corrupted: Value = serde_json::from_str(&make_archive(raw, "native")).unwrap();
+        corrupted["sha256"] = json!("0".repeat(64));
+        assert!(matches!(
+            import(corrupted.to_string(), &empty),
+            Err(SessionError::InvalidQuery)
+        ));
+        let mut foreign: Value = serde_json::from_str(raw).unwrap();
+        foreign["scope"] = json!("a".repeat(64));
+        assert!(matches!(
+            import(make_archive(&foreign.to_string(), "native"), &empty),
+            Err(SessionError::InvalidQuery)
+        ));
+        let archive = make_archive(raw, "native");
+        let restored = json!(import(archive.clone(), &empty).unwrap());
+        assert_eq!(restored, stored);
+        assert_eq!(json!(import(archive.clone(), &restored).unwrap()), restored);
+        assert!(matches!(
+            import(archive, &empty),
+            Err(SessionError::StorageConflict)
+        ));
+        let mut conflict: Value = serde_json::from_str(raw).unwrap();
+        conflict["records"][0]["savedAt"] = json!("2026-12-02T00:00:00.000Z");
+        assert!(matches!(
+            import(make_archive(&conflict.to_string(), "native"), &restored),
+            Err(SessionError::StorageConflict)
+        ));
+        assert_eq!(
+            json!(session.read_workbench(&id, &req, &backup_root).unwrap()),
+            restored
+        );
         assert!(matches!(
             save(&session, &id, &req, &before, "stale-token", value.clone()),
             Err(SessionError::StorageConflict)
@@ -4539,6 +4594,25 @@ fn native_workbench_is_source_plan_revision_and_token_bound() {
         save(&session, &id, &training, &stored, "overflow", json!(10)),
         Err(SessionError::StorageLimit)
     ));
+    let mut excess: Value = serde_json::from_str(stored["raw"].as_str().unwrap()).unwrap();
+    excess["records"] = json!([{"id":"extra","savedAt":"2026-12-03T00:00:00.000Z","revision":rev(&stored),"value":10}]);
+    let excess = excess.to_string();
+    let schema = "managerhub.football-workbench-archive.v1";
+    let archive = json!({"schema":schema,"storage":"native","kind":"training","raw":excess,
+        "sha256":hash(&serde_json::to_vec(&json!([schema,"native","training",excess])).unwrap())})
+    .to_string();
+    assert!(matches!(
+        session.change_workbench(
+            &id,
+            &training,
+            &root,
+            &rev(&stored),
+            token(&stored).as_deref(),
+            WorkbenchChange::Import { archive }
+        ),
+        Err(SessionError::StorageLimit)
+    ));
+    assert_eq!(read(&session, &id, &training), stored);
     let contingency = read(&session, &id, &a);
     assert!(matches!(
         save(
@@ -4576,6 +4650,27 @@ fn native_workbench_is_source_plan_revision_and_token_bound() {
     let changed = read(&session, &edited, &a);
     assert_ne!(changed["revision"], base["revision"]);
     assert_eq!(changed["raw"], contingency["raw"]);
+    let historical = tempfile::tempdir().unwrap();
+    let historical_root = historical.path().join("artifacts-v1");
+    let raw = contingency["raw"].as_str().unwrap();
+    let schema = "managerhub.football-workbench-archive.v1";
+    let archive = json!({"schema":schema,"storage":"native","kind":"contingency","raw":raw,
+        "sha256":hash(&serde_json::to_vec(&json!([schema,"native","contingency",raw])).unwrap())})
+    .to_string();
+    let imported = json!(
+        session
+            .change_workbench(
+                &edited,
+                &a,
+                &historical_root,
+                &rev(&changed),
+                None,
+                WorkbenchChange::Import { archive }
+            )
+            .unwrap()
+    );
+    assert_eq!(imported["revision"], changed["revision"]);
+    assert_eq!(imported["raw"], contingency["raw"]);
     assert!(matches!(
         save(
             &session,

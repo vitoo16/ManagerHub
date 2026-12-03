@@ -10,7 +10,7 @@ export function createWorkbenchOracle(sourceSha256: string) {
   const catalogues = new Map<string,string>();
   return (command: string, input: unknown, context: {id:string;clubUid:number}, members: readonly PlayerExport[]) => {
     const args=input as {request:{kind:string;active:string;plan:SquadPlanConfig};expectedRevision?:string;expectedToken?:string|null;
-      change?:{action:'save'|'remove';recordId:string;savedAt?:string;value?:unknown}};
+      change?:{action:'save'|'remove'|'import';recordId?:string;savedAt?:string;value?:unknown;archive?:string}};
     const {kind,active,plan}=args.request;
     const solution=optimizeSquad(members,plan.formation,plan);
     if(!solution.complete)throw 'invalid_query';
@@ -25,8 +25,20 @@ export function createWorkbenchOracle(sourceSha256: string) {
       const change=args.change!;
       const library=raw===null?{schema:'managerhub.football-workbench.v1',scope,kind,records:[]}:
         JSON.parse(raw) as {schema:string;scope:string;kind:string;records:{id:string;savedAt:string;revision:string;value:unknown}[]};
-      if(change.action==='save')library.records.unshift({id:change.recordId,savedAt:change.savedAt!,revision,value:change.value});
-      else library.records=library.records.filter(row=>row.id!==change.recordId);
+      if(change.action==='save')library.records.unshift({id:change.recordId!,savedAt:change.savedAt!,revision,value:change.value});
+      else if(change.action==='remove')library.records=library.records.filter(row=>row.id!==change.recordId);
+      else {
+        const archive=JSON.parse(change.archive!);
+        if(archive.storage!=='native'||archive.kind!==kind||archive.sha256!==sha(JSON.stringify([archive.schema,archive.storage,archive.kind,archive.raw])))throw 'invalid_query';
+        const incoming=JSON.parse(archive.raw) as typeof library;
+        if(incoming.scope!==scope||incoming.kind!==kind)throw 'invalid_query';
+        for(const record of incoming.records) {
+          const old=library.records.find(row=>row.id===record.id);
+          if(old&&JSON.stringify(old)!==JSON.stringify(record))throw 'storage_conflict';
+          if(!old)library.records.push(record);
+        }
+        if(library.records.length>12)throw 'storage_limit';
+      }
       raw=JSON.stringify(library);token=sha(raw);catalogues.set(key,raw);
     }
     return {id:context.id,scope,revision,lineup,starterIds:solution.lineup.map(row=>row.playerId),

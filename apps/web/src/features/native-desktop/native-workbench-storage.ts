@@ -12,10 +12,11 @@ export interface NativeWorkbenchBinding {
   readonly active: SquadPlanKey;
   readonly solution: SquadSolution;
 }
-interface NativeWorkbenchSnapshot<K extends WorkbenchKind> {
+export interface NativeWorkbenchSnapshot<K extends WorkbenchKind> {
   readonly binding: FootballWorkbenchBinding;
   readonly records: readonly WorkbenchRecord<K>[];
   readonly token: string | null;
+  readonly raw: string | null;
 }
 const digest = /^[a-f0-9]{64}$/u;
 const exact = (v: unknown, keys: readonly string[]): v is Record<string, unknown> =>
@@ -42,7 +43,7 @@ export async function parseNativeWorkbench<K extends WorkbenchKind>(value: unkno
     token = await localTextSha256(value.raw,288_000);
   }
   if(value.token !== token) throw new Error('invalid_native_workbench');
-  return {binding,records:decodeFootballWorkbench(value.raw as string|null,kind,binding),token};
+  return {binding,records:decodeFootballWorkbench(value.raw as string|null,kind,binding),token,raw:value.raw as string|null};
 }
 const requestFor = (context: NativeWorkbenchBinding, kind: WorkbenchKind) =>
   ({kind,active:context.active,plan:context.plan});
@@ -51,7 +52,7 @@ export async function readNativeWorkbench<K extends WorkbenchKind>(context: Nati
   const result = await retryNativeRead(() => invoke<unknown>('read_native_workbench',{id:context.selected.id,request:requestFor(context,kind)}),current);
   return parseNativeWorkbench(result,context,kind);
 }
-type Change<K extends WorkbenchKind> = {action:'save';recordId:string;savedAt:string;value:WorkbenchRecord<K>['value']} | {action:'remove';recordId:string};
+type Change<K extends WorkbenchKind> = {action:'save';recordId:string;savedAt:string;value:WorkbenchRecord<K>['value']} | {action:'remove';recordId:string} | {action:'import';archive:string};
 
 export async function changeNativeWorkbench<K extends WorkbenchKind>(context: NativeWorkbenchBinding, kind: K,
   previous: NativeWorkbenchSnapshot<K>, change: Change<K>, expected: readonly WorkbenchRecord<K>[], current: () => boolean) {

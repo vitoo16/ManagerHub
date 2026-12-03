@@ -1159,6 +1159,7 @@ test('club planning uses the active save for runway and single-transfer scenario
 
 
 test('matchday plans use the shared club roster without modifying the A/B lineup or save', async ({ page }) => {
+  test.setTimeout(90_000);
   const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe' });
   await page.goto('/#/saves');
   await page.locator('.file-drop input[type="file"]').setInputFiles({
@@ -1253,10 +1254,28 @@ test('matchday plans use the shared club roster without modifying the A/B lineup
   await snapshots.getByRole('combobox', { name: 'Saved snapshot', exact: true }).selectOption({ index: 1 });
   await snapshots.getByRole('button', { name: 'Restore selected snapshot' }).click();
   await expect(absence).toBeChecked();
+  const snapshotDownload=page.waitForEvent('download');
+  await snapshots.getByRole('button',{name:'Export snapshot backup',exact:true}).click();
+  const exported=await snapshotDownload;
+  const archiveBytes=await readFile((await exported.path())!);
+  expect(JSON.parse(archiveBytes.toString())).toMatchObject({storage:'browser',kind:'contingency'});
   await snapshots.getByRole('button', { name: 'Remove selected snapshot' }).click();
   await snapshots.getByRole('button', { name: 'Confirm remove snapshot' }).click();
   await expect(snapshots).toContainText('No saved snapshots for this workbench source and plan.');
+  const archiveFile={name:exported.suggestedFilename(),mimeType:'application/json',buffer:archiveBytes};
+  await snapshots.getByLabel('Choose snapshot archive',{exact:true}).setInputFiles(archiveFile);
+  await expect(snapshots.getByText('1 new · 0 identical · 0 conflicting',{exact:true})).toBeVisible();
+  await expect(snapshots).toContainText('No saved snapshots for this workbench source and plan.');
+  await snapshots.getByRole('button',{name:'Confirm snapshot import',exact:true}).click();
+  await expect(snapshots).toContainText('Snapshot archive imported.');
+  await snapshots.getByRole('combobox',{name:'Saved snapshot',exact:true}).selectOption({index:1});
+  await absence.uncheck();
+  await snapshots.getByRole('button',{name:'Restore selected snapshot',exact:true}).click();
   await expect(absence).toBeChecked();
+  await snapshots.getByLabel('Choose snapshot archive',{exact:true}).setInputFiles(archiveFile);
+  await expect(snapshots.getByText('0 new · 1 identical · 0 conflicting',{exact:true})).toBeVisible();
+  await expect(snapshots.getByRole('button',{name:'Confirm snapshot import',exact:true})).toBeDisabled();
+  await snapshots.getByRole('button',{name:'Cancel',exact:true}).click();
   await tabs.getByRole('tab', { name: 'Staff briefing' }).click();
   await expect(page.getByRole('region', { name: 'Assistant Manager' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Sporting Director' })).toBeVisible();
