@@ -4418,3 +4418,358 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
     assert_eq!(fs::read_to_string(corrupt).unwrap(), "broken");
     assert_eq!(hash(&fs::read(path).unwrap()), original);
 }
+
+#[test]
+fn native_workbench_is_source_plan_revision_and_token_bound() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{
+        DraftAction, DraftEntity, DraftInput, WorkbenchChange, WorkbenchRequest,
+    };
+    let fixtures = fixtures();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("artifacts-v1");
+    let plan = json!({"formation":"4-3-3","lockedSlots":{"gk":format!("{}:50000",&original[..12])},"excludedPlayerIds":[]});
+    let request = |kind: &str, active: &str| -> WorkbenchRequest {
+        serde_json::from_value(json!({"kind":kind,"plan":plan,"active":active})).unwrap()
+    };
+    let read = |session: &SelectionSession, id: &str, request: &WorkbenchRequest| {
+        json!(session.read_workbench(id, request, &root).unwrap())
+    };
+    let rev = |v: &Value| v["revision"].as_str().unwrap().to_owned();
+    let token = |v: &Value| v["token"].as_str().map(str::to_owned);
+    let save = |session: &SelectionSession,
+                id: &str,
+                request: &WorkbenchRequest,
+                previous: &Value,
+                record_id: &str,
+                value: Value| {
+        session.change_workbench(
+            id,
+            request,
+            &root,
+            &rev(previous),
+            token(previous).as_deref(),
+            WorkbenchChange::Save {
+                record_id: record_id.into(),
+                saved_at: "2026-12-03T00:00:00.000Z".into(),
+                value,
+            },
+        )
+    };
+    let a = request("contingency", "A");
+    let base = read(&session, &id, &a);
+    assert!(!root.exists());
+    assert_eq!(base["raw"], Value::Null);
+    assert_eq!(base["starterIds"].as_array().unwrap().len(), 11);
+    assert_eq!(base["lineup"].as_object().unwrap().len(), 11);
+    let starter = base["starterIds"][0].clone();
+    let leader = base["leaderIds"][0].as_str().unwrap_or("");
+    let values = [
+        (
+            "contingency",
+            json!({"absentIds":[starter],"strategy":"reorganize"}),
+        ),
+        ("leadership", json!({"captainId":leader,"viceId":""})),
+        ("training", json!(17)),
+        (
+            "continuity",
+            json!({"years":3,"maxAge":34,"maximumWeeklyWageGbp":100000,"minimumAverageFit":70}),
+        ),
+        (
+            "review",
+            json!({"opponent":"Harbor City","matchDate":"2013-02-03","goalsFor":1,"goalsAgainst":0,"shotsFor":null,"shotsAgainst":null,"possession":null,"intention":"","observation":"đánh giá","nextAdjustment":""}),
+        ),
+    ];
+    for (kind, value) in &values {
+        let req = request(kind, "A");
+        let before = read(&session, &id, &req);
+        assert_eq!(before["scope"], base["scope"]);
+        let stored = json!(save(&session, &id, &req, &before, "first", value.clone()).unwrap());
+        let raw = stored["raw"].as_str().unwrap();
+        assert_eq!(stored["token"], hash(raw.as_bytes()));
+        assert_eq!(
+            serde_json::from_str::<Value>(raw).unwrap()["records"][0]["value"],
+            *value
+        );
+        assert_eq!(read(&session, &id, &req), stored);
+
+        // Portable backup: exact bytes and scheme, add-only CAS, no source mutation.
+        let schema = "managerhub.football-workbench-archive.v1";
+        let make_archive = |raw: &str, storage: &str| {
+            json!({"schema":schema,"storage":storage,"kind":kind,"raw":raw,
+                "sha256":hash(&serde_json::to_vec(&json!([schema,storage,kind,raw])).unwrap())})
+            .to_string()
+        };
+        let backup = tempfile::tempdir().unwrap();
+        let backup_root = backup.path().join("artifacts-v1");
+        let import = |archive: String, previous: &Value| {
+            session.change_workbench(
+                &id,
+                &req,
+                &backup_root,
+                &rev(previous),
+                token(previous).as_deref(),
+                WorkbenchChange::Import { archive },
+            )
+        };
+        let empty = json!(session.read_workbench(&id, &req, &backup_root).unwrap());
+        assert!(matches!(
+            import(make_archive(raw, "browser"), &empty),
+            Err(SessionError::InvalidQuery)
+        ));
+        let mut corrupted: Value = serde_json::from_str(&make_archive(raw, "native")).unwrap();
+        corrupted["sha256"] = json!("0".repeat(64));
+        assert!(matches!(
+            import(corrupted.to_string(), &empty),
+            Err(SessionError::InvalidQuery)
+        ));
+        let mut foreign: Value = serde_json::from_str(raw).unwrap();
+        foreign["scope"] = json!("a".repeat(64));
+        assert!(matches!(
+            import(make_archive(&foreign.to_string(), "native"), &empty),
+            Err(SessionError::InvalidQuery)
+        ));
+        let archive = make_archive(raw, "native");
+        let restored = json!(import(archive.clone(), &empty).unwrap());
+        assert_eq!(restored, stored);
+        assert_eq!(json!(import(archive.clone(), &restored).unwrap()), restored);
+        assert!(matches!(
+            import(archive, &empty),
+            Err(SessionError::StorageConflict)
+        ));
+        let mut conflict: Value = serde_json::from_str(raw).unwrap();
+        conflict["records"][0]["savedAt"] = json!("2026-12-02T00:00:00.000Z");
+        assert!(matches!(
+            import(make_archive(&conflict.to_string(), "native"), &restored),
+            Err(SessionError::StorageConflict)
+        ));
+        assert_eq!(
+            json!(session.read_workbench(&id, &req, &backup_root).unwrap()),
+            restored
+        );
+        assert!(matches!(
+            save(&session, &id, &req, &before, "stale-token", value.clone()),
+            Err(SessionError::StorageConflict)
+        ));
+        let b = read(&session, &id, &request(kind, "B"));
+        assert_ne!(b["scope"], stored["scope"]);
+        assert_eq!(b["raw"], Value::Null);
+    }
+    let training = request("training", "A");
+    let mut stored = read(&session, &id, &training);
+    for bad in [json!(0), json!(21), json!({"benchmark":15})] {
+        assert!(matches!(
+            save(&session, &id, &training, &stored, "bad", bad),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    assert_eq!(read(&session, &id, &training), stored);
+    for n in 2..=12 {
+        stored = json!(
+            save(
+                &session,
+                &id,
+                &training,
+                &stored,
+                &format!("record-{n}"),
+                json!(n)
+            )
+            .unwrap()
+        );
+    }
+    assert!(matches!(
+        save(&session, &id, &training, &stored, "overflow", json!(10)),
+        Err(SessionError::StorageLimit)
+    ));
+    let mut excess: Value = serde_json::from_str(stored["raw"].as_str().unwrap()).unwrap();
+    excess["records"] = json!([{"id":"extra","savedAt":"2026-12-03T00:00:00.000Z","revision":rev(&stored),"value":10}]);
+    let excess = excess.to_string();
+    let schema = "managerhub.football-workbench-archive.v1";
+    let archive = json!({"schema":schema,"storage":"native","kind":"training","raw":excess,
+        "sha256":hash(&serde_json::to_vec(&json!([schema,"native","training",excess])).unwrap())})
+    .to_string();
+    assert!(matches!(
+        session.change_workbench(
+            &id,
+            &training,
+            &root,
+            &rev(&stored),
+            token(&stored).as_deref(),
+            WorkbenchChange::Import { archive }
+        ),
+        Err(SessionError::StorageLimit)
+    ));
+    assert_eq!(read(&session, &id, &training), stored);
+    let contingency = read(&session, &id, &a);
+    assert!(matches!(
+        save(
+            &session,
+            &id,
+            &a,
+            &contingency,
+            "foreign",
+            json!({"absentIds":["other:42"],"strategy":"reorganize"})
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    let editor = session
+        .set_context(&id, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(read(&session, &editor, &a)["revision"], base["revision"]);
+    let staged = session
+        .preview_draft(
+            &editor,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid: 50000,
+                field: "attributes.leadership".into(),
+                value: DraftValue::Number(1),
+            }],
+        )
+        .unwrap();
+    let edited = session
+        .apply_draft(&editor, &staged.token)
+        .unwrap()
+        .id
+        .clone();
+    let changed = read(&session, &edited, &a);
+    assert_ne!(changed["revision"], base["revision"]);
+    assert_eq!(changed["raw"], contingency["raw"]);
+    let historical = tempfile::tempdir().unwrap();
+    let historical_root = historical.path().join("artifacts-v1");
+    let raw = contingency["raw"].as_str().unwrap();
+    let schema = "managerhub.football-workbench-archive.v1";
+    let archive = json!({"schema":schema,"storage":"native","kind":"contingency","raw":raw,
+        "sha256":hash(&serde_json::to_vec(&json!([schema,"native","contingency",raw])).unwrap())})
+    .to_string();
+    let imported = json!(
+        session
+            .change_workbench(
+                &edited,
+                &a,
+                &historical_root,
+                &rev(&changed),
+                None,
+                WorkbenchChange::Import { archive }
+            )
+            .unwrap()
+    );
+    assert_eq!(imported["revision"], changed["revision"]);
+    assert_eq!(imported["raw"], contingency["raw"]);
+    assert!(matches!(
+        save(
+            &session,
+            &edited,
+            &a,
+            &contingency,
+            "old-revision",
+            values[0].1.clone()
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+    let undone = session
+        .draft_action(&edited, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(read(&session, &undone, &a)["revision"], base["revision"]);
+    let private = session
+        .preview_draft(
+            &undone,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid: 50000,
+                field: "actualCa".into(),
+                value: DraftValue::Number(131),
+            }],
+        )
+        .unwrap();
+    let private_id = session
+        .apply_draft(&undone, &private.token)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        read(&session, &private_id, &a)["revision"],
+        base["revision"]
+    );
+    assert_eq!(read(&session, &private_id, &a)["raw"], contingency["raw"]);
+    let mut restarted = SelectionSession::default();
+    let new = restarted
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let new = restarted
+        .set_context(&new, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let previous = read(&restarted, &new, &training);
+    assert_eq!(previous["raw"], stored["raw"]);
+    let removed = json!(
+        restarted
+            .change_workbench(
+                &new,
+                &training,
+                &root,
+                &rev(&previous),
+                token(&previous).as_deref(),
+                WorkbenchChange::Remove {
+                    record_id: "first".into()
+                }
+            )
+            .unwrap()
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(removed["raw"].as_str().unwrap()).unwrap()["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        11
+    );
+    let damaged = root.join(format!(
+        "workbench-{}-training.json",
+        previous["scope"].as_str().unwrap()
+    ));
+    fs::write(&damaged, b"damaged").unwrap();
+    assert!(restarted.read_workbench(&new, &training, &root).is_err());
+    assert!(save(&restarted, &new, &training, &removed, "new", json!(9)).is_err());
+    assert_eq!(fs::read(&damaged).unwrap(), b"damaged");
+    let other = restarted
+        .set_context(&new, ReadMode::Realism, Some(9029))
+        .unwrap()
+        .id
+        .clone();
+    let other_request: WorkbenchRequest = serde_json::from_value(json!({
+        "kind":"training","active":"A","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[]}
+    })).unwrap();
+    let other_snapshot = read(&restarted, &other, &other_request);
+    assert_ne!(other_snapshot["scope"], base["scope"]);
+    assert_eq!(other_snapshot["raw"], Value::Null);
+    let all = restarted
+        .set_context(&other, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        restarted.read_workbench(&all, &a, &root),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(hash(&fs::read(path).unwrap()), original);
+}

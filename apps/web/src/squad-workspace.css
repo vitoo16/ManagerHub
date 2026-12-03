@@ -113,6 +113,9 @@
 .saved-workbench-choice{flex:1 1 100%;min-width:0}
 .saved-workbench-choice select{width:100%;min-width:0;text-overflow:ellipsis}
 .saved-workbench-summary{flex-basis:100%;min-width:0}
+.squad-plan-library__archive{flex-basis:100%;min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;display:grid;gap:8px}
+.squad-plan-library__archive-list{margin:0;padding-inline-start:20px;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.squad-plan-library__archive p{margin:0;font-size:12px;line-height:1.5;color:var(--text-sub)}
 .squad-plan-library__notice{flex-basis:100%;margin:0;color:var(--text-sub);font-size:12px;line-height:1.5}
 @media(max-width:600px){
   .squad-plan-library{padding:14px}

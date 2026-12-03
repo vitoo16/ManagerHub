@@ -1,4 +1,9 @@
 mod artifacts;
+mod workbench;
+mod workbench_legacy;
+pub use workbench::{
+    WorkbenchChange, WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot,
+};
 pub mod file_export;
 pub mod historical_library;
 mod historical_validation;

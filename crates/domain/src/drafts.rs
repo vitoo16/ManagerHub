@@ -212,6 +212,9 @@ impl DraftBook {
     pub fn get(&self, key: DraftKey) -> Option<&DraftValue> {
         self.overlay.get(&key).map(|value| &value.value)
     }
+    pub fn current_changes(&self) -> impl Iterator<Item = &DraftFieldChange> {
+        self.overlay.values()
+    }
     pub fn changes(&self, offset: usize, limit: usize) -> Option<Vec<DraftFieldChange>> {
         (limit > 0 && limit <= MAX_CHANGE_PAGE && offset <= self.overlay.len()).then(|| {
             self.overlay

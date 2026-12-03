@@ -20,7 +20,7 @@ const NUMBERS = [
 const NOTES = [['intention', 'Intended approach'], ['observation', 'Observed match notes'], ['nextAdjustment', 'Next adjustment']] as const;
 
 type Props={readonly plan:SquadPlanConfig;readonly active:SquadPlanKey;readonly solution:SquadSolution|null}&
-  ({readonly dataset:PlayerDataset;readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean});
+  ({readonly dataset:PlayerDataset;readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly binding?:GetFootballWorkbenchBinding;readonly visible:boolean});
 export function MatchReviewPanel(props:Props) {
   const {plan,active,solution}=props;
   const dataset='dataset' in props?props.dataset:null;
@@ -53,7 +53,7 @@ export function MatchReviewPanel(props:Props) {
       if (!report) return;
       void exportReport(() => createMatchReviewCsv(report), matchReviewFilename(report.fileName));
     }}>{t('Export match review as CSV')}</Button>
-    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="review" value={draft} canSave={report !== null}
+    {props.binding&&<SavedWorkbenchControls binding={props.binding} kind="review" value={draft} canSave={report !== null}
       onRestore={setDraft} describe={value => value.matchDate + ' · ' + value.opponent}
       renderSummary={records => <MatchReviewSummary records={records}/>}/>}
     {exportError && <p role="alert">{t(exportError)}</p>}

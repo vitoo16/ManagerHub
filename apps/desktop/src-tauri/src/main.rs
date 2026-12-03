@@ -4,7 +4,8 @@ use managerhub_save_session::{
     ArtifactArchiveReview, ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity,
     DraftFields, DraftInput, DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget,
     Selection, SelectionSession, SessionAbilityBudget, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionPersonPage, SessionRoleFits, open_language_path,
+    SessionIdentityPage, SessionPersonPage, SessionRoleFits, WorkbenchChange,
+    WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, open_language_path,
     open_selected_path_with_identity, validate_expected_sha256,
 };
 use managerhub_save_session::{
@@ -572,6 +573,58 @@ fn artifact_root(app: &AppHandle) -> Result<PathBuf, SessionError> {
 }
 
 #[tauri::command]
+async fn read_native_workbench(
+    app: AppHandle,
+    id: String,
+    request: WorkbenchRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<WorkbenchSnapshot, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.read_workbench(&id, &request, &root)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_native_workbench_legacy_binding(
+    app: AppHandle,
+    id: String,
+    request: WorkbenchRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<WorkbenchLegacyBinding, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.workbench_legacy_binding(&id, &request, &root)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn change_native_workbench(
+    app: AppHandle,
+    id: String,
+    request: WorkbenchRequest,
+    expected_revision: String,
+    expected_token: Option<String>,
+    change: WorkbenchChange,
+    state: State<'_, Arc<Picker>>,
+) -> Result<WorkbenchSnapshot, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.change_workbench(
+            &id,
+            &request,
+            &root,
+            &expected_revision,
+            expected_token.as_deref(),
+            change,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 async fn read_native_artifact(
     app: AppHandle,
     id: String,
@@ -1052,6 +1105,9 @@ fn main() {
             commit_native_historical_snapshot,
             abort_native_historical_snapshot,
             remove_native_historical_snapshot,
+            read_native_workbench,
+            read_native_workbench_legacy_binding,
+            change_native_workbench,
             read_native_artifact,
             write_native_artifact,
             forget_native_artifact,

@@ -9,7 +9,7 @@ import { useNativeMatchday } from '../native-desktop/useNativeMatchday';
 import NativeScoutStatus from '../native-desktop/NativeScoutStatus';
 
 type Props={readonly solution:SquadSolution|null}&
-  ({readonly roster:readonly PlayerExport[];readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly visible:boolean;readonly plan:SquadPlanConfig});
+  ({readonly roster:readonly PlayerExport[];readonly binding:GetFootballWorkbenchBinding}|{readonly native:NativeSourceSelection;readonly binding?:GetFootballWorkbenchBinding;readonly visible:boolean;readonly plan:SquadPlanConfig});
 export function LeadershipPanel(props:Props) {
   const {solution}=props;
   const roster='roster' in props?props.roster:undefined;
@@ -40,7 +40,7 @@ export function LeadershipPanel(props:Props) {
       </select></label>
     </div>
     <Button type="button" disabled={!captain && !vice} onClick={() => { setCaptain(''); setVice(''); }}>{t('Reset recommendations')}</Button>
-    {'binding' in props&&<SavedWorkbenchControls binding={props.binding} kind="leadership" value={{ captainId: currentCaptain, viceId: currentVice }}
+    {props.binding&&<SavedWorkbenchControls binding={props.binding} kind="leadership" value={{ captainId: currentCaptain, viceId: currentVice }}
       canSave={report.candidates.length > 0} onRestore={value => { setCaptain(value.captainId); setVice(value.viceId); }}/>}
     <p>{t('Missing leadership inputs')}: {report.missing}</p>
     <div className="editor-diff-wrap" tabIndex={0} role="region" aria-label={t('Leadership candidates')}><table className="compare-table matchday-leadership-table" aria-label={t('Leadership candidates')}>

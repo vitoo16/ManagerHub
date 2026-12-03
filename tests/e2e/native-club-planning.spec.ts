@@ -1,3 +1,4 @@
+import { createWorkbenchOracle, saveWorkbench, restoreWorkbench } from './helpers/native-workbench';
 import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { buildSyntheticFm2013Save } from '../../packages/domain/src/fm2013-offline/synthetic';
@@ -25,8 +26,10 @@ test('native club planning shares read-only session, rejects stale transfer resu
   let slowCompleted=false;
   const profileQueries:number[]=[];
   const peopleQueries:string[]=[];
+  const workbench=createWorkbenchOracle(sourceId);
   await page.exposeFunction('__mhPlanningOracle', async (command:string,args:{plans?:SquadPlanConfig[];request?:ClubPlanningRequest;uid?:number;kind?:string;target?:unknown;offset?:number;query?:{search:string;clubUid:number|null}},context:{id:string;mode:string;clubUid:number})=>{
     const members=roster.filter(p=>players.find(row=>p.id.endsWith(':'+row.uid))!.clubUid===context.clubUid);
+    if(command==='read_native_workbench'||command==='change_native_workbench')return workbench(command,args,context,members);
     if(command==='query_native_squad'){
       const solutions=args.plans!.map(plan=>optimizeSquad(members,plan.formation,plan));
       return {...context,total:members.length,unknownPositions:members.filter(p=>declaredPositions(p.position).size===0).length,
@@ -105,7 +108,7 @@ test('native club planning shares read-only session, rejects stale transfer resu
         if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
-        if(['query_native_squad','query_native_club_planning','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
+        if(['read_native_workbench','change_native_workbench','query_native_squad','query_native_club_planning','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
           if(args.id!==selected.id)throw 'stale_selection';
           return await (window as unknown as {__mhPlanningOracle:(command:string,args:object,context:object)=>Promise<unknown>})
             .__mhPlanningOracle(command,args,{id:selected.id,mode:selected.context.mode,clubUid:club.uid});
@@ -153,16 +156,21 @@ test('native club planning shares read-only session, rejects stale transfer resu
   const youthAxe=await new AxeBuilder({page}).include('.squad-section-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(youthAxe.violations.map(v=>v.id)).toEqual([]);
   await planning.getByRole('tab',{name:'Succession and club strategy'}).click();
-  await panel.getByLabel('Planning horizon (years)').selectOption('5');
+  await panel.getByRole('combobox',{name:'Planning horizon (years)',exact:true}).selectOption('5');
   const summary=panel.getByLabel('Continuity summary');
   await expect(summary).toBeVisible();
   await expect(panel.getByRole('status').filter({hasText:'Starting eleven incomplete'})).toBeVisible();
-  await panel.getByLabel('Planning horizon (years)').selectOption('1');
+  await panel.getByRole('combobox',{name:'Planning horizon (years)',exact:true}).selectOption('1');
   await expect(panel.getByRole('table',{name:'Succession map'}).getByRole('row')).toHaveCount(12);
   await expect(summary).toContainText('2013');
   await panel.getByLabel('Weekly wage ceiling per player (£)').fill('0');
   await expect(panel.getByRole('status').filter({hasText:'Starting eleven incomplete'})).toBeVisible();
   await expect.poll(()=>requests.some(r=>r.kind==='continuity'&&r.criteria.maximumWeeklyWageGbp===0)).toBeTruthy();
+  await saveWorkbench(panel);
+  await panel.getByRole('combobox',{name:'Planning horizon (years)',exact:true}).selectOption('5');
+  await restoreWorkbench(panel);
+  await expect(panel.getByRole('combobox',{name:'Planning horizon (years)',exact:true})).toHaveValue('1');
+  expect(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('mh.football-workbench.')))).toBe(false);
   await panel.screenshot({path:testInfo.outputPath('native-succession-dark-en.png')});
   const successionAxe=await new AxeBuilder({page}).include('.squad-section-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(successionAxe.violations.map(v=>v.id)).toEqual([]);

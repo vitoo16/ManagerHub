@@ -1,0 +1,589 @@
+//! Source/plan/revision-bound local manager assumptions, never decoded match facts.
+use super::{
+    DraftEntity, MatchdayPlanKey, ReadMode, SelectionSession, SessionError,
+    artifacts::{lock_catalogue, persist_record, read_record, timestamp},
+};
+use managerhub_domain::{
+    calendar::calendar_day,
+    club_strategy::ContinuityCriteria,
+    matchday::{MAX_ABSENCES, Strategy},
+    squad::Plan,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+const SCHEMA: &str = "managerhub.football-workbench.v1";
+const MAX_CHARS: usize = 96_000;
+const MAX_BYTES: usize = 288_000;
+const MAX_RECORDS: usize = 12;
+const ARCHIVE_SCHEMA: &str = "managerhub.football-workbench-archive.v1";
+const MAX_ARCHIVE_BYTES: usize = 600_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkbenchKind {
+    Contingency,
+    Leadership,
+    Training,
+    Continuity,
+    Review,
+}
+impl WorkbenchKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Contingency => "contingency",
+            Self::Leadership => "leadership",
+            Self::Training => "training",
+            Self::Continuity => "continuity",
+            Self::Review => "review",
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkbenchRequest {
+    pub kind: WorkbenchKind,
+    pub active: MatchdayPlanKey,
+    pub plan: Plan,
+}
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "action",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum WorkbenchChange {
+    Save {
+        record_id: String,
+        saved_at: String,
+        value: Value,
+    },
+    Remove {
+        record_id: String,
+    },
+    Import {
+        archive: String,
+    },
+    ImportLegacy {
+        archive: String,
+        expected_legacy_revision: String,
+    },
+}
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Record {
+    id: String,
+    saved_at: String,
+    revision: String,
+    value: Value,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Library {
+    schema: String,
+    scope: String,
+    kind: WorkbenchKind,
+    records: Vec<Record>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    schema: String,
+    storage: String,
+    kind: WorkbenchKind,
+    raw: String,
+    sha256: String,
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchSnapshot {
+    id: String,
+    scope: String,
+    revision: String,
+    starter_ids: BTreeSet<String>,
+    lineup: BTreeMap<String, String>,
+    leader_ids: BTreeSet<String>,
+    raw: Option<String>,
+    token: Option<String>,
+}
+/// Proof for explicit Browser migration only. No roster, attributes or hidden fields cross IPC.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchLegacyBinding {
+    id: String,
+    scope: String,
+    revision: String,
+    legacy_scope: String,
+    legacy_revision: String,
+}
+#[derive(Clone)]
+struct Binding {
+    scope: String,
+    revision: String,
+    starters: BTreeSet<String>,
+    lineup: BTreeMap<String, String>,
+    leaders: BTreeSet<String>,
+    club: i32,
+    path: PathBuf,
+}
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>, SessionError> {
+    serde_json::to_vec(value).map_err(|_| SessionError::InvalidQuery)
+}
+fn hex_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn record_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 80
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+fn exact<T: DeserializeOwned>(value: &Value, keys: &[&str]) -> Option<T> {
+    let fields = value.as_object()?;
+    if fields.len() != keys.len() || keys.iter().any(|key| !fields.contains_key(*key)) {
+        return None;
+    }
+    serde_json::from_value(value.clone()).ok()
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Contingency {
+    absent_ids: Vec<String>,
+    #[serde(rename = "strategy")]
+    _strategy: Strategy,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Leadership {
+    captain_id: String,
+    vice_id: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Review {
+    opponent: String,
+    match_date: String,
+    goals_for: Option<u8>,
+    goals_against: Option<u8>,
+    shots_for: Option<u16>,
+    shots_against: Option<u16>,
+    possession: Option<u8>,
+    intention: String,
+    observation: String,
+    next_adjustment: String,
+}
+fn js_trim(s: &str) -> &str {
+    s.trim_matches(|c: char| matches!(c, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'))
+}
+fn valid_review(value: &Value) -> bool {
+    let Some(r) = exact::<Review>(
+        value,
+        &[
+            "opponent",
+            "matchDate",
+            "goalsFor",
+            "goalsAgainst",
+            "shotsFor",
+            "shotsAgainst",
+            "possession",
+            "intention",
+            "observation",
+            "nextAdjustment",
+        ],
+    ) else {
+        return false;
+    };
+    !r.opponent.is_empty()
+        && r.opponent.encode_utf16().count() <= 120
+        && js_trim(&r.opponent) == r.opponent
+        && calendar_day(&r.match_date).is_some()
+        && r.goals_for.is_none_or(|n| n <= 99)
+        && r.goals_against.is_none_or(|n| n <= 99)
+        && r.goals_for.is_some() == r.goals_against.is_some()
+        && r.shots_for.is_none_or(|n| n <= 999)
+        && r.shots_against.is_none_or(|n| n <= 999)
+        && r.possession.is_none_or(|n| n <= 100)
+        && [&r.intention, &r.observation, &r.next_adjustment]
+            .iter()
+            .all(|s| s.encode_utf16().count() <= 2000 && js_trim(s) == s.as_str())
+        && (r.goals_for.is_some()
+            || r.shots_for.is_some()
+            || r.shots_against.is_some()
+            || r.possession.is_some()
+            || !r.observation.is_empty())
+}
+impl SelectionSession {
+    fn workbench_binding(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+    ) -> Result<Binding, SessionError> {
+        let active = self.active(id)?;
+        let club = active
+            .selection
+            .context
+            .managed_club
+            .as_ref()
+            .ok_or(SessionError::InvalidQuery)?
+            .uid;
+        active.validate_club_plan(club, &request.plan)?;
+        let (_, _, mut solutions) =
+            active.evaluate_plans(Some(club), std::slice::from_ref(&request.plan), &[])?;
+        let solution = solutions
+            .pop()
+            .filter(|s| s.complete && s.lineup.len() == 11)
+            .ok_or(SessionError::InvalidQuery)?;
+        let starters: BTreeSet<_> = solution
+            .lineup
+            .iter()
+            .map(|r| r.player_id.clone())
+            .collect();
+        if starters.len() != 11 {
+            return Err(SessionError::InvalidQuery);
+        }
+        let mut leaders = BTreeSet::new();
+        for player in &starters {
+            let uid = active
+                .club_player_uid(club, player)
+                .ok_or(SessionError::InvalidQuery)?;
+            let football = active.football(uid).ok_or(SessionError::InvalidQuery)?;
+            if ["leadership", "teamwork"].iter().all(|key| {
+                football
+                    .attribute(key)
+                    .is_some_and(|v| (1..=20).contains(&v))
+            }) {
+                leaders.insert(player.clone());
+            }
+        }
+        let scope = digest(&json_bytes(&(
+            "managerhub.native-workbench.scope.v1",
+            &active.selection.source.sha256,
+            club,
+            request.active,
+        ))?);
+        let mut plan = request.plan.clone();
+        plan.excluded_player_ids.sort();
+        let lineup: BTreeMap<_, _> = solution
+            .lineup
+            .iter()
+            .map(|r| (r.slot.id.clone(), r.player_id.clone()))
+            .collect();
+        if lineup.len() != 11 {
+            return Err(SessionError::InvalidQuery);
+        }
+        let mut hash = Sha256::new();
+        hash.update(json_bytes(&(
+            "managerhub.native-workbench.revision.v1",
+            &scope,
+            plan,
+            &lineup,
+        ))?);
+        if active.selection.context.mode == ReadMode::Editor {
+            for change in active.drafts.current_changes() {
+                let key = change.key;
+                if key.kind == DraftEntity::Player
+                    && (key.field.starts_with("attributes.")
+                        || key.field.starts_with("positions.")
+                        || matches!(key.field, "weeklyWageGbp" | "contractExpiresAt"))
+                    && active
+                        .index
+                        .public_football(key.uid)
+                        .is_some_and(|p| p.identity.club_uid == Some(club))
+                {
+                    hash.update(json_bytes(change)?);
+                    hash.update(b"\n");
+                }
+            }
+        }
+        let revision = format!("{:x}", hash.finalize());
+        let path = root.join(format!("workbench-{}-{}.json", scope, request.kind.name()));
+        Ok(Binding {
+            scope,
+            revision,
+            starters,
+            lineup,
+            leaders,
+            club,
+            path,
+        })
+    }
+    fn validate_workbench(
+        &self,
+        id: &str,
+        kind: WorkbenchKind,
+        binding: &Binding,
+        library: &Library,
+    ) -> Result<(), SessionError> {
+        if library.schema != SCHEMA
+            || library.scope != binding.scope
+            || library.kind != kind
+            || library.records.len() > MAX_RECORDS
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let active = self.active(id)?;
+        let mut ids = BTreeSet::new();
+        for r in &library.records {
+            let current = r.revision == binding.revision;
+            if !record_id(&r.id)
+                || !ids.insert(&r.id)
+                || !timestamp(&r.saved_at)
+                || !hex_digest(&r.revision)
+            {
+                return Err(SessionError::InvalidQuery);
+            }
+            let member = |id: &str| active.club_player_uid(binding.club, id).is_some();
+            let valid = match kind {
+                WorkbenchKind::Contingency => {
+                    exact::<Contingency>(&r.value, &["absentIds", "strategy"]).is_some_and(|p| {
+                        p.absent_ids.len() <= MAX_ABSENCES
+                            && p.absent_ids.iter().collect::<BTreeSet<_>>().len()
+                                == p.absent_ids.len()
+                            && p.absent_ids
+                                .iter()
+                                .all(|id| member(id) && (!current || binding.starters.contains(id)))
+                    })
+                }
+                WorkbenchKind::Leadership => {
+                    exact::<Leadership>(&r.value, &["captainId", "viceId"]).is_some_and(|p| {
+                        (p.vice_id.is_empty() || p.vice_id != p.captain_id)
+                            && [&p.captain_id, &p.vice_id].iter().all(|id| {
+                                id.is_empty()
+                                    || (member(id) && (!current || binding.leaders.contains(*id)))
+                            })
+                    })
+                }
+                WorkbenchKind::Training => r.value.as_u64().is_some_and(|n| (1..=20).contains(&n)),
+                WorkbenchKind::Continuity => exact::<ContinuityCriteria>(
+                    &r.value,
+                    &[
+                        "years",
+                        "maxAge",
+                        "maximumWeeklyWageGbp",
+                        "minimumAverageFit",
+                    ],
+                )
+                .is_some_and(ContinuityCriteria::valid),
+                WorkbenchKind::Review => valid_review(&r.value),
+            };
+            if !valid {
+                return Err(SessionError::InvalidQuery);
+            }
+        }
+        Ok(())
+    }
+    fn read_workbench_library(
+        &self,
+        id: &str,
+        kind: WorkbenchKind,
+        binding: &Binding,
+        root: &Path,
+    ) -> Result<(Library, Option<String>), SessionError> {
+        let raw = read_record(root, &binding.path, MAX_BYTES)?;
+        let library = match &raw {
+            Some(raw) if raw.encode_utf16().count() <= MAX_CHARS => {
+                serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?
+            }
+            Some(_) => return Err(SessionError::InvalidQuery),
+            None => Library {
+                schema: SCHEMA.to_owned(),
+                scope: binding.scope.clone(),
+                kind,
+                records: Vec::new(),
+            },
+        };
+        self.validate_workbench(id, kind, binding, &library)?;
+        Ok((library, raw))
+    }
+    pub fn read_workbench(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+    ) -> Result<WorkbenchSnapshot, SessionError> {
+        let binding = self.workbench_binding(id, request, root)?;
+        let (_, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
+        Ok(snapshot(id, binding, raw))
+    }
+    pub fn workbench_legacy_binding(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+    ) -> Result<WorkbenchLegacyBinding, SessionError> {
+        let binding = self.workbench_binding(id, request, root)?;
+        let (legacy_scope, legacy_revision) =
+            self.active(id)?
+                .legacy_workbench_revision(binding.club, request, &binding.lineup)?;
+        Ok(WorkbenchLegacyBinding {
+            id: id.to_owned(),
+            scope: binding.scope,
+            revision: binding.revision,
+            legacy_scope,
+            legacy_revision,
+        })
+    }
+
+    pub fn change_workbench(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        expected_revision: &str,
+        expected_token: Option<&str>,
+        change: WorkbenchChange,
+    ) -> Result<WorkbenchSnapshot, SessionError> {
+        let binding = self.workbench_binding(id, request, root)?;
+        if binding.revision != expected_revision {
+            return Err(SessionError::StorageConflict);
+        }
+        let _lock = lock_catalogue(root, "workbench.lock")?;
+        let (mut library, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
+        if raw.as_ref().map(|s| digest(s.as_bytes())).as_deref() != expected_token {
+            return Err(SessionError::StorageConflict);
+        }
+        match change {
+            WorkbenchChange::Save {
+                record_id,
+                saved_at,
+                value,
+            } => {
+                if library.records.len() >= MAX_RECORDS {
+                    return Err(SessionError::StorageLimit);
+                }
+                library.records.insert(
+                    0,
+                    Record {
+                        id: record_id,
+                        saved_at,
+                        revision: binding.revision.clone(),
+                        value,
+                    },
+                );
+            }
+            WorkbenchChange::Remove { record_id } => {
+                let i = library
+                    .records
+                    .iter()
+                    .position(|record| record.id == record_id)
+                    .ok_or(SessionError::InvalidQuery)?;
+                library.records.remove(i);
+            }
+            WorkbenchChange::Import { archive } => {
+                let incoming = decode_archive(&archive, "native", request.kind)?;
+                self.validate_workbench(id, request.kind, &binding, &incoming)?;
+                if merge_records(&mut library, incoming.records)? == 0 {
+                    return Ok(snapshot(id, binding, raw));
+                }
+            }
+            WorkbenchChange::ImportLegacy {
+                archive,
+                expected_legacy_revision,
+            } => {
+                let (scope, revision) = self.active(id)?.legacy_workbench_revision(
+                    binding.club,
+                    request,
+                    &binding.lineup,
+                )?;
+                if revision != expected_legacy_revision {
+                    return Err(SessionError::StorageConflict);
+                }
+                let legacy_binding = Binding {
+                    scope,
+                    revision: revision.clone(),
+                    ..binding.clone()
+                };
+                let incoming = decode_archive(&archive, "browser", request.kind)?;
+                self.validate_workbench(id, request.kind, &legacy_binding, &incoming)?;
+                // The old Browser record remains intact; only exact current-revision records are copied.
+                let records = incoming
+                    .records
+                    .into_iter()
+                    .filter(|record| record.revision == revision)
+                    .map(|record| Record {
+                        revision: binding.revision.clone(),
+                        ..record
+                    });
+                if merge_records(&mut library, records)? == 0 {
+                    return Ok(snapshot(id, binding, raw));
+                }
+            }
+        }
+        self.validate_workbench(id, request.kind, &binding, &library)?;
+        let next = serde_json::to_string(&library).map_err(|_| SessionError::InvalidQuery)?;
+        if next.len() > MAX_BYTES || next.encode_utf16().count() > MAX_CHARS {
+            return Err(SessionError::StorageLimit);
+        }
+        persist_record(root, &binding.path, &next, false)?;
+        Ok(snapshot(id, binding, Some(next)))
+    }
+}
+fn decode_archive(
+    encoded: &str,
+    storage: &str,
+    kind: WorkbenchKind,
+) -> Result<Library, SessionError> {
+    if encoded.is_empty() || encoded.len() > MAX_ARCHIVE_BYTES {
+        return Err(SessionError::StorageLimit);
+    }
+    let archive: Archive = serde_json::from_str(encoded).map_err(|_| SessionError::InvalidQuery)?;
+    if archive.schema != ARCHIVE_SCHEMA
+        || archive.storage != storage
+        || archive.kind != kind
+        || archive.raw.len() > MAX_BYTES
+        || archive.raw.encode_utf16().count() > MAX_CHARS
+        || archive.sha256 != digest(&json_bytes(&(ARCHIVE_SCHEMA, storage, kind, &archive.raw))?)
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)
+}
+
+fn merge_records(
+    library: &mut Library,
+    incoming: impl IntoIterator<Item = Record>,
+) -> Result<usize, SessionError> {
+    let mut added = 0;
+    for record in incoming {
+        if let Some(existing) = library.records.iter().find(|old| old.id == record.id) {
+            if existing != &record {
+                return Err(SessionError::StorageConflict);
+            }
+        } else {
+            if library.records.len() >= MAX_RECORDS {
+                return Err(SessionError::StorageLimit);
+            }
+            library.records.push(record);
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
+fn snapshot(id: &str, binding: Binding, raw: Option<String>) -> WorkbenchSnapshot {
+    let token = raw.as_ref().map(|s| digest(s.as_bytes()));
+    WorkbenchSnapshot {
+        id: id.to_owned(),
+        scope: binding.scope,
+        revision: binding.revision,
+        starter_ids: binding.starters,
+        lineup: binding.lineup,
+        leader_ids: binding.leaders,
+        raw,
+        token,
+    }
+}

@@ -27,7 +27,7 @@ export default function MatchdayWorkspace(props:Props) {
   const {plan,active,solution,onOpenPlayer}=props;
   const web='dataset' in props?props:null;
   const native='native' in props?props.native:null;
-  const binding=useFootballWorkbenchBinding(web?.dataset??null,plan,active,solution);
+  const binding=useFootballWorkbenchBinding(web?.dataset??null,plan,active,solution,native);
   const visible='visible' in props?props.visible:true;
   const {t}=useTranslation();
   const id=useId();
@@ -40,11 +40,11 @@ export default function MatchdayWorkspace(props:Props) {
     <h3>{t('Matchday Manager')} · {t('Plan')} {active}</h3>
     <SectionTabs<Section> id={id} label={t('Matchday sections')} items={displaySections.map(item=>({...item,label:t(item.label)}))} active={section} onChange={changeSection}/>
     <div role="tabpanel" id={id+'-panel'} aria-labelledby={id+'-tab-'+section}>
-      <div hidden={section!=='contingency'}>{native?<MatchdayContingency native={native} visible={shown('contingency')} plan={plan} solution={solution}/>:web&&binding&&<MatchdayContingency binding={binding} roster={web.dataset.players} plan={plan} solution={solution}/>}</div>
-      {visited.has('leadership')&&<div hidden={section!=='leadership'}>{native?<LeadershipPanel native={native} visible={shown('leadership')} plan={plan} solution={solution}/>:web&&binding&&<LeadershipPanel binding={binding} roster={web.dataset.players} solution={solution}/>}</div>}
+      <div hidden={section!=='contingency'}>{native?<MatchdayContingency binding={binding??undefined} native={native} visible={shown('contingency')} plan={plan} solution={solution}/>:web&&binding&&<MatchdayContingency binding={binding} roster={web.dataset.players} plan={plan} solution={solution}/>}</div>
+      {visited.has('leadership')&&<div hidden={section!=='leadership'}>{native?<LeadershipPanel binding={binding??undefined} native={native} visible={shown('leadership')} plan={plan} solution={solution}/>:web&&binding&&<LeadershipPanel binding={binding} roster={web.dataset.players} solution={solution}/>}</div>}
       {visited.has('opposition')&&<div hidden={section!=='opposition'}>{native?<OppositionDossier native={native} visible={shown('opposition')} formation={plan.formation}/>:web&&<OppositionDossier database={web.database} clubUid={web.dataset.clubFilterUid??null} formation={plan.formation}/>}</div>}
-      {visited.has('training')&&<div hidden={section!=='training'}>{native?<TrainingFocusPanel native={native} visible={shown('training')} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer}/>:web&&binding&&<TrainingFocusPanel binding={binding} roster={web.dataset.players} solution={solution} onOpenPlayer={onOpenPlayer}/>}</div>}
-      {visited.has('review')&&<div hidden={section!=='review'}>{native?<MatchReviewPanel native={native} visible={shown('review')} plan={plan} active={active} solution={solution}/>:web&&binding&&<MatchReviewPanel binding={binding} dataset={web.dataset} plan={plan} active={active} solution={solution}/>}</div>}
+      {visited.has('training')&&<div hidden={section!=='training'}>{native?<TrainingFocusPanel binding={binding??undefined} native={native} visible={shown('training')} plan={plan} solution={solution} onOpenPlayer={onOpenPlayer}/>:web&&binding&&<TrainingFocusPanel binding={binding} roster={web.dataset.players} solution={solution} onOpenPlayer={onOpenPlayer}/>}</div>}
+      {visited.has('review')&&<div hidden={section!=='review'}>{native?<MatchReviewPanel binding={binding??undefined} native={native} visible={shown('review')} plan={plan} active={active} solution={solution}/>:web&&binding&&<MatchReviewPanel binding={binding} dataset={web.dataset} plan={plan} active={active} solution={solution}/>}</div>}
     </div>
   </Surface>;
 }
