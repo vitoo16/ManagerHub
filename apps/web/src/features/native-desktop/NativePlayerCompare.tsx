@@ -52,7 +52,7 @@ export default function NativePlayerCompare({selection,primary}: {
   return <Surface className="scout-panel native-compare-active" role="region" aria-label={t('Head-to-head analysis')}>
     <div className="scout-panel__title">{t('Head-to-head analysis')} <span>{t('Same native save · Observed attributes only')}</span></div>
     <p className="module-disclaimer">{t('Compare observed attributes and product-authored role-fit estimates. Game CA/PA, transfer value, actual positional familiarity and scouting certainty are not part of this comparison.')}</p>
-    {selection.context.mode==='editor'&&<p className="module-disclaimer">{t('Comparison uses staged attributes in Editor mode. No game data is written.')}</p>}
+    {selection.context.mode==='editor'&&<p className="module-disclaimer">{t('Attribute comparison uses original source values; Role Fit uses staged Editor attributes.')}</p>}
     <div className="compare-selector">
       <label htmlFor={id+'-search'}>{t('Search name or UID')}</label>
       <input id={id+'-search'} type="search" maxLength={128} value={query} onChange={event=>setQuery(event.currentTarget.value)}/>

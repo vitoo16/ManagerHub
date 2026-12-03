@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import { parseRows,parsePlayerExport } from './player-import';
-import {scoreRole,ROLE_PROFILES,analyzeRoles,attributeStrengthIndex} from './player-analysis';
+import {scoreRole,ROLE_PROFILES,analyzeRoles,attributeStrengthIndex,attributeGroupSummary,getAttributeInsights} from './player-analysis';
 
 const all = [
   'Name;Position;Age;Club;Passing;Vision;Decisions;First Touch;Technique;Composure;Teamwork;Positioning;Tackling;Pace;Stamina;Work Rate',
@@ -56,5 +56,26 @@ describe('role and ability estimates are explainable, not game CA',()=>{
     expect(p.evidence.length).toBeGreaterThan(0);
     expect(p.coverage).toBeGreaterThan(0.65);
     expect(p.id).toBe('advanced-playmaker');
+  });
+});
+
+describe('observed attribute reports',()=>{
+  it('excludes unrecognized keys and non-exact values from every summary',()=>{
+    const player={attributes:{passing:18,corners:2,finishing:0,crossing:21,dribbling:10.5,stamina:15,unexpected:20}};
+    expect(attributeStrengthIndex(player)).toEqual({index:null,observed:3});
+    expect(attributeGroupSummary(player)).toEqual([
+      {name:'Technical',score:10,observed:2},
+      {name:'Mental',score:null,observed:0},
+      {name:'Physical',score:15,observed:1},
+      {name:'Goalkeeping',score:null,observed:0}
+    ]);
+    expect(getAttributeInsights(player).strongest.map(x=>[x.key,x.value])).toEqual([['passing',18],['stamina',15],['corners',2]]);
+    expect(getAttributeInsights(player).weakest.map(x=>[x.key,x.value])).toEqual([['corners',2],['stamina',15],['passing',18]]);
+  });
+  it('does not invent a mean or extremes for an empty profile',()=>{
+    const player={attributes:{}};
+    expect(attributeGroupSummary(player).every(group=>group.score===null&&group.observed===0)).toBe(true);
+    expect(getAttributeInsights(player)).toEqual({strongest:[],weakest:[]});
+    expect(attributeStrengthIndex(player)).toEqual({index:null,observed:0});
   });
 });

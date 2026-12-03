@@ -40,9 +40,12 @@ export function analyzeRoles(player:PlayerExport):ScoredRole[] {
     .sort((a,b)=>(b.score??-1)-(a.score??-1)||b.coverage-a.coverage);
 }
 export interface AttributeInsight { readonly key: AttributeKey; readonly label:string;readonly value:number;}
-export function getAttributeInsights(player:PlayerExport): { strongest:AttributeInsight[]; weakest:AttributeInsight[] } {
+function observedAttribute(value:unknown): value is number {
+  return typeof value==='number' && Number.isInteger(value) && value>=1 && value<=20;
+}
+export function getAttributeInsights(player:Pick<PlayerExport,'attributes'>): { strongest:AttributeInsight[]; weakest:AttributeInsight[] } {
   const observations=(Object.entries(player.attributes) as [AttributeKey,number][])
-    .filter(([,value])=>Number.isInteger(value)&&value>=1&&value<=20)
+    .filter(([key,value])=>Object.hasOwn(ATTRIBUTE_LABELS,key)&&observedAttribute(value))
     .map(([key,value])=>({key,label:ATTRIBUTE_LABELS[key],value}));
   return {
     strongest:[...observations].sort((a,b)=>b.value-a.value).slice(0,4),
@@ -53,14 +56,14 @@ export function getAttributeInsights(player:PlayerExport): { strongest:Attribute
  * Generic attributes-only summary, never eCA on the 1–200 scale.
  * No imputation or predicted PA.
  */
-export function attributeStrengthIndex(player:PlayerExport): { index:number|null; observed:number } {
-  const values=Object.values(player.attributes).filter((n):n is number=>typeof n==='number'&&n>=1&&n<=20);
+export function attributeStrengthIndex(player:Pick<PlayerExport,'attributes'>): { index:number|null; observed:number } {
+  const values=Object.entries(player.attributes).filter(([key,value])=>Object.hasOwn(ATTRIBUTE_LABELS,key)&&observedAttribute(value)).map(([,value])=>value);
   return {index:values.length>=8?Math.round(values.reduce((a,b)=>a+(b-1)/19,0)/values.length*100):null,observed:values.length};
 }
 export interface AttributeGroupSummary{readonly name:string;readonly score:number|null;readonly observed:number;}
-export function attributeGroupSummary(player:PlayerExport):AttributeGroupSummary[] {
+export function attributeGroupSummary(player:Pick<PlayerExport,'attributes'>):AttributeGroupSummary[] {
   return Object.entries(ATTRIBUTE_GROUPS).map(([name,keys])=>{
-    const values=keys.map(key=>player.attributes[key]).filter((x):x is number=>typeof x==='number');
+    const values=keys.map(key=>player.attributes[key]).filter(observedAttribute);
     return {name,score:values.length?Math.round(values.reduce((a,b)=>a+b,0)/values.length*10)/10:null,observed:values.length};
   });
 }

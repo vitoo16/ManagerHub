@@ -14,6 +14,7 @@ const players=[
   {uid:1003,rowId:3,name:'Outside Candidate',clubUid:9002,clubName:'River Club',attributes:{...ordinary,passing:12}}
 ];
 const roleRows=players.map(player=>analyzeRoles({attributes:player.attributes}));
+const editorRoleRows=players.map(player=>analyzeRoles({attributes:player.uid===1001?{...player.attributes,passing:4}:player.attributes}));
 const selection:NativeSourceSelection={
   id:'1',sessionId:'1',context:{mode:'realism',managedClub:{uid:9001,name:'Native Athletic',playerCount:2}},
   draftPending:false,draft:null,source:{
@@ -26,8 +27,8 @@ const selection:NativeSourceSelection={
   }
 };
 type Audit={command:string;args:Record<string,unknown>};
-async function installHost(page:Page) {
-  await page.addInitScript(({selection,players,positions,hiddenPlaying,roleRows})=>{
+async function installHost(page:Page,staged=false) {
+  await page.addInitScript(({selection,players,positions,hiddenPlaying,roleRows,editorRoleRows,staged})=>{
     let active:NativeSourceSelection|null=selection;
     let revision=1;
     const audit:Audit[]=[];
@@ -57,7 +58,8 @@ async function installHost(page:Page) {
         if(command==='set_native_context'){
           const mode=args.mode as 'editor'|'realism';
           active={...active,id:String(++revision),context:{mode,managedClub:args.managedClubUid===null?null:selection.context.managedClub},
-            draft:mode==='editor'?{changedFields:0,undoCount:0,redoCount:0,historyTruncated:false}:null};
+            draftPending:mode==='editor'&&staged,
+            draft:mode==='editor'?{changedFields:staged?1:0,undoCount:staged?1:0,redoCount:0,historyTruncated:false}:null};
           return active;
         }
         const id=active.id;const mode=active.context.mode;
@@ -91,12 +93,12 @@ async function installHost(page:Page) {
           if(args.target!==null)throw 'invalid_query';
           const index=players.findIndex(p=>p.uid===args.uid);
           if(index<0)throw 'invalid_query';
-          return {id,uid:args.uid,target:null,roles:roleRows[index]};
+          return {id,uid:args.uid,target:null,roles:(mode==='editor'&&staged?editorRoleRows:roleRows)[index]};
         }
         throw new Error('Unexpected command: '+command);
       }
     }});
-  },{selection,players,positions,hiddenPlaying,roleRows});
+  },{selection,players,positions,hiddenPlaying,roleRows,editorRoleRows,staged});
 }
 async function commands(page:Page):Promise<Audit[]> {
   return page.evaluate(()=>(window as unknown as {__mhWorkbenchAudit:Audit[]}).__mhWorkbenchAudit);
@@ -150,7 +152,7 @@ test('native overview uses only active index metadata, reacts to scope/mode and 
 });
 
 test('native player compare uses bounded same-save queries, discards late detail and clears comparison on mode switch',async({page},testInfo)=>{
-  await installHost(page);
+  await installHost(page,true);
   await page.goto('/');
   await page.locator('.native-career-overview').getByRole('button',{name:'Open Player Lab'}).click();
   const panel=page.locator('.native-save-selection');
@@ -199,8 +201,71 @@ test('native player compare uses bounded same-save queries, discards late detail
   await expect(table).toBeVisible();
   await expect(compare).not.toContainText('187');
   await expect(compare).not.toContainText('199');
-  await expect(compare).toContainText('Comparison uses staged attributes in Editor mode.');
+  await expect(compare).toContainText('Attribute comparison uses original source values; Role Fit uses staged Editor attributes.');
+  await expect(passing.getByRole('cell')).toHaveText(['18','12']);
+  await compare.getByRole('tab',{name:'Role fit'}).click();
+  const stagedRole=editorRoleRows[0]!.find(row=>row.id==='deep-playmaker')!;
+  const originalRole=roleRows[0]!.find(row=>row.id===stagedRole.id)!;
+  expect(stagedRole.score).not.toEqual(originalRole.score);
+  await expect(roles.getByRole('row').filter({hasText:stagedRole.title}).getByRole('cell')).toHaveText([
+    String(stagedRole.score),String(roleRows[2]!.find(row=>row.id===stagedRole.id)!.score)
+  ]);
+
   await panel.getByRole('button',{name:'Realism mode'}).click();
   await expect(compare).toHaveCount(0);
   await expect(panel.getByText('Ability & Reputation',{exact:true})).toHaveCount(0);
+});
+
+test('native player attribute report reuses source detail with bounded views and explicit Editor provenance',async({page},testInfo)=>{
+  await installHost(page,true);
+  await page.goto('/');
+  await page.locator('.native-career-overview').getByRole('button',{name:'Open Player Lab'}).click();
+  const panel=page.locator('.native-save-selection');
+  await panel.getByRole('button',{name:'Primary Player',exact:true}).click();
+  const tab=panel.getByRole('button',{name:'Attributes',exact:true});
+  await expect(tab).toBeVisible();
+  const detailBefore=(await commands(page)).filter(row=>row.command==='query_native_detail');
+  await tab.click();
+  const report=panel.getByRole('region',{name:'Native attribute report'});
+  const summary=report.getByRole('table',{name:'Attribute group summary'});
+  await expect(summary.getByRole('row').filter({hasText:'Technical'}).getByRole('cell')).toHaveText(['10.6','14/14']);
+  await expect(summary.getByRole('row').filter({hasText:'Goalkeeping'}).getByRole('cell')).toHaveText(['10.0','12/12']);
+  await expect(report.locator('.insight-line').filter({hasText:'Passing'}).locator('strong')).toHaveText('18');
+  await expect(report).not.toContainText('187');
+  await expect(report).not.toContainText('199');
+  const scan=()=>new AxeBuilder({page}).include('.native-attribute-report').withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();
+  expect((await scan()).violations).toEqual([]);
+  await report.screenshot({path:testInfo.outputPath('native-attribute-overview-dark-en.png')});
+  await report.getByRole('tab',{name:'Attribute table'}).click();
+  await report.getByLabel('Attribute group',{exact:true}).selectOption('all');
+  await report.getByLabel('Sort highest first').check();
+  await expect(report).toContainText('48 of 48 attributes observed');
+  await expect(report.locator('.mh-attribute-row')).toHaveCount(14);
+  await expect(report.locator('.mh-attribute-row').first()).toContainText('Passing');
+  await expect(report.locator('.mh-attribute-row').first().locator('dd')).toHaveText('18');
+  await expect(report.getByRole('group',{name:'Attribute page'})).toContainText('1 / 4');
+  await report.getByRole('button',{name:'Next attributes'}).click();
+  await expect(report.getByRole('group',{name:'Attribute page'})).toContainText('2 / 4');
+  await report.getByRole('button',{name:'Next attributes'}).click();
+  await report.getByRole('button',{name:'Next attributes'}).click();
+  await expect(report.locator('.mh-attribute-row')).toHaveCount(6);
+  await expect(report.getByRole('button',{name:'Next attributes'})).toBeDisabled();
+  await report.getByLabel('Attribute group',{exact:true}).selectOption('Goalkeeping');
+  await expect(report.locator('.mh-attribute-row')).toHaveCount(12);
+  expect((await scan()).violations).toEqual([]);
+  await report.locator('.scout-panel').screenshot({path:testInfo.outputPath('native-attribute-table-dark-en.png')});
+  expect((await commands(page)).filter(row=>row.command==='query_native_detail')).toEqual(detailBefore);
+  expect((await commands(page)).filter(row=>row.command==='query_native_role_fits'||row.command==='pick_save')).toEqual([]);
+  await panel.getByRole('button',{name:'Editor mode'}).click();
+  await expect(report).toHaveCount(0);
+  await tab.click();
+  await expect(report).toContainText('This report shows original source attributes, not staged Editor changes.');
+  await expect(summary.getByRole('row').filter({hasText:'Technical'}).getByRole('cell')).toHaveText(['10.6','14/14']);
+  await page.getByRole('button',{name:'Switch to light mode'}).click();
+  await page.getByRole('button',{name:'Switch language to Vietnamese'}).click();
+  const localized=panel.getByRole('region',{name:'Báo cáo chỉ số native'});
+  await expect(localized).toContainText('Báo cáo hiển thị chỉ số gốc');
+  expect((await scan()).violations).toEqual([]);
+  await localized.screenshot({path:testInfo.outputPath('native-attribute-overview-light-vi.png')});
+  expect(await localized.evaluate(element=>element.scrollWidth<=element.clientWidth+1)).toBe(true);
 });
