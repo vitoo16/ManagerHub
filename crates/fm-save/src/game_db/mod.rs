@@ -1,3 +1,5 @@
+#[cfg(feature = "writer-candidate")]
+pub(crate) mod candidate;
 mod entity_data;
 mod layout;
 mod person_data;
@@ -278,6 +280,8 @@ struct IndexBuilder {
     common_names: HashMap<i32, Arc<str>>,
     cities: Vec<RecordId>,
     playing_rows: HashMap<i32, [u8; 69]>,
+    #[cfg(feature = "writer-candidate")]
+    playing_offsets: Option<HashMap<i32, usize>>,
     personality_rows: HashMap<i32, [u8; 8]>,
     staff_rows: HashMap<i32, [u8; 41]>,
 }
@@ -403,11 +407,20 @@ impl IndexBuilder {
         let mut rows = HashMap::new();
         for _ in 0..count {
             r.u8()?;
+            #[cfg(feature = "writer-candidate")]
+            let remaining = r.remaining_len();
             let bytes = r
                 .take(N)?
                 .try_into()
                 .map_err(|_| DecodeError::CorruptDatabase)?;
-            if rows.insert(r.record()?.row_id, bytes).is_some() {
+            let row_id = r.record()?.row_id;
+            #[cfg(feature = "writer-candidate")]
+            if N == 69
+                && let Some(offsets) = &mut self.playing_offsets
+            {
+                offsets.insert(row_id, remaining);
+            }
+            if rows.insert(row_id, bytes).is_some() {
                 return Err(DecodeError::CorruptDatabase);
             }
         }
@@ -761,6 +774,17 @@ pub fn parse_game_db_index(
     signing_key: Option<&[u8]>,
     cancel: &AtomicBool,
 ) -> Result<DatabaseIndex, DecodeError> {
+    let (index, version, date) =
+        parse_game_db_tables(bytes, signing_key, cancel, IndexBuilder::default())?;
+    index.finish(version, date, signing_key.is_some(), cancel)
+}
+
+fn parse_game_db_tables(
+    bytes: &[u8],
+    signing_key: Option<&[u8]>,
+    cancel: &AtomicBool,
+    mut index: IndexBuilder,
+) -> Result<(IndexBuilder, u16, Option<String>), DecodeError> {
     if bytes.len() > MAX_GAME_DB_BYTES {
         return Err(DecodeError::SizeLimitExceeded);
     }
@@ -801,7 +825,6 @@ pub fn parse_game_db_index(
         }
     }
     r.u8()?;
-    let mut index = IndexBuilder::default();
     tables::read_tables(&mut r, &mut index)?;
     for width in [8, 8, 10] {
         let count = r.i32()?;
@@ -829,5 +852,5 @@ pub fn parse_game_db_index(
     if !r.is_empty() {
         return Err(DecodeError::CorruptDatabase);
     }
-    index.finish(version, header_game_date, signing_key.is_some(), cancel)
+    Ok((index, version, header_game_date))
 }

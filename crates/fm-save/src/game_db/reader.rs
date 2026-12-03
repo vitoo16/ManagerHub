@@ -32,6 +32,11 @@ impl<'a> GameReader<'a> {
         self.check_cancel()?;
         self.input.take(n)
     }
+    #[cfg(feature = "writer-candidate")]
+    pub(super) fn remaining_len(&self) -> usize {
+        self.input.remaining_len()
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.input.is_empty()
     }

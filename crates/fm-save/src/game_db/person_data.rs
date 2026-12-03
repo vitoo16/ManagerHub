@@ -166,10 +166,11 @@ const POSITIONS: &[(&str, usize)] = &[
     ("WBL", 13),
     ("WBR", 14),
 ];
+pub(super) const FINISHING_INDEX: usize = 17;
 const PLAYING: &[(&str, usize)] = &[
     ("crossing", 15),
     ("dribbling", 16),
-    ("finishing", 17),
+    ("finishing", FINISHING_INDEX),
     ("heading", 18),
     ("longShots", 19),
     ("marking", 20),

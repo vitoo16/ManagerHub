@@ -11,6 +11,9 @@ use sha2::Sha512;
 
 use crate::{DecodeError, binary::Reader};
 
+#[cfg(feature = "writer-candidate")]
+pub mod candidate;
+
 pub const MAX_SAVE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_DIRECTORY_STORED: usize = 512 * 1024;
 const MAX_DIRECTORY_BYTES: usize = 2 * 1024 * 1024;
@@ -34,6 +37,12 @@ pub struct ArchiveMember {
 pub struct Archive {
     compressed: bool,
     members: Vec<ArchiveMember>,
+    #[cfg(feature = "writer-candidate")]
+    directory_bytes: Vec<u8>,
+    #[cfg(feature = "writer-candidate")]
+    entry_remaining: Vec<usize>,
+    #[cfg(feature = "writer-candidate")]
+    directory_offset: u64,
 }
 
 pub(crate) fn inflate_into(
@@ -118,6 +127,8 @@ struct Directory {
     members: Vec<ArchiveMember>,
     paths: HashSet<String>,
     boundary: u64,
+    #[cfg(feature = "writer-candidate")]
+    entry_remaining: Vec<usize>,
 }
 
 impl Directory {
@@ -152,6 +163,8 @@ impl Directory {
             if !self.paths.insert(path.clone()) {
                 return Err(DecodeError::CorruptDirectory);
             }
+            #[cfg(feature = "writer-candidate")]
+            self.entry_remaining.push(reader.remaining_len());
             let offset = u64::from(reader.u32()?);
             let stored_bytes = u64::from(reader.u32()?);
             let uncompressed_bytes = u64::from(reader.u32()?);
@@ -240,6 +253,8 @@ impl Archive {
             members: Vec::new(),
             paths: HashSet::new(),
             boundary: directory_offset - DATA_START,
+            #[cfg(feature = "writer-candidate")]
+            entry_remaining: Vec::new(),
         };
         directory.parse_node(&mut reader, "", 0)?;
         if !reader.is_empty() {
@@ -260,6 +275,12 @@ impl Archive {
         Ok(Self {
             compressed,
             members: directory.members,
+            #[cfg(feature = "writer-candidate")]
+            directory_bytes: bytes,
+            #[cfg(feature = "writer-candidate")]
+            entry_remaining: directory.entry_remaining,
+            #[cfg(feature = "writer-candidate")]
+            directory_offset,
         })
     }
 

@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# Non-default fixture encoder; desktop runtime must never enable this.
+writer-candidate = []
+
 [dependencies]
 aes = "=0.8.4"
 ctr = "=0.9.2"
