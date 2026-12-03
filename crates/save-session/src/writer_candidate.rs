@@ -20,9 +20,39 @@ const SOURCE: &str = "source.fm";
 const CANDIDATE: &str = "candidate.fm";
 const BACKUP: &str = "backup.fm";
 const JOURNAL: &str = "intent.json";
+const DISPLACED_SOURCE: &str = "displaced-source.fm";
+const RESTORE_STAGE: &str = "restore-stage.fm";
+const DISPLACED_CANDIDATE: &str = "displaced-candidate.fm";
 const JOURNAL_LIMIT: usize = 4096;
 
 type Result<T> = std::result::Result<T, SessionError>;
+
+// On Windows ReplaceFileW opens the incoming file without sharing. A live
+// identity handle would itself block replacement. Hold only the captured
+// volume/file ID across the call, and recheck it both before and after.
+#[cfg(windows)]
+type FileIdentity = managerhub_windows_fixture_ops::FileIdentity;
+#[cfg(not(windows))]
+type FileIdentity = Handle;
+
+fn file_identity(file: &File) -> Result<FileIdentity> {
+    #[cfg(windows)]
+    {
+        Ok(managerhub_windows_fixture_ops::file_identity(file)?)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(Handle::from_file(file.try_clone()?)?)
+    }
+}
+
+#[cfg(windows)]
+use managerhub_windows_fixture_ops::replace_file;
+
+#[cfg(not(windows))]
+fn replace_file(replaced: &Path, replacement: &Path, _: &Path) -> std::io::Result<()> {
+    fs::rename(replacement, replaced)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,7 +75,7 @@ impl Digest {
 #[derive(Debug, PartialEq, Eq)]
 struct Stamp {
     digest: Digest,
-    identity: Handle,
+    identity: FileIdentity,
     modified: SystemTime,
 }
 
@@ -57,8 +87,8 @@ fn stamp(path: &Path, cancel: &AtomicBool) -> Result<Option<Stamp>> {
         return Err(SessionError::StorageLimit);
     }
     let mut file = open_readonly(path)?;
-    let identity = Handle::from_path(path)?;
-    if Handle::from_file(file.try_clone()?)? != identity {
+    let identity = file_identity(&file)?;
+    if file_identity(&open_readonly(path)?)? != identity {
         return Err(SessionError::SourceChanged);
     }
     let digest = Digest {
@@ -71,6 +101,25 @@ fn stamp(path: &Path, cancel: &AtomicBool) -> Result<Option<Stamp>> {
         identity,
         modified: initial.modified()?,
     }))
+}
+
+// ReplaceFileW preserves the incoming file ID but may merge target metadata.
+// Verify payload and identity across the move; preflight/reinspection still
+// compare complete stamps, including modified time.
+fn moved(actual: Option<&Stamp>, before: Option<&Stamp>) -> bool {
+    matches!((actual, before), (Some(a), Some(b)) if a.identity == b.identity && a.digest == b.digest)
+}
+
+fn displacement_matches(actual: Option<&Stamp>, before: Option<&Stamp>) -> bool {
+    #[cfg(windows)]
+    {
+        moved(actual, before)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = before;
+        actual.is_none()
+    }
 }
 
 fn required(path: &Path, cancel: &AtomicBool) -> Result<Stamp> {
@@ -157,12 +206,32 @@ struct Inspection {
     source: Option<Stamp>,
     candidate: Option<Stamp>,
     backup: Option<Stamp>,
+    displaced_source: Option<Stamp>,
+    restore_stage: Option<Stamp>,
+    displaced_candidate: Option<Stamp>,
 }
 
 impl Inspection {
+    fn same_preserved_evidence(&self, before: &Self) -> bool {
+        self.intent == before.intent
+            && self.backup == before.backup
+            && self.candidate == before.candidate
+            && self.displaced_source == before.displaced_source
+    }
+
+    fn restored(&self) -> bool {
+        matches!(
+            self.state(),
+            Recovery::OriginalPreserved | Recovery::BackupReady
+        )
+    }
+
     fn state(&self) -> Recovery {
+        let has_replacement_evidence = self.displaced_source.is_some()
+            || self.restore_stage.is_some()
+            || self.displaced_candidate.is_some();
         let Some(intent) = &self.intent else {
-            return if self.source.is_none() || self.backup.is_some() {
+            return if self.source.is_none() || self.backup.is_some() || has_replacement_evidence {
                 Recovery::Conflict
             } else if self.candidate.is_some() {
                 Recovery::UnjournaledStage
@@ -174,16 +243,36 @@ impl Inspection {
         let candidate = self.candidate.as_ref().map(|s| &s.digest);
         let backup = self.backup.as_ref().map(|s| &s.digest);
         // Never trust aliased files or silently ignore corrupt evidence.
-        let stamps: Vec<_> = [&self.source, &self.candidate, &self.backup]
-            .into_iter()
-            .flatten()
-            .collect();
+        let stamps: Vec<_> = [
+            &self.source,
+            &self.candidate,
+            &self.backup,
+            &self.displaced_source,
+            &self.restore_stage,
+            &self.displaced_candidate,
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         if stamps.iter().enumerate().any(|(i, s)| {
             stamps[i + 1..]
                 .iter()
                 .any(|other| s.identity == other.identity)
         }) || candidate.is_some_and(|s| s != &intent.replacement)
             || backup.is_some_and(|s| s != &intent.original)
+            || (has_replacement_evidence && backup != Some(&intent.original))
+            || self
+                .displaced_source
+                .as_ref()
+                .is_some_and(|s| s.digest != intent.original)
+            || self
+                .restore_stage
+                .as_ref()
+                .is_some_and(|s| s.digest != intent.original)
+            || self
+                .displaced_candidate
+                .as_ref()
+                .is_some_and(|s| s.digest != intent.replacement)
         {
             return Recovery::Conflict;
         }
@@ -277,6 +366,9 @@ impl Fixture {
             source: stamp(&self.path(SOURCE), cancel)?,
             candidate: stamp(&self.path(CANDIDATE), cancel)?,
             backup: stamp(&self.path(BACKUP), cancel)?,
+            displaced_source: stamp(&self.path(DISPLACED_SOURCE), cancel)?,
+            restore_stage: stamp(&self.path(RESTORE_STAGE), cancel)?,
+            displaced_candidate: stamp(&self.path(DISPLACED_CANDIDATE), cancel)?,
         })
     }
 
@@ -343,9 +435,42 @@ impl Fixture {
         })
     }
 
+    /// No retry or rename fallback on any native error. The API can fail after
+    /// changing names: inspect the known evidence under the lock, ignoring cancellation.
+    /// Even recognized replacement bytes cannot turn a failed API call into success.
+    fn replace_checked(
+        &self,
+        incoming: &Path,
+        displaced: &Path,
+        replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
+    ) -> Result<()> {
+        self.verify_root()?;
+        if regular_file(displaced)?.is_some() {
+            return Err(SessionError::StorageConflict);
+        }
+        if replace(&self.path(SOURCE), incoming, displaced).is_err() {
+            let observed = self.inspect_locked(&AtomicBool::new(false))?;
+            return Err(if observed.state() == Recovery::Conflict {
+                SessionError::StorageConflict
+            } else {
+                SessionError::Io
+            });
+        }
+        sync_directory(&self.root)
+    }
+
     /// Explicit confirmed restore from a previously inspected, still identical recovery state.
     /// Missing source is restored add-only; a changed unknown source is never overwritten.
     fn restore(&self, confirmed: &Inspection, cancel: &AtomicBool) -> Result<Inspection> {
+        self.restore_with_replace(confirmed, cancel, replace_file)
+    }
+
+    fn restore_with_replace(
+        &self,
+        confirmed: &Inspection,
+        cancel: &AtomicBool,
+        replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
+    ) -> Result<Inspection> {
         let _lock = self.lock()?;
         let observed = self.inspect_locked(cancel)?;
         if &observed != confirmed
@@ -356,30 +481,73 @@ impl Fixture {
         {
             return Err(SessionError::StorageConflict);
         }
-        let temp = stage(&self.root, open_readonly(&self.path(BACKUP))?, cancel)?;
-        let staged = required(temp.as_ref(), cancel)?;
-        if Some(&staged.digest) != observed.backup.as_ref().map(|s| &s.digest)
-            || self.inspect_locked(cancel)? != observed
+        if observed.source.is_none() {
+            // No existing source to replace. Preserve all prior failed-restore evidence;
+            // add-only publication never clobbers a source that appears in the meantime.
+            let temp = stage(&self.root, open_readonly(&self.path(BACKUP))?, cancel)?;
+            let staged = required(temp.as_ref(), cancel)?;
+            if Some(&staged.digest) != observed.backup.as_ref().map(|s| &s.digest)
+                || self.inspect_locked(cancel)? != observed
+            {
+                return Err(SessionError::StorageConflict);
+            }
+            check_cancel(cancel)?;
+            self.verify_root()?;
+            publish_new(temp, &self.path(SOURCE))?;
+            let restored = self.inspect_locked(&AtomicBool::new(false))?;
+            if !moved(restored.source.as_ref(), Some(&staged))
+                || !restored.same_preserved_evidence(&observed)
+                || restored.restore_stage != observed.restore_stage
+                || restored.displaced_candidate != observed.displaced_candidate
+                || !restored.restored()
+            {
+                return Err(SessionError::StorageConflict);
+            }
+            return Ok(restored);
+        }
+
+        // Never overwrite an existing native displacement. A prior intact stage
+        // may be reused only after a fresh explicit inspection/confirmation.
+        if observed.displaced_candidate.is_some() {
+            return Err(SessionError::StorageConflict);
+        }
+        let new_stage = if observed.restore_stage.is_none() {
+            let temp = stage(&self.root, open_readonly(&self.path(BACKUP))?, cancel)?;
+            let staged = required(temp.as_ref(), cancel)?;
+            if Some(&staged.digest) != observed.backup.as_ref().map(|s| &s.digest)
+                || self.inspect_locked(cancel)? != observed
+            {
+                return Err(SessionError::StorageConflict);
+            }
+            check_cancel(cancel)?;
+            self.verify_root()?;
+            publish_new(temp, &self.path(RESTORE_STAGE))?;
+            Some(staged)
+        } else {
+            None
+        };
+        let ready = self.inspect_locked(cancel)?;
+        let expected_stage = new_stage.as_ref().or(observed.restore_stage.as_ref());
+        if ready.source != observed.source
+            || !ready.same_preserved_evidence(&observed)
+            || ready.displaced_candidate != observed.displaced_candidate
+            || ready.restore_stage.as_ref() != expected_stage
+            || ready.state() != Recovery::ReplacementBytesMatch
         {
             return Err(SessionError::StorageConflict);
         }
         check_cancel(cancel)?;
-        self.verify_root()?;
-        if observed.source.is_some() {
-            temp.persist(self.path(SOURCE))
-                .map_err(|_| SessionError::Io)?;
-            sync_directory(&self.root)?;
-        } else {
-            publish_new(temp, &self.path(SOURCE))?;
-        }
+        self.replace_checked(
+            &self.path(RESTORE_STAGE),
+            &self.path(DISPLACED_CANDIDATE),
+            replace,
+        )?;
         let restored = self.inspect_locked(&AtomicBool::new(false))?;
-        if restored.source.as_ref() != Some(&staged)
-            || restored.backup != observed.backup
-            || restored.intent != observed.intent
-            || !matches!(
-                restored.state(),
-                Recovery::OriginalPreserved | Recovery::BackupReady
-            )
+        if !moved(restored.source.as_ref(), ready.restore_stage.as_ref())
+            || !restored.same_preserved_evidence(&ready)
+            || restored.restore_stage.is_some()
+            || !displacement_matches(restored.displaced_candidate.as_ref(), ready.source.as_ref())
+            || !restored.restored()
         {
             return Err(SessionError::StorageConflict);
         }
@@ -407,7 +575,16 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
     fn commit(
         self,
         cancel: &AtomicBool,
+        checkpoint: impl FnMut(Cut) -> Result<()>,
+    ) -> Result<Inspection> {
+        self.commit_with_replace(cancel, checkpoint, replace_file)
+    }
+
+    fn commit_with_replace(
+        self,
+        cancel: &AtomicBool,
         mut checkpoint: impl FnMut(Cut) -> Result<()>,
+        replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
     ) -> Result<Inspection> {
         let fixture = self.fixture;
         let _lock = fixture.lock()?;
@@ -442,19 +619,18 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
             return Err(SessionError::SourceChanged);
         }
         check_cancel(cancel)?;
-        fixture.verify_root()?;
-        // Same-directory replacement for disposable files ONLY. This is not the Windows
-        // ReplaceFileW implementation or a guarantee against a hostile filesystem race.
-        fs::rename(&candidate, &source)?;
-        sync_directory(&fixture.root)?;
+        fixture.replace_checked(&candidate, &fixture.path(DISPLACED_SOURCE), replace)?;
         checkpoint(Cut::Replaced)?;
         let verify_cancel = AtomicBool::new(false);
         let installed = fixture.inspect_locked(&verify_cancel)?;
         if installed.state() != Recovery::ReplacementBytesMatch
-            || installed.source != ready.candidate
+            || !moved(installed.source.as_ref(), ready.candidate.as_ref())
             || installed.backup != ready.backup
             || installed.intent != ready.intent
             || installed.candidate.is_some()
+            || !displacement_matches(installed.displaced_source.as_ref(), ready.source.as_ref())
+            || installed.restore_stage.is_some()
+            || installed.displaced_candidate.is_some()
         {
             return Err(SessionError::StorageConflict);
         }

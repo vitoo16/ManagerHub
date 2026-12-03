@@ -2117,11 +2117,19 @@ version = "0.1.0"
 dependencies = [
  "managerhub-domain",
  "managerhub-fm-save",
+ "managerhub-windows-fixture-ops",
  "same-file",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+]
+
+[[package]]
+name = "managerhub-windows-fixture-ops"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

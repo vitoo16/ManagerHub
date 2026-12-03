@@ -854,3 +854,261 @@ fn streamed_transaction_resource_probe() {
         println!("{line}");
     }
 }
+
+/// These are deliberately injected disk postconditions, not Windows execution.
+/// A return code alone is never the basis for choosing a recovery action.
+#[test]
+fn replacement_errors_reconcile_disk_instead_of_retrying_or_claiming_success() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Movement {
+        None,
+        Displaced,
+        Installed,
+        Unknown,
+    }
+    use Movement::*;
+    let cancel = AtomicBool::new(false);
+    for (code, movement, expected) in [
+        (1175, None, Recovery::BackupReady), // unable to remove replaced
+        (1176, None, Recovery::BackupReady), // unable to move replacement, backup name specified
+        (1177, Displaced, Recovery::RestoreAvailable), // old source moved to explicit displacement
+        (112, None, Recovery::BackupReady),  // disk full (injected, not physical)
+        (5, None, Recovery::BackupReady),    // access denied (injected)
+        (32, None, Recovery::BackupReady),   // sharing violation (injected)
+        (5, Installed, Recovery::ReplacementBytesMatch), // even an error with new bytes is not success
+        (1177, Unknown, Recovery::Conflict), // unexpected content must never be overwritten
+    ] {
+        let (fixture, opened) = setup();
+        let mut calls = 0;
+        let mut checkpoints = Vec::new();
+        let result = ready(&fixture, &opened, &cancel).commit_with_replace(
+            &cancel,
+            |cut| {
+                checkpoints.push(cut);
+                Ok(())
+            },
+            |source, candidate, displaced| {
+                calls += 1;
+                if matches!(movement, Displaced | Installed) {
+                    fs::rename(source, displaced)?;
+                }
+                if movement == Installed {
+                    fs::rename(candidate, source)?;
+                }
+                if movement == Unknown {
+                    fs::write(source, b"unknown external bytes")?;
+                }
+                // Cancellation cannot suppress reinspection after an attempted mutation.
+                cancel.store(true, Ordering::Relaxed);
+                Err(Error::from_raw_os_error(code))
+            },
+        );
+        let expected_error = if expected == Recovery::Conflict {
+            SessionError::StorageConflict
+        } else {
+            SessionError::Io
+        };
+        assert_eq!(
+            result,
+            Err(expected_error),
+            "code {code}, movement {movement:?}"
+        );
+        cancel.store(false, Ordering::Relaxed);
+        assert_eq!(calls, 1);
+        assert_eq!(checkpoints, [Cut::IntentDurable, Cut::BackupDurable]);
+        let observed = fixture.inspect(&cancel).unwrap();
+        assert_eq!(observed.state(), expected);
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+        assert!(fixture.path(JOURNAL).exists());
+        if matches!(movement, Displaced | Installed) {
+            assert_eq!(fs::read(fixture.path(DISPLACED_SOURCE)).unwrap(), OLD);
+        }
+        match expected {
+            Recovery::BackupReady => {
+                unchanged(&fixture);
+                assert_eq!(fs::read(fixture.path(CANDIDATE)).unwrap(), NEW);
+                assert_eq!(
+                    fixture.restore(&observed, &cancel),
+                    Err(SessionError::StorageConflict)
+                );
+            }
+            Recovery::RestoreAvailable | Recovery::ReplacementBytesMatch => {
+                let restored = fixture.restore(&observed, &cancel).unwrap();
+                assert!(restored.restored());
+                unchanged(&fixture);
+                assert_eq!(fs::read(fixture.path(DISPLACED_SOURCE)).unwrap(), OLD);
+                assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+            }
+            Recovery::Conflict => {
+                assert_eq!(
+                    fixture.restore(&observed, &cancel),
+                    Err(SessionError::StorageConflict)
+                );
+                assert_eq!(
+                    fs::read(fixture.path(SOURCE)).unwrap(),
+                    b"unknown external bytes"
+                );
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn restore_errors_keep_stage_and_displacements_for_fresh_confirmation() {
+    let cancel = AtomicBool::new(false);
+    for (code, move_source) in [(1175, false), (1176, false), (1177, true), (112, false)] {
+        let (fixture, opened) = setup();
+        let installed = ready(&fixture, &opened, &cancel)
+            .commit(&cancel, |_| Ok(()))
+            .unwrap();
+        let result =
+            fixture.restore_with_replace(&installed, &cancel, |source, staged, displaced| {
+                assert_eq!(fs::read(staged)?, OLD);
+                if move_source {
+                    fs::rename(source, displaced)?;
+                }
+                Err(Error::from_raw_os_error(code))
+            });
+        assert_eq!(result, Err(SessionError::Io));
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+        assert_eq!(fs::read(fixture.path(RESTORE_STAGE)).unwrap(), OLD);
+        assert_eq!(
+            fixture.restore(&installed, &cancel),
+            Err(SessionError::StorageConflict)
+        );
+        let observed = fixture.inspect(&cancel).unwrap();
+        assert_eq!(
+            observed.state(),
+            if move_source {
+                Recovery::RestoreAvailable
+            } else {
+                Recovery::ReplacementBytesMatch
+            }
+        );
+        let restored = fixture.restore(&observed, &cancel).unwrap();
+        assert!(restored.restored());
+        unchanged(&fixture);
+        if move_source {
+            assert_eq!(fs::read(fixture.path(DISPLACED_CANDIDATE)).unwrap(), NEW);
+            // Add-only recovery did not discard the stage from the failed native operation.
+            assert_eq!(fs::read(fixture.path(RESTORE_STAGE)).unwrap(), OLD);
+        } else {
+            assert!(!fixture.path(RESTORE_STAGE).exists());
+        }
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+    }
+}
+
+#[test]
+fn unexpected_or_corrupted_native_evidence_blocks_replacement_and_restore() {
+    let cancel = AtomicBool::new(false);
+    let (fixture, opened) = setup();
+    let prepared = ready(&fixture, &opened, &cancel);
+    let result = prepared.commit_with_replace(
+        &cancel,
+        |cut| {
+            if cut == Cut::BackupDurable {
+                fs::write(fixture.path(DISPLACED_SOURCE), b"preexisting displacement")?;
+            }
+            Ok(())
+        },
+        |_, _, _| panic!("must not replace a changed receipt"),
+    );
+    assert_eq!(result, Err(SessionError::SourceChanged));
+    unchanged(&fixture);
+    assert_eq!(
+        fs::read(fixture.path(DISPLACED_SOURCE)).unwrap(),
+        b"preexisting displacement"
+    );
+    assert_eq!(
+        fixture.inspect(&cancel).unwrap().state(),
+        Recovery::Conflict
+    );
+
+    for evidence in [RESTORE_STAGE, DISPLACED_SOURCE, DISPLACED_CANDIDATE] {
+        let (fixture, opened) = setup();
+        let installed = ready(&fixture, &opened, &cancel)
+            .commit(&cancel, |_| Ok(()))
+            .unwrap();
+        fs::write(fixture.path(evidence), b"corrupt native recovery evidence").unwrap();
+        assert_eq!(
+            fixture.restore(&installed, &cancel),
+            Err(SessionError::StorageConflict)
+        );
+        let corrupt = fixture.inspect(&cancel).unwrap();
+        assert_eq!(corrupt.state(), Recovery::Conflict);
+        assert_eq!(
+            fixture.restore(&corrupt, &cancel),
+            Err(SessionError::StorageConflict)
+        );
+        assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), NEW);
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+        assert_eq!(
+            fs::read(fixture.path(evidence)).unwrap(),
+            b"corrupt native recovery evidence"
+        );
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_native_replacement_displaces_both_verified_payloads() {
+    let cancel = AtomicBool::new(false);
+    let directory = Builder::new()
+        .prefix("managerhub-fixture-đ-")
+        .tempdir()
+        .unwrap();
+    let fixture = Fixture::create(directory, OLD, &cancel).unwrap();
+    let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+    let prepared = ready(&fixture, &opened, &cancel);
+    let incoming = prepared.snapshot.candidate.as_ref().unwrap().identity;
+    let installed = prepared.commit(&cancel, |_| Ok(())).unwrap();
+    assert_eq!(installed.source.as_ref().unwrap().identity, incoming);
+    assert_eq!(
+        installed.displaced_source.as_ref().unwrap().identity,
+        opened.identity
+    );
+    assert_eq!(fs::read(fixture.path(DISPLACED_SOURCE)).unwrap(), OLD);
+    let restored = fixture.restore(&installed, &cancel).unwrap();
+    assert_eq!(
+        restored.displaced_candidate.as_ref().unwrap().identity,
+        incoming
+    );
+    assert_eq!(fs::read(fixture.path(DISPLACED_CANDIDATE)).unwrap(), NEW);
+    assert_eq!(fs::read(fixture.path(DISPLACED_SOURCE)).unwrap(), OLD);
+    unchanged(&fixture);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_sharing_locks_refuse_native_replace_without_fallback() {
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+    let cancel = AtomicBool::new(false);
+    for name in [SOURCE, CANDIDATE] {
+        let (fixture, opened) = setup();
+        let mut held = None;
+        let result = ready(&fixture, &opened, &cancel).commit(&cancel, |cut| {
+            if cut == Cut::BackupDurable {
+                // Allow readback, but deny write/delete and the exclusive incoming open.
+                held = Some(
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(fixture.path(name))?,
+                );
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(SessionError::Io));
+        drop(held);
+        assert_eq!(
+            fixture.inspect(&cancel).unwrap().state(),
+            Recovery::BackupReady
+        );
+        unchanged(&fixture);
+        assert_eq!(fs::read(fixture.path(CANDIDATE)).unwrap(), NEW);
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
+        assert!(!fixture.path(DISPLACED_SOURCE).exists());
+    }
+}

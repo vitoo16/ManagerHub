@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fm-save", "crates/save-session", "crates/domain", "apps/desktop/src-tauri"]
+members = ["crates/fm-save", "crates/save-session", "crates/domain", "apps/desktop/src-tauri", "tests/native/windows-file-ops"]
 default-members = ["crates/fm-save", "crates/save-session", "crates/domain"]
 
 [workspace.package]
