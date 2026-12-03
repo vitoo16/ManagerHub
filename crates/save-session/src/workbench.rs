@@ -70,6 +70,10 @@ pub enum WorkbenchChange {
     Import {
         archive: String,
     },
+    ImportLegacy {
+        archive: String,
+        expected_legacy_revision: String,
+    },
 }
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -108,6 +112,17 @@ pub struct WorkbenchSnapshot {
     raw: Option<String>,
     token: Option<String>,
 }
+/// Proof for explicit Browser migration only. No roster, attributes or hidden fields cross IPC.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkbenchLegacyBinding {
+    id: String,
+    scope: String,
+    revision: String,
+    legacy_scope: String,
+    legacy_revision: String,
+}
+#[derive(Clone)]
 struct Binding {
     scope: String,
     revision: String,
@@ -404,6 +419,25 @@ impl SelectionSession {
         let (_, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
         Ok(snapshot(id, binding, raw))
     }
+    pub fn workbench_legacy_binding(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+    ) -> Result<WorkbenchLegacyBinding, SessionError> {
+        let binding = self.workbench_binding(id, request, root)?;
+        let (legacy_scope, legacy_revision) =
+            self.active(id)?
+                .legacy_workbench_revision(binding.club, request, &binding.lineup)?;
+        Ok(WorkbenchLegacyBinding {
+            id: id.to_owned(),
+            scope: binding.scope,
+            revision: binding.revision,
+            legacy_scope,
+            legacy_revision,
+        })
+    }
+
     pub fn change_workbench(
         &self,
         id: &str,
@@ -450,45 +484,41 @@ impl SelectionSession {
                 library.records.remove(i);
             }
             WorkbenchChange::Import { archive } => {
-                if archive.is_empty() || archive.len() > MAX_ARCHIVE_BYTES {
-                    return Err(SessionError::StorageLimit);
-                }
-                let archive: Archive =
-                    serde_json::from_str(&archive).map_err(|_| SessionError::InvalidQuery)?;
-                if archive.schema != ARCHIVE_SCHEMA
-                    || archive.storage != "native"
-                    || archive.kind != request.kind
-                    || archive.raw.len() > MAX_BYTES
-                    || archive.raw.encode_utf16().count() > MAX_CHARS
-                    || archive.sha256
-                        != digest(&json_bytes(&(
-                            ARCHIVE_SCHEMA,
-                            "native",
-                            request.kind,
-                            &archive.raw,
-                        ))?)
-                {
-                    return Err(SessionError::InvalidQuery);
-                }
-                let incoming: Library =
-                    serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)?;
+                let incoming = decode_archive(&archive, "native", request.kind)?;
                 self.validate_workbench(id, request.kind, &binding, &incoming)?;
-                let mut added = 0;
-                for record in incoming.records {
-                    if let Some(existing) = library.records.iter().find(|old| old.id == record.id) {
-                        if existing != &record {
-                            return Err(SessionError::StorageConflict);
-                        }
-                    } else {
-                        if library.records.len() >= MAX_RECORDS {
-                            return Err(SessionError::StorageLimit);
-                        }
-                        library.records.push(record);
-                        added += 1;
-                    }
+                if merge_records(&mut library, incoming.records)? == 0 {
+                    return Ok(snapshot(id, binding, raw));
                 }
-                // A duplicate-only import is a read, not a new write.
-                if added == 0 {
+            }
+            WorkbenchChange::ImportLegacy {
+                archive,
+                expected_legacy_revision,
+            } => {
+                let (scope, revision) = self.active(id)?.legacy_workbench_revision(
+                    binding.club,
+                    request,
+                    &binding.lineup,
+                )?;
+                if revision != expected_legacy_revision {
+                    return Err(SessionError::StorageConflict);
+                }
+                let legacy_binding = Binding {
+                    scope,
+                    revision: revision.clone(),
+                    ..binding.clone()
+                };
+                let incoming = decode_archive(&archive, "browser", request.kind)?;
+                self.validate_workbench(id, request.kind, &legacy_binding, &incoming)?;
+                // The old Browser record remains intact; only exact current-revision records are copied.
+                let records = incoming
+                    .records
+                    .into_iter()
+                    .filter(|record| record.revision == revision)
+                    .map(|record| Record {
+                        revision: binding.revision.clone(),
+                        ..record
+                    });
+                if merge_records(&mut library, records)? == 0 {
                     return Ok(snapshot(id, binding, raw));
                 }
             }
@@ -502,6 +532,48 @@ impl SelectionSession {
         Ok(snapshot(id, binding, Some(next)))
     }
 }
+fn decode_archive(
+    encoded: &str,
+    storage: &str,
+    kind: WorkbenchKind,
+) -> Result<Library, SessionError> {
+    if encoded.is_empty() || encoded.len() > MAX_ARCHIVE_BYTES {
+        return Err(SessionError::StorageLimit);
+    }
+    let archive: Archive = serde_json::from_str(encoded).map_err(|_| SessionError::InvalidQuery)?;
+    if archive.schema != ARCHIVE_SCHEMA
+        || archive.storage != storage
+        || archive.kind != kind
+        || archive.raw.len() > MAX_BYTES
+        || archive.raw.encode_utf16().count() > MAX_CHARS
+        || archive.sha256 != digest(&json_bytes(&(ARCHIVE_SCHEMA, storage, kind, &archive.raw))?)
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)
+}
+
+fn merge_records(
+    library: &mut Library,
+    incoming: impl IntoIterator<Item = Record>,
+) -> Result<usize, SessionError> {
+    let mut added = 0;
+    for record in incoming {
+        if let Some(existing) = library.records.iter().find(|old| old.id == record.id) {
+            if existing != &record {
+                return Err(SessionError::StorageConflict);
+            }
+        } else {
+            if library.records.len() >= MAX_RECORDS {
+                return Err(SessionError::StorageLimit);
+            }
+            library.records.push(record);
+            added += 1;
+        }
+    }
+    Ok(added)
+}
+
 fn snapshot(id: &str, binding: Binding, raw: Option<String>) -> WorkbenchSnapshot {
     let token = raw.as_ref().map(|s| digest(s.as_bytes()));
     WorkbenchSnapshot {

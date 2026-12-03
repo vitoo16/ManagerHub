@@ -105,6 +105,7 @@ pub(super) struct Biography {
 }
 #[derive(Debug)]
 pub(super) struct PlayerFacts {
+    pub source_order: u32,
     pub biography: Biography,
     pub body: PlayerBody,
     pub playing: [u8; 69],
@@ -684,12 +685,22 @@ fn public_position(playing: &[u8; 69], key: &str) -> Option<u8> {
 
 /// Borrow one indexed public football record without allocating profile maps.
 pub struct PublicFootball<'a> {
+    pub source_order: u32,
     pub identity: &'a EntityIdentity,
     pub club_name: Option<&'a str>,
     playing: &'a [u8; 69],
 }
 
 impl PublicFootball<'_> {
+    /// Attribute and position iteration in the decoded source projection order.
+    pub fn attribute_keys() -> impl Iterator<Item = &'static str> {
+        PLAYING.iter().map(|(key, _)| *key)
+    }
+
+    pub fn position_keys() -> impl Iterator<Item = &'static str> {
+        POSITIONS.iter().map(|(key, _)| *key)
+    }
+
     pub fn attribute(&self, key: &str) -> Option<u8> {
         static OFFSETS: OnceLock<BTreeMap<&'static str, usize>> = OnceLock::new();
         OFFSETS
@@ -743,6 +754,7 @@ impl DatabaseIndex {
     pub fn public_football(&self, uid: i32) -> Option<PublicFootball<'_>> {
         let (identity, row) = self.players.get(uid)?;
         Some(PublicFootball {
+            source_order: row.source_order,
             identity,
             club_name: identity
                 .club_uid

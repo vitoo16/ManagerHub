@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createWorkbenchArchive, previewWorkbenchArchive, MAX_WORKBENCH_ARCHIVE_BYTES } from './football-workbench-archive';
+import { createWorkbenchArchive, previewWorkbenchArchive, previewLegacyWorkbenchArchive, workbenchArchiveStorage, MAX_WORKBENCH_ARCHIVE_BYTES } from './football-workbench-archive';
 import { encodeFootballWorkbench, makeWorkbenchRecord, restoreWorkbenchRecord, type FootballWorkbenchBinding } from './football-workbench-library';
 import { localContentSha256 } from './local-content-hash';
 
@@ -27,6 +27,20 @@ describe('workbench backup archives',()=>{
     await expect(previewWorkbenchArchive(raw.replace('14','15'),'native','training',binding,[])).rejects.toThrow();
     await expect(previewWorkbenchArchive(JSON.stringify({...JSON.parse(raw),extra:true}),'native','training',binding,[])).rejects.toThrow();
     await expect(previewWorkbenchArchive('a'.repeat(MAX_WORKBENCH_ARCHIVE_BYTES+1),'native','training',binding,[])).rejects.toThrow();
+  });
+  it('copies only exact legacy revisions with IDs, values and timestamps intact',async()=>{
+    const legacy={...binding,scope:'d'.repeat(64),revision:'e'.repeat(64)};
+    const current=training('old-current',14,legacy), stale=training('old-stale',17,{...legacy,revision:'f'.repeat(64)});
+    const raw=await createWorkbenchArchive(encodeFootballWorkbench([stale,current],'training',legacy),'browser','training',legacy);
+    const rebound=training('old-current',14);
+    expect(workbenchArchiveStorage(raw)).toBe('browser');
+    expect(await previewLegacyWorkbenchArchive(raw,'training',legacy,binding,[])).toMatchObject({additions:[rebound],skipped:1,stale:0,duplicates:0,conflicts:0});
+    expect(await previewLegacyWorkbenchArchive(raw,'training',legacy,binding,[rebound])).toMatchObject({additions:[],skipped:1,duplicates:1});
+    expect(await previewLegacyWorkbenchArchive(raw,'training',legacy,binding,[training('old-current',15)])).toMatchObject({conflicts:1,skipped:1});
+    expect(await previewLegacyWorkbenchArchive(raw,'training',{...legacy,revision:'a'.repeat(64)},binding,[])).toMatchObject({additions:[],skipped:2});
+    await expect(previewLegacyWorkbenchArchive(raw,'training',{...legacy,scope:'a'.repeat(64)},binding,[])).rejects.toThrow();
+    await expect(previewLegacyWorkbenchArchive(raw,'leadership',legacy,binding,[])).rejects.toThrow();
+    await expect(previewLegacyWorkbenchArchive(raw.replace('"sha256":"','"sha256":"0'),'training',legacy,binding,[])).rejects.toThrow();
   });
   it('blocks conflicts and capacity without dropping existing or incoming records',async()=>{
     const records=Array.from({length:12},(_,i)=>training('r'+i,14));

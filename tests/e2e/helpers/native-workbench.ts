@@ -3,20 +3,29 @@ import { expect, type Locator } from '@playwright/test';
 import { buildLeadershipCandidates } from '../../../packages/domain/src/matchday';
 import { optimizeSquad } from '../../../packages/domain/src/squad-optimizer';
 import type { SquadPlanConfig } from '../../../packages/domain/src/squad-scenarios';
-import type { PlayerExport } from '../../../packages/domain/src/player-import';
+import { bindFootballWorkbench } from '../../../packages/domain/src/football-workbench-library';
+import type { PlayerDataset, PlayerExport } from '../../../packages/domain/src/player-import';
 const sha = (raw: string) => createHash('sha256').update(raw).digest('hex');
 
-export function createWorkbenchOracle(sourceSha256: string) {
+export function createWorkbenchOracle(sourceSha256: string, legacyDataset?: PlayerDataset) {
   const catalogues = new Map<string,string>();
-  return (command: string, input: unknown, context: {id:string;clubUid:number}, members: readonly PlayerExport[]) => {
-    const args=input as {request:{kind:string;active:string;plan:SquadPlanConfig};expectedRevision?:string;expectedToken?:string|null;
-      change?:{action:'save'|'remove'|'import';recordId?:string;savedAt?:string;value?:unknown;archive?:string}};
+  return async (command: string, input: unknown, context: {id:string;clubUid:number}, members: readonly PlayerExport[]) => {
+    const args=input as {request:{kind:string;active:'A'|'B';plan:SquadPlanConfig};expectedRevision?:string;expectedToken?:string|null;
+      change?:{action:'save'|'remove'|'import'|'import_legacy';expectedLegacyRevision?:string;recordId?:string;savedAt?:string;value?:unknown;archive?:string}};
     const {kind,active,plan}=args.request;
     const solution=optimizeSquad(members,plan.formation,plan);
     if(!solution.complete)throw 'invalid_query';
     const scope=sha(JSON.stringify(['managerhub.native-workbench.scope.v1',sourceSha256,context.clubUid,active]));
     const lineup=Object.fromEntries(solution.lineup.map(row=>[row.slot.id,row.playerId]));
     const revision=sha(JSON.stringify([scope,plan,lineup]));
+    const legacyProof=async()=>{
+      if(!legacyDataset||legacyDataset.clubFilterUid!==context.clubUid)throw 'invalid_query';
+      return bindFootballWorkbench(legacyDataset,plan,active,optimizeSquad(legacyDataset.players,plan.formation,plan));
+    };
+    if(command==='read_native_workbench_legacy_binding'){
+      const legacy=await legacyProof();
+      return {id:context.id,scope,revision,legacyScope:legacy.scope,legacyRevision:legacy.revision};
+    }
     const key=scope+':'+kind;
     let raw=catalogues.get(key)??null;
     let token=raw===null?null:sha(raw);
@@ -29,10 +38,14 @@ export function createWorkbenchOracle(sourceSha256: string) {
       else if(change.action==='remove')library.records=library.records.filter(row=>row.id!==change.recordId);
       else {
         const archive=JSON.parse(change.archive!);
-        if(archive.storage!=='native'||archive.kind!==kind||archive.sha256!==sha(JSON.stringify([archive.schema,archive.storage,archive.kind,archive.raw])))throw 'invalid_query';
+        const legacy=change.action==='import_legacy'?await legacyProof():null;
+        if(legacy&&legacy.revision!==change.expectedLegacyRevision)throw 'storage_conflict';
+        if(archive.storage!==(legacy?'browser':'native')||archive.kind!==kind||archive.sha256!==sha(JSON.stringify([archive.schema,archive.storage,archive.kind,archive.raw])))throw 'invalid_query';
         const incoming=JSON.parse(archive.raw) as typeof library;
-        if(incoming.scope!==scope||incoming.kind!==kind)throw 'invalid_query';
-        for(const record of incoming.records) {
+        if(incoming.scope!==(legacy?.scope??scope)||incoming.kind!==kind)throw 'invalid_query';
+        for(const original of incoming.records) {
+          if(legacy&&original.revision!==legacy.revision)continue;
+          const record=legacy?{...original,revision}:original;
           const old=library.records.find(row=>row.id===record.id);
           if(old&&JSON.stringify(old)!==JSON.stringify(record))throw 'storage_conflict';
           if(!old)library.records.push(record);

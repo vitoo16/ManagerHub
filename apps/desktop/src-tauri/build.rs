@@ -24,6 +24,7 @@ fn main() {
             "abort_native_historical_snapshot",
             "remove_native_historical_snapshot",
             "read_native_workbench",
+            "read_native_workbench_legacy_binding",
             "change_native_workbench",
             "read_native_artifact",
             "write_native_artifact",

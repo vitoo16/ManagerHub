@@ -1,4 +1,13 @@
 export default {
+  'Browser snapshots can be copied only when this exact source, plan and visible revision match. Older records remain in their original storage or backup.': 'Chỉ sao chép bản chụp trình duyệt khi đúng nguồn, phương án và phiên bản dữ liệu hiển thị. Bản cũ vẫn nằm trong kho gốc hoặc tệp sao lưu.',
+  'Check previous browser snapshots': 'Kiểm tra bản chụp trình duyệt cũ',
+  'No previous browser snapshots for this source and plan. Import a browser backup file instead.': 'Không tìm thấy bản chụp trình duyệt cũ của nguồn và phương án này. Bạn có thể nhập tệp sao lưu từ trình duyệt.',
+  'Browser snapshot migration preview': 'Xem trước chuyển bản chụp trình duyệt',
+  'Browser records skipped (different revision): {{count}}.': 'Số bản chụp trình duyệt bị bỏ qua vì khác phiên bản: {{count}}.',
+  'Only exact current-revision snapshots can be copied. The original browser data or backup file stays unchanged.': 'Chỉ sao chép bản chụp khớp chính xác phiên bản hiện tại. Dữ liệu trình duyệt hoặc tệp sao lưu gốc vẫn giữ nguyên.',
+  'Confirm browser snapshot copy': 'Xác nhận sao chép bản chụp trình duyệt',
+  'Compatible browser snapshots copied to device storage. The original browser records and save are unchanged.': 'Đã sao chép bản chụp trình duyệt tương thích vào thiết bị. Bản lưu trình duyệt và save gốc không thay đổi.',
+
   'Export snapshot backup': 'Xuất bản sao lưu',
   'Import snapshot backup': 'Nhập bản sao lưu',
   'Choose snapshot archive': 'Chọn tệp sao lưu bản chụp',
@@ -12,7 +21,6 @@ export default {
   'Confirm snapshot import': 'Xác nhận nhập bản chụp',
 
   'Keep up to {{count}} snapshots per source, club and plan on this device. Restore requires the exact matching starting eleven and visible data. Nothing is stored automatically.': 'Lưu tối đa {{count}} bản chụp cho mỗi nguồn, CLB và phương án trên thiết bị này. Chỉ khôi phục khi đội hình xuất phát và dữ liệu công khai khớp chính xác. Không tự động lưu.',
-  'Existing browser snapshots stay in their original storage; they are not imported automatically.': 'Bản chụp trình duyệt hiện có vẫn nằm trong kho cũ; hệ thống không tự động nhập chúng.',
   'Snapshots changed in another session. View them again before editing.': 'Bản chụp đã thay đổi trong phiên khác. Xem lại trước khi chỉnh sửa.',
   'Previous browser data was not imported. Your current selections are unchanged.': 'Chưa nhập dữ liệu trình duyệt trước đây. Các lựa chọn hiện tại vẫn giữ nguyên.',
   'A device record already exists. Restore it again; the previous browser data is unchanged.': 'Đã có bản lưu trên thiết bị. Hãy khôi phục lại; dữ liệu trình duyệt cũ vẫn giữ nguyên.',

@@ -78,14 +78,14 @@ impl WorkingFootball<'_> {
             .map(|value| self.rating("attributes", key, value))
     }
 
+    pub(super) fn position(&self, key: &str) -> Option<u8> {
+        self.source
+            .position(key)
+            .map(|value| self.rating("positions", key, value))
+    }
+
     pub(super) fn position_summary(&self) -> String {
-        position_summary(|key| {
-            self.rating(
-                "positions",
-                key,
-                self.source.position(key).expect("registered position"),
-            )
-        })
+        position_summary(|key| self.position(key).expect("registered position"))
     }
 }
 

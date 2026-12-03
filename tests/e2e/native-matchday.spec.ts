@@ -3,8 +3,9 @@ import { installNativeExportMock, nativeExport, type NativeExportWindow } from '
 import {expect,test} from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import {buildSyntheticFm2013Save} from '../../packages/domain/src/fm2013-offline/synthetic';
-import {parseFm2013Container,extractFm2013Member} from '../../packages/domain/src/fm2013-offline/afe-container';
-import {parseFm2013GameDb} from '../../packages/domain/src/fm2013-offline/game-db-parser';
+import {decodeFm2013Save,saveDatabaseToPlayerDataset} from '../../packages/domain/src/fm2013-offline/index';
+import {bindFootballWorkbench,encodeFootballWorkbench,footballWorkbenchStorageKey,makeWorkbenchRecord} from '../../packages/domain/src/football-workbench-library';
+import {createWorkbenchArchive} from '../../packages/domain/src/football-workbench-archive';
 import {buildTrainingFocus} from '../../packages/domain/src/training-focus';
 import {buildMatchReviewContext} from '../../packages/domain/src/match-review';
 import {analyzeRoles} from '../../packages/domain/src/player-analysis';
@@ -21,8 +22,10 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
     ca:130,pa:150,rep:5000,wageGbp:10000,marketValueGbp:100000,heightCm:180,weightKg:75,squadNumber:1+i%22,
     positions:positions[i%11]!,baseAttr:i<11?18:i<22?12:15
   }))});
-  const db=parseFm2013GameDb((await extractFm2013Member(bytes,await parseFm2013Container(bytes),'game_db.dat'))!);
-  const sourceId='c'.repeat(64),club=db.clubs[0]!,other=db.clubs[1]!;
+  const decoded=await decodeFm2013Save(bytes,{fileName:'career.fm'});
+  const db={...decoded,headerGameDate:decoded.source.gameDate};
+  const sourceId=decoded.source.saveId,club=db.clubs[0]!,other=db.clubs[1]!;
+  const legacyDataset=saveDatabaseToPlayerDataset(decoded,'realism',{clubUid:club.uid});
   const roster=db.players.map(p=>({id:sourceId.slice(0,12)+':'+p.uid,name:p.displayName,position:p.positionSummary,
     attributes:p.attributes,age:p.calendarAge,clubUid:p.clubUid,nativeId:p.uid}));
   const members=roster.filter(p=>p.clubUid===club.uid),requests:MatchdayRequest[]=[];
@@ -33,9 +36,9 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   const dataset={source:'decoded_save' as const,fileName:'career.fm',saveId:sourceId,clubFilterUid:club.uid,clubFilterName:club.shortName||club.fullName,
     saveEdition:'FM2013',saveBuild:'13.3.3f359652',saveGameDate:db.headerGameDate,saveVerification:'provisional' as const,players:members};
 
-  const workbench=createWorkbenchOracle(sourceId);
+  const workbench=createWorkbenchOracle(sourceId,legacyDataset);
   await page.exposeFunction('__mhMatchdayOracle',async(command:string,args:{plans?:SquadPlanConfig[];request?:MatchdayRequest;uid?:number;kind?:string;target?:unknown;offset?:number;query?:{search:string;clubUid:number|null}},context:{id:string;mode:string;clubUid:number})=>{
-    if(command==='read_native_workbench'||command==='change_native_workbench')return workbench(command,args,context,members);
+    if(['read_native_workbench','change_native_workbench','read_native_workbench_legacy_binding'].includes(command))return workbench(command,args,context,members);
     if(command==='query_native_squad'){
       const solutions=args.plans!.map(plan=>optimizeSquad(members,plan.formation,plan));
       return {...context,total:members.length,unknownPositions:members.filter(p=>declaredPositions(p.position).size===0).length,
@@ -105,7 +108,7 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
         if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
-        if(['read_native_workbench','change_native_workbench','query_native_squad','query_native_matchday','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
+        if(['read_native_workbench','change_native_workbench','read_native_workbench_legacy_binding','query_native_squad','query_native_matchday','query_native_people','query_native_detail','query_native_role_fits'].includes(command)){
           if(args.id!==selected.id)throw 'stale_selection';
           return (window as unknown as {__mhMatchdayOracle:(command:string,args:object,context:object)=>Promise<unknown>})
             .__mhMatchdayOracle(command,args,{id:selected.id,mode:selected.context.mode,clubUid:club.uid});
@@ -232,6 +235,51 @@ test('native Matchday retains temporary Plan C, rejects delayed replies and keep
   await expect(panel.getByRole('button',{name:'Confirm snapshot import',exact:true})).toBeDisabled();
   await panel.getByRole('button',{name:'Cancel',exact:true}).click();
   expect(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith('mh.football-workbench.')))).toBe(false);
+
+  // Actual Browser v1 codec, separate host-verified revision and explicit old-record preservation.
+  const legacyBinding=await bindFootballWorkbench(legacyDataset,initialPlan,'A',optimizeSquad(legacyDataset.players,initialPlan.formation,initialPlan));
+  const nativeRecord=JSON.parse(JSON.parse(reviewArchive.text).raw).records[0];
+  const legacyRecord=makeWorkbenchRecord('review',legacyBinding,{...nativeRecord.value,observation:'Legacy browser note'},'legacy-review','2026-12-03T00:00:00.000Z');
+  const staleRecord={...legacyRecord,id:'stale-review',revision:'f'.repeat(64)};
+  const legacyRaw=encodeFootballWorkbench([legacyRecord,staleRecord],'review',legacyBinding);
+  const legacyKey=footballWorkbenchStorageKey(legacyBinding,'review');
+  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:legacyKey,raw:legacyRaw});
+  const library=panel.getByRole('region',{name:'Saved workbench snapshots',exact:true});
+  await library.getByRole('button',{name:'Check previous browser snapshots',exact:true}).click();
+  await expect(library.getByText('Browser snapshot migration preview',{exact:true})).toBeVisible();
+  await expect(library.getByText('1 new · 0 identical · 0 conflicting',{exact:true})).toBeVisible();
+  await expect(library.getByText('Browser records skipped (different revision): 1.',{exact:true})).toBeVisible();
+  await expect(library.getByRole('combobox',{name:'Saved snapshot',exact:true}).locator('option')).toHaveCount(2);
+  await library.screenshot({path:testInfo.outputPath('workbench-legacy-preview-dark-en.png')});
+  const migrationAxe=await new AxeBuilder({page}).include('.matchday-panel').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
+  expect(migrationAxe.violations.map(v=>v.id)).toEqual([]);
+  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw+' '),{key:legacyKey,raw:legacyRaw});
+  await library.getByRole('button',{name:'Confirm browser snapshot copy',exact:true}).click();
+  await expect(library.getByText('Snapshots changed in another session. View them again before editing.')).toBeVisible();
+  await expect(library.getByRole('combobox',{name:'Saved snapshot',exact:true}).locator('option')).toHaveCount(2);
+  await page.evaluate(({key,raw})=>localStorage.setItem(key,raw),{key:legacyKey,raw:legacyRaw});
+  await library.getByRole('button',{name:'Check previous browser snapshots',exact:true}).click();
+  await expect(library.getByText('1 new · 0 identical · 0 conflicting',{exact:true})).toBeVisible();
+  await library.getByRole('button',{name:'Confirm browser snapshot copy',exact:true}).click();
+  await expect(library.getByText('Compatible browser snapshots copied to device storage. The original browser records and save are unchanged.')).toBeVisible();
+  expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(legacyRaw);
+  await expect(library.getByRole('combobox',{name:'Saved snapshot',exact:true}).locator('option')).toHaveCount(3);
+  await expect(panel.getByLabel('Observed match notes')).toHaveValue('=SUM(1,2)');
+  await library.getByRole('combobox',{name:'Saved snapshot',exact:true}).selectOption('legacy-review');
+  await restoreWorkbench(panel);
+  await expect(panel.getByLabel('Observed match notes')).toHaveValue('Legacy browser note');
+
+  const fileRecord={...legacyRecord,id:'legacy-file'};
+  const browserBackup=await createWorkbenchArchive(encodeFootballWorkbench([fileRecord,legacyRecord,staleRecord],'review',legacyBinding),'browser','review',legacyBinding);
+  await library.getByLabel('Choose snapshot archive',{exact:true}).setInputFiles({name:'browser-backup.json',mimeType:'application/json',buffer:Buffer.from(browserBackup)});
+  await expect(library.getByText('1 new · 1 identical · 0 conflicting',{exact:true})).toBeVisible();
+  await library.getByRole('button',{name:'Confirm browser snapshot copy',exact:true}).click();
+  await expect(library.getByText('Compatible browser snapshots copied to device storage. The original browser records and save are unchanged.')).toBeVisible();
+  await expect(library.getByRole('combobox',{name:'Saved snapshot',exact:true}).locator('option')).toHaveCount(4);
+  expect(await page.evaluate(key=>localStorage.getItem(key),legacyKey)).toBe(legacyRaw);
+  await library.getByRole('combobox',{name:'Saved snapshot',exact:true}).selectOption(nativeRecord.id);
+  await restoreWorkbench(panel);
+  await expect(panel.getByLabel('Observed match notes')).toHaveValue('=SUM(1,2)');
   await panel.screenshot({path:testInfo.outputPath('native-review-dark-en.png')});
   await sections.getByRole('tab',{name:'Plan C'}).click();
   await expect(absent.nth(2)).toBeChecked();

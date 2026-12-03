@@ -4,9 +4,9 @@ use managerhub_save_session::{
     ArtifactArchiveReview, ArtifactKind, BatchPreview, BatchRequest, DraftAction, DraftEntity,
     DraftFields, DraftInput, DraftPage, DraftPreview, IdentityQuery, ReadMode, RoleTarget,
     Selection, SelectionSession, SessionAbilityBudget, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionPersonPage, SessionRoleFits, WorkbenchChange, WorkbenchRequest,
-    WorkbenchSnapshot, open_language_path, open_selected_path_with_identity,
-    validate_expected_sha256,
+    SessionIdentityPage, SessionPersonPage, SessionRoleFits, WorkbenchChange,
+    WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, open_language_path,
+    open_selected_path_with_identity, validate_expected_sha256,
 };
 use managerhub_save_session::{
     EntityKind,
@@ -587,6 +587,20 @@ async fn read_native_workbench(
 }
 
 #[tauri::command]
+async fn read_native_workbench_legacy_binding(
+    app: AppHandle,
+    id: String,
+    request: WorkbenchRequest,
+    state: State<'_, Arc<Picker>>,
+) -> Result<WorkbenchLegacyBinding, SessionError> {
+    let root = artifact_root(&app)?;
+    run_query(state.inner(), move |session| {
+        session.workbench_legacy_binding(&id, &request, &root)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn change_native_workbench(
     app: AppHandle,
     id: String,
@@ -1092,6 +1106,7 @@ fn main() {
             abort_native_historical_snapshot,
             remove_native_historical_snapshot,
             read_native_workbench,
+            read_native_workbench_legacy_binding,
             change_native_workbench,
             read_native_artifact,
             write_native_artifact,

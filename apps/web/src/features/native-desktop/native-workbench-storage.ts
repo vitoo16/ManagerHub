@@ -52,7 +52,20 @@ export async function readNativeWorkbench<K extends WorkbenchKind>(context: Nati
   const result = await retryNativeRead(() => invoke<unknown>('read_native_workbench',{id:context.selected.id,request:requestFor(context,kind)}),current);
   return parseNativeWorkbench(result,context,kind);
 }
-type Change<K extends WorkbenchKind> = {action:'save';recordId:string;savedAt:string;value:WorkbenchRecord<K>['value']} | {action:'remove';recordId:string} | {action:'import';archive:string};
+/** Explicit migration proof; bind it to the same native read and selected career. */
+export async function readLegacyWorkbenchBinding<K extends WorkbenchKind>(context: NativeWorkbenchBinding, kind: K,
+  previous: NativeWorkbenchSnapshot<K>, current: () => boolean): Promise<FootballWorkbenchBinding> {
+  const result = await retryNativeRead(() => invoke<unknown>('read_native_workbench_legacy_binding',
+    {id:context.selected.id,request:requestFor(context,kind)}),current);
+  const club = context.selected.context.managedClub?.uid;
+  const scope = await localContentSha256(['decoded_save',context.selected.source.sha256,club,context.active],256);
+  if (club == null || !exact(result,['id','scope','revision','legacyScope','legacyRevision']) ||
+    result.id !== context.selected.id || result.scope !== previous.binding.scope || result.revision !== previous.binding.revision ||
+    result.legacyScope !== scope || typeof result.legacyRevision !== 'string' || !digest.test(result.legacyRevision))
+    throw new Error('invalid_native_workbench_legacy_binding');
+  return {...previous.binding,scope,revision:result.legacyRevision};
+}
+type Change<K extends WorkbenchKind> = {action:'save';recordId:string;savedAt:string;value:WorkbenchRecord<K>['value']} | {action:'remove';recordId:string} | {action:'import';archive:string} | {action:'import_legacy';archive:string;expectedLegacyRevision:string};
 
 export async function changeNativeWorkbench<K extends WorkbenchKind>(context: NativeWorkbenchBinding, kind: K,
   previous: NativeWorkbenchSnapshot<K>, change: Change<K>, expected: readonly WorkbenchRecord<K>[], current: () => boolean) {

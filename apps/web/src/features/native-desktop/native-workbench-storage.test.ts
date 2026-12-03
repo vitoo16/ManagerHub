@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { localContentSha256, localTextSha256 } from '@managerhub/domain/local-content-hash';
 import { encodeFootballWorkbench, makeWorkbenchRecord } from '@managerhub/domain';
-import { changeNativeWorkbench, parseNativeWorkbench, readNativeWorkbench, type NativeWorkbenchBinding } from './native-workbench-storage';
+import { changeNativeWorkbench, parseNativeWorkbench, readNativeWorkbench, readLegacyWorkbenchBinding, type NativeWorkbenchBinding } from './native-workbench-storage';
 
 vi.mock('@tauri-apps/api/core',()=>({invoke:vi.fn()}));
 const context = {
@@ -48,6 +48,19 @@ describe('native workbench storage',()=>{
     vi.mocked(invoke).mockResolvedValue({...value,raw,token});
     expect((await changeNativeWorkbench(context,'training',previous,change,[record],()=>true)).records).toEqual([record]);
     expect(invoke).toHaveBeenLastCalledWith('change_native_workbench',{id:'1',request:{kind:'training',active:'A',plan:context.plan},expectedRevision:previous.binding.revision,expectedToken:null,change});
+  });
+  it('accepts migration proof only for the current source, club, plan and native revision',async()=>{
+    const p=await parseNativeWorkbench(await response(),context,'training');
+    const legacyScope=await localContentSha256(['decoded_save','a'.repeat(64),23,'A'],256);
+    const proof={id:'1',scope:p.binding.scope,revision:p.binding.revision,legacyScope,legacyRevision:'e'.repeat(64)};
+    vi.mocked(invoke).mockResolvedValue(proof);
+    expect(await readLegacyWorkbenchBinding(context,'training',p,()=>true)).toMatchObject({scope:legacyScope,revision:proof.legacyRevision,starterIds:p.binding.starterIds});
+    expect(invoke).toHaveBeenLastCalledWith('read_native_workbench_legacy_binding',{id:'1',request:{kind:'training',active:'A',plan:context.plan}});
+    for(const bad of [{...proof,id:'2'},{...proof,scope:'c'.repeat(64)},{...proof,revision:'d'.repeat(64)},
+      {...proof,legacyScope:'f'.repeat(64)},{...proof,legacyRevision:'not-a-digest'},{...proof,ca:150}]){
+      vi.mocked(invoke).mockResolvedValue(bad);
+      await expect(readLegacyWorkbenchBinding(context,'training',p,()=>true)).rejects.toThrow('invalid_native_workbench_legacy_binding');
+    }
   });
   it('does not retry storage conflicts or cancelled calls',async()=>{
     const value=await response();

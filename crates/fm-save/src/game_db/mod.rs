@@ -530,6 +530,8 @@ impl IndexBuilder {
                     })
                     .flatten();
                 player = Some(PlayerFacts {
+                    source_order: u32::try_from(players.len())
+                        .map_err(|_| DecodeError::SizeLimitExceeded)?,
                     biography: bio.clone(),
                     body,
                     playing: *playing,

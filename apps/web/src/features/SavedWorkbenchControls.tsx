@@ -2,10 +2,10 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next';
 import { Button } from '@managerhub/ui';
 import { decodeFootballWorkbench, encodeFootballWorkbench, footballWorkbenchStorageKey, makeWorkbenchRecord, restoreWorkbenchRecord,
-  MAX_WORKBENCH_RECORDS, type WorkbenchKind, type WorkbenchRecord, type WorkbenchValues } from '@managerhub/domain';
-import { createWorkbenchArchive, previewWorkbenchArchive, MAX_WORKBENCH_ARCHIVE_BYTES, type WorkbenchArchivePreview } from '@managerhub/domain/football-workbench-archive';
+  MAX_WORKBENCH_RECORDS, type FootballWorkbenchBinding, type WorkbenchKind, type WorkbenchRecord, type WorkbenchValues } from '@managerhub/domain';
+import { createWorkbenchArchive, previewWorkbenchArchive, previewLegacyWorkbenchArchive, workbenchArchiveStorage, MAX_WORKBENCH_ARCHIVE_BYTES, type WorkbenchArchivePreview } from '@managerhub/domain/football-workbench-archive';
 import { downloadContent, exportErrorMessage, NATIVE_EXPORT_SAVED } from '../download-content';
-import { readNativeWorkbench, changeNativeWorkbench } from './native-desktop/native-workbench-storage';
+import { readNativeWorkbench, changeNativeWorkbench, readLegacyWorkbenchBinding } from './native-desktop/native-workbench-storage';
 import type { GetFootballWorkbenchBinding } from './useFootballWorkbenchBinding';
 import '../i18n/register-workbench-i18n';
 
@@ -23,6 +23,8 @@ interface PendingArchive<K extends WorkbenchKind> {
   readonly preview: WorkbenchArchivePreview<K>;
   readonly raw: string | null;
   readonly revision: string;
+  readonly legacy: FootballWorkbenchBinding | null;
+  readonly legacyRaw?: string;
 }
 
 export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind, value, canSave = true, onRestore, describe, renderSummary }: Props<K>) {
@@ -138,7 +140,7 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
     }
   };
 
-  async function runArchive(action: 'export' | 'preview' | 'confirm', file?: File) {
+  async function runArchive(action: 'export' | 'preview' | 'legacy' | 'confirm', file?: File) {
     const current = ++revision.current;
     const isCurrent = () => revision.current === current;
     setBusy(true); setNotice(''); setConfirmRemove(false); setConfirmClear(false);
@@ -161,21 +163,50 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
         if (!isCurrent()) return;
         const outcome = await downloadContent(archive, 'application/json', `managerhub-${kind}-workbench-v1.json`, isCurrent);
         if (isCurrent() && outcome !== 'cancelled') setNotice(outcome === 'saved' ? NATIVE_EXPORT_SAVED : 'Snapshot archive download started.');
-      } else if (action === 'preview') {
-        if (!file || file.size > MAX_WORKBENCH_ARCHIVE_BYTES) throw new Error('workbench_capacity');
-        const archive = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+      } else if (action === 'preview' || action === 'legacy') {
+        let archive: string;
+        let legacy: FootballWorkbenchBinding | null = null;
+        let legacyRaw: string | undefined;
+        if (action === 'legacy') {
+          if (!native || typeof binding === 'function') throw new Error('invalid_workbench_archive');
+          legacy = await readLegacyWorkbenchBinding(binding,kind,native,isCurrent);
+          if (!isCurrent()) return;
+          const previous = localStorage.getItem(footballWorkbenchStorageKey(legacy,kind));
+          if (!previous) {
+            setNotice('No previous browser snapshots for this source and plan. Import a browser backup file instead.');
+            return;
+          }
+          legacyRaw = previous;
+          archive = await createWorkbenchArchive(previous,'browser',kind,legacy);
+        } else {
+          if (!file || file.size > MAX_WORKBENCH_ARCHIVE_BYTES) throw new Error('workbench_capacity');
+          archive = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+          if (!isCurrent()) return;
+          if (native && typeof binding !== 'function' && workbenchArchiveStorage(archive) === 'browser')
+            legacy = await readLegacyWorkbenchBinding(binding,kind,native,isCurrent);
+        }
         if (!isCurrent()) return;
-        const preview = await previewWorkbenchArchive(archive, storage, kind, scope, existing);
+        const preview = legacy ? await previewLegacyWorkbenchArchive(archive,kind,legacy,scope,existing)
+          : await previewWorkbenchArchive(archive, storage, kind, scope, existing);
         if (!isCurrent()) return;
-        setPendingArchive({preview,raw,revision:scope.revision});
+        setPendingArchive({preview,raw,revision:scope.revision,legacy,legacyRaw});
       } else {
         if (!pendingArchive || pendingArchive.raw !== raw || pendingArchive.revision !== scope.revision) throw 'storage_conflict';
-        const preview = await previewWorkbenchArchive(pendingArchive.preview.archive, storage, kind, scope, existing);
+        const {legacy,legacyRaw} = pendingArchive;
+        if (legacyRaw !== undefined && (!legacy || localStorage.getItem(footballWorkbenchStorageKey(legacy,kind)) !== legacyRaw))
+          throw 'storage_conflict';
+        const preview = legacy
+          ? await previewLegacyWorkbenchArchive(pendingArchive.preview.archive,kind,legacy,scope,existing)
+          : await previewWorkbenchArchive(pendingArchive.preview.archive,storage,kind,scope,existing);
         if (!isCurrent()) return;
         if (preview.conflicts || preview.exceedsCapacity || !preview.additions.length) throw new Error('invalid_workbench_archive');
         let next = preview.merged;
         if (native && typeof binding !== 'function') {
-          next = (await changeNativeWorkbench(binding,kind,native,{action:'import',archive:preview.archive},next,isCurrent)).records;
+          if (legacyRaw !== undefined && (!legacy || localStorage.getItem(footballWorkbenchStorageKey(legacy,kind)) !== legacyRaw))
+            throw 'storage_conflict';
+          const change = legacy ? {action:'import_legacy' as const,archive:preview.archive,expectedLegacyRevision:legacy.revision}
+            : {action:'import' as const,archive:preview.archive};
+          next = (await changeNativeWorkbench(binding,kind,native,change,next,isCurrent)).records;
         } else {
           // Recheck the observed Browser library after asynchronous hashing.
           if (localStorage.getItem(key) !== raw) throw 'storage_conflict';
@@ -183,7 +214,8 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
         }
         if (!isCurrent()) return;
         setPendingArchive(null); setRecords(next); setSelected(''); setOpened(true); setLoadedRevision(scope.revision);
-        setNotice('Snapshot archive imported. Existing snapshots and the original save are unchanged.');
+        setNotice(legacy ? 'Compatible browser snapshots copied to device storage. The original browser records and save are unchanged.'
+          : 'Snapshot archive imported. Existing snapshots and the original save are unchanged.');
       }
     } catch (error) {
       if (!isCurrent()) return;
@@ -202,7 +234,7 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
     <div className="squad-plan-library__intro">
       <strong>{t('Saved workbench snapshots')}</strong>
       <p>{t(typeof binding === 'function' ? 'Keep up to {{count}} snapshots per source, club and plan on this browser. Restore requires the exact matching starting eleven and visible data. Nothing is stored automatically.' : 'Keep up to {{count}} snapshots per source, club and plan on this device. Restore requires the exact matching starting eleven and visible data. Nothing is stored automatically.', { count: MAX_WORKBENCH_RECORDS })}</p>
-      {typeof binding !== 'function' && <p>{t('Existing browser snapshots stay in their original storage; they are not imported automatically.')}</p>}
+      {typeof binding !== 'function' && <p>{t('Browser snapshots can be copied only when this exact source, plan and visible revision match. Older records remain in their original storage or backup.')}</p>}
     </div>
     <div className="squad-plan-library__actions">
       <Button type="button" disabled={busy || !canSave} onClick={() => void run('save')}>{t('Save workbench snapshot')}</Button>
@@ -214,9 +246,10 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
       <input id={archiveInputId} ref={archiveInput} type="file" className="visually-hidden" accept=".json" tabIndex={-1} disabled={busy}
         onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void runArchive('preview',file); }}/>
       <Button type="button" variant="quiet" disabled={busy} onClick={() => archiveInput.current?.click()}>{t('Import snapshot backup')}</Button>
+      {typeof binding !== 'function' && <Button type="button" variant="quiet" disabled={busy} onClick={() => void runArchive('legacy')}>{t('Check previous browser snapshots')}</Button>}
     </div>
     {pendingArchive && <div className="squad-plan-library__archive">
-      <strong>{t('Snapshot archive preview')}</strong>
+      <strong>{t(pendingArchive.legacy ? 'Browser snapshot migration preview' : 'Snapshot archive preview')}</strong>
       <p role="status">{t('{{add}} new · {{duplicate}} identical · {{conflict}} conflicting', {add:pendingArchive.preview.additions.length,duplicate:pendingArchive.preview.duplicates,conflict:pendingArchive.preview.conflicts})}</p>
       {pendingArchive.preview.additions.length > 0 && <ul className="squad-plan-library__archive-list">
         {pendingArchive.preview.additions.map(record => <li key={record.id}>
@@ -224,12 +257,14 @@ export function SavedWorkbenchControls<K extends WorkbenchKind>({ binding, kind,
           {record.revision !== pendingArchive.revision ? ' · ' + t('Different squad revision') : ''}
         </li>)}
       </ul>}
+      {pendingArchive.preview.skipped > 0 && <p role="status">{t('Browser records skipped (different revision): {{count}}.',{count:pendingArchive.preview.skipped})}</p>}
+      {pendingArchive.legacy && <p>{t('Only exact current-revision snapshots can be copied. The original browser data or backup file stays unchanged.')}</p>}
       {pendingArchive.preview.stale > 0 && <p>{t('{{count}} new snapshots belong to an older revision and cannot be restored to the current plan.',{count:pendingArchive.preview.stale})}</p>}
       <p>{t('Import adds new records only. Existing records are never replaced.')}</p>
       {pendingArchive.preview.conflicts > 0 && <p role="alert">{t('Snapshot archive contains conflicting records.')}</p>}
       {pendingArchive.preview.exceedsCapacity && <p role="alert">{t('Snapshot archive exceeds the storage limit.')}</p>}
       <div className="squad-plan-library__actions">
-        <Button type="button" disabled={busy || !!pendingArchive.preview.conflicts || pendingArchive.preview.exceedsCapacity || !pendingArchive.preview.additions.length} onClick={() => void runArchive('confirm')}>{t('Confirm snapshot import')}</Button>
+        <Button type="button" disabled={busy || !!pendingArchive.preview.conflicts || pendingArchive.preview.exceedsCapacity || !pendingArchive.preview.additions.length} onClick={() => void runArchive('confirm')}>{t(pendingArchive.legacy ? 'Confirm browser snapshot copy' : 'Confirm snapshot import')}</Button>
         <Button type="button" variant="quiet" disabled={busy} onClick={() => setPendingArchive(null)}>{t('Cancel')}</Button>
       </div>
     </div>}
