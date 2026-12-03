@@ -920,7 +920,7 @@ export default function App({ preferenceStartup }: { preferenceStartup: Preferen
         {view !== 'saves' && (error || decodeNotice) && (
           <div role="alert" className="inline-alert"><Icon name="warning" size={18}/><span>{error ? t(error) : decodeNotice ? t(decodeNotice) : null}</span></div>
         )}
-        <Suspense fallback={null}><WorkspaceAnimator scope={viewScope} view={view} reduced={reduced}/></Suspense>
+        <Suspense fallback={null}><WorkspaceAnimator scope={viewScope} view={`${view}:${nativeSelection === undefined ? "pending" : nativeSelection?.sessionId ?? "browser"}`} reduced={reduced}/></Suspense>
         {nativeSelection && view === 'overview' && <div data-animate="workspace"><Suspense fallback={<WorkspaceLoading/>}>
           <NativeCareerOverview selection={nativeSelection} go={navigate}/>
         </Suspense></div>}
