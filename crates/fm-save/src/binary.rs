@@ -13,6 +13,11 @@ impl<'a> Reader<'a> {
         }
     }
 
+    #[cfg(feature = "writer-candidate")]
+    pub(crate) fn remaining_len(&self) -> usize {
+        self.remaining.len()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.remaining.is_empty()
     }

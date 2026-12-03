@@ -4,6 +4,8 @@ mod game_db;
 mod lang_db;
 mod summary;
 
+#[cfg(feature = "writer-candidate")]
+pub use archive::candidate;
 pub use archive::{Archive, ArchiveMember, MAX_SAVE_BYTES, verify_game_db_hmac};
 pub use game_db::{
     ClubDetail, CompetitionDetail, DatabaseIndex, DatabaseIndexSummary, EntityCounts,

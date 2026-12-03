@@ -408,7 +408,11 @@ fn streaming_fixture_roundtrip_keeps_full_content() {
 /// TypeScript writer's synthetic output. No offsets or proprietary keys in the kernel.
 #[test]
 fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
-    use managerhub_fm_save::{Archive, MAX_GAME_DB_BYTES, parse_game_db_index, parse_summary};
+    use managerhub_fm_save::{
+        Archive, DecodeError, MAX_GAME_DB_BYTES,
+        candidate::{FinishingEdit, encode_finishing_fixture},
+        parse_game_db_index, parse_summary,
+    };
     use std::process::Command;
 
     let oracle = tempfile::tempdir().unwrap();
@@ -422,7 +426,10 @@ fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
             .unwrap()
             .success()
     );
-    let key = fs::read(oracle.path().join("synthetic-key.bin")).unwrap();
+    let key: [u8; 32] = fs::read(oracle.path().join("synthetic-key.bin"))
+        .unwrap()
+        .try_into()
+        .unwrap();
     let cancel = AtomicBool::new(false);
     let verify = |before: &mut File, after: &mut File, verify_cancel: &AtomicBool| -> Result<()> {
         let a = Archive::read(before, before.metadata()?.len())?;
@@ -503,7 +510,7 @@ fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
         );
         assert_eq!(required(&fixture.path(SOURCE), &cancel).unwrap(), opened);
     }
-    for prefix in ["plain", "compressed"] {
+    for prefix in ["plain", "compressed", "plain-nested", "compressed-nested"] {
         let source_path = oracle.path().join(format!("{prefix}-source.fm"));
         let source_bytes = fs::read(&source_path).unwrap();
         let fixture = Fixture::new(File::open(&source_path).unwrap(), &cancel).unwrap();
@@ -539,8 +546,138 @@ fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
         assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), source_bytes);
         fixture.restore(&installed, &cancel).unwrap();
         assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), source_bytes);
-        assert_eq!(fs::read(source_path).unwrap(), source_bytes);
+        assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
+
+        // Rust produces the candidate independently; no TS-generated patch bytes are inputs.
+        let mut input = Cursor::new(&source_bytes);
+        let archive = Archive::read(&mut input, source_bytes.len() as u64).unwrap();
+        let db = archive
+            .read_member(&mut input, "game_db.dat", MAX_GAME_DB_BYTES)
+            .unwrap()
+            .unwrap();
+        let index = parse_game_db_index(&db, Some(&key), &cancel).unwrap();
+        let expected = index.public_player_attributes(10011).unwrap()["finishing"];
+        let edit = FinishingEdit {
+            uid: 10011,
+            expected,
+            value: 20,
+        };
+        let envelope: [u8; 32] = fs::read(oracle.path().join(format!("{prefix}-envelope.bin")))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let native =
+            encode_finishing_fixture(&source_bytes, &key, edit, envelope, &cancel).unwrap();
+        fs::write(oracle.path().join(format!("{prefix}-native.fm")), &native).unwrap();
+        let fixture = Fixture::new(source_bytes.as_slice(), &cancel).unwrap();
+        let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+        let installed = fixture
+            .prepare(&opened, native.as_slice(), verify, &cancel)
+            .unwrap()
+            .commit(&cancel, |_| Ok(()))
+            .unwrap();
+        assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), native);
+        assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), source_bytes);
+        fixture.restore(&installed, &cancel).unwrap();
+        assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), source_bytes);
+        assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
+
+        // Boundary and stale preview checks fail before producing any candidate.
+        for bad in [
+            FinishingEdit { uid: -1, ..edit },
+            FinishingEdit {
+                expected: 20,
+                ..edit
+            },
+            FinishingEdit {
+                expected: if expected == 1 { 2 } else { 1 },
+                ..edit
+            },
+            FinishingEdit { value: 0, ..edit },
+            FinishingEdit { value: 21, ..edit },
+            FinishingEdit {
+                value: expected,
+                ..edit
+            },
+        ] {
+            assert_eq!(
+                encode_finishing_fixture(&source_bytes, &key, bad, envelope, &cancel),
+                Err(DecodeError::CorruptDatabase)
+            );
+        }
+        let old_db = archive
+            .members()
+            .iter()
+            .find(|m| m.path == "game_db.dat")
+            .unwrap();
+        let offset = 18 + old_db.offset as usize;
+        let old_envelope = source_bytes[offset + 8..offset + 40].try_into().unwrap();
+        assert_eq!(
+            encode_finishing_fixture(&source_bytes, &key, edit, old_envelope, &cancel),
+            Err(DecodeError::CorruptMember)
+        );
+        assert_eq!(
+            encode_finishing_fixture(&source_bytes, &[0; 32], edit, envelope, &cancel),
+            Err(DecodeError::TamperedChecksum)
+        );
+        assert!(
+            encode_finishing_fixture(
+                &source_bytes[..source_bytes.len() - 1],
+                &key,
+                edit,
+                envelope,
+                &cancel
+            )
+            .is_err()
+        );
+        let mut corrupt = source_bytes.clone();
+        corrupt[offset + 40] ^= 1;
+        assert!(encode_finishing_fixture(&corrupt, &key, edit, envelope, &cancel).is_err());
+        let stopped = AtomicBool::new(true);
+        assert_eq!(
+            encode_finishing_fixture(&source_bytes, &key, edit, envelope, &stopped),
+            Err(DecodeError::Cancelled)
+        );
     }
+
+    let edit = FinishingEdit {
+        uid: 10011,
+        expected: 1,
+        value: 20,
+    };
+    for (name, error) in [
+        ("summaryless", DecodeError::CorruptMember),
+        ("wrong-build", DecodeError::UnsupportedDbVersion),
+        ("wrong-version", DecodeError::UnsupportedDbVersion),
+        ("wrong-key-source", DecodeError::TamperedChecksum),
+    ] {
+        let bytes = fs::read(oracle.path().join(format!("{name}.fm"))).unwrap();
+        assert_eq!(
+            encode_finishing_fixture(&bytes, &key, edit, [0x42; 32], &cancel),
+            Err(error),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        encode_finishing_fixture(
+            &vec![0; 8 * 1024 * 1024 + 1],
+            &key,
+            edit,
+            [0x42; 32],
+            &cancel
+        ),
+        Err(DecodeError::SizeLimitExceeded)
+    );
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("--experimental-transform-types")
+            .arg("tests/native/verify-native-candidate-fixtures.mjs")
+            .arg(oracle.path())
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 #[test]
