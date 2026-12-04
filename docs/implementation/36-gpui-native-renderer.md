@@ -426,3 +426,24 @@ selection regression passes. Linux and Windows MSVC-target strict Clippy,
 format and diff checks pass. Installed Windows picker/interaction checks,
 real-career validation and the remaining D3–D6 gates remain open. No
 acceptance promotion.
+
+## D3 follow-up — GPUI manual Match Review summary (MH-20/26, 2026-12-05)
+
+Reading or modifying the saved Review library now computes a bounded Rust
+summary across the twelve available manual snapshots for the same source,
+club and Plan A/B, including prior revisions. The result reports distinct
+date/opponent groups, ambiguous duplicates, missing scores, scored groups,
+wins/draws/losses and goal totals. Entire repeated groups are excluded,
+rather than arbitrarily choosing a snapshot; null totals are shown when
+nothing is scored. Case, whitespace and NFKC folding follow the existing
+TypeScript contract, using the already locked ICU normalizer package with
+compiled data (one direct dependency edge, no new locked package or network).
+The VI/EN panel is explicitly not a verified season result or match-event
+decoder. No read of the original file, auto-created drafts or writer.
+
+Verification: one Rust focused summary test, eight actual TypeScript oracle
+cases covering Unicode/full-width, Vietnamese combining marks, Greek case,
+invalid dates, ambiguous and missing scores, and 10/10 native adapter tests
+including summary after save and across an earlier plan revision. Windows
+MSVC-target all-target Clippy, format/diff checks pass. Physical Windows
+interaction and all independent career and release acceptance gates remain.

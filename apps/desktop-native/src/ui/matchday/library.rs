@@ -194,6 +194,28 @@ impl AppView {
                         })),
                 ),
         );
+        if let Some(summary) = &lib.summary {
+            let result = if summary.scored > 0 {
+                format!("{} / {} / {}", summary.wins, summary.draws, summary.losses)
+            } else {
+                "—".into()
+            };
+            let goals = if let (Some(gf), Some(ga)) = (summary.goals_for, summary.goals_against) {
+                format!("{gf} / {ga}")
+            } else {
+                "—".into()
+            };
+            panel=panel.child(div().p_3().bg(cx.theme().muted).rounded(cx.theme().radius).flex().flex_col().gap_1()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Saved manual review summary", "Tổng hợp báo cáo thủ công đã lưu")))
+                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("This source, club and plan only, including earlier revisions. Repeated date/opponent groups and missing scores are excluded. Not a verified season record.", "Chỉ nguồn, CLB và kế hoạch này, gồm revision cũ. Loại nhóm trùng ngày/đối thủ và thiếu tỷ số. Không phải kết quả mùa giải đã xác minh.")))
+                .child(property(self.t("Review snapshots", "Bản chụp").into(),summary.snapshots.to_string(),cx))
+                .child(property(self.t("Distinct date/opponent groups", "Nhóm ngày/đối thủ riêng").into(),summary.distinct_groups.to_string(),cx))
+                .child(property(self.t("Ambiguous repeated groups", "Nhóm trùng không rõ").into(),summary.ambiguous.to_string(),cx))
+                .child(property(self.t("Missing score groups", "Nhóm thiếu tỷ số").into(),summary.missing_score.to_string(),cx))
+                .child(property(self.t("Scored groups", "Nhóm có tỷ số").into(),summary.scored.to_string(),cx))
+                .child(property(self.t("Wins / draws / losses (manual)", "Thắng / hòa / thua (thủ công)").into(),result,cx))
+                .child(property(self.t("Goals for / against (manual)", "Bàn thắng / thua (thủ công)").into(),goals,cx)));
+        }
         for (i, r) in lib.records.iter().enumerate() {
             let restore_id = r.id.clone();
             let remove_id = r.id.clone();

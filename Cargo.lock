@@ -4434,6 +4434,7 @@ dependencies = [
 name = "managerhub-save-session"
 version = "0.1.0"
 dependencies = [
+ "icu_normalizer",
  "managerhub-domain",
  "managerhub-fm-save",
  "managerhub-windows-fixture-ops",
