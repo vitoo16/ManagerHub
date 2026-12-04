@@ -1,5 +1,7 @@
 mod artifacts;
+mod review_summary;
 mod workbench;
+pub use review_summary::{ManualReviewSummary, summarize_manual_reviews};
 mod workbench_legacy;
 #[cfg(test)]
 mod writer_candidate;

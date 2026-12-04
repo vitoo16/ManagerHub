@@ -1,8 +1,8 @@
 //! Bounded native typed access to the existing revision- and token-bound v1 library.
 use super::Workspace;
 use managerhub_save_session::{
-    SavedWorkbenchRecord, SessionError, WorkbenchChange, WorkbenchRequest, WorkbenchSnapshot,
-    WorkbenchValue,
+    ManualReviewSummary, SavedWorkbenchRecord, SessionError, WorkbenchChange, WorkbenchRequest,
+    WorkbenchSnapshot, WorkbenchValue,
 };
 use std::path::Path;
 
@@ -10,6 +10,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) request: WorkbenchRequest,
     pub(crate) snapshot: WorkbenchSnapshot,
     pub(crate) records: Vec<SavedWorkbenchRecord>,
+    pub(crate) summary: Option<ManualReviewSummary>,
 }
 pub(crate) enum WorkbenchAction {
     Read,
@@ -72,10 +73,19 @@ impl Workspace {
             )?,
         };
         let records = snapshot.records()?;
+        let summary = (request.kind == managerhub_save_session::WorkbenchKind::Review).then(|| {
+            managerhub_save_session::summarize_manual_reviews(records.iter().filter_map(|record| {
+                match &record.value {
+                    WorkbenchValue::Review(value) => Some(value),
+                    _ => None,
+                }
+            }))
+        });
         Ok(WorkbenchView {
             request,
             snapshot,
             records,
+            summary,
         })
     }
 }

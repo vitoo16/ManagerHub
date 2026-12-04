@@ -2132,6 +2132,10 @@ mod tests {
             };
             let empty = library(&request, WorkbenchAction::Read).unwrap();
             assert!(empty.records.is_empty());
+            assert_eq!(
+                empty.summary.is_some(),
+                request.kind == WorkbenchKind::Review
+            );
             let expected_json = value.clone().into_json().unwrap();
             let saved = library(
                 &request,
@@ -2144,6 +2148,17 @@ mod tests {
             .unwrap();
             assert_eq!(saved.records.len(), 1);
             let record = &saved.records[0];
+            if let Some(summary) = &saved.summary {
+                assert_eq!(
+                    (
+                        summary.scored,
+                        summary.wins,
+                        summary.goals_for,
+                        summary.goals_against
+                    ),
+                    (1, 1, Some(1), Some(0))
+                );
+            }
             assert!(record.current);
             assert!(record.saved_at.ends_with('Z'));
             assert_eq!(record.value.clone().into_json().unwrap(), expected_json);
@@ -2163,6 +2178,9 @@ mod tests {
             let mut different = request.clone();
             different.plan.locked_slots.clear();
             let older = library(&different, WorkbenchAction::Read).unwrap();
+            if let Some(summary) = &older.summary {
+                assert_eq!(summary.scored, 1);
+            }
             assert_eq!(older.records.len(), 1);
             assert!(!older.records[0].current);
             let removal = WorkbenchAction::Remove {

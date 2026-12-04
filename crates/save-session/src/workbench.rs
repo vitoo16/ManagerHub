@@ -184,8 +184,11 @@ pub struct ManualMatchReview {
     pub observation: String,
     pub next_adjustment: String,
 }
+pub(crate) fn js_whitespace(c: char) -> bool {
+    matches!(c, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+}
 fn js_trim(s: &str) -> &str {
-    s.trim_matches(|c: char| matches!(c, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'))
+    s.trim_matches(js_whitespace)
 }
 /// Typed native presentation of a validated v1 record, including prior revisions.
 #[derive(Debug, Clone)]
