@@ -4333,6 +4333,43 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
         ),
         Err(SessionError::StaleSelection)
     ));
+    let record_id = renamed["id"].as_str().unwrap();
+    let review = session
+        .preview_development_rebase(
+            &staged,
+            uid,
+            &root,
+            &changed.revision,
+            changed.token.as_deref(),
+            record_id,
+        )
+        .unwrap();
+    assert!(review.scenario.is_some());
+    assert_eq!(review.rows.len(), 1);
+    assert_eq!(review.rows[0].key, "passing");
+    assert_eq!(review.rows[0].current, Some(next as u8));
+    assert_eq!(review.rows[0].previous_target, Some(target));
+    assert_eq!(review.rows[0].proposed, Some(target.max(next as u8)));
+    assert_eq!(
+        review.rows[0].status,
+        if i32::from(target) <= next {
+            managerhub_save_session::DevelopmentRebaseStatus::Satisfied
+        } else {
+            managerhub_save_session::DevelopmentRebaseStatus::Retained
+        }
+    );
+    assert_eq!(
+        json!(
+            session
+                .read_development_library(&staged, uid, &root)
+                .unwrap()
+        ),
+        json!(changed)
+    );
+    assert!(matches!(
+        session.preview_development_rebase(&staged, uid, &root, &changed.revision, None, record_id),
+        Err(SessionError::StorageConflict)
+    ));
     let mut rebased = renamed.clone();
     rebased["id"] = json!("plan-rebased");
     rebased["revision"] = json!(changed.revision);
@@ -4341,6 +4378,7 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
     } else {
         json!({"passing":target})
     };
+    assert_eq!(json!(review.scenario.unwrap()), rebased["scenario"]);
     let both = session
         .write_development_library(
             &staged,

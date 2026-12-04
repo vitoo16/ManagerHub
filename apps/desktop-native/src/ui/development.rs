@@ -1,9 +1,12 @@
 //! Read-only A/B role development hypotheses. Domain engine owns every score and allocation.
 use super::{AppView, DARK_TIERS, DraftEntity, LIGHT_TIERS, Request, colored_property, property};
+use crate::workspace::{LibraryAction, LibraryChange, LibraryView};
+mod library;
 use gpui_kit::{
     component::{
         ActiveTheme, Disableable, Sizable,
         button::{Button, ButtonVariants},
+        input::{InputEvent, InputState},
     },
     prelude::FluentBuilder,
     *,
@@ -26,6 +29,12 @@ pub(super) struct DevelopmentView {
     points: u8,
     page: usize,
     pub(super) result: Option<Box<SessionDevelopment>>,
+    pub(super) library: Option<Box<LibraryView>>,
+    library_name: Entity<InputState>,
+    library_open: bool,
+    selected_record: Option<String>,
+    confirm_forget: bool,
+    _library_subscription: Subscription,
 }
 const PAGE: usize = 10;
 
@@ -76,7 +85,7 @@ fn num(value: Option<u8>) -> String {
 }
 
 impl AppView {
-    pub(super) fn open_development(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_development(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.inspection.as_ref().is_none_or(|i| i.roles.is_none()) {
             return;
         }
@@ -84,6 +93,12 @@ impl AppView {
             return;
         };
         self.clear_preview();
+        let library_name = cx.new(|cx| InputState::new(window, cx));
+        let subscription = cx.subscribe(&library_name, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         self.development = Some(DevelopmentView {
             uid,
             player: self.details.name.clone(),
@@ -92,10 +107,16 @@ impl AppView {
             points: 10,
             page: 0,
             result: None,
+            library: None,
+            library_name,
+            library_open: false,
+            selected_record: None,
+            confirm_forget: false,
+            _library_subscription: subscription,
         });
         self.calculate_development(false, cx);
     }
-    fn calculate_development(&mut self, allocate: bool, cx: &mut Context<Self>) {
+    pub(super) fn calculate_development(&mut self, allocate: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -206,6 +227,7 @@ impl AppView {
                     .on_click(cx.listener(|this,_,_,cx|this.change_scenario(|s|s.benchmark=s.benchmark.saturating_sub(1).max(1),cx))))
                 .child(Button::new("benchmark-plus").small().label("+").disabled(unavailable||scenario.benchmark>=20)
                     .on_click(cx.listener(|this,_,_,cx|this.change_scenario(|s|s.benchmark=(s.benchmark+1).min(20),cx)))));
+        panel = panel.child(self.development_library_panel(view, cx));
         let Some(result) = view.result.as_ref() else {
             return panel
                 .child(div().text_sm().child(if self.busy {
@@ -398,13 +420,11 @@ impl AppView {
                         num(row.gap)
                     )))
                     .when(current.editor.is_some(), |d| {
-                        d.child(
-                            div().w_20().text_xs().child(format!(
+                        d.child(div().w_20().text_xs().child(format!(
                                 "RCA {}",
                                 row.rca_weight
                                     .map_or_else(|| "—".into(), |v| format!("{v:.2}"))
-                            )),
-                        )
+                            )))
                     })
                     .child(
                         Button::new(SharedString::from(format!("dev-dec-{key}")))

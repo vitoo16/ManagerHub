@@ -1,4 +1,6 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
+mod development_library;
+pub(crate) use development_library::{LibraryAction, LibraryChange, LibraryView};
 use managerhub_domain::{
     development::Scenario,
     drafts::DraftValue,
@@ -48,6 +50,11 @@ pub(crate) enum Request {
         scenarios: Box<[Scenario; 2]>,
         allocation: Option<AllocationRequest>,
     },
+    DevelopmentLibrary {
+        id: String,
+        uid: i32,
+        action: LibraryAction,
+    },
     ManagedClub {
         id: String,
         uid: Option<i32>,
@@ -95,6 +102,7 @@ pub(crate) enum Response {
     Page(SessionIdentityPage),
     Squad(Box<SessionSquad>),
     Development(Box<SessionDevelopment>),
+    DevelopmentLibrary(Box<LibraryView>),
     Inspection(Box<Inspection>),
     Preview(DraftPreview),
     Preset {
@@ -109,6 +117,8 @@ pub(crate) enum Response {
 #[derive(Default)]
 pub(crate) struct Workspace {
     session: SelectionSession,
+    #[cfg(test)]
+    artifact_root: Option<PathBuf>,
 }
 
 impl Workspace {
@@ -213,6 +223,18 @@ impl Workspace {
             } => Ok(Response::Development(Box::new(
                 self.session.development(&id, uid, *scenarios, allocation)?,
             ))),
+            Request::DevelopmentLibrary { id, uid, action } => {
+                #[cfg(test)]
+                let root = self
+                    .artifact_root
+                    .clone()
+                    .map_or_else(development_library::artifact_root, Ok)?;
+                #[cfg(not(test))]
+                let root = development_library::artifact_root()?;
+                Ok(Response::DevelopmentLibrary(Box::new(
+                    self.development_library_at(&id, uid, action, &root)?,
+                )))
+            }
             Request::ManagedClub { id, uid } => {
                 let mode = self
                     .session
@@ -456,6 +478,97 @@ mod tests {
         );
         let allocation = realism_dev.allocation.as_ref().unwrap();
         assert_eq!(allocation.used + allocation.unused, 6);
+        workspace.artifact_root = Some(dir.path().join("artifacts"));
+        let mut library = |action| -> Result<Box<LibraryView>, SessionError> {
+            let Response::DevelopmentLibrary(response) = workspace.execute(
+                Request::DevelopmentLibrary {
+                    id: opened.id.clone(),
+                    uid,
+                    action,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("expected development library");
+            };
+            assert_eq!(response.id, opened.id);
+            assert_eq!(response.uid, uid);
+            Ok(response)
+        };
+        let empty = library(LibraryAction::Read).unwrap();
+        assert!(empty.records.is_empty());
+        let change = |snapshot: &LibraryView, change| LibraryAction::Change {
+            revision: snapshot.snapshot.revision.clone(),
+            expected: snapshot.snapshot.token.clone(),
+            change,
+        };
+        let saved = library(change(
+            &empty,
+            LibraryChange::Save {
+                name: "Phát triển A".into(),
+                scenario: scenario.clone(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(saved.records.len(), 1);
+        let record_id = saved.records[0].id.clone();
+        assert!(matches!(
+            library(change(
+                &empty,
+                LibraryChange::Save {
+                    name: "stale".into(),
+                    scenario: scenario.clone()
+                }
+            )),
+            Err(SessionError::StorageConflict)
+        ));
+        let restored = library(change(
+            &saved,
+            LibraryChange::Restore {
+                record_id: record_id.clone(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(restored.restore, Some(scenario.clone()));
+        let renamed = library(change(
+            &restored,
+            LibraryChange::Rename {
+                record_id: record_id.clone(),
+                name: "Đổi tên".into(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(renamed.records[0].name, "Đổi tên");
+        let duplicate = library(change(
+            &renamed,
+            LibraryChange::Duplicate {
+                record_id: record_id.clone(),
+                name: "Bản sao".into(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(duplicate.records.len(), 2);
+        let removed = library(change(
+            &duplicate,
+            LibraryChange::Forget {
+                record_id: duplicate.records[0].id.clone(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(removed.records, renamed.records);
+        assert!(removed.rebase.is_none());
+        assert!(matches!(
+            library(change(
+                &removed,
+                LibraryChange::ReviewRebase {
+                    record_id: record_id.clone()
+                }
+            )),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(!workspace.session.has_pending_drafts());
+        assert_eq!(fs::read(&path).unwrap(), original);
+
         assert!(matches!(
             workspace.execute(
                 Request::Preset {

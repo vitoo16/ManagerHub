@@ -32,7 +32,10 @@ pub use ability::SessionAbilityBudget;
 mod development;
 mod development_library;
 pub use development::{AllocationRequest, DevelopmentSource, SessionDevelopment};
-pub use development_library::DevelopmentLibrarySnapshot;
+pub use development_library::{
+    DevelopmentLibrarySnapshot, DevelopmentRebase, DevelopmentRebaseStatus, DevelopmentRecord,
+    MAX_DEVELOPMENT_RECORDS,
+};
 mod batch_drafts;
 pub use batch_drafts::{BatchCounts, BatchPreview, BatchRequest, BatchScope, MassField};
 mod drafts;

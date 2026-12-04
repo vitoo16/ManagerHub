@@ -11,6 +11,8 @@ managerhub-fm-save = { path = "../../crates/fm-save" }
 managerhub-domain = { path = "../../crates/domain" }
 serde.workspace = true
 serde_json = "=1.0.154"
+chrono = "=0.4.45"
+dirs = "=7.0.0"
 
 [target.'cfg(windows)'.dependencies]
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
