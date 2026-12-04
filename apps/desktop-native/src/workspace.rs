@@ -3,6 +3,7 @@ mod development_library;
 mod scout_library;
 mod squad_library;
 pub(crate) use scout_library::{ScoutLibraryAction, ScoutLibraryView};
+mod matchday_library;
 mod tactical_library;
 pub(crate) use development_library::{LibraryAction, LibraryChange, LibraryView};
 use managerhub_domain::{
@@ -13,12 +14,13 @@ use managerhub_domain::{
 };
 use managerhub_save_session::{
     AllocationRequest, BatchPreview, BatchRequest, ClubPlanningRequest, DraftAction, DraftEntity,
-    DraftFields, DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode,
-    ScoutRequest, Selection, SelectionSession, SessionAbilityBudget, SessionClubPlanning,
-    SessionDevelopment, SessionEntityDetail, SessionError, SessionIdentityPage, SessionRoleFits,
-    SessionScout, SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical,
-    open_language_path, open_selected_path,
+    DraftFields, DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, MatchdayRequest,
+    ReadMode, ScoutRequest, Selection, SelectionSession, SessionAbilityBudget, SessionClubPlanning,
+    SessionDevelopment, SessionEntityDetail, SessionError, SessionIdentityPage, SessionMatchday,
+    SessionRoleFits, SessionScout, SessionSetPiece, SessionSquad, SessionSquadCandidates,
+    SessionTactical, open_language_path, open_selected_path,
 };
+pub(crate) use matchday_library::{WorkbenchAction, WorkbenchView};
 pub(crate) use squad_library::{SquadLibraryAction, SquadLibraryView};
 use std::{
     collections::BTreeMap,
@@ -82,6 +84,15 @@ pub(crate) enum Request {
         lineup: BTreeMap<String, String>,
         routine: String,
         preferences: BTreeMap<String, String>,
+    },
+    Workbench {
+        id: String,
+        request: managerhub_save_session::WorkbenchRequest,
+        action: WorkbenchAction,
+    },
+    Matchday {
+        id: String,
+        request: MatchdayRequest,
     },
     ClubPlanning {
         id: String,
@@ -171,6 +182,8 @@ pub(crate) enum Response {
         plan: usize,
         result: Box<SessionSetPiece>,
     },
+    Workbench(Box<WorkbenchView>),
+    Matchday(Box<SessionMatchday>),
     ClubPlanning(Box<SessionClubPlanning>),
     Scout(Box<SessionScout>),
     ScoutLibrary(Box<ScoutLibraryView>),
@@ -373,6 +386,19 @@ impl Workspace {
             Request::Scout { id, request } => {
                 Ok(Response::Scout(Box::new(self.session.scout(&id, request)?)))
             }
+            Request::Workbench {
+                id,
+                request,
+                action,
+            } => Ok(Response::Workbench(Box::new(self.workbench_at(
+                &id,
+                request,
+                action,
+                &self.artifact_root()?,
+            )?))),
+            Request::Matchday { id, request } => Ok(Response::Matchday(Box::new(
+                self.session.matchday(&id, request)?,
+            ))),
             Request::ClubPlanning { id, request } => Ok(Response::ClubPlanning(Box::new(
                 self.session.club_planning(&id, request)?,
             ))),
@@ -1841,6 +1867,284 @@ mod tests {
         }
         assert_eq!(attribute_tier(-1, true), None);
         assert_eq!(attribute_tier(21, true), None);
+    }
+
+    #[test]
+    fn native_matchday_and_typed_workbench_preserve_original_and_scope() {
+        use managerhub_domain::{club_strategy::ContinuityCriteria, matchday::Strategy};
+        use managerhub_save_session::{
+            ManualMatchReview, MatchdayData, MatchdayPlanKey, WorkbenchKind, WorkbenchRequest,
+            WorkbenchValue,
+        };
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(
+            Command::new("node")
+                .current_dir(root)
+                .arg("tests/native/generate-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = dir
+            .path()
+            .join("matchday-boundaries.fm")
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(dir.path().join("artifacts")),
+            ..Default::default()
+        };
+        let opened = selection(
+            workspace
+                .execute(Request::Open(path.clone()), &cancel)
+                .unwrap(),
+        );
+        let managed = selection(
+            workspace
+                .execute(
+                    Request::ManagedClub {
+                        id: opened.id,
+                        uid: Some(9030),
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let id = managed.id;
+        let mut plan = default_squad_plans()[0].clone();
+        let player = workspace.session.scout_player_id(&id, 50000).unwrap();
+        plan.locked_slots.insert("gk".into(), player.clone());
+        let mut run = |request: MatchdayRequest| {
+            let Response::Matchday(result) = workspace.execute(
+                Request::Matchday {
+                    id: id.clone(),
+                    request,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("matchday result expected")
+            };
+            assert_eq!(result.id(), id);
+            Ok::<_, SessionError>(result)
+        };
+        let leadership = run(MatchdayRequest::Leadership { plan: plan.clone() }).unwrap();
+        let MatchdayData::Leadership(Some(leadership)) = leadership.data() else {
+            panic!("complete XI expected")
+        };
+        assert_eq!(leadership.rows.len(), 11);
+        let captain = leadership.candidates.first().unwrap().id.clone();
+        let contingency = run(MatchdayRequest::Contingency {
+            plan: plan.clone(),
+            absent_ids: vec![player.clone()],
+            strategy: Strategy::PreserveSlots,
+        })
+        .unwrap();
+        assert!(
+            matches!(contingency.data(),MatchdayData::Contingency(Some(report)) if report.solution.complete && report.released_pins==["gk"] && report.comparison.changed_slots==Some(1))
+        );
+        assert!(matches!(
+            run(MatchdayRequest::Contingency {
+                plan: plan.clone(),
+                absent_ids: vec![player.clone(), player.clone()],
+                strategy: Strategy::Reorganize
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
+        let training = run(MatchdayRequest::Training {
+            plan: plan.clone(),
+            benchmark: 20,
+        })
+        .unwrap();
+        assert!(matches!(
+            training.request(),
+            MatchdayRequest::Training { benchmark: 20, .. }
+        ));
+        assert!(
+            matches!(training.data(),MatchdayData::Training(Some(report)) if report.rows.len()==11 && report.benchmark==20)
+        );
+        assert!(matches!(
+            run(MatchdayRequest::Training {
+                plan: plan.clone(),
+                benchmark: 21
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(
+            matches!(run(MatchdayRequest::Review{plan:plan.clone(),active:MatchdayPlanKey::B}).unwrap().data(),MatchdayData::Review(Some(r)) if r.plan==MatchdayPlanKey::B && r.intended_lineup.len()==11 && r.verification=="provisional")
+        );
+        let opponent = run(MatchdayRequest::Opponent {
+            uid: 9029,
+            formation: plan.formation,
+        })
+        .unwrap();
+        let MatchdayData::Opponent(report) = opponent.data() else {
+            panic!("opponent expected")
+        };
+        assert!(report.solution.complete);
+        let query = report.club.full_name.clone();
+        assert!(
+            matches!(run(MatchdayRequest::OpponentSearch{query}).unwrap().data(),MatchdayData::OpponentSearch(rows) if rows.iter().any(|r|r.uid==9029) && rows.iter().all(|r|r.uid!=9030))
+        );
+        assert!(matches!(
+            run(MatchdayRequest::Opponent {
+                uid: 9030,
+                formation: plan.formation
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(
+            matches!(run(MatchdayRequest::Briefing{plan:plan.clone(),active:MatchdayPlanKey::A,scenario:TacticalScenario::new(plan.formation)}).unwrap().data(),MatchdayData::Briefing(report) if report.cautions.is_some())
+        );
+        let review = ManualMatchReview {
+            opponent: " Harbor City ".into(),
+            match_date: "2013-02-03".into(),
+            goals_for: Some(1),
+            goals_against: Some(0),
+            shots_for: None,
+            shots_against: None,
+            possession: None,
+            intention: " build up ".into(),
+            observation: " đánh giá ".into(),
+            next_adjustment: String::new(),
+        };
+        assert!(
+            ManualMatchReview {
+                goals_against: None,
+                ..review.clone()
+            }
+            .normalize()
+            .is_none()
+        );
+        assert!(
+            ManualMatchReview {
+                match_date: "2013-02-30".into(),
+                ..review.clone()
+            }
+            .normalize()
+            .is_none()
+        );
+        assert!(
+            ManualMatchReview {
+                possession: Some(101),
+                ..review.clone()
+            }
+            .normalize()
+            .is_none()
+        );
+        let review = review.normalize().unwrap();
+        assert_eq!(review.opponent, "Harbor City");
+        assert_eq!(review.observation, "đánh giá");
+        let values = [
+            WorkbenchValue::Contingency {
+                absent_ids: vec![player],
+                strategy: Strategy::PreserveSlots,
+            },
+            WorkbenchValue::Leadership {
+                captain_id: captain,
+                vice_id: String::new(),
+            },
+            WorkbenchValue::Training(17),
+            WorkbenchValue::Continuity(ContinuityCriteria {
+                years: 3,
+                max_age: 34,
+                maximum_weekly_wage_gbp: None,
+                minimum_average_fit: 70,
+            }),
+            WorkbenchValue::Review(review),
+        ];
+        let mut library = |request: &WorkbenchRequest, action| {
+            let Response::Workbench(view) = workspace.execute(
+                Request::Workbench {
+                    id: id.clone(),
+                    request: request.clone(),
+                    action,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("workbench expected")
+            };
+            assert_eq!(view.snapshot.id(), id);
+            assert_eq!(view.request.kind, request.kind);
+            assert_eq!(view.request.active, request.active);
+            Ok::<_, SessionError>(view)
+        };
+        for value in values {
+            let request = WorkbenchRequest {
+                kind: value.kind(),
+                active: MatchdayPlanKey::A,
+                plan: plan.clone(),
+            };
+            let empty = library(&request, WorkbenchAction::Read).unwrap();
+            assert!(empty.records.is_empty());
+            let expected_json = value.clone().into_json().unwrap();
+            let saved = library(
+                &request,
+                WorkbenchAction::Save {
+                    revision: empty.snapshot.revision().into(),
+                    expected: None,
+                    value: value.clone(),
+                },
+            )
+            .unwrap();
+            assert_eq!(saved.records.len(), 1);
+            let record = &saved.records[0];
+            assert!(record.current);
+            assert!(record.saved_at.ends_with('Z'));
+            assert_eq!(record.value.clone().into_json().unwrap(), expected_json);
+            assert!(matches!(
+                library(
+                    &request,
+                    WorkbenchAction::Save {
+                        revision: empty.snapshot.revision().into(),
+                        expected: None,
+                        value
+                    }
+                ),
+                Err(SessionError::StorageConflict)
+            ));
+            let reread = library(&request, WorkbenchAction::Read).unwrap();
+            assert_eq!(reread.records[0].id, record.id);
+            let mut different = request.clone();
+            different.plan.locked_slots.clear();
+            let older = library(&different, WorkbenchAction::Read).unwrap();
+            assert_eq!(older.records.len(), 1);
+            assert!(!older.records[0].current);
+            let removal = WorkbenchAction::Remove {
+                revision: saved.snapshot.revision().into(),
+                expected: saved.snapshot.token().map(str::to_owned),
+                record_id: record.id.clone(),
+            };
+            assert!(library(&request, removal).unwrap().records.is_empty());
+        }
+        let request = WorkbenchRequest {
+            kind: WorkbenchKind::Training,
+            active: MatchdayPlanKey::B,
+            plan,
+        };
+        let empty = library(&request, WorkbenchAction::Read).unwrap();
+        assert!(matches!(
+            library(
+                &request,
+                WorkbenchAction::Save {
+                    revision: empty.snapshot.revision().into(),
+                    expected: None,
+                    value: WorkbenchValue::Leadership {
+                        captain_id: String::new(),
+                        vice_id: String::new()
+                    }
+                }
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(!workspace.session.has_pending_drafts());
+        assert_eq!(fs::read(&path).unwrap(), original);
     }
 
     #[test]

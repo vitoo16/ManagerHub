@@ -56,11 +56,11 @@ pub fn contingency_plan(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contingency {
-    solution: Solution,
-    comparison: Comparison,
-    absent: Vec<Assignment>,
-    incoming: Vec<Assignment>,
-    released_pins: Vec<String>,
+    pub solution: Solution,
+    pub comparison: Comparison,
+    pub absent: Vec<Assignment>,
+    pub incoming: Vec<Assignment>,
+    pub released_pins: Vec<String>,
 }
 
 pub fn contingency_report(
@@ -105,12 +105,12 @@ pub fn contingency_report(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeadershipRow {
-    id: String,
-    name: String,
-    slot: String,
-    age: Option<u16>,
-    leadership: Option<u8>,
-    teamwork: Option<u8>,
+    pub id: String,
+    pub name: String,
+    pub slot: String,
+    pub age: Option<u16>,
+    pub leadership: Option<u8>,
+    pub teamwork: Option<u8>,
 }
 
 impl LeadershipRow {
@@ -135,9 +135,9 @@ impl LeadershipRow {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Leadership {
-    rows: Vec<LeadershipRow>,
-    candidates: Vec<LeadershipRow>,
-    missing: usize,
+    pub rows: Vec<LeadershipRow>,
+    pub candidates: Vec<LeadershipRow>,
+    pub missing: usize,
 }
 
 pub fn leadership_report(rows: Vec<LeadershipRow>) -> Leadership {

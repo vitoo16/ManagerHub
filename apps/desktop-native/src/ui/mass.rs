@@ -115,6 +115,7 @@ impl AppView {
         self.squad = None;
         self.scout.visible = false;
         self.planning = None;
+        self.matchday = None;
         self.draft_page = None;
         self.mass = Some(MassForm::new(mode, window, cx));
         self.error = None;

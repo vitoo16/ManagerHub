@@ -89,6 +89,19 @@ impl SquadControls {
         self.result = None;
         self.page = 0;
     }
+    pub(super) fn active(&self) -> usize {
+        self.active
+    }
+    pub(super) fn tactical_scenario(
+        &self,
+        index: usize,
+    ) -> Option<managerhub_domain::tactical::Scenario> {
+        self.tactical
+            .as_ref()
+            .map(|v| v.scenario(index))
+            .filter(|s| s.formation == self.plans[index].formation)
+            .cloned()
+    }
     pub(super) fn plans(&self) -> &[Plan; 2] {
         &self.plans
     }

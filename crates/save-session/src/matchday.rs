@@ -50,7 +50,7 @@ pub enum MatchdayRequest {
     },
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub enum PlanKey {
     A,
     B,
@@ -58,36 +58,36 @@ pub enum PlanKey {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct IntendedStarter {
-    slot: String,
-    name: String,
+pub struct IntendedStarter {
+    pub slot: String,
+    pub name: String,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ReviewContext {
-    source: &'static str,
-    file_name: String,
-    verification: &'static str,
-    edition: &'static str,
-    build: String,
-    save_date: Option<String>,
-    club_name: String,
-    plan: PlanKey,
-    formation: Formation,
-    intended_lineup: Vec<IntendedStarter>,
+pub struct ReviewContext {
+    pub source: &'static str,
+    pub file_name: String,
+    pub verification: &'static str,
+    pub edition: &'static str,
+    pub build: String,
+    pub save_date: Option<String>,
+    pub club_name: String,
+    pub plan: PlanKey,
+    pub formation: Formation,
+    pub intended_lineup: Vec<IntendedStarter>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Opposition {
-    club: OpponentClub,
-    solution: Solution,
+pub struct Opposition {
+    pub club: OpponentClub,
+    pub solution: Solution,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum MatchdayData {
+pub enum MatchdayData {
     Contingency(Option<Box<Contingency>>),
     Leadership(Option<Leadership>),
     Training(Option<TrainingFocus>),
@@ -107,6 +107,17 @@ pub struct SessionMatchday {
     data: MatchdayData,
 }
 
+impl SessionMatchday {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn request(&self) -> &MatchdayRequest {
+        &self.request
+    }
+    pub fn data(&self) -> &MatchdayData {
+        &self.data
+    }
+}
 impl ActiveSelection {
     fn matchday_baseline(&self, club: i32, plan: &Plan) -> Result<Solution, SessionError> {
         self.validate_club_plan(club, plan)?;

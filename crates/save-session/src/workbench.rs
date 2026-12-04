@@ -20,7 +20,7 @@ use std::{
 const SCHEMA: &str = "managerhub.football-workbench.v1";
 const MAX_CHARS: usize = 96_000;
 const MAX_BYTES: usize = 288_000;
-const MAX_RECORDS: usize = 12;
+pub const MAX_WORKBENCH_RECORDS: usize = 12;
 const ARCHIVE_SCHEMA: &str = "managerhub.football-workbench-archive.v1";
 const MAX_ARCHIVE_BYTES: usize = 600_000;
 
@@ -162,8 +162,7 @@ fn exact<T: DeserializeOwned>(value: &Value, keys: &[&str]) -> Option<T> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Contingency {
     absent_ids: Vec<String>,
-    #[serde(rename = "strategy")]
-    _strategy: Strategy,
+    strategy: Strategy,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -171,25 +170,134 @@ struct Leadership {
     captain_id: String,
     vice_id: String,
 }
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Review {
-    opponent: String,
-    match_date: String,
-    goals_for: Option<u8>,
-    goals_against: Option<u8>,
-    shots_for: Option<u16>,
-    shots_against: Option<u16>,
-    possession: Option<u8>,
-    intention: String,
-    observation: String,
-    next_adjustment: String,
+pub struct ManualMatchReview {
+    pub opponent: String,
+    pub match_date: String,
+    pub goals_for: Option<u8>,
+    pub goals_against: Option<u8>,
+    pub shots_for: Option<u16>,
+    pub shots_against: Option<u16>,
+    pub possession: Option<u8>,
+    pub intention: String,
+    pub observation: String,
+    pub next_adjustment: String,
 }
 fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| matches!(c, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'))
 }
+/// Typed native presentation of a validated v1 record, including prior revisions.
+#[derive(Debug, Clone)]
+pub enum WorkbenchValue {
+    Contingency {
+        absent_ids: Vec<String>,
+        strategy: Strategy,
+    },
+    Leadership {
+        captain_id: String,
+        vice_id: String,
+    },
+    Training(u8),
+    Continuity(ContinuityCriteria),
+    Review(ManualMatchReview),
+}
+impl WorkbenchValue {
+    pub fn kind(&self) -> WorkbenchKind {
+        match self {
+            Self::Contingency { .. } => WorkbenchKind::Contingency,
+            Self::Leadership { .. } => WorkbenchKind::Leadership,
+            Self::Training(_) => WorkbenchKind::Training,
+            Self::Continuity(_) => WorkbenchKind::Continuity,
+            Self::Review(_) => WorkbenchKind::Review,
+        }
+    }
+    pub fn into_json(self) -> Result<Value, SessionError> {
+        match self {
+            Self::Contingency {
+                absent_ids,
+                strategy,
+            } => Ok(serde_json::json!({"absentIds":absent_ids,"strategy":strategy})),
+            Self::Leadership {
+                captain_id,
+                vice_id,
+            } => Ok(serde_json::json!({"captainId":captain_id,"viceId":vice_id})),
+            Self::Training(value) => Ok(Value::from(value)),
+            Self::Continuity(value) => {
+                serde_json::to_value(value).map_err(|_| SessionError::InvalidQuery)
+            }
+            Self::Review(value) => {
+                serde_json::to_value(value).map_err(|_| SessionError::InvalidQuery)
+            }
+        }
+    }
+    fn parse(kind: WorkbenchKind, value: Value) -> Result<Self, SessionError> {
+        let invalid = |_| SessionError::InvalidQuery;
+        match kind {
+            WorkbenchKind::Contingency => {
+                let v: Contingency = serde_json::from_value(value).map_err(invalid)?;
+                Ok(Self::Contingency {
+                    absent_ids: v.absent_ids,
+                    strategy: v.strategy,
+                })
+            }
+            WorkbenchKind::Leadership => {
+                let v: Leadership = serde_json::from_value(value).map_err(invalid)?;
+                Ok(Self::Leadership {
+                    captain_id: v.captain_id,
+                    vice_id: v.vice_id,
+                })
+            }
+            WorkbenchKind::Training => Ok(Self::Training(
+                serde_json::from_value(value).map_err(invalid)?,
+            )),
+            WorkbenchKind::Continuity => Ok(Self::Continuity(
+                serde_json::from_value(value).map_err(invalid)?,
+            )),
+            WorkbenchKind::Review => Ok(Self::Review(
+                serde_json::from_value(value).map_err(invalid)?,
+            )),
+        }
+    }
+}
+#[derive(Debug)]
+pub struct SavedWorkbenchRecord {
+    pub id: String,
+    pub saved_at: String,
+    pub current: bool,
+    pub value: WorkbenchValue,
+}
+impl WorkbenchSnapshot {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+    pub fn records(&self) -> Result<Vec<SavedWorkbenchRecord>, SessionError> {
+        let Some(raw) = self.raw.as_ref() else {
+            return Ok(vec![]);
+        };
+        let library: Library = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+        library
+            .records
+            .into_iter()
+            .map(|record| {
+                Ok(SavedWorkbenchRecord {
+                    id: record.id,
+                    saved_at: record.saved_at,
+                    current: record.revision == self.revision,
+                    value: WorkbenchValue::parse(library.kind, record.value)?,
+                })
+            })
+            .collect()
+    }
+}
 fn valid_review(value: &Value) -> bool {
-    let Some(r) = exact::<Review>(
+    let Some(r) = exact::<ManualMatchReview>(
         value,
         &[
             "opponent",
@@ -206,24 +314,43 @@ fn valid_review(value: &Value) -> bool {
     ) else {
         return false;
     };
-    !r.opponent.is_empty()
-        && r.opponent.encode_utf16().count() <= 120
-        && js_trim(&r.opponent) == r.opponent
-        && calendar_day(&r.match_date).is_some()
-        && r.goals_for.is_none_or(|n| n <= 99)
-        && r.goals_against.is_none_or(|n| n <= 99)
-        && r.goals_for.is_some() == r.goals_against.is_some()
-        && r.shots_for.is_none_or(|n| n <= 999)
-        && r.shots_against.is_none_or(|n| n <= 999)
-        && r.possession.is_none_or(|n| n <= 100)
-        && [&r.intention, &r.observation, &r.next_adjustment]
+    r.valid()
+}
+impl ManualMatchReview {
+    pub fn normalize(mut self) -> Option<Self> {
+        if [&self.intention, &self.observation, &self.next_adjustment]
             .iter()
-            .all(|s| s.encode_utf16().count() <= 2000 && js_trim(s) == s.as_str())
-        && (r.goals_for.is_some()
-            || r.shots_for.is_some()
-            || r.shots_against.is_some()
-            || r.possession.is_some()
-            || !r.observation.is_empty())
+            .any(|s| s.encode_utf16().count() > 2000)
+        {
+            return None;
+        }
+        self.opponent = js_trim(&self.opponent).into();
+        self.intention = js_trim(&self.intention).into();
+        self.observation = js_trim(&self.observation).into();
+        self.next_adjustment = js_trim(&self.next_adjustment).into();
+        self.valid().then_some(self)
+    }
+    pub fn valid(&self) -> bool {
+        let r = self;
+        !r.opponent.is_empty()
+            && r.opponent.encode_utf16().count() <= 120
+            && js_trim(&r.opponent) == r.opponent
+            && calendar_day(&r.match_date).is_some()
+            && r.goals_for.is_none_or(|n| n <= 99)
+            && r.goals_against.is_none_or(|n| n <= 99)
+            && r.goals_for.is_some() == r.goals_against.is_some()
+            && r.shots_for.is_none_or(|n| n <= 999)
+            && r.shots_against.is_none_or(|n| n <= 999)
+            && r.possession.is_none_or(|n| n <= 100)
+            && [&r.intention, &r.observation, &r.next_adjustment]
+                .iter()
+                .all(|s| s.encode_utf16().count() <= 2000 && js_trim(s) == s.as_str())
+            && (r.goals_for.is_some()
+                || r.shots_for.is_some()
+                || r.shots_against.is_some()
+                || r.possession.is_some()
+                || !r.observation.is_empty())
+    }
 }
 impl SelectionSession {
     fn workbench_binding(
@@ -331,7 +458,7 @@ impl SelectionSession {
         if library.schema != SCHEMA
             || library.scope != binding.scope
             || library.kind != kind
-            || library.records.len() > MAX_RECORDS
+            || library.records.len() > MAX_WORKBENCH_RECORDS
         {
             return Err(SessionError::InvalidQuery);
         }
@@ -462,7 +589,7 @@ impl SelectionSession {
                 saved_at,
                 value,
             } => {
-                if library.records.len() >= MAX_RECORDS {
+                if library.records.len() >= MAX_WORKBENCH_RECORDS {
                     return Err(SessionError::StorageLimit);
                 }
                 library.records.insert(
@@ -564,7 +691,7 @@ fn merge_records(
                 return Err(SessionError::StorageConflict);
             }
         } else {
-            if library.records.len() >= MAX_RECORDS {
+            if library.records.len() >= MAX_WORKBENCH_RECORDS {
                 return Err(SessionError::StorageLimit);
             }
             library.records.push(record);
