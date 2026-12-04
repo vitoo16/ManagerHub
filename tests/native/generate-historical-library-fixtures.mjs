@@ -135,3 +135,34 @@ for(const [mode,archive] of Object.entries({realism:r,editor:e})){
   }
 }
 if(process.argv[3]==='verify')console.log('Actual Rust restored exact mode-specific archive bytes and TypeScript re-export, independent SHA-256 and companion binding agree.');
+
+// Explicitly pair different snapshot-local IDs and declared careers, not a
+// same-UID identity join. Compare actual domain oracle numeric projections.
+const { compareHistoricalObservations } = await import('../../packages/domain/src/historical-observation-comparison.ts');
+const secondCapture = capture();
+const secondPlayer = secondCapture.passes[1].records[0];
+secondPlayer.attributeBytes[profile.attributes.findIndex(a=>a.key==='passing')] = 90;
+secondPlayer.attributeBytes[profile.attributes.findIndex(a=>a.key==='finishing')] = 20;
+secondPlayer.positionBytes[0] = 17;
+delete secondCapture.passes[0].records[0].positionBytes;
+const secondRecords = {};
+for (const mode of ['realism','editor']) {
+  const parsed = parseFm2013LiveCapture(JSON.stringify(secondCapture), {
+    ...context, mode, snapshotId:'snapshot-second', careerId:'Other declared career', capturedAt:'2026-09-01T09:00:00Z'
+  });
+  assert.notEqual(parsed.status,'rejected');
+  secondRecords[mode] = createHistoricalSnapshotRecord(parsed, {...metadata, fileName:'second-capture.json', sourceSha256:'b'.repeat(64)});
+  assert(isHistoricalSnapshotRecord(secondRecords[mode]));
+  const first = mode==='realism'?realism:editor;
+  for (const uid of [42,43]) {
+    const comparison = compareHistoricalObservations(first,secondRecords[mode],first.snapshot.players[0],secondRecords[mode].snapshot.players.find(p=>p.nativeId===uid));
+    assert(comparison);
+    const project = fields => fields.map(({key,label,first,second,difference})=>({key,label,first:first.value,second:second?.value??null,difference}));
+    await writeFile(join(root,mode+'-comparison-'+uid+'.json'),JSON.stringify({attributes:project(comparison.attributes),positions:project(comparison.positions)}));
+  }
+}
+const r2=await portableHistoricalProjection(JSON.stringify(secondRecords.realism),'realism',null);
+const e2=await portableHistoricalProjection(JSON.stringify(secondRecords.editor),'editor',r2.binding.sha256);
+for (const [mode,archive] of Object.entries({realism:r2,editor:e2})) {
+  await writeFile(join(root,mode+'-second-archive.json'),encodeHistoricalArchive(archive));
+}

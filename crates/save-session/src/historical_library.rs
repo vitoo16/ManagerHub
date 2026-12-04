@@ -8,7 +8,7 @@ use crate::{
     SessionError,
     artifacts::{lock_catalogue, persist_record, read_record, regular_file},
     historical_validation::{
-        IndexedPlayer, Validated, digest, hash, player_detail, validate, validate_indexed,
+        IndexedPlayer, Validated, digest, hash, player_detail, profile, validate, validate_indexed,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -448,7 +448,7 @@ pub fn open(root: &Path, mode: Mode, id: &str) -> Result<Option<String>, Session
 /// One validated historical payload and compact offset/name index. UI queries
 /// never deserialize another complete copy of the projection.
 pub struct OpenHistorical {
-    pub summary: Summary,
+    summary: Summary,
     raw: String,
     index: Vec<IndexedPlayer>,
 }
@@ -485,7 +485,101 @@ pub fn open_indexed(
         index,
     })
 }
+/// Compact selection bound to a strictly validated snapshot-local record.
+/// No raw projection, identity/lineage inference, or player development claim.
+#[derive(Debug, Clone)]
+pub struct HistoricalObservation {
+    summary: Summary,
+    player: HistoricalPlayerDetail,
+}
+impl HistoricalObservation {
+    pub fn summary(&self) -> &Summary {
+        &self.summary
+    }
+    pub fn player(&self) -> &HistoricalPlayerDetail {
+        &self.player
+    }
+    pub fn compatible(&self, other: &Summary) -> bool {
+        self.summary.id != other.id
+            && self.summary.source_sha256 != other.source_sha256
+            && self.summary.mode == other.mode
+            && self.summary.edition == other.edition
+            && self.summary.build == other.build
+        // Both observations are validated against the same fixed bundled
+        // readerVersion and binarySha256, not inferred from filenames.
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistoricalDifference {
+    pub key: String,
+    pub label: String,
+    pub first: Option<u8>,
+    pub second: Option<u8>,
+    pub difference: Option<i16>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistoricalComparison {
+    pub attributes: Vec<HistoricalDifference>,
+    pub positions: Vec<HistoricalDifference>,
+}
+/// Caller must collect explicit pair confirmation. Null is never zero.
+pub fn compare_observations(
+    first: &HistoricalObservation,
+    second: &HistoricalObservation,
+) -> Result<HistoricalComparison, SessionError> {
+    if !first.compatible(second.summary()) {
+        return invalid();
+    }
+    let fields = |group: &str,
+                  label: &str,
+                  left: &std::collections::BTreeMap<String, Option<u8>>,
+                  right: &std::collections::BTreeMap<String, Option<u8>>| {
+        profile()[group]
+            .as_array()
+            .expect("bundled definitions")
+            .iter()
+            .map(|def| {
+                let key = def["key"].as_str().expect("definition key");
+                let a = left.get(key).copied().flatten();
+                let b = right.get(key).copied().flatten();
+                // Validation requires every non-null value to be provisional
+                // live_game evidence. Redacted/missing values remain absent.
+                HistoricalDifference {
+                    key: key.into(),
+                    label: def[label].as_str().expect("definition label").into(),
+                    first: a,
+                    second: b,
+                    difference: a.zip(b).map(|(a, b)| i16::from(b) - i16::from(a)),
+                }
+            })
+            .collect()
+    };
+    Ok(HistoricalComparison {
+        attributes: fields(
+            "attributes",
+            "sourceName",
+            &first.player.attributes,
+            &second.player.attributes,
+        ),
+        positions: fields(
+            "positions",
+            "nativeCode",
+            &first.player.positions,
+            &second.player.positions,
+        ),
+    })
+}
 impl OpenHistorical {
+    pub fn summary(&self) -> &Summary {
+        &self.summary
+    }
+    pub fn observation(&self, native_id: u32) -> Result<HistoricalObservation, SessionError> {
+        Ok(HistoricalObservation {
+            summary: self.summary.clone(),
+            player: self.detail(native_id)?,
+        })
+    }
     pub fn page(&self, query: &str, offset: usize) -> Result<HistoryPage, SessionError> {
         if query.encode_utf16().count() > 120 || offset > 10_000 || !offset.is_multiple_of(50) {
             return invalid();

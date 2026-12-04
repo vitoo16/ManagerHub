@@ -2472,6 +2472,202 @@ mod tests {
     }
 
     #[test]
+    fn historical_comparison_requires_explicit_current_pair() {
+        use HistoricalAction as A;
+        use managerhub_save_session::historical_library::{self as history, Mode};
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            std::process::Command::new("node")
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .arg("tests/native/generate-historical-library-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let private = dir.path().join("private");
+        let store = private.join("historical-library-v1");
+        let cancel = AtomicBool::new(false);
+        let mut w = Workspace {
+            artifact_root: Some(private.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let run = |w: &mut Workspace, a| -> Result<Box<HistoricalView>, SessionError> {
+            match w.execute(Request::HistoricalLibrary(a), &cancel)? {
+                Response::HistoricalLibrary(v) => Ok(v),
+                _ => panic!("expected history"),
+            }
+        };
+        for (mode, label) in [(Mode::Realism, "realism"), (Mode::Editor, "editor")] {
+            let v = run(&mut w, A::Read(mode)).unwrap();
+            run(
+                &mut w,
+                A::Initialize {
+                    expected: v.snapshot.token,
+                },
+            )
+            .unwrap();
+            for suffix in ["archive", "second-archive"] {
+                let v = run(
+                    &mut w,
+                    A::ReviewImport {
+                        mode,
+                        path: dir.path().join(format!("{label}-{suffix}.json")),
+                    },
+                )
+                .unwrap();
+                run(
+                    &mut w,
+                    A::ConfirmImport {
+                        expected: v.snapshot.token,
+                    },
+                )
+                .unwrap();
+            }
+        }
+        let first = "snapshot-test".to_string();
+        let second = "snapshot-second".to_string();
+        let v = run(&mut w, A::Read(Mode::Editor)).unwrap();
+        let t = v.snapshot.token;
+        let begin = || A::BeginComparison {
+            id: first.clone(),
+            uid: 42,
+            expected: t.clone(),
+        };
+        let pick = |id: String| A::PickComparison {
+            id,
+            expected: t.clone(),
+        };
+        let confirm = |uid| A::ConfirmComparison {
+            first: (first.clone(), 42),
+            second: (second.clone(), uid),
+            expected: t.clone(),
+        };
+        run(
+            &mut w,
+            A::Open {
+                id: first.clone(),
+                expected: t.clone(),
+            },
+        )
+        .unwrap();
+        assert!(run(&mut w, begin()).is_err());
+        run(
+            &mut w,
+            A::Inspect {
+                id: first.clone(),
+                uid: 42,
+            },
+        )
+        .unwrap();
+        let v = run(&mut w, begin()).unwrap();
+        assert!(
+            v.page.is_none()
+                && v.detail.is_none()
+                && v.comparison.as_ref().unwrap().second.is_none()
+        );
+        assert!(run(&mut w, pick(first.clone())).is_err());
+        assert!(run(&mut w, confirm(43)).is_err());
+        let v = run(&mut w, pick(second.clone())).unwrap();
+        assert!(v.detail.is_none());
+        assert!(v.comparison.as_ref().unwrap().second.is_none());
+        assert_eq!(v.page.unwrap().summary.id, second);
+        let v = run(
+            &mut w,
+            A::Inspect {
+                id: second.clone(),
+                uid: 43,
+            },
+        )
+        .unwrap();
+        let pair = v.comparison.as_ref().unwrap();
+        assert_eq!(pair.first.player().row.native_id, 42);
+        assert_eq!(pair.second.as_ref().unwrap().player().row.native_id, 43);
+        assert!(pair.result.is_none());
+        assert!(run(&mut w, confirm(42)).is_err());
+        let v = run(&mut w, confirm(43)).unwrap();
+        assert_eq!(
+            v.comparison
+                .unwrap()
+                .result
+                .unwrap()
+                .attributes
+                .iter()
+                .find(|r| r.key == "passing")
+                .unwrap()
+                .difference,
+            Some(3)
+        );
+        let v = run(
+            &mut w,
+            A::Browse {
+                id: second.clone(),
+                query: "42".into(),
+                offset: 0,
+            },
+        )
+        .unwrap();
+        assert!(v.comparison.unwrap().result.is_none());
+        assert!(run(&mut w, confirm(43)).is_err());
+        run(
+            &mut w,
+            A::Inspect {
+                id: second.clone(),
+                uid: 42,
+            },
+        )
+        .unwrap();
+        let v = run(&mut w, confirm(42)).unwrap();
+        assert!(v.comparison.unwrap().result.is_some());
+        let v = run(&mut w, A::CloseSnapshot).unwrap();
+        assert!(v.page.is_none() && v.comparison.unwrap().second.is_none());
+        run(&mut w, pick(second.clone())).unwrap();
+        run(
+            &mut w,
+            A::Inspect {
+                id: second.clone(),
+                uid: 43,
+            },
+        )
+        .unwrap();
+        let v = run(&mut w, A::CancelComparison).unwrap();
+        assert!(v.comparison.is_none() && v.page.is_none() && v.detail.is_none());
+        assert!(run(&mut w, confirm(43)).is_err());
+        run(
+            &mut w,
+            A::Open {
+                id: first.clone(),
+                expected: t.clone(),
+            },
+        )
+        .unwrap();
+        run(
+            &mut w,
+            A::Inspect {
+                id: first.clone(),
+                uid: 42,
+            },
+        )
+        .unwrap();
+        run(&mut w, begin()).unwrap();
+        run(&mut w, pick(second.clone())).unwrap();
+        run(
+            &mut w,
+            A::Inspect {
+                id: second.clone(),
+                uid: 43,
+            },
+        )
+        .unwrap();
+        // An independent catalogue mutation invalidates the compact pair.
+        history::remove(&store, &t, Mode::Realism, &second).unwrap();
+        assert!(run(&mut w, confirm(43)).is_err());
+        let v = run(&mut w, A::Read(Mode::Realism)).unwrap();
+        assert!(v.comparison.is_none() && v.detail.is_none());
+        assert!(run(&mut w, pick(first)).is_err());
+    }
+
+    #[test]
     fn historical_snapshots_adapter_is_mode_scoped_and_portable() {
         use HistoricalAction as Action;
         use managerhub_save_session::historical_library::{self as history, Mode};

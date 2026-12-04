@@ -529,6 +529,16 @@ impl AppView {
             Ok(Response::HistoricalLibrary(view)) => self.accept_historical_library(view),
             Ok(Response::HistoricalClosed) => self.historical_library.view = None,
             Err(error) => {
+                if self
+                    .historical_library
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.comparison.is_some())
+                {
+                    // Do not leave an old confirmed pair on screen after
+                    // a stale catalogue/selection or failed second open.
+                    self.historical_library.view = None;
+                }
                 self.restore_uid = None;
                 self.error = Some(self.language.error(error));
                 self.clear_preview();

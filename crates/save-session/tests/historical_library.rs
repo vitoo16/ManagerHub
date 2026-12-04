@@ -661,3 +661,101 @@ fn native_archive_path_index_and_export_preserve_exact_mode() {
         assert!(history::read(&store, mode).unwrap().items.is_empty());
     }
 }
+
+#[test]
+fn explicit_observation_pairs_match_typescript_and_keep_nulls() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixtures(root);
+    let store = root.join("native");
+    initialize(&store);
+    let mut observations = Vec::new();
+    for mode in [Mode::Realism, Mode::Editor] {
+        for suffix in ["archive", "second-archive"] {
+            let archive = history::read_archive_path(
+                &root.join(format!(
+                    "{}-{suffix}.json",
+                    if mode == Mode::Realism {
+                        "realism"
+                    } else {
+                        "editor"
+                    }
+                )),
+                mode,
+            )
+            .unwrap();
+            archive.import(&store, &token(&store, mode)).unwrap();
+        }
+        let t = token(&store, mode);
+        let first = history::open_indexed(&store, mode, &t, "snapshot-test")
+            .unwrap()
+            .observation(42)
+            .unwrap();
+        assert!(history::compare_observations(&first, &first).is_err());
+        let second = history::open_indexed(&store, mode, &t, "snapshot-second").unwrap();
+        assert_ne!(first.summary().career_label, second.summary().career_label);
+        for uid in [42, 43] {
+            let other = second.observation(uid).unwrap();
+            let result = history::compare_observations(&first, &other).unwrap();
+            let name = if mode == Mode::Realism {
+                "realism"
+            } else {
+                "editor"
+            };
+            let mut expected: Value =
+                serde_json::from_str(&raw(root, &format!("{name}-comparison-{uid}"))).unwrap();
+            let mut actual = serde_json::to_value(result).unwrap();
+            for field in ["attributes", "positions"] {
+                for item in [&mut actual, &mut expected] {
+                    item[field]
+                        .as_array_mut()
+                        .unwrap()
+                        .sort_by_key(|x| x["key"].as_str().unwrap().to_owned());
+                }
+            }
+            assert_eq!(actual, expected);
+            if mode == Mode::Realism {
+                assert!(
+                    actual["attributes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .chain(actual["positions"].as_array().unwrap())
+                        .all(|f| f["difference"].is_null())
+                );
+            } else if uid == 43 {
+                assert!(
+                    actual["attributes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["difference"] == 3)
+                );
+                assert!(
+                    actual["attributes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["difference"] == -11)
+                );
+                assert!(
+                    actual["positions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["difference"] == 17)
+                );
+            } else {
+                assert!(
+                    actual["positions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|f| f["difference"].is_null())
+                );
+            }
+        }
+        observations.push(first);
+    }
+    assert!(history::compare_observations(&observations[0], &observations[1]).is_err());
+}
