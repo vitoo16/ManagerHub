@@ -108,6 +108,12 @@ struct TacticalRecord {
     scenarios: Pair<Scenario>,
 }
 
+#[derive(Debug)]
+pub struct SavedTacticalScenarios {
+    pub raw: String,
+    pub scenarios: [Scenario; 2],
+    pub saved_at: String,
+}
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ScoutRecord {
@@ -421,6 +427,55 @@ impl SelectionSession {
         .map_err(|_| SessionError::InvalidQuery)?;
         self.write_artifact(id, ArtifactKind::SquadPlans, root, &raw, expected.is_none())?;
         self.read_saved_squad_plans(id, root)?
+            .ok_or(SessionError::Io)
+    }
+
+    pub fn read_saved_tactical_scenarios(
+        &self,
+        id: &str,
+        root: &Path,
+    ) -> Result<Option<SavedTacticalScenarios>, SessionError> {
+        let Some(raw) = self.read_artifact(id, ArtifactKind::TacticalScenarios, root)? else {
+            return Ok(None);
+        };
+        let record: TacticalRecord =
+            serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+        Ok(Some(SavedTacticalScenarios {
+            raw,
+            scenarios: [record.scenarios.a, record.scenarios.b],
+            saved_at: record.saved_at,
+        }))
+    }
+
+    pub fn save_tactical_scenarios(
+        &self,
+        id: &str,
+        root: &Path,
+        scenarios: [Scenario; 2],
+        saved_at: String,
+        expected: Option<&str>,
+    ) -> Result<SavedTacticalScenarios, SessionError> {
+        let current = self.read_saved_tactical_scenarios(id, root)?;
+        if current.as_ref().map(|record| record.raw.as_str()) != expected {
+            return Err(SessionError::StorageConflict);
+        }
+        let (digest, _) = self.artifact_binding(id, ArtifactKind::TacticalScenarios, root)?;
+        let [a, b] = scenarios;
+        let raw = serde_json::to_string(&TacticalRecord {
+            schema: "managerhub.tactical-scenarios.v1".into(),
+            dataset_sha256: digest,
+            saved_at,
+            scenarios: Pair { a, b },
+        })
+        .map_err(|_| SessionError::InvalidQuery)?;
+        self.write_artifact(
+            id,
+            ArtifactKind::TacticalScenarios,
+            root,
+            &raw,
+            expected.is_none(),
+        )?;
+        self.read_saved_tactical_scenarios(id, root)?
             .ok_or(SessionError::Io)
     }
 

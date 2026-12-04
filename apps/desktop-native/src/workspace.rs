@@ -1,24 +1,28 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 mod development_library;
 mod squad_library;
+mod tactical_library;
 pub(crate) use development_library::{LibraryAction, LibraryChange, LibraryView};
 use managerhub_domain::{
     development::Scenario,
     drafts::DraftValue,
     squad::{Formation, Plan},
+    tactical::Scenario as TacticalScenario,
 };
 use managerhub_save_session::{
     AllocationRequest, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields,
     DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection,
     SelectionSession, SessionAbilityBudget, SessionDevelopment, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionRoleFits, SessionSquad, SessionSquadCandidates, open_language_path,
-    open_selected_path,
+    SessionIdentityPage, SessionRoleFits, SessionSetPiece, SessionSquad, SessionSquadCandidates,
+    SessionTactical, open_language_path, open_selected_path,
 };
 pub(crate) use squad_library::{SquadLibraryAction, SquadLibraryView};
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
+pub(crate) use tactical_library::{TacticalLibraryAction, TacticalLibraryView};
 
 pub(crate) const PAGE_SIZE: usize = 100;
 pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
@@ -57,6 +61,24 @@ pub(crate) enum Request {
         formation: Formation,
         slot_id: Option<String>,
         search: String,
+    },
+    TacticalLibrary {
+        id: String,
+        action: TacticalLibraryAction,
+    },
+    Tactical {
+        id: String,
+        plan: usize,
+        scenario: TacticalScenario,
+        lineup: BTreeMap<String, String>,
+    },
+    SetPiece {
+        id: String,
+        plan: usize,
+        formation: Formation,
+        lineup: BTreeMap<String, String>,
+        routine: String,
+        preferences: BTreeMap<String, String>,
     },
     Development {
         id: String,
@@ -120,6 +142,15 @@ pub(crate) enum Response {
     },
     SquadCandidates(Box<SessionSquadCandidates>),
     SquadLibrary(Box<SquadLibraryView>),
+    TacticalLibrary(Box<TacticalLibraryView>),
+    Tactical {
+        plan: usize,
+        result: Box<SessionTactical>,
+    },
+    SetPiece {
+        plan: usize,
+        result: Box<SessionSetPiece>,
+    },
     Development(Box<SessionDevelopment>),
     DevelopmentLibrary(Box<LibraryView>),
     Inspection(Box<Inspection>),
@@ -271,6 +302,50 @@ impl Workspace {
                     self.session
                         .squad_candidates(&id, formation, slot_id, search)?,
                 )))
+            }
+            Request::TacticalLibrary { id, action } => {
+                self.require_managed(&id)?;
+                Ok(Response::TacticalLibrary(Box::new(
+                    self.tactical_library_at(&id, action, &self.artifact_root()?)?,
+                )))
+            }
+            Request::Tactical {
+                id,
+                plan,
+                scenario,
+                lineup,
+            } => {
+                self.require_managed(&id)?;
+                if plan >= 2 {
+                    return Err(SessionError::InvalidQuery);
+                }
+                Ok(Response::Tactical {
+                    plan,
+                    result: Box::new(self.session.tactical(&id, scenario, lineup)?),
+                })
+            }
+            Request::SetPiece {
+                id,
+                plan,
+                formation,
+                lineup,
+                routine,
+                preferences,
+            } => {
+                self.require_managed(&id)?;
+                if plan >= 2 {
+                    return Err(SessionError::InvalidQuery);
+                }
+                Ok(Response::SetPiece {
+                    plan,
+                    result: Box::new(self.session.set_piece(
+                        &id,
+                        formation,
+                        lineup,
+                        routine,
+                        preferences,
+                    )?),
+                })
             }
             Request::Development {
                 id,
@@ -686,6 +761,155 @@ mod tests {
         );
         assert!(squad.roster_counts().0 > 0);
         assert_eq!(squad.id(), managed.id);
+        let mut tactics = TacticalScenario::new(Formation::FourThreeThree);
+        use managerhub_domain::tactical::{Level, Point};
+        tactics.instructions.defensive_line = Level::High;
+        tactics.instructions.pressing = Level::Low;
+        assert!(tactics.set_position(true, "lb", Point { x: 2, y: 7 }));
+        assert_eq!(tactics.position(true, "lb"), Some(Point { x: 2, y: 7 }));
+        assert_ne!(tactics.position(false, "lb"), Some(Point { x: 2, y: 7 }));
+        assert!(!tactics.set_position(true, "lb", Point { x: 0, y: 7 }));
+        assert!(!tactics.set_position(true, "fake", Point { x: 2, y: 7 }));
+        let lineup = if squad.solutions()[0].complete {
+            squad.solutions()[0]
+                .lineup
+                .iter()
+                .map(|a| (a.slot.id.clone(), a.player_id.clone()))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        let Response::Tactical { plan, result } = workspace
+            .execute(
+                Request::Tactical {
+                    id: managed.id.clone(),
+                    plan: 0,
+                    scenario: tactics.clone(),
+                    lineup: lineup.clone(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected tactical");
+        };
+        assert_eq!(plan, 0);
+        assert_eq!(result.id(), managed.id);
+        assert_eq!(result.report().complete, squad.solutions()[0].complete);
+        if !result.report().complete {
+            assert!(result.report().alternatives.is_empty());
+        }
+        let mut bad_lineup = lineup.clone();
+        bad_lineup.insert("gk".into(), "forged:1".into());
+        assert!(matches!(
+            workspace.execute(
+                Request::Tactical {
+                    id: managed.id.clone(),
+                    plan: 0,
+                    scenario: tactics.clone(),
+                    lineup: bad_lineup
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        let mut routines = 0;
+        for (routine, _) in managerhub_domain::set_piece::routine_choices() {
+            routines += 1;
+            let Response::SetPiece { plan, result } = workspace
+                .execute(
+                    Request::SetPiece {
+                        id: managed.id.clone(),
+                        plan: 0,
+                        formation: Formation::FourThreeThree,
+                        lineup: lineup.clone(),
+                        routine: routine.into(),
+                        preferences: BTreeMap::new(),
+                    },
+                    &cancel,
+                )
+                .unwrap()
+            else {
+                panic!("expected set-piece");
+            };
+            assert_eq!(plan, 0);
+            assert_eq!(result.id(), managed.id);
+            assert_eq!(result.formation(), Formation::FourThreeThree);
+            assert_eq!(result.routine(), routine);
+            assert!(result.preferences().is_empty());
+            assert_eq!(result.report().is_some(), squad.solutions()[0].complete);
+        }
+        assert_eq!(routines, 6);
+        tactics.reset_position(true, "lb");
+        assert_eq!(tactics.position(true, "lb"), tactics.position(false, "lb"));
+        assert!(tactics.set_position(true, "lb", Point { x: 3, y: 8 }));
+        let tactical_pair = [tactics, TacticalScenario::new(Formation::FourTwoThreeOne)];
+        let mut library = |action| -> Result<Box<TacticalLibraryView>, SessionError> {
+            let Response::TacticalLibrary(response) = workspace.execute(
+                Request::TacticalLibrary {
+                    id: managed.id.clone(),
+                    action,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("expected tactical library")
+            };
+            assert_eq!(response.id, managed.id);
+            Ok(response)
+        };
+        assert!(
+            library(TacticalLibraryAction::Read)
+                .unwrap()
+                .saved
+                .is_none()
+        );
+        let saved = library(TacticalLibraryAction::Save {
+            scenarios: Box::new(tactical_pair.clone()),
+            expected: None,
+        })
+        .unwrap()
+        .saved
+        .unwrap();
+        assert_eq!(saved.scenarios, tactical_pair);
+        assert!(matches!(
+            library(TacticalLibraryAction::Save {
+                scenarios: Box::new(tactical_pair.clone()),
+                expected: None
+            }),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            library(TacticalLibraryAction::Restore {
+                formations: [Formation::FourThreeThree; 2],
+                expected: saved.raw.clone()
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
+        let restored = library(TacticalLibraryAction::Restore {
+            formations: tactical_pair.each_ref().map(|s| s.formation),
+            expected: saved.raw.clone(),
+        })
+        .unwrap();
+        assert!(restored.restored);
+        assert_eq!(restored.saved.unwrap().scenarios, tactical_pair);
+        assert!(matches!(
+            library(TacticalLibraryAction::Forget {
+                expected: "stale".into()
+            }),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            library(TacticalLibraryAction::Forget {
+                expected: saved.raw
+            })
+            .unwrap()
+            .saved
+            .is_none()
+        );
+        assert!(!workspace.session.has_pending_drafts());
+        assert_eq!(fs::read(&path).unwrap(), original);
+
         assert_eq!(*plans, default_squad_plans());
         let Response::SquadCandidates(candidates) = workspace
             .execute(

@@ -15,6 +15,7 @@ use managerhub_save_session::{
     MatchdayPlanKey, SavedSquadPlans, SessionSquad, SessionSquadCandidates,
 };
 mod library;
+mod tactics;
 
 const CANDIDATE_PAGE: usize = 10;
 const EXCLUSION_PAGE: usize = 10;
@@ -29,6 +30,8 @@ pub(super) struct SquadControls {
     exclusions_page: usize,
     library: Option<Option<SavedSquadPlans>>,
     confirm_forget: bool,
+    tactical: Option<tactics::TacticalView>,
+    tactical_visible: bool,
     _subscription: Subscription,
 }
 impl SquadControls {
@@ -52,6 +55,8 @@ impl SquadControls {
             exclusions_page: 0,
             library: None,
             confirm_forget: false,
+            tactical: None,
+            tactical_visible: false,
             _subscription: subscription,
         }
     }
@@ -62,6 +67,14 @@ impl SquadControls {
         self.exclusions_page = 0;
         self.clear_library();
         self.clear_candidates();
+        self.tactical = None;
+        self.tactical_visible = false;
+    }
+    pub(super) fn invalidate_tactical(&mut self) {
+        self.tactical_visible = false;
+        if let Some(view) = &mut self.tactical {
+            view.invalidate();
+        }
     }
     pub(super) fn clear_library(&mut self) {
         self.library = None;
@@ -179,11 +192,18 @@ impl AppView {
         squad: &SessionSquad,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        if self.squad_controls.tactical_visible
+            && let Some(view) = self.squad_controls.tactical.as_ref()
+        {
+            return self.tactical_panel(view, cx).into_any_element();
+        }
         let controls = &self.squad_controls;
         let plan = &controls.plans[controls.active];
         let (total, unknown) = squad.roster_counts();
         let mut panel=div().id("squad-workspace").flex_1().min_w_0().min_h_0().overflow_y_scroll().flex().flex_col().gap_3().p_4()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Squad Planner · A/B", "Xếp đội hình · A/B")))
+            .child(div().flex().items_center().gap_2()
+                .child(div().flex_1().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Squad Planner · A/B", "Xếp đội hình · A/B")))
+                .child(Button::new("open-tactical").primary().label(self.t("Tactical Lab / Set pieces","Chiến thuật / Bóng chết")).disabled(self.busy).on_click(cx.listener(|this,_,_,cx|this.open_tactical(cx)))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{}: {total} · {}: {unknown}",self.t("Roster","Đội hình"),self.t("Unknown positions","Không rõ vị trí"))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Hypothetical lineups using known positions and role scores. No changes to the save or match forecasts.","Đội hình giả định theo vị trí và điểm vai trò đã biết. Không sửa save, không dự báo trận đấu.")))
             .child(div().flex().flex_wrap().gap_2().items_center()
@@ -214,7 +234,7 @@ impl AppView {
             .child(self.squad_library_panel(cx))
             .child(self.squad_candidates_panel(cx))
             .child(self.squad_exclusions_panel(cx));
-        panel
+        panel.into_any_element()
     }
     fn lineup(&self, index: usize, solution: &Solution, cx: &mut Context<Self>) -> Div {
         let controls = &self.squad_controls;

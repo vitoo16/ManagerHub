@@ -520,6 +520,14 @@ pub struct SessionTactical {
     report: managerhub_domain::tactical::Report,
 }
 
+impl SessionTactical {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn report(&self) -> &managerhub_domain::tactical::Report {
+        &self.report
+    }
+}
 impl SelectionSession {
     /// Only source-bound, unique, eligible player IDs for the selected revision can
     /// enable collective diagnostics. Empty lineup represents an infeasible XI.
@@ -557,6 +565,23 @@ pub struct SessionSetPiece {
     plan: Option<managerhub_domain::set_piece::Report>,
 }
 
+impl SessionSetPiece {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn formation(&self) -> Formation {
+        self.formation
+    }
+    pub fn routine(&self) -> &str {
+        &self.routine
+    }
+    pub fn preferences(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.preferences
+    }
+    pub fn report(&self) -> Option<&managerhub_domain::set_piece::Report> {
+        self.plan.as_ref()
+    }
+}
 impl SelectionSession {
     pub fn set_piece(
         &self,

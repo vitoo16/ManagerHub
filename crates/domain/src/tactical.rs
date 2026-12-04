@@ -12,14 +12,14 @@ pub struct Point {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum Level {
+pub enum Level {
     Low,
     Balanced,
     High,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-enum Width {
+pub enum Width {
     Narrow,
     Balanced,
     Wide,
@@ -27,11 +27,11 @@ enum Width {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Instructions {
-    width: Width,
-    tempo: Level,
-    pressing: Level,
-    defensive_line: Level,
+pub struct Instructions {
+    pub width: Width,
+    pub tempo: Level,
+    pub pressing: Level,
+    pub defensive_line: Level,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -45,10 +45,50 @@ struct Placements {
 pub struct Scenario {
     pub formation: Formation,
     placements: Placements,
-    instructions: Instructions,
+    pub instructions: Instructions,
 }
 
 impl Scenario {
+    pub fn new(formation: Formation) -> Self {
+        Self {
+            formation,
+            placements: Placements {
+                possession: BTreeMap::new(),
+                defending: BTreeMap::new(),
+            },
+            instructions: Instructions {
+                width: Width::Balanced,
+                tempo: Level::Balanced,
+                pressing: Level::Balanced,
+                defensive_line: Level::Balanced,
+            },
+        }
+    }
+    pub fn position(&self, attacking: bool, id: &str) -> Option<Point> {
+        slots(self.formation)
+            .iter()
+            .any(|slot| slot.id == id)
+            .then(|| self.point(attacking, id))
+    }
+    pub fn set_position(&mut self, attacking: bool, id: &str, point: Point) -> bool {
+        if !(1..=19).contains(&point.x)
+            || !(1..=19).contains(&point.y)
+            || !slots(self.formation).iter().any(|slot| slot.id == id)
+        {
+            return false;
+        }
+        self.place(attacking, id, point);
+        true
+    }
+    pub fn reset_position(&mut self, attacking: bool, id: &str) {
+        let phase = if attacking {
+            &mut self.placements.possession
+        } else {
+            &mut self.placements.defending
+        };
+        phase.remove(id);
+    }
+
     pub fn valid(&self) -> bool {
         [&self.placements.possession, &self.placements.defending]
             .iter()
