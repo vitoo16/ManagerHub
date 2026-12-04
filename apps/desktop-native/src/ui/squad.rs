@@ -220,6 +220,7 @@ impl AppView {
             .child(div().flex().items_center().gap_2()
                 .child(div().flex_1().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Squad Planner · A/B", "Xếp đội hình · A/B")))
                 .child(Button::new("open-tactical").primary().label(self.t("Tactical Lab / Set pieces","Chiến thuật / Bóng chết")).disabled(self.busy).on_click(cx.listener(|this,_,_,cx|this.open_tactical(cx)))))
+            .child(self.report_button("squad-export",managerhub_save_session::ReportRequest::Squad{plans:Box::new(controls.plans.clone())},false,cx))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{}: {total} · {}: {unknown}",self.t("Roster","Đội hình"),self.t("Unknown positions","Không rõ vị trí"))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Hypothetical lineups using known positions and role scores. No changes to the save or match forecasts.","Đội hình giả định theo vị trí và điểm vai trò đã biết. Không sửa save, không dự báo trận đấu.")))
             .child(div().flex().flex_wrap().gap_2().items_center()

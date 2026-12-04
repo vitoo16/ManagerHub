@@ -29,6 +29,7 @@ mod development;
 mod mass;
 mod matchday;
 mod presets;
+mod reports;
 mod scout;
 mod squad;
 
@@ -196,6 +197,7 @@ struct AppView {
     busy: bool,
     cancel: Option<Arc<AtomicBool>>,
     error: Option<String>,
+    notice: Option<String>,
     inspection: Option<Box<Inspection>>,
     details: DetailRows,
     restore_uid: Option<i32>,
@@ -277,6 +279,7 @@ impl AppView {
             busy: false,
             cancel: None,
             error: None,
+            notice: None,
             inspection: None,
             details: DetailRows::default(),
             restore_uid: None,
@@ -350,6 +353,7 @@ impl AppView {
         }
         self.busy = true;
         self.error = None;
+        self.notice = None;
         cx.notify();
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -408,6 +412,7 @@ impl AppView {
         self.cancel = Some(cancel.clone());
         self.busy = true;
         self.error = None;
+        self.notice = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = cx
@@ -551,6 +556,13 @@ impl AppView {
                         view.receive_library(result);
                     }
                 }
+            }
+            Ok(Response::ReportExported { rows }) => {
+                self.notice = Some(format!(
+                    "{} · {rows} {}",
+                    self.t("Report saved", "Đã lưu báo cáo"),
+                    self.t("rows", "dòng")
+                ));
             }
             Ok(Response::Matchday(result)) => {
                 if self.id().as_deref() == Some(result.id())
@@ -1499,6 +1511,8 @@ impl AppView {
             error.clone()
         } else if self.busy {
             self.t("Working…", "Đang xử lý…").into()
+        } else if let Some(notice) = &self.notice {
+            notice.clone()
         } else if self.pending() {
             self.t(
                 "Pending draft · original unchanged",

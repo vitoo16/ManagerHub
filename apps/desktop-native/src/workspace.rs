@@ -90,6 +90,11 @@ pub(crate) enum Request {
         request: managerhub_save_session::WorkbenchRequest,
         action: WorkbenchAction,
     },
+    ExportReport {
+        id: String,
+        request: Box<managerhub_save_session::ReportRequest>,
+        path: PathBuf,
+    },
     Matchday {
         id: String,
         request: MatchdayRequest,
@@ -184,6 +189,9 @@ pub(crate) enum Response {
     },
     Workbench(Box<WorkbenchView>),
     Matchday(Box<SessionMatchday>),
+    ReportExported {
+        rows: usize,
+    },
     ClubPlanning(Box<SessionClubPlanning>),
     Scout(Box<SessionScout>),
     ScoutLibrary(Box<ScoutLibraryView>),
@@ -396,6 +404,16 @@ impl Workspace {
                 action,
                 &self.artifact_root()?,
             )?))),
+            Request::ExportReport { id, request, path } => {
+                let report = self.session.report(&id, *request)?;
+                let artifacts = self.artifact_root()?;
+                let private_root = artifacts.parent().ok_or(SessionError::InvalidPath)?;
+                let mut export = managerhub_save_session::file_export::ExportSlot::default();
+                let receipt = export.begin(&path, "csv", report.csv.len(), private_root)?;
+                export.append(&receipt, report.csv.as_bytes())?;
+                export.finish(&receipt)?;
+                Ok(Response::ReportExported { rows: report.rows })
+            }
             Request::Matchday { id, request } => Ok(Response::Matchday(Box::new(
                 self.session.matchday(&id, request)?,
             ))),
@@ -2145,6 +2163,235 @@ mod tests {
         ));
         assert!(!workspace.session.has_pending_drafts());
         assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn native_report_exports_are_revision_bound_add_only_and_mode_safe() {
+        use managerhub_domain::roles::RoleTarget;
+        use managerhub_save_session::{ManualMatchReview, MatchdayPlanKey, ReportRequest};
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(
+            Command::new("node")
+                .current_dir(root)
+                .arg("tests/native/generate-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = dir
+            .path()
+            .join("matchday-boundaries.fm")
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let private = dir.path().join("private");
+        fs::create_dir(&private).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(private.join("artifacts")),
+            ..Default::default()
+        };
+        let opened = selection(
+            workspace
+                .execute(Request::Open(path.clone()), &cancel)
+                .unwrap(),
+        );
+        let selected = selection(
+            workspace
+                .execute(
+                    Request::ManagedClub {
+                        id: opened.id,
+                        uid: Some(9030),
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let id = selected.id;
+        let player = workspace.session.scout_player_id(&id, 50000).unwrap();
+        let mut plan = default_squad_plans()[0].clone();
+        plan.locked_slots.insert("gk".into(), player.clone());
+        let scenario = TacticalScenario::new(plan.formation);
+        let development = Scenario {
+            target: RoleTarget::new("MC", "central-midfielder", "support").unwrap(),
+            benchmark: 16,
+            overrides: Default::default(),
+            locked: vec![],
+        };
+        let observations = ManualMatchReview {
+            opponent: "=1+1".into(),
+            match_date: "2013-02-03".into(),
+            goals_for: Some(2),
+            goals_against: Some(0),
+            shots_for: None,
+            shots_against: None,
+            possession: None,
+            intention: "tiến công".into(),
+            observation: r#"@note "Việt""#.into(),
+            next_adjustment: String::new(),
+        };
+        let cases = [
+            (
+                ReportRequest::Squad {
+                    plans: Box::new([plan.clone(), default_squad_plans()[1].clone()]),
+                },
+                22,
+            ),
+            (
+                ReportRequest::Tactical {
+                    plan: plan.clone(),
+                    active: MatchdayPlanKey::A,
+                    scenario: scenario.clone(),
+                },
+                0,
+            ),
+            (
+                ReportRequest::Scout {
+                    ids: vec![player.clone()],
+                },
+                1,
+            ),
+            (
+                ReportRequest::Development {
+                    uid: 50000,
+                    scenarios: Box::new([development.clone(), development.clone()]),
+                },
+                0,
+            ),
+            (
+                ReportRequest::Briefing {
+                    plan: plan.clone(),
+                    active: MatchdayPlanKey::B,
+                    scenario: scenario.clone(),
+                },
+                12,
+            ),
+            (
+                ReportRequest::Review {
+                    plan: plan.clone(),
+                    active: MatchdayPlanKey::A,
+                    observation: observations.clone(),
+                },
+                19,
+            ),
+        ];
+        for (request, expected_rows) in &cases {
+            let out = dir.path().join(request.filename("test.fm"));
+            let expected = workspace.session.report(&id, request.clone()).unwrap();
+            assert!(expected.rows > 0 && (*expected_rows == 0 || expected.rows == *expected_rows));
+            let Response::ReportExported { rows } = workspace
+                .execute(
+                    Request::ExportReport {
+                        id: id.clone(),
+                        request: Box::new(request.clone()),
+                        path: out.clone(),
+                    },
+                    &cancel,
+                )
+                .unwrap()
+            else {
+                panic!("export expected")
+            };
+            assert_eq!(rows, expected.rows);
+            let bytes = fs::read(&out).unwrap();
+            assert_eq!(bytes, expected.csv.as_bytes());
+            assert!(bytes.starts_with(&[0xef, 0xbb, 0xbf]));
+            let header = expected.csv.lines().next().unwrap();
+            assert!(!header.contains("CA value") && !header.contains("PA value"));
+            assert!(matches!(
+                workspace.execute(
+                    Request::ExportReport {
+                        id: id.clone(),
+                        request: Box::new(request.clone()),
+                        path: out.clone()
+                    },
+                    &cancel
+                ),
+                Err(SessionError::StorageConflict)
+            ));
+            assert_eq!(fs::read(out).unwrap(), bytes);
+        }
+        let review = workspace.session.report(&id, cases[5].0.clone()).unwrap();
+        assert!(review.csv.contains(r#""'=1+1""#) && review.csv.contains(r#""'@note ""Việt""""#));
+        assert!(
+            review
+                .csv
+                .contains("Manual user observation; not verified match data")
+        );
+        let tactical = workspace.session.report(&id, cases[1].0.clone()).unwrap();
+        assert!(tactical.csv.contains("manager-authored pitch grid 1..19"));
+        assert!(matches!(
+            workspace.execute(
+                Request::ExportReport {
+                    id: id.clone(),
+                    request: Box::new(cases[0].0.clone()),
+                    path: path.clone()
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidPath)
+        ));
+        let private_file = private.join("blocked.csv");
+        assert!(matches!(
+            workspace.execute(
+                Request::ExportReport {
+                    id: id.clone(),
+                    request: Box::new(cases[0].0.clone()),
+                    path: private_file.clone()
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidPath)
+        ));
+        assert!(!private_file.exists());
+        let forged = dir.path().join("forged.csv");
+        assert!(matches!(
+            workspace.execute(
+                Request::ExportReport {
+                    id: id.clone(),
+                    request: Box::new(ReportRequest::Scout {
+                        ids: vec!["forged:50000".into()]
+                    }),
+                    path: forged.clone()
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(!forged.exists());
+        let selected = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: id.clone(),
+                        mode: ReadMode::Editor,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let editor = workspace
+            .session
+            .report(&selected.id, cases[3].0.clone())
+            .unwrap();
+        assert!(editor.csv.lines().next().unwrap().contains("CA value"));
+        let stale = dir.path().join("stale.csv");
+        assert!(matches!(
+            workspace.execute(
+                Request::ExportReport {
+                    id,
+                    request: Box::new(cases[0].0.clone()),
+                    path: stale.clone()
+                },
+                &cancel
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        assert!(!stale.exists());
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]

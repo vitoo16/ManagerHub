@@ -8,6 +8,8 @@ pub use workbench::{
     WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
 };
 pub mod file_export;
+mod reports;
+pub use reports::{ReportArtifact, ReportRequest};
 pub mod historical_library;
 mod historical_validation;
 pub mod inspection_library;

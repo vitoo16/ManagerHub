@@ -343,3 +343,31 @@ previously ignored Release kernel probes run on 64 MiB disposable fixtures
 and pass (not whole-app resource measurements). Native CSV/report export,
 portable UI archive migration, season aggregate, actual Windows interaction,
 independent real-career validation and remaining D3–D6 gates are open.
+
+## D3 follow-up — GPUI native report CSV export (MH-07/09/10/11/12/20/26/27, 2026-12-05)
+
+Six workbenches now have a shared explicit native save dialog: Squad A/B,
+Tactical Lab, Scout shortlist, Development scenarios, Staff Briefing and
+manual Match Review. The worker recomputes each bounded report from the exact
+current session revision and canonical domain model, with original/staged
+provenance and no second career decode. Realism development reports omit
+CA/PA fields; Editor reports include their observed availability status.
+Incomplete lineups and unobserved values remain blank. Manual observations
+are separately labeled, never parsed match events. Native tactical diagnostics
+use canonical identifiers, not identical browser presentation prose.
+
+UTF-8 BOM, quoted RFC-style cells, doubled quotes, CRLF and protection from
+spreadsheet formula prefixes reuse the browser safety contract. Output is
+bounded to 1 MiB and 1,000 rows. The existing staged add-only export service
+rejects occupied destinations, non-CSV paths, private application storage,
+symlinks and stale revisions; cancelling the picker creates no file. A
+successful export reports its row count; no original save write or new
+dependency.
+
+Verification: 8/8 native adapter tests, including all six executed export
+requests on a complete-XI decoded fixture, UTF-8/row shape, Realism/Editor
+isolation, no-clobber and original byte equality. The focused CSV encoding
+unit test passes. Linux and Windows MSVC-target all-target Clippy, format
+and diff checks pass. Installed Windows save-dialog behavior, physical
+Windows visual/resource checks, independent real careers and D3–D6 gates
+remain open. No acceptance promotion.
