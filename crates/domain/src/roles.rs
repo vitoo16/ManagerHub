@@ -34,6 +34,18 @@ pub struct RoleEvidence<'a> {
     pub(crate) weight: u8,
 }
 
+impl RoleEvidence<'_> {
+    pub fn attribute(&self) -> &str {
+        self.attribute
+    }
+    pub fn value(&self) -> u8 {
+        self.value
+    }
+    pub fn weight(&self) -> u8 {
+        self.weight
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ScoredRole<'a> {
     pub id: &'a str,

@@ -447,6 +447,7 @@ impl AppView {
                 } else {
                     self.squad_controls.clear_candidates();
                     self.squad_controls.clear_library();
+                    self.squad_controls.invalidate_tactical();
                 }
                 let previous_offset = self.offset;
                 self.restore_uid = self
@@ -497,6 +498,7 @@ impl AppView {
                     self.draft_page = None;
                     self.clear_inspection();
                     self.squad_controls.accept_plans(*plans);
+                    self.squad_controls.invalidate_tactical();
                     self.squad = Some(result);
                 }
             }
@@ -511,6 +513,23 @@ impl AppView {
             Ok(Response::SquadCandidates(candidates)) => {
                 if self.id().as_deref() == Some(candidates.id()) && self.squad.is_some() {
                     self.squad_controls.accept_candidates(candidates, cx);
+                }
+            }
+            Ok(Response::TacticalLibrary(library)) => {
+                if self.id().as_ref() == Some(&library.id)
+                    && self.squad_controls.receive_tactical_library(*library)
+                {
+                    self.calculate_tactical(cx);
+                }
+            }
+            Ok(Response::Tactical { plan, result }) => {
+                if self.id().as_deref() == Some(result.id()) {
+                    self.squad_controls.receive_tactical(plan, result);
+                }
+            }
+            Ok(Response::SetPiece { plan, result }) => {
+                if self.id().as_deref() == Some(result.id()) {
+                    self.squad_controls.receive_set_piece(plan, result);
                 }
             }
             Ok(Response::DevelopmentLibrary(mut library)) => {

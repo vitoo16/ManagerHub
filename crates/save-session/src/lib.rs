@@ -13,7 +13,8 @@ pub mod inspection_library;
 pub mod player_library;
 pub mod preferences;
 pub use artifacts::{
-    ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind, SavedSquadPlans, SquadPlanInput,
+    ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind, SavedSquadPlans,
+    SavedTacticalScenarios, SquadPlanInput,
 };
 mod matchday;
 mod staff_briefing;

@@ -14,6 +14,7 @@ struct Role {
 
 #[derive(Deserialize)]
 struct Routine {
+    label: String,
     roles: [String; 3],
 }
 
@@ -33,6 +34,15 @@ fn catalogue() -> &'static Catalogue {
     })
 }
 
+pub fn routine_choices() -> impl Iterator<Item = (&'static str, &'static str)> {
+    catalogue()
+        .routines
+        .iter()
+        .map(|(id, routine)| (id.as_str(), routine.label.as_str()))
+}
+pub fn role_title(id: &str) -> Option<&'static str> {
+    catalogue().roles.get(id).map(|role| role.title.as_str())
+}
 pub fn role_ids(routine: &str) -> Option<&'static [String; 3]> {
     Some(&catalogue().routines.get(routine)?.roles)
 }
@@ -40,24 +50,24 @@ pub fn role_ids(routine: &str) -> Option<&'static [String; 3]> {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
-    player_id: String,
-    name: String,
-    score: u8,
-    evidence: Vec<RoleEvidence<'static>>,
+    pub player_id: String,
+    pub name: String,
+    pub score: u8,
+    pub evidence: Vec<RoleEvidence<'static>>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RolePlan {
-    role_id: &'static str,
-    candidates: Vec<Candidate>,
-    assignment_id: Option<String>,
+    pub role_id: &'static str,
+    pub candidates: Vec<Candidate>,
+    pub assignment_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Report {
-    complete: bool,
-    roles: [RolePlan; 3],
+    pub complete: bool,
+    pub roles: [RolePlan; 3],
 }
 
 /// Score at most the ten outfield members of a validated XI. Callers supply

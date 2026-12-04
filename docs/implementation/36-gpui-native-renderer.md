@@ -200,3 +200,39 @@ saved membership differential tests, and the artifact scope/restart/browser
 schema differential test pass. Linux and MSVC-target source Clippy pass.
 Installed Windows interaction, cross-process storage interoperability, legacy
 migration, tactical/set-piece workbench and remaining D3/D4–D6 acceptance stay open.
+
+## D3 follow-up — GPUI Tactical Lab and Set Piece workbench (MH-07/08/09/10, 2026-12-05)
+
+The managed-club Squad Planner opens a dedicated two-tab tactical workbench
+bound to its actual current-revision A/B solutions. Each formation supports
+independent possession/defending placements, a native pitch with drag/drop and
+accessible slot selection/nudge controls on the canonical 1–19 coordinate
+grid, width, tempo, pressing and defensive-line choices. Invalid coordinates
+and slots are rejected by the canonical Scenario. The source session validates
+every member of a complete XI before the analyzer may emit collective shape and
+role findings. An incomplete XI permits manual geometry only, not fictional
+diagnostics. The same domain alternatives show exact geometry/instruction
+changes, remaining/resolved/introduced cautions, and apply only to the selected
+hypothesis; per-plan bounded undo (20 actions) never changes a game draft.
+A/B geometry is retained across navigation; formation change resets only the
+affected geometry and history.
+
+The six existing corner/free-kick/throw-in attack/defend routines use only
+validated XI outfield members and complete observed role evidence. Each of the
+three specialist roles has a bounded ranked candidate list, attribute weight
+evidence, current assignment and an explicit preferred/automatic choice; the
+domain prevents duplicate specialists. Preferences are scoped to plan/routine
+and invalidated when a player leaves the XI. The tactical library reuses
+`managerhub.tactical-scenarios.v1` in the established source/club filesystem
+store; explicit Read/Save/Restore/Forget, reviewed-record comparison under the
+session lock, and formation-matching restore. Existing artifacts and original
+FM files are never implicitly replaced. No new dependencies.
+
+Verification: 6/6 native tests including canonical point validation, all six
+routine requests, forged-XI rejection, incomplete-XI gate, exact v1
+save/restore/forget, storage-conflict and formation-mismatch checks, original
+byte equality. Tactical and set-piece differential regressions pass. Linux and
+MSVC-target all-target Clippy pass. Full core regression was started separately;
+installed Windows drag/drop, focus/DPI/visual acceptance, portable artifact
+migration/export, persistent specialist preferences, independent real-career
+checks and the rest of D3–D6 remain open.
