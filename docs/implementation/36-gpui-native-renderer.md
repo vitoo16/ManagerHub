@@ -520,3 +520,48 @@ Windows MSVC-target Clippy, formatting and diff checks pass. Native raw
 capture parsing and historical multi-snapshot comparison are not provided
 by this slice, and Windows installed/resource and independent career/writer
 acceptance remain open.
+
+## D1 follow-up — local GPUI Windows release build gate (MH-01/27, 2026-12-05)
+
+A separate native candidate stage now selects the locked x64 MSVC Release
+Cargo artifact from actual build messages, requires a clean unchanged git
+commit/tree and lock/toolchain identities, checks PE32+ GUI headers and
+MSVC DLL dependencies, and rejects embedded WebView/Tauri runtime packages.
+It stages binary and installer fingerprints, exact manifest, dependency
+license inventory and the bundled font OFL; no external publish or signing.
+The existing native normal dependency graph contains 378 unique package
+versions (including four workspace packages); no Tauri/Wry/WebView2 package.
+
+Build-only NSIS 3.12 is pinned, based on the official
+[NSIS reference and release notes](https://nsis.sourceforge.io/Docs/).
+The separate per-user installer uses the existing icon, fixed Programs
+directory and distinct Windows shortcut/uninstall key. It stages the entire
+payload before switching directories, retains the prior payload on failed
+promotion, refuses pre-existing unknown/staged/reparse locations, and
+never recursively deletes directories or touches the shared career data
+root. No file association, elevated execution, forced termination or
+automatic installer execution. A failed registration or leftover stage is
+an explicit recovery/inspection case, not a successful release. Actual
+Windows install/upgrade/uninstall, clean machine DLL availability and
+distribution license/signing review remain mandatory.
+
+The Windows smoke validates the outer receipt/manifest/payload hashes and
+optionally the exact installed version. It checks the accessible enabled
+Open save control, observes process-tree private/working-set samples,
+startup p95 estimate, average idle CPU, no browser/Node children or
+listening TCP sockets, and graceful process exit. Existing no-save budgets
+(1.5 s p95, 200 MiB stable, 350 MiB peak, 1% idle CPU) apply. This is sampled
+no-save evidence only, not a comprehensive resource benchmark or proof
+of all offline network behavior. The Local CI release profile preserves
+all existing stages and adds the native candidate + portable smoke;
+actual installed smoke is deliberately separate.
+
+Verification in this Linux workspace: eight new Node tests (PE/DLL
+validation, selected graph, exact Cargo artifact receipt, dependency notices,
+source stability, installer static scope and non-Windows fail-closed guard),
+five existing CI provenance tests, strict targeted lint and manifest format
+pass. The actual selected locked Windows normal graph was checked. NSIS,
+Windows PowerShell and a linked/running Windows GPUI binary are not present;
+the NSIS and smoke sources are **not execution-verified**, and the native
+stage correctly returns BLOCKED here. No EXE was staged, shipped or
+installed; no resource, accessibility or installer acceptance result.
