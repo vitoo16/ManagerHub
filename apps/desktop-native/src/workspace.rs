@@ -1,5 +1,6 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 mod development_library;
+mod squad_library;
 pub(crate) use development_library::{LibraryAction, LibraryChange, LibraryView};
 use managerhub_domain::{
     development::Scenario,
@@ -10,8 +11,10 @@ use managerhub_save_session::{
     AllocationRequest, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields,
     DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection,
     SelectionSession, SessionAbilityBudget, SessionDevelopment, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionRoleFits, SessionSquad, open_language_path, open_selected_path,
+    SessionIdentityPage, SessionRoleFits, SessionSquad, SessionSquadCandidates, open_language_path,
+    open_selected_path,
 };
+pub(crate) use squad_library::{SquadLibraryAction, SquadLibraryView};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -43,6 +46,17 @@ pub(crate) enum Request {
     },
     Squad {
         id: String,
+        plans: Box<[Plan; 2]>,
+    },
+    SquadLibrary {
+        id: String,
+        action: SquadLibraryAction,
+    },
+    SquadCandidates {
+        id: String,
+        formation: Formation,
+        slot_id: Option<String>,
+        search: String,
     },
     Development {
         id: String,
@@ -100,7 +114,12 @@ pub(crate) struct Inspection {
 pub(crate) enum Response {
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
-    Squad(Box<SessionSquad>),
+    Squad {
+        plans: Box<[Plan; 2]>,
+        result: Box<SessionSquad>,
+    },
+    SquadCandidates(Box<SessionSquadCandidates>),
+    SquadLibrary(Box<SquadLibraryView>),
     Development(Box<SessionDevelopment>),
     DevelopmentLibrary(Box<LibraryView>),
     Inspection(Box<Inspection>),
@@ -121,7 +140,35 @@ pub(crate) struct Workspace {
     artifact_root: Option<PathBuf>,
 }
 
+pub(crate) fn default_squad_plans() -> [Plan; 2] {
+    [Formation::FourThreeThree, Formation::FourTwoThreeOne].map(|formation| Plan {
+        formation,
+        locked_slots: Default::default(),
+        excluded_player_ids: Vec::new(),
+    })
+}
+
 impl Workspace {
+    fn artifact_root(&self) -> Result<PathBuf, SessionError> {
+        #[cfg(test)]
+        if let Some(root) = &self.artifact_root {
+            return Ok(root.clone());
+        }
+        development_library::artifact_root()
+    }
+    fn require_managed(&self, id: &str) -> Result<(), SessionError> {
+        let selection = self
+            .session
+            .selected()
+            .ok_or(SessionError::StaleSelection)?;
+        if selection.id != id {
+            return Err(SessionError::StaleSelection);
+        }
+        if selection.context.managed_club.is_none() {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(())
+    }
     pub(crate) fn execute(
         &mut self,
         request: Request,
@@ -196,24 +243,34 @@ impl Workspace {
                     self.session.set_context(&id, mode, club)?.clone(),
                 )))
             }
-            Request::Squad { id } => {
-                let selection = self
-                    .session
-                    .selected()
-                    .ok_or(SessionError::StaleSelection)?;
-                if selection.id != id {
-                    return Err(SessionError::StaleSelection);
-                }
-                if selection.context.managed_club.is_none() {
-                    return Err(SessionError::InvalidQuery);
-                }
-                let plans =
-                    [Formation::FourThreeThree, Formation::FourTwoThreeOne].map(|formation| Plan {
-                        formation,
-                        locked_slots: Default::default(),
-                        excluded_player_ids: Vec::new(),
-                    });
-                Ok(Response::Squad(Box::new(self.session.squad(&id, plans)?)))
+            Request::Squad { id, plans } => {
+                self.require_managed(&id)?;
+                self.session.validate_squad_plans(&id, *plans.clone())?;
+                let result = self.session.squad(&id, *plans.clone())?;
+                Ok(Response::Squad {
+                    plans,
+                    result: Box::new(result),
+                })
+            }
+            Request::SquadLibrary { id, action } => {
+                self.require_managed(&id)?;
+                Ok(Response::SquadLibrary(Box::new(self.squad_library_at(
+                    &id,
+                    action,
+                    &self.artifact_root()?,
+                )?)))
+            }
+            Request::SquadCandidates {
+                id,
+                formation,
+                slot_id,
+                search,
+            } => {
+                self.require_managed(&id)?;
+                Ok(Response::SquadCandidates(Box::new(
+                    self.session
+                        .squad_candidates(&id, formation, slot_id, search)?,
+                )))
             }
             Request::Development {
                 id,
@@ -224,13 +281,7 @@ impl Workspace {
                 self.session.development(&id, uid, *scenarios, allocation)?,
             ))),
             Request::DevelopmentLibrary { id, uid, action } => {
-                #[cfg(test)]
-                let root = self
-                    .artifact_root
-                    .clone()
-                    .map_or_else(development_library::artifact_root, Ok)?;
-                #[cfg(not(test))]
-                let root = development_library::artifact_root()?;
+                let root = self.artifact_root()?;
                 Ok(Response::DevelopmentLibrary(Box::new(
                     self.development_library_at(&id, uid, action, &root)?,
                 )))
@@ -610,10 +661,14 @@ mod tests {
         );
         assert_eq!(managed.session_id, opened.session_id);
         assert_eq!(managed.context.managed_club.as_ref().map(|c| c.uid), club);
-        let Response::Squad(squad) = workspace
+        let Response::Squad {
+            plans,
+            result: squad,
+        } = workspace
             .execute(
                 Request::Squad {
                     id: managed.id.clone(),
+                    plans: Box::new(default_squad_plans()),
                 },
                 &cancel,
             )
@@ -630,6 +685,146 @@ mod tests {
                 .all(|solution| solution.lineup.len() <= 11)
         );
         assert!(squad.roster_counts().0 > 0);
+        assert_eq!(squad.id(), managed.id);
+        assert_eq!(*plans, default_squad_plans());
+        let Response::SquadCandidates(candidates) = workspace
+            .execute(
+                Request::SquadCandidates {
+                    id: managed.id.clone(),
+                    formation: Formation::FourThreeThree,
+                    slot_id: None,
+                    search: String::new(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected candidates");
+        };
+        assert_eq!(candidates.id(), managed.id);
+        assert_eq!(candidates.formation(), Formation::FourThreeThree);
+        assert!(candidates.slot_id().is_none());
+        assert_eq!(candidates.search(), "");
+        assert!(candidates.total() > 0 && candidates.records().len() <= 60);
+        let candidate = candidates.records().first().unwrap();
+        let mut constrained = default_squad_plans();
+        constrained[0]
+            .excluded_player_ids
+            .push(candidate.player_id.clone());
+        let Response::Squad { plans, result } = workspace
+            .execute(
+                Request::Squad {
+                    id: managed.id.clone(),
+                    plans: Box::new(constrained.clone()),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected constrained squad");
+        };
+        assert_eq!(*plans, constrained);
+        assert!(
+            result.solutions()[0]
+                .lineup
+                .iter()
+                .all(|a| a.player_id != candidate.player_id)
+        );
+        let mut locked_candidate = None;
+        for slot in managerhub_domain::squad::slots(Formation::FourThreeThree) {
+            let Response::SquadCandidates(result) = workspace
+                .execute(
+                    Request::SquadCandidates {
+                        id: managed.id.clone(),
+                        formation: Formation::FourThreeThree,
+                        slot_id: Some(slot.id.clone()),
+                        search: String::new(),
+                    },
+                    &cancel,
+                )
+                .unwrap()
+            else {
+                panic!("expected slot candidates");
+            };
+            assert_eq!(result.slot_id(), Some(slot.id.as_str()));
+            if let Some(candidate) = result.records().first() {
+                assert!(candidate.score.is_some());
+                locked_candidate = Some((slot.id.clone(), candidate.player_id.clone()));
+                break;
+            }
+        }
+        let (slot, player) =
+            locked_candidate.expect("Fixture has at least one eligible slot candidate");
+        constrained[1].formation = Formation::FourThreeThree;
+        constrained[1].locked_slots.insert(slot, player);
+        let mut library = |action| -> Result<Box<SquadLibraryView>, SessionError> {
+            let Response::SquadLibrary(response) = workspace.execute(
+                Request::SquadLibrary {
+                    id: managed.id.clone(),
+                    action,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("expected squad library");
+            };
+            assert_eq!(response.id, managed.id);
+            Ok(response)
+        };
+        use managerhub_save_session::MatchdayPlanKey;
+        let empty = library(SquadLibraryAction::Read).unwrap();
+        assert!(empty.saved.is_none() && empty.restored.is_none());
+        let saved = library(SquadLibraryAction::Save {
+            plans: Box::new(constrained.clone()),
+            active: MatchdayPlanKey::B,
+            expected: None,
+        })
+        .unwrap()
+        .saved
+        .unwrap();
+        assert_eq!(saved.plans, constrained);
+        assert!(matches!(saved.active, MatchdayPlanKey::B));
+        assert!(matches!(
+            library(SquadLibraryAction::Save {
+                plans: Box::new(default_squad_plans()),
+                active: MatchdayPlanKey::A,
+                expected: None,
+            }),
+            Err(SessionError::StorageConflict)
+        ));
+        let restored = library(SquadLibraryAction::Restore {
+            expected: saved.raw.clone(),
+        })
+        .unwrap();
+        assert_eq!(restored.saved.unwrap().plans, constrained);
+        assert_eq!(restored.restored.unwrap().id(), managed.id);
+        assert!(matches!(
+            library(SquadLibraryAction::Forget {
+                expected: "stale".into()
+            }),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            library(SquadLibraryAction::Forget {
+                expected: saved.raw
+            })
+            .unwrap()
+            .saved
+            .is_none()
+        );
+        assert!(!workspace.session.has_pending_drafts());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        constrained[0].excluded_player_ids.push("forged:1".into());
+        assert!(matches!(
+            workspace.execute(
+                Request::Squad {
+                    id: managed.id.clone(),
+                    plans: Box::new(constrained)
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
 
         let editor = selection(
             workspace

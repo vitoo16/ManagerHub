@@ -71,6 +71,12 @@ pub struct Coverage {
 }
 
 impl Coverage {
+    pub fn slot(&self) -> &Slot {
+        self.slot
+    }
+    pub fn eligible_candidates(&self) -> usize {
+        self.eligible_candidates
+    }
     pub fn scored_candidates(&self) -> usize {
         self.scored_candidates
     }

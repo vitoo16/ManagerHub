@@ -12,10 +12,7 @@ use gpui_kit::{
     },
     *,
 };
-use managerhub_domain::{
-    drafts::{DraftError, DraftValue},
-    squad::{Formation, Solution},
-};
+use managerhub_domain::drafts::{DraftError, DraftValue};
 use managerhub_fm_save::{EntityIdentity, IdentitySort};
 use managerhub_save_session::{
     BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPage, DraftPreview, EntityKind,
@@ -30,6 +27,7 @@ use std::sync::{
 mod development;
 mod mass;
 mod presets;
+mod squad;
 
 const KINDS: [EntityKind; 7] = [
     EntityKind::Player,
@@ -185,6 +183,7 @@ struct AppView {
     offset: usize,
     total: usize,
     squad: Option<Box<SessionSquad>>,
+    squad_controls: squad::SquadControls,
     mass: Option<mass::MassForm>,
     development: Option<development::DevelopmentView>,
     draft_page: Option<DraftPage>,
@@ -262,6 +261,7 @@ impl AppView {
             offset: 0,
             total: 0,
             squad: None,
+            squad_controls: squad::SquadControls::new(window, cx),
             mass: None,
             development: None,
             draft_page: None,
@@ -437,6 +437,17 @@ impl AppView {
                 }
                 self.draft_page = None;
                 self.squad = None;
+                let same_club = self.selection.as_ref().is_some_and(|old| {
+                    old.session_id == selection.session_id
+                        && old.context.managed_club.as_ref().map(|c| c.uid)
+                            == selection.context.managed_club.as_ref().map(|c| c.uid)
+                });
+                if !same_club {
+                    self.squad_controls.reset();
+                } else {
+                    self.squad_controls.clear_candidates();
+                    self.squad_controls.clear_library();
+                }
                 let previous_offset = self.offset;
                 self.restore_uid = self
                     .selection
@@ -480,11 +491,27 @@ impl AppView {
                     cx,
                 );
             }
-            Ok(Response::Squad(squad)) => {
-                self.mass = None;
-                self.draft_page = None;
-                self.clear_inspection();
-                self.squad = Some(squad);
+            Ok(Response::Squad { plans, result }) => {
+                if self.id().as_deref() == Some(result.id()) {
+                    self.mass = None;
+                    self.draft_page = None;
+                    self.clear_inspection();
+                    self.squad_controls.accept_plans(*plans);
+                    self.squad = Some(result);
+                }
+            }
+            Ok(Response::SquadLibrary(library)) => {
+                if self.id().as_ref() == Some(&library.id)
+                    && self.squad.is_some()
+                    && let Some(result) = self.squad_controls.receive_library(*library)
+                {
+                    self.squad = Some(result);
+                }
+            }
+            Ok(Response::SquadCandidates(candidates)) => {
+                if self.id().as_deref() == Some(candidates.id()) && self.squad.is_some() {
+                    self.squad_controls.accept_candidates(candidates, cx);
+                }
             }
             Ok(Response::DevelopmentLibrary(mut library)) => {
                 if self.id().as_ref() == Some(&library.id)
@@ -565,6 +592,7 @@ impl AppView {
                 self.draft_page = Some(page);
             }
             Ok(Response::Closed) => {
+                self.squad_controls.reset();
                 self.mass = None;
                 self.draft_page = None;
                 self.squad = None;
@@ -894,9 +922,7 @@ impl AppView {
                                 .is_none_or(|s| s.context.managed_club.is_none()),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(id) = this.id() {
-                            this.start(Request::Squad { id }, cx);
-                        }
+                        this.recalculate_squad(cx);
                     }));
                 if self.squad.is_some() {
                     button.primary()
@@ -904,6 +930,21 @@ impl AppView {
                     button.ghost()
                 }
             })
+            .when(
+                self.squad.is_none() && self.squad_controls.has_constraints(),
+                |nav| {
+                    nav.child(
+                        Button::new("squad-reset-outside")
+                            .outline()
+                            .small()
+                            .label(self.t("Clear A/B constraints", "Xóa ràng buộc A/B"))
+                            .disabled(self.busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.reset_squad_constraints(cx)),
+                            ),
+                    )
+                },
+            )
             .when(
                 self.selection
                     .as_ref()
@@ -1036,81 +1077,6 @@ impl AppView {
                             )
                             .on_click(cx.listener(|this, _, _, cx| this.inspect(cx))),
                     ),
-            )
-    }
-    fn squad_planner(&self, squad: &SessionSquad, cx: &App) -> impl IntoElement {
-        let (total, unknown) = squad.roster_counts();
-        div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3().p_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Squad Planner · Formation comparison", "Xếp đội hình · So sánh sơ đồ")))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{}: {total} · {}: {unknown}", self.t("Roster", "Đội hình"), self.t("Unknown positions", "Không rõ vị trí"))))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Unconstrained recommendation from public role inputs. No fabricated players or match forecasts.", "Gợi ý chưa ràng buộc từ chỉ số vai trò. Không tạo cầu thủ hoặc dự báo trận đấu giả.")))
-            .child(div().flex().gap_3().flex_1().min_h_0().children(squad.solutions().iter().enumerate().map(|(index, solution)| self.lineup(index, solution, cx))))
-    }
-    fn lineup(&self, index: usize, solution: &Solution, cx: &App) -> impl IntoElement {
-        let formation = match solution.formation {
-            Formation::FourThreeThree => "4-3-3",
-            Formation::FourTwoThreeOne => "4-2-3-1",
-        };
-        let score = solution
-            .average_role_score
-            .map(|score| format!("{score:.1}"))
-            .unwrap_or_else(|| "—".into());
-        div()
-            .id(("lineup", index))
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded(cx.theme().radius)
-            .p_3()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(formation),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "{}: {} · {}: {score}",
-                        self.t("Assigned", "Đã xếp"),
-                        solution.lineup.len(),
-                        self.t("Mean role fit", "Điểm vai trò TB")
-                    )),
-            )
-            .when(!solution.complete, |this| {
-                this.child(div().text_sm().text_color(cx.theme().danger).child(self.t(
-                    "Incomplete XI · unavailable slots remain empty",
-                    "Chưa đủ XI · vị trí thiếu để trống",
-                )))
-            })
-            .children(
-                managerhub_domain::squad::slots(solution.formation)
-                    .iter()
-                    .map(|slot| {
-                        let assigned = solution.lineup.iter().find(|a| a.slot.id == slot.id);
-                        property(
-                            format!("{} · {}", slot.label(), slot.position),
-                            assigned
-                                .map(|a| {
-                                    format!(
-                                        "{} · {} · {:.0}%",
-                                        a.name,
-                                        a.role_score,
-                                        a.coverage * 100.0
-                                    )
-                                })
-                                .unwrap_or_else(|| "—".into()),
-                            cx,
-                        )
-                    }),
             )
     }
     fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
