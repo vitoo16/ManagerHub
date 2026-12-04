@@ -63,6 +63,10 @@
       "command": "powershell.exe -NoProfile -File scripts/desktop-smoke.ps1"
     },
     {
+      "id": "gpui-package-smoke",
+      "command": "node scripts/gpui-stage-release.mjs --smoke"
+    },
+    {
       "id": "stage-release",
       "command": "node scripts/local-stage-release.mjs"
     }
@@ -100,6 +104,7 @@
       "rust-test",
       "desktop-package",
       "desktop-smoke",
+      "gpui-package-smoke",
       "stage-release"
     ]
   },
