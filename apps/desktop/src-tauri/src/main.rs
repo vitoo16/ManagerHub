@@ -18,6 +18,7 @@ use managerhub_save_session::{
     inspection_library::{self, Snapshot as InspectionSnapshot},
     player_library::{self, Control as PlayerLibraryControl, Snapshot as PlayerLibrarySnapshot},
     preferences::{self, Preferences},
+    recovery_inventory::{RecoveryInventory, RecoveryStatus},
 };
 use std::{
     path::PathBuf,
@@ -39,6 +40,7 @@ const OPEN_REQUESTED: &str = "managerhub-open-requested";
 #[derive(Default)]
 struct Picker {
     session: Mutex<SelectionSession>,
+    recovery: Arc<RecoveryInventory>,
     preferences: Mutex<()>,
     inspections: Mutex<()>,
     player_library: Mutex<()>,
@@ -117,6 +119,29 @@ impl Picker {
             cancelled,
         })
     }
+}
+
+#[tauri::command]
+fn native_recovery_status(state: State<'_, Arc<Picker>>) -> RecoveryStatus {
+    state.recovery.status()
+}
+
+fn start_recovery_inventory(app: &AppHandle, picker: &Picker) {
+    if let Some(job) = picker.recovery.begin() {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let path = app.path().app_local_data_dir().ok();
+            job.observe(path.as_deref())
+        });
+    }
+}
+
+/// Refresh only the reserved native directory; no arbitrary path, payload read,
+/// recovery acknowledgement or write capability is exposed to the renderer.
+#[tauri::command]
+fn refresh_native_recovery(app: AppHandle, state: State<'_, Arc<Picker>>) -> RecoveryStatus {
+    start_recovery_inventory(&app, state.inner());
+    state.recovery.status()
 }
 
 #[tauri::command]
@@ -1090,6 +1115,8 @@ fn main() {
             finish_native_export,
             abort_native_export,
             selected_save,
+            native_recovery_status,
+            refresh_native_recovery,
             read_native_preferences,
             write_native_preferences,
             read_native_inspections,
@@ -1140,6 +1167,7 @@ fn main() {
             cancel_selection
         ])
         .setup(|app| {
+            start_recovery_inventory(app.handle(), app.state::<Arc<Picker>>().inner());
             let window = app
                 .config()
                 .app

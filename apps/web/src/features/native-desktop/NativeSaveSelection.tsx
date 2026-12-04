@@ -10,6 +10,7 @@ import type { DraftAction } from './native-draft-contract';
 import nativeVi from '../../i18n/native-desktop-vi';
 import '../../i18n/register-save-db-i18n';
 import './native-selection.css';
+import NativeRecoveryStatus from './NativeRecoveryStatus';
 
 registerTranslationBundle(nativeVi);
 const NativeMassEdit = lazy(() => import('./NativeMassEdit'));
@@ -184,6 +185,7 @@ export default function NativeSaveSelection({
       {selected && !busy && <Button variant="quiet" disabled={selected.draftPending} onClick={() => void close()}>{t('Close selected file')}</Button>}
     </div>
     <p>{t('Native profiles and session drafts are available. Full module integration is still in progress.')}</p>
+    <NativeRecoveryStatus/>
     {legacyResident && <div>
       <p>{t('Unload the browser session before native Open. Original files and saved library records are preserved.')}</p>
       <Button variant="quiet" disabled={busy || legacyBusy || selected === undefined} onClick={onUnloadLegacy}>{t('Unload browser session')}</Button>

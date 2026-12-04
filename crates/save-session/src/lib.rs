@@ -1,4 +1,5 @@
 mod artifacts;
+pub mod recovery_inventory;
 mod workbench;
 mod workbench_legacy;
 #[cfg(test)]
