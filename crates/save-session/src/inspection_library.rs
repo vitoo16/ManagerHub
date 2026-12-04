@@ -285,23 +285,7 @@ pub fn import_archive(
 /// Bounded read through an explicit native picker. No relative, linked or
 /// non-JSON paths; verify the file was unchanged over the read.
 pub fn read_archive_path(path: &Path) -> Result<String, SessionError> {
-    use std::io::Read;
-    let canonical = crate::validate_path(path, "json")?;
-    let mut file = crate::open_readonly(&canonical)?;
-    let initial = file.metadata()?;
-    let limit = MAX_CATALOG_BYTES + 256;
-    if initial.len() == 0 || initial.len() > limit as u64 {
-        return Err(SessionError::StorageLimit);
-    }
-    let mut raw = String::new();
-    (&mut file)
-        .take(limit as u64 + 1)
-        .read_to_string(&mut raw)?;
-    crate::verify_unchanged(path, &canonical, "json", &file, &initial)?;
-    if raw.len() > limit {
-        return Err(SessionError::StorageLimit);
-    }
-    Ok(raw)
+    crate::read_bounded_json_path(path, MAX_CATALOG_BYTES + 256)
 }
 
 #[derive(Deserialize)]

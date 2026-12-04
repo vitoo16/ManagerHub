@@ -29,9 +29,11 @@ use std::sync::{
 
 mod club_planning;
 mod development;
+mod file_dialog;
 mod inspection_library;
 mod mass;
 mod matchday;
+mod player_library;
 mod presets;
 mod reports;
 mod scout;
@@ -188,6 +190,7 @@ struct AppView {
     preferences: Option<Option<Preferences>>,
     preference_request: bool,
     inspection_library: inspection_library::LibraryControls,
+    player_library: player_library::PlayerLibraryControls,
     kind: EntityKind,
     sort: IdentitySort,
     query: IdentityQuery,
@@ -273,6 +276,7 @@ impl AppView {
             preferences: None,
             preference_request: false,
             inspection_library: Default::default(),
+            player_library: player_library::PlayerLibraryControls::new(window, cx),
             kind: EntityKind::Player,
             sort: IdentitySort::UidAsc,
             query: IdentityQuery::default(),
@@ -458,7 +462,12 @@ impl AppView {
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
         );
-        if !self.preference_request && !matches!(&request, Request::Inspections(_)) {
+        if !self.preference_request
+            && !matches!(
+                &request,
+                Request::Inspections(_) | Request::PlayerLibrary(_)
+            )
+        {
             self.clear_preview();
         }
         let workspace = self.workspace.clone();
@@ -501,6 +510,8 @@ impl AppView {
             }
             Ok(Response::Preferences(value)) => self.accept_preferences(value, cx),
             Ok(Response::Inspections(view)) => self.accept_inspections(view),
+            Ok(Response::PlayerLibrary(view)) => self.accept_player_library(view),
+            Ok(Response::PlayerLibraryClosed) => self.player_library.view = None,
             Err(error) => {
                 self.restore_uid = None;
                 self.error = Some(self.language.error(error));
@@ -508,6 +519,7 @@ impl AppView {
             }
             Ok(Response::Selection(selection)) => {
                 self.inspection_library = Default::default();
+                self.player_library.view = None;
                 self.planning = None;
                 self.matchday = None;
                 let same_source = self
@@ -767,6 +779,7 @@ impl AppView {
             }
             Ok(Response::Closed) => {
                 self.inspection_library = Default::default();
+                self.player_library.view = None;
                 self.planning = None;
                 self.matchday = None;
                 self.scout = scout::ScoutView::default();
@@ -983,14 +996,25 @@ impl AppView {
                     )
                     .child(
                         Button::new("save-library")
-                            .label(if self.inspection_library.view.is_some() {
-                                self.t("Back", "Quay lại")
-                            } else {
-                                self.t("Library", "Thư viện")
-                            })
+                            .label(
+                                if self.inspection_library.view.is_some()
+                                    || self.player_library.view.is_some()
+                                {
+                                    self.t("Back", "Quay lại")
+                                } else {
+                                    self.t("Library", "Thư viện")
+                                },
+                            )
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if this.inspection_library.view.is_some() {
+                                if this.player_library.view.is_some() {
+                                    this.start(
+                                        Request::PlayerLibrary(
+                                            crate::workspace::PlayerLibraryAction::Close,
+                                        ),
+                                        cx,
+                                    );
+                                } else if this.inspection_library.view.is_some() {
                                     this.inspection_library = Default::default();
                                     cx.notify();
                                 } else {
@@ -1719,7 +1743,9 @@ impl Render for AppView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
-            .child(if let Some(view) = &self.inspection_library.view {
+            .child(if let Some(view) = &self.player_library.view {
+                self.player_library_panel(view, cx).into_any_element()
+            } else if let Some(view) = &self.inspection_library.view {
                 self.inspections_panel(view, cx).into_any_element()
             } else if self.selection.is_none() {
                 div()

@@ -447,3 +447,38 @@ invalid dates, ambiguous and missing scores, and 10/10 native adapter tests
 including summary after save and across an earlier plan revision. Windows
 MSVC-target all-target Clippy, format/diff checks pass. Physical Windows
 interaction and all independent career and release acceptance gates remain.
+
+## D3 follow-up — GPUI Player Export Library (MH-03/07/11/27, 2026-12-05)
+
+The global Save Library navigation now includes a distinct Player Export
+Library. It opens the existing `player-library-v1` manifest (20 roster
+maximum, 20,000 players / 48 MiB per roster) and loads only one explicitly
+selected imported roster. The single decoded representation lives in the
+worker; 50-row pages, submitted name/club/id search and selected detail
+contain only observed export fields and the existing seven attribute tiers.
+Close or session changes release it. No CA/PA, private fields, career
+merge, edit transaction or implicit CSV requirement. Direct native CSV/HTML
+parsing and imported-roster planning remain beyond this slice.
+
+Portable single-roster JSON import checks the typed existing v1 payload,
+exact browser-compatible compact envelope and SHA-256, then previews new
+or identical metadata; explicit add-only confirmation checks the original
+catalogue token. Conflicting records fail closed. Export verifies the exact
+stored payload and writes a staged no-clobber JSON archive; no reserialization
+changes the existing fingerprint. A legacy incomplete migration stays visible
+and blocked until the previous desktop completes it or a user confirms
+keeping only copied rosters. Removal requires confirmation. The existing
+native JSON/CSV open/save picker logic is now shared, as is bounded regular
+JSON reading. No new dependency.
+
+Verification: 11/11 native adapter tests (archive preview/cancel/confirm,
+duplicate and stale conflict, Unicode search and 48 attributes, exact
+native export, no-clobber, pending migration resolution, close and no
+career), 10/10 core player library tests (including 50/50/23 row bound,
+retained selected payload, compact archive and corruption/maximum roster
+checks), two Rust/TypeScript oracle tests preserving exact archive bytes
+and the roster fingerprint, Linux/MSVC-target strict Clippy, format and
+diff checks pass. The complete Rust core regression on the prior
+`eaad245` merge tree passed 165 tests, two opt-in Release probes ignored
+(the latter had previously passed separately). No actual Windows application
+resource/interaction or independent career/real writer acceptance.

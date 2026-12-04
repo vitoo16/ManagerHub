@@ -534,6 +534,25 @@ fn validate_path(path: &Path, extension: &str) -> Result<PathBuf, SessionError> 
     Ok(canonical)
 }
 
+/// Bounded regular JSON file read for explicit native archive pickers.
+pub(crate) fn read_bounded_json_path(path: &Path, limit: usize) -> Result<String, SessionError> {
+    let canonical = validate_path(path, "json")?;
+    let mut file = open_readonly(&canonical)?;
+    let initial = file.metadata()?;
+    if initial.len() == 0 || initial.len() > limit as u64 {
+        return Err(SessionError::StorageLimit);
+    }
+    let mut raw = String::new();
+    (&mut file)
+        .take(limit as u64 + 1)
+        .read_to_string(&mut raw)?;
+    verify_unchanged(path, &canonical, "json", &file, &initial)?;
+    if raw.len() > limit {
+        return Err(SessionError::StorageLimit);
+    }
+    Ok(raw)
+}
+
 fn open_readonly(path: &Path) -> Result<File, SessionError> {
     let mut options = OpenOptions::new();
     options.read(true);
