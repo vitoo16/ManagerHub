@@ -705,11 +705,20 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
     fn commit_with_replace(
         self,
         cancel: &AtomicBool,
+        checkpoint: impl FnMut(Cut) -> Result<()>,
+        replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
+    ) -> Result<Inspection> {
+        let _lock = self.fixture.lock()?;
+        self.commit_locked(cancel, checkpoint, replace)
+    }
+
+    fn commit_locked(
+        self,
+        cancel: &AtomicBool,
         mut checkpoint: impl FnMut(Cut) -> Result<()>,
         replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
     ) -> Result<Inspection> {
         let fixture = self.fixture;
-        let _lock = fixture.lock()?;
         if fixture.inspect_locked(cancel)? != self.snapshot {
             return Err(SessionError::SourceChanged);
         }
