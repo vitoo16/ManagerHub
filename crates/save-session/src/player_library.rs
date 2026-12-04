@@ -633,47 +633,6 @@ fn envelope(raw: &str, sha: &str) -> String {
     format!(r#"{{"schema":"{ARCHIVE_SCHEMA}","sha256":"{sha}","record":{raw}}}"#)
 }
 
-/// The browser archive requires JSON.stringify-compatible compact bytes, not
-/// a reserialized record. Typed validation handles structure, duplicate keys
-/// and numeric ranges; here we reject noncanonical whitespace/escape spellings.
-fn compact_portable_record(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b' ' | b'\t' | b'\r' | b'\n' | b'-' => return false,
-            b'"' => {
-                let start = index;
-                let mut escaped = false;
-                index += 1;
-                while index < bytes.len() && bytes[index] != b'"' {
-                    if bytes[index] == b'\\' {
-                        escaped = true;
-                        index += 1;
-                    }
-                    index += 1;
-                }
-                if index >= bytes.len() {
-                    return false;
-                }
-                index += 1;
-                if escaped {
-                    let token = &raw[start..index];
-                    if !serde_json::from_str::<String>(token)
-                        .ok()
-                        .and_then(|value| serde_json::to_string(&value).ok())
-                        .is_some_and(|canonical| canonical == token)
-                    {
-                        return false;
-                    }
-                }
-            }
-            _ => index += 1,
-        }
-    }
-    true
-}
-
 pub fn read_archive_path(path: &Path) -> Result<PlayerArchive, SessionError> {
     let raw = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
     let archive: ArchiveEnvelope =
@@ -683,7 +642,7 @@ pub fn read_archive_path(path: &Path) -> Result<PlayerArchive, SessionError> {
         || !hash(&archive.sha256)
         || digest(record) != archive.sha256
         || envelope(record, &archive.sha256) != raw
-        || !compact_portable_record(record)
+        || !crate::portable_json::compact_record(record)
     {
         return Err(SessionError::InvalidQuery);
     }
@@ -728,7 +687,7 @@ impl PlayerArchive {
 
 pub fn export_archive(root: &Path, id: &str, expected: &str) -> Result<String, SessionError> {
     let (raw, _, _) = open_record(root, id, Some(expected))?;
-    if !compact_portable_record(&raw) {
+    if !crate::portable_json::compact_record(&raw) {
         return Err(SessionError::InvalidQuery);
     }
     let sha = digest(&raw);

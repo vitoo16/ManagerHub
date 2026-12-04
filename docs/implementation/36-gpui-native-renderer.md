@@ -482,3 +482,41 @@ diff checks pass. The complete Rust core regression on the prior
 `eaad245` merge tree passed 165 tests, two opt-in Release probes ignored
 (the latter had previously passed separately). No actual Windows application
 resource/interaction or independent career/real writer acceptance.
+
+## D3 follow-up — GPUI Historical Snapshots (MH-03/11/23/27, 2026-12-05)
+
+The Save Library now links to the existing offline FM2013 Historical
+Snapshots catalogue. Realism is the initial view, with explicit Editor
+selection permitted only with no active career or an Editor career.
+Changing the career, closing the panel or changing visibility releases the
+worker's selected projection and pending archive; no cross-career player
+identity matching or game process access is introduced. Each mode lists up
+to ten snapshots, uses a single validated payload plus a small player offset
+index (at most 10,000 records), and exposes 50-row name/club/native-ID
+searches, selected observed attributes/positions and missing/redacted values.
+No actual CA/PA, game-state or roster-completeness claims are made.
+
+Portable archives are exact existing browser v1 bytes (bounded 192 MiB
+projection plus envelope). The importer checks the mode-specific header
+before the remaining payload, compact JSON, strict record structure,
+fingerprint and optimistic catalogue token. Editor previews stream the
+stored Realism companion hash; the atomic stage/commit revalidates the
+exact paired projection, with the reviewed payload released first. Explicit
+preview/confirm adds only; existing records cannot be overwritten. Export
+uses the validated existing bytes and no-clobber staging. Uninitialized
+mode and incomplete legacy migration require explicit initialization or
+partial-finish consent; older browser storage is untouched. Confirmed
+removal explicitly describes deletion of both saved mode projections (if
+present), never the original source. The compact JSON check is shared with
+the previously merged Player Export Library; no new dependencies.
+
+Verification: 12/12 native adapter tests, including active-career Realism
+guard, original-byte equality, search/detail, exact export, no-clobber,
+cancel/confirm, partial migration and pair removal. Six core historical
+integration tests include the maximum projection, actual TypeScript
+archive oracle, strict mode/privacy and native indexed archive round trip;
+ten focused player library tests and both TypeScript oracle tests still pass. Strict Linux and
+Windows MSVC-target Clippy, formatting and diff checks pass. Native raw
+capture parsing and historical multi-snapshot comparison are not provided
+by this slice, and Windows installed/resource and independent career/writer
+acceptance remain open.

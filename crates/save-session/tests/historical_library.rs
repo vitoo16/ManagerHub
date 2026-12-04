@@ -569,3 +569,95 @@ fn portable_mode_archives_are_exact_add_only_and_require_matching_realism() {
             .success()
     );
 }
+
+#[test]
+fn native_archive_path_index_and_export_preserve_exact_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixtures(root);
+    let store = root.join("native");
+    initialize(&store);
+    let t = token(&store, Mode::Realism);
+    let editor_path = root.join("editor-archive.json");
+    let realism_path = root.join("realism-archive.json");
+    assert!(matches!(
+        history::read_archive_path(&editor_path, Mode::Realism),
+        Err(SessionError::InvalidQuery)
+    ));
+    let editor = history::read_archive_path(&editor_path, Mode::Editor).unwrap();
+    assert_eq!(
+        editor.review(&store, &t),
+        Err(SessionError::StorageConflict)
+    );
+    let r = history::read_archive_path(&realism_path, Mode::Realism).unwrap();
+    r.review(&store, &t).unwrap();
+    let id = saved(r.import(&store, &t).unwrap()).id;
+    let new_token = token(&store, Mode::Realism);
+    assert!(matches!(
+        history::open_indexed(&store, Mode::Realism, &t, &id),
+        Err(SessionError::StorageConflict)
+    ));
+    let open = history::open_indexed(&store, Mode::Realism, &new_token, &id).unwrap();
+    assert_eq!(open.page("", 0).unwrap().total, 2);
+    assert_eq!(open.page("synthetic club", 0).unwrap().total, 2);
+    assert_eq!(open.page("43", 0).unwrap().rows[0].native_id, 43);
+    assert_eq!(open.page("does not exist", 0).unwrap().total, 0);
+    assert!(open.page("", 50).is_err());
+    assert!(open.detail(99).is_err());
+    let detail = open.detail(42).unwrap();
+    assert_eq!(detail.row.name.as_deref(), Some("Synthetic Player 42"));
+    assert_eq!(detail.attributes["passing"], None);
+    assert_eq!(detail.age, None);
+    assert_eq!(detail.nation, None);
+    assert!(detail.positions.values().all(Option::is_none));
+    let exported = history::export_archive(&store, Mode::Realism, &new_token, &id).unwrap();
+    assert_eq!(
+        format!("{}{}}}", exported.prefix, exported.raw),
+        raw(root, "realism-archive")
+    );
+    assert!(matches!(
+        history::read_archive_path(&realism_path, Mode::Realism)
+            .unwrap()
+            .review(&store, &new_token),
+        Err(SessionError::StorageConflict)
+    ));
+    editor.review(&store, &new_token).unwrap();
+    editor.import(&store, &new_token).unwrap();
+    let t = token(&store, Mode::Editor);
+    let open = history::open_indexed(&store, Mode::Editor, &t, &id).unwrap();
+    let detail = open.detail(42).unwrap();
+    assert_eq!(detail.attributes["passing"], Some(15));
+    assert_eq!(detail.nation.as_deref(), Some("Synthetic Nation"));
+    assert_eq!(detail.age, Some(1));
+    let exported = history::export_archive(&store, Mode::Editor, &t, &id).unwrap();
+    assert_eq!(
+        format!("{}{}}}", exported.prefix, exported.raw),
+        raw(root, "editor-archive")
+    );
+    assert_eq!(
+        history::open(&store, Mode::Realism, &id).unwrap().unwrap(),
+        raw(root, "realism")
+    );
+    // Rehashed, valid JSON with noncanonical number/whitespace cannot be restored by the browser.
+    let source = raw(root, "realism");
+    for noncanonical in [
+        source.replacen("\"schemaVersion\":1", "\"schemaVersion\":1.0", 1),
+        format!(" {source}"),
+    ] {
+        let tamper = root.join("tamper.json");
+        let old_hash = format!("{:x}", Sha256::digest(source.as_bytes()));
+        let new_hash = format!("{:x}", Sha256::digest(noncanonical.as_bytes()));
+        let envelope = raw(root, "realism-archive")
+            .replace(&old_hash, &new_hash)
+            .replace(&source, &noncanonical);
+        fs::write(&tamper, envelope).unwrap();
+        assert!(matches!(
+            history::read_archive_path(&tamper, Mode::Realism),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    history::remove(&store, &t, Mode::Realism, &id).unwrap();
+    for mode in [Mode::Realism, Mode::Editor] {
+        assert!(history::read(&store, mode).unwrap().items.is_empty());
+    }
+}
