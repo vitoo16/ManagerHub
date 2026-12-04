@@ -19,6 +19,13 @@ pub struct FileIdentity {
     id: [u8; 16],
 }
 
+impl FileIdentity {
+    /// Lossless components for the disposable catalogue's cross-process record.
+    pub fn parts(self) -> (u64, [u8; 16]) {
+        (self.volume, self.id)
+    }
+}
+
 /// Capture identity without retaining a handle that would block exclusive replacement.
 #[allow(unsafe_code)]
 pub fn file_identity(file: &File) -> io::Result<FileIdentity> {

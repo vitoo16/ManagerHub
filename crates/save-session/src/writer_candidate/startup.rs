@@ -27,6 +27,9 @@ const KNOWN: [&str; 8] = [
 pub(super) enum Block {
     UnknownEntry,
     MissingLock,
+    MissingRegistration,
+    MissingTransaction,
+    RegistrationMismatch,
     UnreviewedArtifacts(Vec<OsString>),
     Invalid(SessionError),
 }
@@ -77,7 +80,7 @@ fn transaction_name(name: &OsStr) -> bool {
 /// Only the test harness can instantiate this namespace; directory names are not
 /// authorization for use in a production save directory.
 pub(super) struct Workspace {
-    _directory: TempDir,
+    _directory: Option<TempDir>,
     root: PathBuf,
     identity: Handle,
 }
@@ -85,11 +88,16 @@ pub(super) struct Workspace {
 impl Workspace {
     pub(super) fn new() -> Result<Self> {
         let directory = tempfile::tempdir()?;
-        let root = directory.path().canonicalize()?;
+        let mut workspace = Self::attach(directory.path().canonicalize()?)?;
+        workspace._directory = Some(directory);
+        Ok(workspace)
+    }
+
+    fn attach(root: PathBuf) -> Result<Self> {
         reject_link_ancestors(&root)?;
         let identity = Handle::from_path(&root)?;
         Ok(Self {
-            _directory: directory,
+            _directory: None,
             root,
             identity,
         })
@@ -213,8 +221,13 @@ fn recognized_names(fixture: &Fixture, cancel: &AtomicBool) -> Reviewed<Vec<OsSt
 /// Acquire an EXISTING cooperative lock without creating/truncating anything.
 fn existing_lock(fixture: &Fixture) -> Reviewed<TransactionLock> {
     fixture.verify_root()?;
-    let path = fixture.path(LOCK);
-    if regular_file(&path)?.is_none() {
+    let lock = open_existing_lock(&fixture.path(LOCK))?;
+    fixture.verify_root()?;
+    Ok(lock)
+}
+
+fn open_existing_lock(path: &Path) -> Reviewed<TransactionLock> {
+    if regular_file(path)?.is_none() {
         return Err(Block::MissingLock);
     }
     let mut options = OpenOptions::new();
@@ -224,7 +237,7 @@ fn existing_lock(fixture: &Fixture) -> Reviewed<TransactionLock> {
         use std::os::windows::fs::OpenOptionsExt;
         options.custom_flags(0x0020_0000); // OPEN_REPARSE_POINT
     }
-    let file = options.open(&path)?;
+    let file = options.open(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() || is_link(&meta) {
         return Err(Block::Invalid(SessionError::InvalidPath));
@@ -233,9 +246,7 @@ fn existing_lock(fixture: &Fixture) -> Reviewed<TransactionLock> {
         std::fs::TryLockError::WouldBlock => SessionError::Busy,
         std::fs::TryLockError::Error(_) => SessionError::Io,
     })?;
-    let lock = TransactionLock(file);
-    fixture.verify_root()?;
-    Ok(lock)
+    Ok(TransactionLock(file))
 }
 
 fn inventory(
@@ -328,5 +339,6 @@ impl Review<'_> {
     }
 }
 
+mod durable;
 #[cfg(test)]
 mod tests;
