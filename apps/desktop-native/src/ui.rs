@@ -27,6 +27,7 @@ use std::sync::{
 mod development;
 mod mass;
 mod presets;
+mod scout;
 mod squad;
 
 const KINDS: [EntityKind; 7] = [
@@ -184,6 +185,7 @@ struct AppView {
     total: usize,
     squad: Option<Box<SessionSquad>>,
     squad_controls: squad::SquadControls,
+    scout: scout::ScoutView,
     mass: Option<mass::MassForm>,
     development: Option<development::DevelopmentView>,
     draft_page: Option<DraftPage>,
@@ -262,6 +264,7 @@ impl AppView {
             total: 0,
             squad: None,
             squad_controls: squad::SquadControls::new(window, cx),
+            scout: scout::ScoutView::default(),
             mass: None,
             development: None,
             draft_page: None,
@@ -425,6 +428,16 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::Selection(selection)) => {
+                let same_source = self
+                    .selection
+                    .as_ref()
+                    .is_some_and(|old| old.session_id == selection.session_id);
+                let stay_scout = same_source && self.scout.visible;
+                if same_source {
+                    self.scout.invalidate();
+                } else {
+                    self.scout = scout::ScoutView::default();
+                }
                 let same_editor = self
                     .selection
                     .as_ref()
@@ -475,6 +488,10 @@ impl AppView {
                     table.clear_selection(cx);
                     table.refresh(cx);
                 });
+                if stay_scout {
+                    self.open_scout(cx);
+                    return;
+                }
                 if stay_mass {
                     cx.notify();
                     return;
@@ -493,6 +510,7 @@ impl AppView {
                 );
             }
             Ok(Response::Squad { plans, result }) => {
+                self.scout.visible = false;
                 if self.id().as_deref() == Some(result.id()) {
                     self.mass = None;
                     self.draft_page = None;
@@ -513,6 +531,20 @@ impl AppView {
             Ok(Response::SquadCandidates(candidates)) => {
                 if self.id().as_deref() == Some(candidates.id()) && self.squad.is_some() {
                     self.squad_controls.accept_candidates(candidates, cx);
+                }
+            }
+            Ok(Response::Scout(result)) => {
+                if self.id().as_deref() == Some(result.id()) {
+                    self.mass = None;
+                    self.draft_page = None;
+                    self.squad = None;
+                    self.clear_inspection();
+                    self.scout.receive(result);
+                }
+            }
+            Ok(Response::ScoutLibrary(library)) => {
+                if self.id().as_ref() == Some(&library.id) && self.scout.visible {
+                    self.scout.receive_library(*library);
                 }
             }
             Ok(Response::TacticalLibrary(library)) => {
@@ -554,6 +586,7 @@ impl AppView {
                 }
             }
             Ok(Response::Page(page)) => {
+                self.scout.visible = false;
                 self.mass = None;
                 self.draft_page = None;
                 self.squad = None;
@@ -605,12 +638,14 @@ impl AppView {
                 self.preview = result.preview;
             }
             Ok(Response::DraftPage(page)) => {
+                self.scout.visible = false;
                 self.mass = None;
                 self.squad = None;
                 self.clear_inspection();
                 self.draft_page = Some(page);
             }
             Ok(Response::Closed) => {
+                self.scout = scout::ScoutView::default();
                 self.squad_controls.reset();
                 self.mass = None;
                 self.draft_page = None;
@@ -880,6 +915,7 @@ impl AppView {
                         this.browse_kind(kind, this.query.clone(), 0, cx);
                     }));
                 if self.kind == kind
+                    && !self.scout.visible
                     && self.development.is_none()
                     && self.squad.is_none()
                     && self.mass.is_none()
@@ -930,6 +966,17 @@ impl AppView {
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t("PLANNING", "LẬP KẾ HOẠCH")),
             )
+            .child({
+                let button = Button::new("scout-workspace")
+                    .label(self.t("Scouting", "Tuyển trạch"))
+                    .disabled(self.busy || self.selection.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_scout(cx)));
+                if self.scout.visible {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            })
             .child({
                 let button = Button::new("squad-planner")
                     .label(self.t("Squad Planner", "Xếp đội hình"))
@@ -1173,6 +1220,18 @@ impl AppView {
                             );
                         }
                     })),
+            );
+        }
+        if inspection.roles.is_some() {
+            panel = panel.child(
+                Button::new("scout-add-player")
+                    .outline()
+                    .label(self.t(
+                        "Add to scouting shortlist",
+                        "Thêm vào danh sách tuyển trạch",
+                    ))
+                    .disabled(self.busy || self.scout.at_limit())
+                    .on_click(cx.listener(|this, _, _, cx| this.add_scout_player(cx))),
             );
         }
         if inspection.roles.is_some() {
@@ -1502,7 +1561,9 @@ impl Render for AppView {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar(cx))
-                    .child(if let Some(view) = &self.development {
+                    .child(if self.scout.visible {
+                        self.scout_panel(cx).into_any_element()
+                    } else if let Some(view) = &self.development {
                         self.development_panel(view, cx).into_any_element()
                     } else if let Some(form) = &self.mass {
                         self.mass_panel(form, cx).into_any_element()

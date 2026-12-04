@@ -10,7 +10,7 @@ use managerhub_domain::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-const MAX_SHORTLIST: usize = 50;
+pub const MAX_SHORTLIST: usize = 50;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
@@ -42,59 +42,59 @@ pub enum ScoutRequest {
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Player {
-    id: String,
-    name: String,
-    position: String,
-    club: Option<String>,
-    club_uid: Option<i32>,
-    age: Option<u16>,
+pub struct Player {
+    pub id: String,
+    pub name: String,
+    pub position: String,
+    pub club: Option<String>,
+    pub club_uid: Option<i32>,
+    pub age: Option<u16>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Summary {
-    player: Player,
-    best_role: Option<BestRole>,
+pub struct Summary {
+    pub player: Player,
+    pub best_role: Option<BestRole>,
 }
 #[derive(Debug, Serialize)]
-struct BestRole {
-    id: &'static str,
-    score: u8,
-    coverage: f64,
+pub struct BestRole {
+    pub id: &'static str,
+    pub score: u8,
+    pub coverage: f64,
 }
 #[derive(Debug, Serialize)]
-struct RoleRow {
-    player: Player,
-    result: ScoredRole<'static>,
-}
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SlotCandidate {
-    candidate_id: String,
-    name: String,
-    club: Option<String>,
-    position: String,
-    status: &'static str,
-    role_fit: Option<u8>,
-    coverage: Option<f64>,
-    difference_from_incumbent: Option<i16>,
-    evidence: Vec<RoleEvidence<'static>>,
-    missing: Vec<&'static str>,
+pub struct RoleRow {
+    pub player: Player,
+    pub result: ScoredRole<'static>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SlotNeed {
-    slot: &'static Slot,
-    club_player_count: usize,
-    baseline: Option<Solution>,
-    incumbent: Option<Assignment>,
-    internal_depth: Option<SlotDepth>,
-    candidate_depth_trial: Option<CandidateDepth>,
-    candidates: Vec<SlotCandidate>,
+pub struct SlotCandidate {
+    pub candidate_id: String,
+    pub name: String,
+    pub club: Option<String>,
+    pub position: String,
+    pub status: &'static str,
+    pub role_fit: Option<u8>,
+    pub coverage: Option<f64>,
+    pub difference_from_incumbent: Option<i16>,
+    pub evidence: Vec<RoleEvidence<'static>>,
+    pub missing: Vec<&'static str>,
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotNeed {
+    pub slot: &'static Slot,
+    pub club_player_count: usize,
+    pub baseline: Option<Solution>,
+    pub incumbent: Option<Assignment>,
+    pub internal_depth: Option<SlotDepth>,
+    pub candidate_depth_trial: Option<CandidateDepth>,
+    pub candidates: Vec<SlotCandidate>,
 }
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum ScoutResult {
+pub enum ScoutResult {
     Shortlist {
         rows: Vec<Summary>,
     },
@@ -115,6 +115,18 @@ pub struct SessionScout {
     mode: ReadMode,
     request: ScoutRequest,
     data: ScoutResult,
+}
+
+impl SessionScout {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn request(&self) -> &ScoutRequest {
+        &self.request
+    }
+    pub fn data(&self) -> &ScoutResult {
+        &self.data
+    }
 }
 
 fn plan(formation: Formation, exclude: Option<&str>) -> Plan {
@@ -349,6 +361,11 @@ impl ActiveSelection {
     }
 }
 impl SelectionSession {
+    pub fn scout_player_id(&self, id: &str, uid: i32) -> Result<String, SessionError> {
+        let active = self.active(id)?;
+        active.football(uid).ok_or(SessionError::InvalidQuery)?;
+        Ok(active.player_id(uid))
+    }
     pub fn scout(&self, id: &str, request: ScoutRequest) -> Result<SessionScout, SessionError> {
         let active = self.active(id)?;
         let data = match &request {

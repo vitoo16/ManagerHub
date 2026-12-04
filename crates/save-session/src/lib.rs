@@ -13,8 +13,8 @@ pub mod inspection_library;
 pub mod player_library;
 pub mod preferences;
 pub use artifacts::{
-    ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind, SavedSquadPlans,
-    SavedTacticalScenarios, SquadPlanInput,
+    ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind, SavedScoutShortlist,
+    SavedSquadPlans, SavedTacticalScenarios, SquadPlanInput,
 };
 mod matchday;
 mod staff_briefing;
@@ -26,7 +26,7 @@ mod recruitment;
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
 pub use managerhub_domain::tactical::Scenario as TacticalScenario;
-pub use recruitment::{ScoutRequest, SessionScout};
+pub use recruitment::{MAX_SHORTLIST, ScoutRequest, ScoutResult, SessionScout};
 pub use squad::{
     SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical, ValidatedSquadPlans,
 };

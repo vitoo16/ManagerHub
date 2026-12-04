@@ -236,3 +236,34 @@ MSVC-target all-target Clippy pass. Full core regression was started separately;
 installed Windows drag/drop, focus/DPI/visual acceptance, portable artifact
 migration/export, persistent specialist preferences, independent real-career
 checks and the rest of D3–D6 remain open.
+
+## D3 follow-up — GPUI scouting and recruitment (MH-12, 2026-12-05)
+
+The native career workspace now offers a shortlist of at most 50 canonical
+player IDs added from the existing inspected player, with duplicate prevention,
+removal, and ten-row paging (including candidate/reference selection). Four
+VI/EN sections reuse the selected revision's existing typed scouting service:
+observed role coverage, baseline role comparison with optional reference and
+weighted/missing attribute evidence, XI contribution by explicit managed-club
+or whole-career scope, and managed-club slot need including incumbent,
+internal depth, candidate eligibility, hypothetical before/after XI and
+candidate depth sensitivity. Missing values stay unknown. Mode or revision
+changes invalidate results and refresh the shortlist; new source clears it.
+No second save parse, new dependency, hidden Realism data, inferred budget,
+or save edit is introduced.
+
+The shortlist library reuses the validated `managerhub.scout-shortlist.v1`
+source-bound artifact store. Explicit read/save/replace/restore/confirmed
+forget operate on IDs only, with reviewed-content comparison in the serialized
+native worker. Cross-process CAS and Browser migration are not yet certified.
+Tests exercise all four requests, duplicate/forged ID handling, exact
+save/restore, stale save/forget refusal, and original-save byte equality.
+
+Verification: 6/6 native adapter tests; 2/2 scouting differential tests
+including 830 decoded comparisons with the TypeScript oracle and staged
+public attribute/Realism isolation; v1 artifact scope/restart differential
+test; Linux and MSVC-target all-target Clippy. The preceding tactical slice's
+full Rust core regression finished with 162 passing and two explicitly ignored
+Release resource probes. Installed Windows visual/interaction checks, whole
+process resource evidence, independent real careers and remaining D3–D6 gates
+remain open.

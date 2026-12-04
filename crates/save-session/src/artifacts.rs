@@ -123,6 +123,12 @@ struct ScoutRecord {
     player_ids: Vec<String>,
 }
 
+#[derive(Debug)]
+pub struct SavedScoutShortlist {
+    pub raw: String,
+    pub player_ids: Vec<String>,
+    pub saved_at: String,
+}
 // Keep the existing v1 JS binding byte-for-byte: property order is significant.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -479,6 +485,52 @@ impl SelectionSession {
             .ok_or(SessionError::Io)
     }
 
+    pub fn read_saved_scout_shortlist(
+        &self,
+        id: &str,
+        root: &Path,
+    ) -> Result<Option<SavedScoutShortlist>, SessionError> {
+        let Some(raw) = self.read_artifact(id, ArtifactKind::ScoutShortlist, root)? else {
+            return Ok(None);
+        };
+        let record: ScoutRecord =
+            serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+        Ok(Some(SavedScoutShortlist {
+            raw,
+            player_ids: record.player_ids,
+            saved_at: record.saved_at,
+        }))
+    }
+    pub fn save_scout_shortlist(
+        &self,
+        id: &str,
+        root: &Path,
+        player_ids: Vec<String>,
+        saved_at: String,
+        expected: Option<&str>,
+    ) -> Result<SavedScoutShortlist, SessionError> {
+        let current = self.read_saved_scout_shortlist(id, root)?;
+        if current.as_ref().map(|r| r.raw.as_str()) != expected {
+            return Err(SessionError::StorageConflict);
+        }
+        let (digest, _) = self.artifact_binding(id, ArtifactKind::ScoutShortlist, root)?;
+        let raw = serde_json::to_string(&ScoutRecord {
+            schema: "managerhub.scout-shortlist.v1".into(),
+            roster_sha256: digest,
+            saved_at,
+            player_ids,
+        })
+        .map_err(|_| SessionError::InvalidQuery)?;
+        self.write_artifact(
+            id,
+            ArtifactKind::ScoutShortlist,
+            root,
+            &raw,
+            expected.is_none(),
+        )?;
+        self.read_saved_scout_shortlist(id, root)?
+            .ok_or(SessionError::Io)
+    }
     /// A portable backup is one existing user-owned record. Review is read-only;
     /// confirmation must bind the exact reviewed bytes and can only create a missing record.
     pub fn review_artifact_archive(

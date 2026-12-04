@@ -158,6 +158,12 @@ pub fn score_baseline(
     ))
 }
 impl<'a> ScoredRole<'a> {
+    pub fn evidence(&self) -> &[RoleEvidence<'a>] {
+        &self.evidence
+    }
+    pub fn missing(&self) -> &[&'a str] {
+        &self.missing
+    }
     pub fn into_inputs(self) -> (Vec<RoleEvidence<'a>>, Vec<&'a str>) {
         (self.evidence, self.missing)
     }
@@ -231,6 +237,7 @@ pub struct RoleChoice {
     pub title: &'static str,
     pub positions: &'static [String],
     pub duties: &'static [String],
+    pub baseline: bool,
 }
 pub fn role_choices() -> impl Iterator<Item = RoleChoice> {
     catalogue().iter().map(|role| RoleChoice {
@@ -238,6 +245,7 @@ pub fn role_choices() -> impl Iterator<Item = RoleChoice> {
         title: &role.native_title,
         positions: &role.positions,
         duties: &role.duties,
+        baseline: role.baseline,
     })
 }
 
