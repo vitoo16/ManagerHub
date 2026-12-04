@@ -1,5 +1,5 @@
 //! Preset selection and bounded draft preview; all planning and validation live in Rust core.
-use super::{AppView, DraftEntity, Language, Request, display_value, friendly, property};
+use super::{AppView, DraftEntity, Language, Request, display_value, property};
 use gpui_kit::{
     component::{
         ActiveTheme, Disableable, Sizable,
@@ -157,17 +157,12 @@ impl AppView {
             let start = self.preview_offset.min(end);
             panel = panel
                 .children(preview.changes[start..end].iter().map(|change| {
-                    let entity = match change.key.kind {
-                        DraftEntity::Player => self.t("Player", "Cầu thủ"),
-                        DraftEntity::Staff => self.t("Staff", "Nhân sự"),
-                        DraftEntity::Club => self.t("Club", "CLB"),
-                        DraftEntity::Stadium => self.t("Stadium", "Sân vận động"),
-                    };
+                    let entity = self.draft_kind_label(change.key.kind);
                     property(
                         format!(
                             "{entity} #{} · {}",
                             change.key.uid,
-                            friendly(change.key.field)
+                            self.field_label(change.key.kind, change.key.field)
                         ),
                         format!(
                             "{} → {}",

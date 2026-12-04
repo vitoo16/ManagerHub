@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod draft_ui;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]

@@ -1,0 +1,650 @@
+{
+  "player": {
+    "actualCa": {
+      "en": "Actual CA",
+      "vi": "CA thật",
+      "group": "ability"
+    },
+    "potentialAbility": {
+      "en": "Actual PA",
+      "vi": "PA thật",
+      "group": "ability"
+    },
+    "homeReputation": {
+      "en": "Home reputation",
+      "vi": "Danh tiếng trong nước",
+      "group": "ability"
+    },
+    "currentReputation": {
+      "en": "Current reputation",
+      "vi": "Danh tiếng hiện tại",
+      "group": "ability"
+    },
+    "worldReputation": {
+      "en": "World reputation",
+      "vi": "Danh tiếng thế giới",
+      "group": "ability"
+    },
+    "morale": {
+      "en": "Morale",
+      "vi": "Tinh thần",
+      "group": "ability"
+    },
+    "marketValueGbp": {
+      "en": "Market value (£)",
+      "vi": "Giá trị thị trường (£)",
+      "group": "contract"
+    },
+    "heightCm": {
+      "en": "Height (cm)",
+      "vi": "Chiều cao (cm)",
+      "group": "profile"
+    },
+    "weightKg": {
+      "en": "Weight (kg)",
+      "vi": "Cân nặng (kg)",
+      "group": "profile"
+    },
+    "leftFoot": {
+      "en": "Left foot",
+      "vi": "Chân trái",
+      "group": "positions"
+    },
+    "rightFoot": {
+      "en": "Right foot",
+      "vi": "Chân phải",
+      "group": "positions"
+    },
+    "intCaps": {
+      "en": "International caps",
+      "vi": "Số lần khoác áo ĐTQG",
+      "group": "profile"
+    },
+    "intGoals": {
+      "en": "International goals",
+      "vi": "Bàn thắng ĐTQG",
+      "group": "profile"
+    },
+    "weeklyWageGbp": {
+      "en": "Weekly wage (£)",
+      "vi": "Lương tuần (£)",
+      "group": "contract"
+    },
+    "squadNumber": {
+      "en": "Squad number",
+      "vi": "Số áo",
+      "group": "contract"
+    },
+    "contractExpiresAt": {
+      "en": "Contract expiry",
+      "vi": "Hạn hợp đồng",
+      "group": "contract"
+    },
+    "positions.GK": {
+      "en": "GK",
+      "vi": "GK",
+      "group": "positions"
+    },
+    "positions.SW": {
+      "en": "SW",
+      "vi": "SW",
+      "group": "positions"
+    },
+    "positions.DL": {
+      "en": "DL",
+      "vi": "DL",
+      "group": "positions"
+    },
+    "positions.DC": {
+      "en": "DC",
+      "vi": "DC",
+      "group": "positions"
+    },
+    "positions.DR": {
+      "en": "DR",
+      "vi": "DR",
+      "group": "positions"
+    },
+    "positions.DM": {
+      "en": "DM",
+      "vi": "DM",
+      "group": "positions"
+    },
+    "positions.ML": {
+      "en": "ML",
+      "vi": "ML",
+      "group": "positions"
+    },
+    "positions.MC": {
+      "en": "MC",
+      "vi": "MC",
+      "group": "positions"
+    },
+    "positions.MR": {
+      "en": "MR",
+      "vi": "MR",
+      "group": "positions"
+    },
+    "positions.AML": {
+      "en": "AML",
+      "vi": "AML",
+      "group": "positions"
+    },
+    "positions.AMC": {
+      "en": "AMC",
+      "vi": "AMC",
+      "group": "positions"
+    },
+    "positions.AMR": {
+      "en": "AMR",
+      "vi": "AMR",
+      "group": "positions"
+    },
+    "positions.ST": {
+      "en": "ST",
+      "vi": "ST",
+      "group": "positions"
+    },
+    "positions.WBL": {
+      "en": "WBL",
+      "vi": "WBL",
+      "group": "positions"
+    },
+    "positions.WBR": {
+      "en": "WBR",
+      "vi": "WBR",
+      "group": "positions"
+    },
+    "attributes.corners": {
+      "en": "Corners",
+      "vi": "Phạt góc",
+      "group": "technical"
+    },
+    "attributes.crossing": {
+      "en": "Crossing",
+      "vi": "Tạt bóng",
+      "group": "technical"
+    },
+    "attributes.dribbling": {
+      "en": "Dribbling",
+      "vi": "Rê bóng",
+      "group": "technical"
+    },
+    "attributes.finishing": {
+      "en": "Finishing",
+      "vi": "Dứt điểm",
+      "group": "technical"
+    },
+    "attributes.firstTouch": {
+      "en": "First Touch",
+      "vi": "Chạm bóng bước một",
+      "group": "technical"
+    },
+    "attributes.freeKickTaking": {
+      "en": "Free Kick Taking",
+      "vi": "Đá phạt",
+      "group": "technical"
+    },
+    "attributes.heading": {
+      "en": "Heading",
+      "vi": "Đánh đầu",
+      "group": "technical"
+    },
+    "attributes.longShots": {
+      "en": "Long Shots",
+      "vi": "Sút xa",
+      "group": "technical"
+    },
+    "attributes.longThrows": {
+      "en": "Long Throws",
+      "vi": "Ném biên xa",
+      "group": "technical"
+    },
+    "attributes.marking": {
+      "en": "Marking",
+      "vi": "Kèm người",
+      "group": "technical"
+    },
+    "attributes.passing": {
+      "en": "Passing",
+      "vi": "Chuyền bóng",
+      "group": "technical"
+    },
+    "attributes.penaltyTaking": {
+      "en": "Penalty Taking",
+      "vi": "Đá phạt đền",
+      "group": "technical"
+    },
+    "attributes.tackling": {
+      "en": "Tackling",
+      "vi": "Tắc bóng",
+      "group": "technical"
+    },
+    "attributes.technique": {
+      "en": "Technique",
+      "vi": "Kỹ thuật",
+      "group": "technical"
+    },
+    "attributes.aggression": {
+      "en": "Aggression",
+      "vi": "Quyết liệt",
+      "group": "mental"
+    },
+    "attributes.anticipation": {
+      "en": "Anticipation",
+      "vi": "Phán đoán",
+      "group": "mental"
+    },
+    "attributes.bravery": {
+      "en": "Bravery",
+      "vi": "Dũng cảm",
+      "group": "mental"
+    },
+    "attributes.composure": {
+      "en": "Composure",
+      "vi": "Bình tĩnh",
+      "group": "mental"
+    },
+    "attributes.concentration": {
+      "en": "Concentration",
+      "vi": "Tập trung",
+      "group": "mental"
+    },
+    "attributes.decisions": {
+      "en": "Decisions",
+      "vi": "Quyết định",
+      "group": "mental"
+    },
+    "attributes.determination": {
+      "en": "Determination",
+      "vi": "Quyết tâm",
+      "group": "mental"
+    },
+    "attributes.flair": {
+      "en": "Flair",
+      "vi": "Ngẫu hứng",
+      "group": "mental"
+    },
+    "attributes.leadership": {
+      "en": "Leadership",
+      "vi": "Lãnh đạo",
+      "group": "mental"
+    },
+    "attributes.offTheBall": {
+      "en": "Off The Ball",
+      "vi": "Di chuyển không bóng",
+      "group": "mental"
+    },
+    "attributes.positioning": {
+      "en": "Positioning",
+      "vi": "Chọn vị trí",
+      "group": "mental"
+    },
+    "attributes.teamwork": {
+      "en": "Teamwork",
+      "vi": "Phối hợp đồng đội",
+      "group": "mental"
+    },
+    "attributes.vision": {
+      "en": "Vision",
+      "vi": "Tầm nhìn",
+      "group": "mental"
+    },
+    "attributes.workRate": {
+      "en": "Work Rate",
+      "vi": "Nỗ lực thi đấu",
+      "group": "mental"
+    },
+    "attributes.acceleration": {
+      "en": "Acceleration",
+      "vi": "Tăng tốc",
+      "group": "physical"
+    },
+    "attributes.agility": {
+      "en": "Agility",
+      "vi": "Khéo léo",
+      "group": "physical"
+    },
+    "attributes.balance": {
+      "en": "Balance",
+      "vi": "Thăng bằng",
+      "group": "physical"
+    },
+    "attributes.jumpingReach": {
+      "en": "Jumping Reach",
+      "vi": "Bật nhảy",
+      "group": "physical"
+    },
+    "attributes.naturalFitness": {
+      "en": "Natural Fitness",
+      "vi": "Thể trạng tự nhiên",
+      "group": "physical"
+    },
+    "attributes.pace": {
+      "en": "Pace",
+      "vi": "Tốc độ",
+      "group": "physical"
+    },
+    "attributes.stamina": {
+      "en": "Stamina",
+      "vi": "Thể lực",
+      "group": "physical"
+    },
+    "attributes.strength": {
+      "en": "Strength",
+      "vi": "Sức mạnh",
+      "group": "physical"
+    },
+    "attributes.aerialReach": {
+      "en": "Aerial Reach",
+      "vi": "Bắt bóng bổng",
+      "group": "goalkeeping"
+    },
+    "attributes.commandOfArea": {
+      "en": "Command Of Area",
+      "vi": "Kiểm soát vòng cấm",
+      "group": "goalkeeping"
+    },
+    "attributes.communication": {
+      "en": "Communication",
+      "vi": "Giao tiếp",
+      "group": "goalkeeping"
+    },
+    "attributes.eccentricity": {
+      "en": "Eccentricity",
+      "vi": "Độ ngẫu hứng thủ môn",
+      "group": "goalkeeping"
+    },
+    "attributes.handling": {
+      "en": "Handling",
+      "vi": "Bắt bóng",
+      "group": "goalkeeping"
+    },
+    "attributes.kicking": {
+      "en": "Kicking",
+      "vi": "Phát bóng",
+      "group": "goalkeeping"
+    },
+    "attributes.oneOnOnes": {
+      "en": "One On Ones",
+      "vi": "Đối mặt",
+      "group": "goalkeeping"
+    },
+    "attributes.reflexes": {
+      "en": "Reflexes",
+      "vi": "Phản xạ",
+      "group": "goalkeeping"
+    },
+    "attributes.rushingOut": {
+      "en": "Rushing Out",
+      "vi": "Lao ra",
+      "group": "goalkeeping"
+    },
+    "attributes.throwing": {
+      "en": "Throwing",
+      "vi": "Ném bóng",
+      "group": "goalkeeping"
+    },
+    "attributes.tendencyToPunch": {
+      "en": "Tendency To Punch",
+      "vi": "Xu hướng đấm bóng",
+      "group": "goalkeeping"
+    },
+    "hiddenPlaying.dirtiness": {
+      "en": "Dirtiness",
+      "vi": "Chơi rắn",
+      "group": "hidden"
+    },
+    "hiddenPlaying.consistency": {
+      "en": "Consistency",
+      "vi": "Ổn định",
+      "group": "hidden"
+    },
+    "hiddenPlaying.importantMatches": {
+      "en": "Important Matches",
+      "vi": "Trận cầu lớn",
+      "group": "hidden"
+    },
+    "hiddenPlaying.injuryProneness": {
+      "en": "Injury Proneness",
+      "vi": "Dễ chấn thương",
+      "group": "hidden"
+    },
+    "hiddenPlaying.versatility": {
+      "en": "Versatility",
+      "vi": "Đa năng",
+      "group": "hidden"
+    },
+    "personality.adaptability": {
+      "en": "Adaptability",
+      "vi": "Thích nghi",
+      "group": "personality"
+    },
+    "personality.ambition": {
+      "en": "Ambition",
+      "vi": "Tham vọng",
+      "group": "personality"
+    },
+    "personality.loyalty": {
+      "en": "Loyalty",
+      "vi": "Trung thành",
+      "group": "personality"
+    },
+    "personality.pressure": {
+      "en": "Pressure",
+      "vi": "Chịu áp lực",
+      "group": "personality"
+    },
+    "personality.professionalism": {
+      "en": "Professionalism",
+      "vi": "Chuyên nghiệp",
+      "group": "personality"
+    },
+    "personality.sportsmanship": {
+      "en": "Sportsmanship",
+      "vi": "Tinh thần thể thao",
+      "group": "personality"
+    },
+    "personality.temperament": {
+      "en": "Temperament",
+      "vi": "Điềm tĩnh",
+      "group": "personality"
+    },
+    "personality.controversy": {
+      "en": "Controversy",
+      "vi": "Tranh cãi",
+      "group": "personality"
+    }
+  },
+  "staff": {
+    "staffCa": {
+      "en": "Staff CA",
+      "vi": "CA nhân sự",
+      "group": "ability"
+    },
+    "staffPa": {
+      "en": "Staff PA",
+      "vi": "PA nhân sự",
+      "group": "ability"
+    },
+    "homeReputation": {
+      "en": "Home reputation",
+      "vi": "Danh tiếng trong nước",
+      "group": "ability"
+    },
+    "currentReputation": {
+      "en": "Current reputation",
+      "vi": "Danh tiếng hiện tại",
+      "group": "ability"
+    },
+    "worldReputation": {
+      "en": "World reputation",
+      "vi": "Danh tiếng thế giới",
+      "group": "ability"
+    },
+    "weeklyWageGbp": {
+      "en": "Weekly wage (£)",
+      "vi": "Lương tuần (£)",
+      "group": "contract"
+    },
+    "contractExpiresAt": {
+      "en": "Contract expiry",
+      "vi": "Hạn hợp đồng",
+      "group": "contract"
+    },
+    "attributes.attacking": {
+      "en": "Coaching Attacking",
+      "vi": "HL Tấn công",
+      "group": "coaching"
+    },
+    "attributes.defending": {
+      "en": "Coaching Defending",
+      "vi": "HL Phòng ngự",
+      "group": "coaching"
+    },
+    "attributes.fitness": {
+      "en": "Coaching Fitness",
+      "vi": "HL Thể lực",
+      "group": "coaching"
+    },
+    "attributes.goalkeepers": {
+      "en": "Coaching Goalkeepers",
+      "vi": "HL Thủ môn",
+      "group": "coaching"
+    },
+    "attributes.mental": {
+      "en": "Coaching Mental",
+      "vi": "HL Tinh thần",
+      "group": "coaching"
+    },
+    "attributes.player": {
+      "en": "Coaching Outfield",
+      "vi": "HL Cầu thủ tuyến trên",
+      "group": "coaching"
+    },
+    "attributes.tactical": {
+      "en": "Coaching Tactical",
+      "vi": "HL Chiến thuật",
+      "group": "coaching"
+    },
+    "attributes.technical": {
+      "en": "Coaching Technical",
+      "vi": "HL Kỹ thuật",
+      "group": "coaching"
+    },
+    "attributes.manManagement": {
+      "en": "Man Management",
+      "vi": "Quản trị nhân sự",
+      "group": "specialist"
+    },
+    "attributes.workingWithYoungsters": {
+      "en": "Working With Youngsters",
+      "vi": "Làm việc với cầu thủ trẻ",
+      "group": "specialist"
+    },
+    "attributes.adaptability": {
+      "en": "Adaptability",
+      "vi": "Thích nghi",
+      "group": "specialist"
+    },
+    "attributes.determination": {
+      "en": "Determination",
+      "vi": "Quyết tâm",
+      "group": "specialist"
+    },
+    "attributes.judgingPlayerAbility": {
+      "en": "Judging Player Ability",
+      "vi": "Đánh giá năng lực (CA)",
+      "group": "specialist"
+    },
+    "attributes.judgingPlayerPotential": {
+      "en": "Judging Player Potential",
+      "vi": "Đánh giá tiềm năng (PA)",
+      "group": "specialist"
+    },
+    "attributes.levelOfDiscipline": {
+      "en": "Level of Discipline",
+      "vi": "Mức độ kỷ luật",
+      "group": "specialist"
+    },
+    "attributes.motivating": {
+      "en": "Motivating",
+      "vi": "Truyền động lực",
+      "group": "specialist"
+    },
+    "attributes.physiotherapy": {
+      "en": "Physiotherapy",
+      "vi": "Vật lý trị liệu",
+      "group": "specialist"
+    },
+    "attributes.tacticalKnowledge": {
+      "en": "Tactical Knowledge",
+      "vi": "Kiến thức chiến thuật",
+      "group": "specialist"
+    }
+  },
+  "club": {
+    "balanceGbp": {
+      "en": "Balance (£)",
+      "vi": "Số dư (£)",
+      "group": "finances"
+    },
+    "transferBudgetGbp": {
+      "en": "Transfer budget (£)",
+      "vi": "Ngân sách chuyển nhượng (£)",
+      "group": "finances"
+    },
+    "transferBudgetSeasonGbp": {
+      "en": "Season transfer budget (£)",
+      "vi": "Ngân sách chuyển nhượng mùa (£)",
+      "group": "finances"
+    },
+    "weeklyWageBudgetGbp": {
+      "en": "Wage budget (£)",
+      "vi": "Ngân sách lương (£)",
+      "group": "finances"
+    },
+    "trainingFacilities": {
+      "en": "Training facilities",
+      "vi": "Cơ sở tập luyện",
+      "group": "facilities"
+    },
+    "youthFacilities": {
+      "en": "Youth facilities",
+      "vi": "Cơ sở đào tạo trẻ",
+      "group": "facilities"
+    },
+    "youthCoaching": {
+      "en": "Youth coaching",
+      "vi": "Huấn luyện trẻ",
+      "group": "facilities"
+    },
+    "youthRecruitment": {
+      "en": "Youth recruitment",
+      "vi": "Tuyển sinh trẻ",
+      "group": "facilities"
+    },
+    "yearFounded": {
+      "en": "Founded",
+      "vi": "Thành lập",
+      "group": "profile"
+    }
+  },
+  "stadium": {
+    "capacity": {
+      "en": "Capacity",
+      "vi": "Sức chứa",
+      "group": "capacities"
+    },
+    "seatingCapacity": {
+      "en": "Seating",
+      "vi": "Ghế ngồi",
+      "group": "capacities"
+    },
+    "expansionCapacity": {
+      "en": "Expansion",
+      "vi": "Mở rộng",
+      "group": "capacities"
+    }
+  }
+}

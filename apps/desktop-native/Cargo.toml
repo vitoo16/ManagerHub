@@ -9,6 +9,7 @@ publish.workspace = true
 managerhub-save-session = { path = "../../crates/save-session" }
 managerhub-fm-save = { path = "../../crates/fm-save" }
 managerhub-domain = { path = "../../crates/domain" }
+serde.workspace = true
 serde_json = "=1.0.154"
 
 [target.'cfg(windows)'.dependencies]

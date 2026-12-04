@@ -4402,6 +4402,7 @@ dependencies = [
  "managerhub-domain",
  "managerhub-fm-save",
  "managerhub-save-session",
+ "serde",
  "serde_json",
  "tempfile",
 ]

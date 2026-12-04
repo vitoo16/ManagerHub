@@ -1,3 +1,4 @@
+use crate::draft_ui::{self, Group, MassMode};
 use crate::workspace::{
     Inspection, PAGE_SIZE, Request, Response, Workspace, attribute_tier, display_value,
 };
@@ -12,13 +13,13 @@ use gpui_kit::{
     *,
 };
 use managerhub_domain::{
-    drafts::DraftValue,
+    drafts::{DraftError, DraftValue},
     squad::{Formation, Solution},
 };
 use managerhub_fm_save::{EntityIdentity, IdentitySort};
 use managerhub_save_session::{
-    BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPreview, EntityKind, IdentityQuery,
-    ReadMode, Selection, SessionError, SessionSquad,
+    BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPage, DraftPreview, EntityKind,
+    IdentityQuery, ReadMode, Selection, SessionError, SessionSquad,
 };
 use serde_json::Value;
 use std::sync::{
@@ -26,6 +27,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod mass;
 mod presets;
 
 const KINDS: [EntityKind; 7] = [
@@ -87,6 +89,10 @@ impl Language {
             SessionError::InvalidQuery => self.text(
                 "No matching data or invalid query.",
                 "Không có dữ liệu phù hợp hoặc truy vấn không hợp lệ.",
+            ),
+            SessionError::Draft(DraftError::Limit) => self.text(
+                "Draft capacity or transaction limit reached. Narrow the scope or resolve existing drafts.",
+                "Vượt giới hạn bản nháp hoặc giao dịch. Thu hẹp phạm vi hoặc xử lý bản nháp hiện có.",
             ),
             SessionError::Draft(_) => self.text(
                 "Draft rejected by field validation.",
@@ -170,6 +176,8 @@ struct AppView {
     offset: usize,
     total: usize,
     squad: Option<Box<SessionSquad>>,
+    mass: Option<mass::MassForm>,
+    draft_page: Option<DraftPage>,
     busy: bool,
     cancel: Option<Arc<AtomicBool>>,
     error: Option<String>,
@@ -180,6 +188,7 @@ struct AppView {
     section: Section,
     field: Option<usize>,
     field_offset: usize,
+    field_group: Option<Group>,
     preview: Option<DraftPreview>,
     batch_counts: Option<BatchCounts>,
     preview_preset: Option<String>,
@@ -243,6 +252,8 @@ impl AppView {
             offset: 0,
             total: 0,
             squad: None,
+            mass: None,
+            draft_page: None,
             busy: false,
             cancel: None,
             error: None,
@@ -253,6 +264,7 @@ impl AppView {
             section: Section::Overview,
             field: None,
             field_offset: 0,
+            field_group: None,
             preview: None,
             batch_counts: None,
             preview_preset: None,
@@ -264,6 +276,20 @@ impl AppView {
 
     fn t(&self, en: &'static str, vi: &'static str) -> &'static str {
         self.language.text(en, vi)
+    }
+    fn vi(&self) -> bool {
+        matches!(self.language, Language::Vietnamese)
+    }
+    fn field_label(&self, kind: DraftEntity, field: &str) -> String {
+        draft_ui::field_label(kind, field, self.vi())
+    }
+    fn draft_kind_label(&self, kind: DraftEntity) -> &'static str {
+        match kind {
+            DraftEntity::Player => self.t("Player", "Cầu thủ"),
+            DraftEntity::Staff => self.t("Staff", "Nhân sự"),
+            DraftEntity::Club => self.t("Club", "CLB"),
+            DraftEntity::Stadium => self.t("Stadium", "Sân vận động"),
+        }
     }
     fn id(&self) -> Option<String> {
         self.selection.as_ref().map(|value| value.id.clone())
@@ -290,6 +316,7 @@ impl AppView {
         self.section = Section::Overview;
         self.field = None;
         self.field_offset = 0;
+        self.field_group = None;
         self.clear_preview();
     }
 
@@ -386,6 +413,17 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::Selection(selection)) => {
+                let same_editor = self
+                    .selection
+                    .as_ref()
+                    .is_some_and(|old| old.session_id == selection.session_id)
+                    && selection.context.mode == ReadMode::Editor;
+                let stay_mass = same_editor && self.mass.is_some();
+                let stay_draft_review = same_editor && self.draft_page.is_some();
+                if !stay_mass {
+                    self.mass = None;
+                }
+                self.draft_page = None;
                 self.squad = None;
                 let previous_offset = self.offset;
                 self.restore_uid = self
@@ -413,6 +451,14 @@ impl AppView {
                     table.clear_selection(cx);
                     table.refresh(cx);
                 });
+                if stay_mass {
+                    cx.notify();
+                    return;
+                }
+                if stay_draft_review {
+                    self.open_draft_review(0, cx);
+                    return;
+                }
                 self.browse(
                     if self.restore_uid.is_some() {
                         previous_offset
@@ -423,10 +469,14 @@ impl AppView {
                 );
             }
             Ok(Response::Squad(squad)) => {
+                self.mass = None;
+                self.draft_page = None;
                 self.clear_inspection();
                 self.squad = Some(squad);
             }
             Ok(Response::Page(page)) => {
+                self.mass = None;
+                self.draft_page = None;
                 self.squad = None;
                 self.kind = page.kind;
                 self.total = page.total;
@@ -460,6 +510,7 @@ impl AppView {
                 self.section = Section::Overview;
                 self.field = None;
                 self.field_offset = 0;
+                self.field_group = None;
                 self.clear_preview();
             }
             Ok(Response::Preview(preview)) => {
@@ -470,7 +521,19 @@ impl AppView {
                 self.preview_preset = Some(preset);
                 self.preview = result.preview;
             }
+            Ok(Response::Mass(result)) => {
+                self.batch_counts = Some(result.counts);
+                self.preview = result.preview;
+            }
+            Ok(Response::DraftPage(page)) => {
+                self.mass = None;
+                self.squad = None;
+                self.clear_inspection();
+                self.draft_page = Some(page);
+            }
             Ok(Response::Closed) => {
+                self.mass = None;
+                self.draft_page = None;
                 self.squad = None;
                 self.selection = None;
                 self.total = 0;
@@ -736,12 +799,49 @@ impl AppView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.browse_kind(kind, this.query.clone(), 0, cx);
                     }));
-                if self.kind == kind && self.squad.is_none() {
+                if self.kind == kind
+                    && self.squad.is_none()
+                    && self.mass.is_none()
+                    && self.draft_page.is_none()
+                {
                     button.primary()
                 } else {
                     button.ghost()
                 }
             }))
+            .when(self.editor(), |nav| {
+                nav.child(
+                    div()
+                        .mt_3()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t("EDITOR", "BIÊN TẬP")),
+                )
+                .child({
+                    let button = Button::new("mass-editor")
+                        .label(self.t("Mass Edit", "Sửa hàng loạt"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_mass(MassMode::Quick, window, cx)
+                        }));
+                    if self.mass.is_some() {
+                        button.primary()
+                    } else {
+                        button.ghost()
+                    }
+                })
+                .child({
+                    let button = Button::new("draft-review")
+                        .label(self.t("Draft review", "Xem bản nháp"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_draft_review(0, cx)));
+                    if self.draft_page.is_some() {
+                        button.primary()
+                    } else {
+                        button.ghost()
+                    }
+                })
+            })
             .child(
                 div()
                     .mt_4()
@@ -1221,86 +1321,7 @@ impl AppView {
             }
             Section::Draft => {
                 if let Some(fields) = &inspection.drafts {
-                    let end = (self.field_offset + 16).min(fields.fields.len());
-                    content =
-                        content
-                            .child(div().text_sm().text_color(theme.muted_foreground).child(
-                                self.t(
-                                    "Staged edits only. The original file is not modified.",
-                                    "Chỉ chỉnh bản nháp. Tệp gốc không bị sửa.",
-                                ),
-                            ))
-                            .children(
-                                fields.fields[self.field_offset.min(end)..end]
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(index, field)| {
-                                        let index = index + self.field_offset;
-                                        let selected = self.field == Some(index);
-                                        let b = Button::new(("field", index))
-                                            .small()
-                                            .label(format!(
-                                                "{} · {}",
-                                                friendly(field.key.field),
-                                                display_value(&field.value)
-                                            ))
-                                            .disabled(self.busy)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.field = Some(index);
-                                                this.clear_preview();
-                                                if let Some(field) = this
-                                                    .inspection
-                                                    .as_ref()
-                                                    .and_then(|v| v.drafts.as_ref())
-                                                    .and_then(|fields| fields.fields.get(index))
-                                                {
-                                                    let value = display_value(&field.value);
-                                                    this.input.update(cx, |input, cx| {
-                                                        input.set_value(value, window, cx)
-                                                    });
-                                                }
-                                                cx.notify();
-                                            }));
-                                        if selected { b.primary() } else { b.ghost() }
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(
-                                        Button::new("field-prev")
-                                            .small()
-                                            .label("‹")
-                                            .disabled(self.field_offset == 0)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.field_offset =
-                                                    this.field_offset.saturating_sub(16);
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("field-next")
-                                            .small()
-                                            .label("›")
-                                            .disabled(end >= fields.fields.len())
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.field_offset += 16;
-                                                cx.notify();
-                                            })),
-                                    ),
-                            );
-                    if self.field.is_some() {
-                        content = content
-                            .child(Input::new(&self.input).disabled(self.busy))
-                            .child(
-                                Button::new("preview")
-                                    .label(self.t("Preview change", "Xem trước thay đổi"))
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(|this, _, _, cx| this.preview_field(cx))),
-                            );
-                    }
-                    content = content.child(self.preview_panel(cx));
+                    content = content.child(self.draft_fields_panel(fields, cx));
                 }
             }
         }
@@ -1453,7 +1474,11 @@ impl Render for AppView {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar(cx))
-                    .child(if let Some(squad) = &self.squad {
+                    .child(if let Some(form) = &self.mass {
+                        self.mass_panel(form, cx).into_any_element()
+                    } else if let Some(page) = &self.draft_page {
+                        self.draft_review(page, cx).into_any_element()
+                    } else if let Some(squad) = &self.squad {
                         self.squad_planner(squad, cx).into_any_element()
                     } else {
                         div()
