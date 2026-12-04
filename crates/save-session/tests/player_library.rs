@@ -72,3 +72,127 @@ fn portable_archive_roundtrip_preserves_browser_parser_and_fingerprint() {
     .unwrap();
     oracle(root, "verify");
 }
+
+#[test]
+fn native_direct_player_files_match_typescript_and_export_portable_archives() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |action| {
+        assert!(
+            Command::new("node")
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .args(["tests/native/player-file-import-oracle.mjs", action])
+                .arg(root)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    run("generate");
+    let store = root.join("native");
+    let mut token = None;
+    for file in [
+        "all.csv",
+        "simple.tsv",
+        "table.html",
+        "omitted.htm",
+        "names.csv",
+    ] {
+        let path = root.join(file);
+        let original = fs::read(&path).unwrap();
+        let archive = player_library::read_export_path(&path, "2026-12-05T08:00:00.000Z").unwrap();
+        let id = archive.summary.id.clone();
+        let review = archive.review(&store, token.as_deref()).unwrap();
+        assert!(!review.duplicate);
+        let saved = archive.import(&store, token.as_deref()).unwrap();
+        let raw = player_library::open(&store, &id).unwrap();
+        let data: Value = serde_json::from_str(&raw).unwrap();
+        let dataset: Value =
+            serde_json::from_slice(&fs::read(root.join(format!("{file}.expected.json"))).unwrap())
+                .unwrap();
+        assert_eq!(data["dataset"], dataset, "{file}");
+        assert_eq!(
+            serde_json::to_value(review.warnings).unwrap(),
+            dataset["warnings"]
+        );
+        let exported = player_library::export_archive(&store, &id, &saved.token).unwrap();
+        fs::write(root.join(format!("{file}.archive.json")), exported).unwrap();
+        token = Some(saved.token);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let duplicate =
+            player_library::read_export_path(&path, "2026-12-05T08:00:00.000Z").unwrap();
+        assert!(
+            duplicate
+                .review(&store, token.as_deref())
+                .unwrap()
+                .duplicate
+        );
+    }
+    run("verify");
+    if std::env::var_os("MH_TEST_HTML_BROWSER").is_some() {
+        run("verify-html-browser");
+    }
+}
+
+#[test]
+fn direct_player_files_reject_malformed_limits_and_hidden_data() {
+    use managerhub_save_session::SessionError;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ts = "2026-12-05T08:00:00.000Z";
+    let path = root.join("bad.csv");
+    for bad in [
+        "Name,Pas\n\"open,15",
+        "Name,Pas\n\"A\"x,15",
+        "Name,Pas\n—,15",
+        "No Name Here,Pas\nA,15",
+        "Name,Pas\nA,\0",
+    ] {
+        fs::write(&path, bad).unwrap();
+        assert!(
+            player_library::read_export_path(&path, ts).is_err(),
+            "{bad:?}"
+        );
+    }
+    fs::write(&path, [0xff, 0xff]).unwrap();
+    assert!(player_library::read_export_path(&path, ts).is_err());
+    fs::write(&path, format!("Name,{}\nA,15", vec!["Pas"; 160].join(","))).unwrap();
+    assert!(matches!(
+        player_library::read_export_path(&path, ts),
+        Err(SessionError::StorageLimit)
+    ));
+    fs::write(&path, format!("Name,Pas\n{}", "A,15\n".repeat(20_001))).unwrap();
+    assert!(matches!(
+        player_library::read_export_path(&path, ts),
+        Err(SessionError::StorageLimit)
+    ));
+    fs::write(&path, format!("Name,Pas\n{}", "A,15\n".repeat(20_000))).unwrap();
+    let maximum = player_library::read_export_path(&path, ts).unwrap();
+    assert_eq!(maximum.summary.player_count, 20_000);
+    let store = root.join("native");
+    let id = maximum.summary.id.clone();
+    let saved = maximum.import(&store, None).unwrap();
+    let opened = player_library::open_roster(&store, &id, &saved.token).unwrap();
+    assert_eq!(opened.page("", 19_950).unwrap().rows.len(), 50);
+    let html = root.join("nested.html");
+    fs::write(&html,"<table><tr><td>Name</td><td>Pas</td></tr><tr><td>A<table><tr><td>fake</td></tr></table></td><td>15</td></tr></table>").unwrap();
+    assert!(player_library::read_export_path(&html, ts).is_err());
+    let html = root.join("active.html");
+    fs::write(&html,"<script>const fake='<table><tr><td>Name</td><td>PA</td></tr><tr><td>Fake</td><td>200</td></tr></table>';</script><iframe><table><tr><td>Name</td><td>PA</td></tr></table></iframe>").unwrap();
+    assert!(player_library::read_export_path(&html, ts).is_err());
+    let fm = root.join("not-an-export.fm");
+    fs::write(&fm, "Name,Pas\nA,15").unwrap();
+    assert!(matches!(
+        player_library::read_export_path(&fm, ts),
+        Err(SessionError::InvalidPath)
+    ));
+    let oversized = root.join("huge.csv");
+    fs::File::create(&oversized)
+        .unwrap()
+        .set_len(36_000_001)
+        .unwrap();
+    assert!(matches!(
+        player_library::read_export_path(&oversized, ts),
+        Err(SessionError::StorageLimit)
+    ));
+}

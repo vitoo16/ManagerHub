@@ -41,6 +41,9 @@ pub(crate) enum PlayerLibraryAction {
     ReviewImport {
         path: PathBuf,
     },
+    ReviewFile {
+        path: PathBuf,
+    },
     ConfirmImport {
         expected: Option<String>,
     },
@@ -160,9 +163,19 @@ impl Workspace {
                 slot.finish(&receipt)?;
                 exported = true;
             }
-            PlayerLibraryAction::ReviewImport { path } => {
+            action @ (PlayerLibraryAction::ReviewImport { .. }
+            | PlayerLibraryAction::ReviewFile { .. }) => {
                 state.close_roster();
-                let archive = library::read_archive_path(&path)?;
+                let archive = match action {
+                    PlayerLibraryAction::ReviewImport { path } => {
+                        library::read_archive_path(&path)?
+                    }
+                    PlayerLibraryAction::ReviewFile { path } => library::read_export_path(
+                        &path,
+                        &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    )?,
+                    _ => unreachable!(),
+                };
                 review = Some(archive.review(&root, token)?);
                 state.pending = Some((token.map(str::to_owned), archive));
             }

@@ -1,4 +1,7 @@
 //! Opt-in game-export rosters, not decoded career facts. Only the chosen roster crosses IPC.
+mod import;
+pub use import::read_export_path;
+
 use crate::{
     SessionError,
     artifacts::{lock_catalogue, persist_record, read_record, regular_file, timestamp},
@@ -113,7 +116,7 @@ pub struct Summary {
     pub attribute_count: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Player {
     id: String,
@@ -132,7 +135,7 @@ struct Player {
     verification: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Dataset {
     file_name: String,
@@ -145,7 +148,7 @@ struct Dataset {
     potential_ability_available: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Record {
     id: String,
@@ -224,6 +227,10 @@ fn parse_record(raw: &str) -> Result<(Record, Summary), SessionError> {
         return Err(SessionError::StorageLimit);
     }
     let record: Record = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+    let summary = validate_record(&record)?;
+    Ok((record, summary))
+}
+fn validate_record(record: &Record) -> Result<Summary, SessionError> {
     let d = &record.dataset;
     let summary = Summary {
         id: record.id.clone(),
@@ -263,7 +270,7 @@ fn parse_record(raw: &str) -> Result<(Record, Summary), SessionError> {
     {
         return Err(SessionError::InvalidQuery);
     }
-    Ok((record, summary))
+    Ok(summary)
 }
 
 fn validate(raw: &str) -> Result<Summary, SessionError> {
@@ -622,11 +629,13 @@ pub struct PlayerArchive {
     pub summary: Summary,
     raw: Box<serde_json::value::RawValue>,
     hash: String,
+    warnings: Vec<String>,
 }
 
 pub struct PlayerArchiveReview {
     pub summary: Summary,
     pub duplicate: bool,
+    pub warnings: Vec<String>,
 }
 
 fn envelope(raw: &str, sha: &str) -> String {
@@ -646,11 +655,12 @@ pub fn read_archive_path(path: &Path) -> Result<PlayerArchive, SessionError> {
     {
         return Err(SessionError::InvalidQuery);
     }
-    let summary = validate(record)?;
+    let (parsed, summary) = parse_record(record)?;
     Ok(PlayerArchive {
         summary,
         raw: archive.record,
         hash: archive.sha256,
+        warnings: parsed.dataset.warnings,
     })
 }
 
@@ -677,6 +687,7 @@ impl PlayerArchive {
         Ok(PlayerArchiveReview {
             summary: self.summary.clone(),
             duplicate,
+            warnings: self.warnings.clone(),
         })
     }
 
