@@ -800,6 +800,23 @@ impl AppView {
                 }
             }
             MatchdayData::Briefing(report) => {
+                if let MatchdayRequest::Briefing {
+                    plan,
+                    active,
+                    scenario,
+                } = r.request()
+                {
+                    panel = panel.child(self.report_button(
+                        "briefing-export",
+                        managerhub_save_session::ReportRequest::Briefing {
+                            plan: plan.clone(),
+                            active: *active,
+                            scenario: scenario.clone(),
+                        },
+                        false,
+                        cx,
+                    ));
+                }
                 info!("Club", "CLB", report.club_name.clone());
                 panel = panel.child(
                     div()

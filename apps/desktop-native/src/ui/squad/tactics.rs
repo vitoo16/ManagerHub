@@ -353,6 +353,20 @@ impl AppView {
         if view.set_piece {
             return panel.child(self.set_piece_panel(view, cx));
         }
+        panel = panel.child(self.report_button(
+            "tactical-export",
+            managerhub_save_session::ReportRequest::Tactical {
+                plan: self.squad_controls.plans[view.active].clone(),
+                active: if view.active == 0 {
+                    managerhub_save_session::MatchdayPlanKey::A
+                } else {
+                    managerhub_save_session::MatchdayPlanKey::B
+                },
+                scenario: plan.clone(),
+            },
+            view.tactical.is_none(),
+            cx,
+        ));
         panel = panel
             .child(
                 div()

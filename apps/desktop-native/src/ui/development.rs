@@ -228,6 +228,19 @@ impl AppView {
                 .child(Button::new("benchmark-plus").small().label("+").disabled(unavailable||scenario.benchmark>=20)
                     .on_click(cx.listener(|this,_,_,cx|this.change_scenario(|s|s.benchmark=(s.benchmark+1).min(20),cx)))));
         panel = panel.child(self.development_library_panel(view, cx));
+        panel = panel.child(
+            self.report_button(
+                "development-export",
+                managerhub_save_session::ReportRequest::Development {
+                    uid: view.uid,
+                    scenarios: Box::new(view.scenarios.clone()),
+                },
+                view.result
+                    .as_ref()
+                    .is_none_or(|r| r.results.iter().any(|value| !value.rejected.is_empty())),
+                cx,
+            ),
+        );
         let Some(result) = view.result.as_ref() else {
             return panel
                 .child(div().text_sm().child(if self.busy {

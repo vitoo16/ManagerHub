@@ -303,6 +303,16 @@ impl AppView {
                     })),
             );
         if let Some(r) = &form.preview {
+            panel = panel.child(self.report_button(
+                "review-export",
+                managerhub_save_session::ReportRequest::Review {
+                    plan: self.squad_controls.plans()[v.plan_index].clone(),
+                    active: v.key(),
+                    observation: r.clone(),
+                },
+                false,
+                cx,
+            ));
             panel = panel
                 .child(div().mt_2().font_weight(FontWeight::SEMIBOLD).child(self.t(
                     "Reviewed manual observations",

@@ -481,6 +481,14 @@ impl AppView {
                 "Tìm cầu thủ trong cơ sở dữ liệu và thêm từ hồ sơ.",
             )));
         }
+        panel = panel.child(self.report_button(
+            "scout-export",
+            managerhub_save_session::ReportRequest::Scout {
+                ids: view.ids.clone(),
+            },
+            false,
+            cx,
+        ));
         let end = (view.page + PAGE).min(rows.len());
         let start = view.page.min(end);
         for row in &rows[start..end] {
