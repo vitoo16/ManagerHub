@@ -191,6 +191,44 @@ pub struct RoleTarget {
     duty: String,
 }
 
+impl RoleTarget {
+    /// Validate a concrete edition-specific role/duty without duplicating the catalogue.
+    pub fn new(position: &str, role_id: &str, duty: &str) -> Option<Self> {
+        let target = Self {
+            role_id: role_id.into(),
+            position: position.into(),
+            duty: duty.into(),
+        };
+        resolve_duty("FM2013", &target)?;
+        Some(target)
+    }
+    pub fn position(&self) -> &str {
+        &self.position
+    }
+    pub fn role_id(&self) -> &str {
+        &self.role_id
+    }
+    pub fn duty(&self) -> &str {
+        &self.duty
+    }
+}
+
+/// Read-only role catalogue metadata; scoring remains in the canonical engine.
+pub struct RoleChoice {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub positions: &'static [String],
+    pub duties: &'static [String],
+}
+pub fn role_choices() -> impl Iterator<Item = RoleChoice> {
+    catalogue().iter().map(|role| RoleChoice {
+        id: &role.id,
+        title: &role.native_title,
+        positions: &role.positions,
+        duties: &role.duties,
+    })
+}
+
 /// Resolve the canonical role/duty once for both fit and development priorities.
 pub(crate) struct ResolvedDuty {
     id: &'static str,
