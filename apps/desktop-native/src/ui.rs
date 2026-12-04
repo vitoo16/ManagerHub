@@ -1,0 +1,1636 @@
+use crate::workspace::{
+    Inspection, PAGE_SIZE, Request, Response, Workspace, attribute_tier, display_value,
+};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    component::{
+        ActiveTheme, Disableable, Sizable,
+        button::{Button, ButtonVariants},
+        input::{Input, InputEvent, InputState},
+        table::{Column, DataTable, TableDelegate, TableEvent, TableState},
+    },
+    *,
+};
+use managerhub_domain::{
+    drafts::DraftValue,
+    squad::{Formation, Solution},
+};
+use managerhub_fm_save::{EntityIdentity, IdentitySort};
+use managerhub_save_session::{
+    DraftAction, DraftInput, DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection,
+    SessionError, SessionSquad,
+};
+use serde_json::Value;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+
+const KINDS: [EntityKind; 7] = [
+    EntityKind::Player,
+    EntityKind::Staff,
+    EntityKind::Club,
+    EntityKind::Team,
+    EntityKind::Stadium,
+    EntityKind::Nation,
+    EntityKind::Competition,
+];
+
+#[derive(Clone, Copy, Default)]
+enum Language {
+    #[default]
+    English,
+    Vietnamese,
+}
+impl Language {
+    fn text(self, en: &'static str, vi: &'static str) -> &'static str {
+        match self {
+            Self::English => en,
+            Self::Vietnamese => vi,
+        }
+    }
+    fn kind(self, kind: EntityKind) -> &'static str {
+        match kind {
+            EntityKind::Player => self.text("Players", "Cầu thủ"),
+            EntityKind::Staff => self.text("Staff", "Nhân sự"),
+            EntityKind::Club => self.text("Clubs", "Câu lạc bộ"),
+            EntityKind::Team => self.text("Teams", "Đội bóng"),
+            EntityKind::Stadium => self.text("Stadiums", "Sân vận động"),
+            EntityKind::Nation => self.text("Nations", "Quốc gia"),
+            EntityKind::Competition => self.text("Competitions", "Giải đấu"),
+        }
+    }
+    fn error(self, error: SessionError) -> String {
+        let text = match error {
+            SessionError::Cancelled => self.text("Operation cancelled.", "Đã hủy thao tác."),
+            SessionError::PendingDrafts => self.text(
+                "Resolve pending drafts before closing or opening another save.",
+                "Xử lý bản nháp trước khi đóng hoặc mở save khác.",
+            ),
+            SessionError::InvalidPath => self.text(
+                "Choose a supported local .fm file.",
+                "Chọn tệp .fm cục bộ được hỗ trợ.",
+            ),
+            SessionError::EditorRequired => {
+                self.text("Editor mode is required.", "Cần chế độ Editor.")
+            }
+            SessionError::SourceChanged | SessionError::SourceMismatch => self.text(
+                "The source changed. Reopen the selected save.",
+                "Tệp gốc đã thay đổi. Hãy mở lại save.",
+            ),
+            SessionError::StaleSelection | SessionError::StalePreview => self.text(
+                "The session changed. Refresh the selection.",
+                "Phiên đã thay đổi. Hãy chọn lại bản ghi.",
+            ),
+            SessionError::InvalidQuery => self.text(
+                "No matching data or invalid query.",
+                "Không có dữ liệu phù hợp hoặc truy vấn không hợp lệ.",
+            ),
+            SessionError::Draft(_) => self.text(
+                "Draft rejected by field validation.",
+                "Bản nháp không hợp lệ theo quy tắc trường.",
+            ),
+            SessionError::Decode(_) => self.text(
+                "Save could not be decoded safely.",
+                "Không thể giải mã save an toàn.",
+            ),
+            _ => self.text(
+                "Operation could not be completed.",
+                "Không thể hoàn tất thao tác.",
+            ),
+        };
+        format!("{text} ({error:?})")
+    }
+}
+
+struct RosterTable {
+    rows: Vec<EntityIdentity>,
+    language: Language,
+}
+impl TableDelegate for RosterTable {
+    fn columns_count(&self, _: &App) -> usize {
+        3
+    }
+    fn rows_count(&self, _: &App) -> usize {
+        self.rows.len()
+    }
+    fn column(&self, col: usize, _: &App) -> Column {
+        match col {
+            0 => Column::new("uid", "UID").width(px(116.)),
+            1 => Column::new("name", self.language.text("Name", "Tên")).width(px(280.)),
+            _ => Column::new("club", self.language.text("Club UID", "UID CLB")).width(px(120.)),
+        }
+    }
+    fn render_td(
+        &mut self,
+        row: usize,
+        col: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let Some(record) = self.rows.get(row) else {
+            return div();
+        };
+        let text = match col {
+            0 => record.uid.to_string(),
+            1 => record.name.clone().unwrap_or_else(|| "—".into()),
+            _ => record
+                .club_uid
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "—".into()),
+        };
+        div().truncate().child(text)
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Section {
+    #[default]
+    Overview,
+    Attributes,
+    Roles,
+    Ability,
+    Draft,
+}
+
+struct AppView {
+    workspace: Arc<Mutex<Workspace>>,
+    selection: Option<Box<Selection>>,
+    table: Entity<TableState<RosterTable>>,
+    search: Entity<InputState>,
+    input: Entity<InputState>,
+    language: Language,
+    dark: bool,
+    kind: EntityKind,
+    sort: IdentitySort,
+    query: IdentityQuery,
+    offset: usize,
+    total: usize,
+    squad: Option<Box<SessionSquad>>,
+    busy: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    error: Option<String>,
+    inspection: Option<Box<Inspection>>,
+    details: DetailRows,
+    restore_uid: Option<i32>,
+    cancellable: bool,
+    section: Section,
+    field: Option<usize>,
+    field_offset: usize,
+    preview: Option<DraftPreview>,
+    confirm_discard: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Drop for AppView {
+    fn drop(&mut self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl AppView {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Value / Giá trị"));
+        let table = cx.new(|cx| {
+            TableState::new(
+                RosterTable {
+                    rows: Vec::new(),
+                    language: Language::English,
+                },
+                window,
+                cx,
+            )
+            .row_selectable(true)
+            .cell_selectable(false)
+        });
+        let subscription = cx.subscribe_in(&search, window, |this, _, event, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.search(cx);
+            }
+        });
+        let selection_subscription = cx.subscribe(&table, |this, _, event, cx| {
+            if matches!(event, TableEvent::DoubleClickedRow(_)) {
+                this.inspect(cx);
+            }
+            cx.notify();
+        });
+        let input_subscription = cx.subscribe(&input, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.preview = None;
+                cx.notify();
+            }
+        });
+        Self {
+            workspace: Arc::new(Mutex::new(Workspace::default())),
+            selection: None,
+            table,
+            search,
+            input,
+            language: Language::English,
+            dark: true,
+            kind: EntityKind::Player,
+            sort: IdentitySort::UidAsc,
+            query: IdentityQuery::default(),
+            offset: 0,
+            total: 0,
+            squad: None,
+            busy: false,
+            cancel: None,
+            error: None,
+            inspection: None,
+            details: DetailRows::default(),
+            restore_uid: None,
+            cancellable: false,
+            section: Section::Overview,
+            field: None,
+            field_offset: 0,
+            preview: None,
+            confirm_discard: false,
+            _subscriptions: vec![subscription, selection_subscription, input_subscription],
+        }
+    }
+
+    fn t(&self, en: &'static str, vi: &'static str) -> &'static str {
+        self.language.text(en, vi)
+    }
+    fn id(&self) -> Option<String> {
+        self.selection.as_ref().map(|value| value.id.clone())
+    }
+    fn editor(&self) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|value| value.context.mode == ReadMode::Editor)
+    }
+    fn pending(&self) -> bool {
+        self.selection
+            .as_ref()
+            .is_some_and(|value| value.draft_pending)
+    }
+    fn clear_inspection(&mut self) {
+        self.inspection = None;
+        self.details = DetailRows::default();
+        self.section = Section::Overview;
+        self.field = None;
+        self.field_offset = 0;
+        self.preview = None;
+    }
+
+    fn open(&mut self, language_db: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy
+            || (!language_db && self.pending())
+            || (language_db && self.selection.is_none())
+        {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                if language_db {
+                    self.t(
+                        "Attach FM2013 language database (.dat)",
+                        "Gắn cơ sở dữ liệu ngôn ngữ FM2013 (.dat)",
+                    )
+                } else {
+                    self.t("Open Football Manager save", "Mở save Football Manager")
+                }
+                .into(),
+            ),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = receiver.await;
+            _ = view.update_in(cx, |this, _, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.into_iter().next() {
+                            if language_db {
+                                if let Some(id) = this.id() {
+                                    this.start(Request::AttachLanguage { id, path }, cx);
+                                }
+                            } else {
+                                this.start(Request::Open(path), cx);
+                            }
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => {
+                        this.error = Some(
+                            this.t("File picker failed.", "Không thể mở hộp chọn tệp.")
+                                .into(),
+                        )
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start(&mut self, request: Request, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let workspace = self.workspace.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancellable = matches!(&request, Request::Open(_) | Request::AttachLanguage { .. });
+        self.cancel = Some(cancel.clone());
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    workspace
+                        .lock()
+                        .map_err(|_| SessionError::Io)?
+                        .execute(request, &cancel)
+                })
+                .await;
+            _ = view.update(cx, |this, cx| this.complete(result, cx));
+        })
+        .detach();
+    }
+
+    fn complete(&mut self, result: Result<Response, SessionError>, cx: &mut Context<Self>) {
+        self.busy = false;
+        self.cancel = None;
+        self.cancellable = false;
+        match result {
+            Err(error) => {
+                self.restore_uid = None;
+                self.error = Some(self.language.error(error));
+                self.preview = None;
+            }
+            Ok(Response::Selection(selection)) => {
+                self.squad = None;
+                let previous_offset = self.offset;
+                self.restore_uid = self
+                    .selection
+                    .as_ref()
+                    .filter(|previous| previous.session_id == selection.session_id)
+                    .and_then(|_| self.details.uid.parse().ok());
+                if self
+                    .selection
+                    .as_ref()
+                    .is_none_or(|previous| previous.session_id != selection.session_id)
+                {
+                    self.kind = EntityKind::Player;
+                    self.offset = 0;
+                    self.query = IdentityQuery::default();
+                    self.query.search = self.search.read(cx).value().to_string();
+                }
+                self.selection = Some(selection);
+                self.confirm_discard = false;
+                self.clear_inspection();
+                self.total = 0;
+                self.offset = 0;
+                self.table.update(cx, |table, cx| {
+                    table.delegate_mut().rows.clear();
+                    table.clear_selection(cx);
+                    table.refresh(cx);
+                });
+                self.browse(
+                    if self.restore_uid.is_some() {
+                        previous_offset
+                    } else {
+                        0
+                    },
+                    cx,
+                );
+            }
+            Ok(Response::Squad(squad)) => {
+                self.clear_inspection();
+                self.squad = Some(squad);
+            }
+            Ok(Response::Page(page)) => {
+                self.squad = None;
+                self.kind = page.kind;
+                self.total = page.total;
+                self.offset = page.offset;
+                self.query = page.query;
+                self.sort = self.query.sort;
+                self.clear_inspection();
+                self.table.update(cx, |table, cx| {
+                    table.delegate_mut().rows = page.records;
+                    table.clear_selection(cx);
+                    table.refresh(cx);
+                });
+                if let Some(uid) = self.restore_uid.take() {
+                    let row = self
+                        .table
+                        .read(cx)
+                        .delegate()
+                        .rows
+                        .iter()
+                        .position(|item| item.uid == uid);
+                    if let Some(row) = row {
+                        self.table
+                            .update(cx, |table, cx| table.set_selected_row(row, cx));
+                        self.inspect(cx);
+                    }
+                }
+            }
+            Ok(Response::Inspection(inspection)) => {
+                self.details = DetailRows::from_inspection(&inspection);
+                self.inspection = Some(inspection);
+                self.section = Section::Overview;
+                self.field = None;
+                self.field_offset = 0;
+                self.preview = None;
+            }
+            Ok(Response::Preview(preview)) => {
+                self.preview = Some(preview);
+            }
+            Ok(Response::Closed) => {
+                self.squad = None;
+                self.selection = None;
+                self.total = 0;
+                self.offset = 0;
+                self.clear_inspection();
+                self.confirm_discard = false;
+                self.table.update(cx, |table, cx| {
+                    table.delegate_mut().rows.clear();
+                    table.clear_selection(cx);
+                    table.refresh(cx);
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn browse(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.browse_kind(self.kind, self.query.clone(), offset, cx);
+    }
+    fn browse_kind(
+        &mut self,
+        kind: EntityKind,
+        query: IdentityQuery,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = self.id() {
+            self.start(
+                Request::Browse {
+                    id,
+                    kind,
+                    query,
+                    offset,
+                },
+                cx,
+            );
+        }
+    }
+    fn search(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let mut query = self.query.clone();
+        query.search = self.search.read(cx).value().to_string();
+        query.sort = self.sort;
+        self.browse_kind(self.kind, query, 0, cx);
+    }
+    fn inspect(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let table = self.table.read(cx);
+        let uid = table
+            .selected_row()
+            .and_then(|row| table.delegate().rows.get(row))
+            .map(|record| record.uid);
+        if let (Some(id), Some(uid)) = (self.id(), uid) {
+            self.clear_inspection();
+            self.start(
+                Request::Inspect {
+                    id,
+                    kind: self.kind,
+                    uid,
+                },
+                cx,
+            );
+        }
+    }
+    fn preview_field(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(fields) = self
+            .inspection
+            .as_ref()
+            .and_then(|value| value.drafts.as_ref())
+        else {
+            return;
+        };
+        let Some(field) = self.field.and_then(|index| fields.fields.get(index)) else {
+            return;
+        };
+        let raw = self.input.read(cx).value().to_string();
+        let value = match field.value {
+            DraftValue::Number(_) => match raw.trim().parse::<i32>() {
+                Ok(number) => DraftValue::Number(number),
+                Err(_) => {
+                    self.error = Some(self.t("Enter a whole number.", "Nhập số nguyên.").into());
+                    cx.notify();
+                    return;
+                }
+            },
+            DraftValue::Date(_) => DraftValue::Date(raw.trim().to_owned()),
+        };
+        if let Some(id) = self.id() {
+            let input = DraftInput {
+                kind: field.key.kind,
+                uid: field.key.uid,
+                field: field.key.field.into(),
+                value,
+            };
+            self.preview = None;
+            self.start(Request::Preview { id, input }, cx);
+        }
+    }
+    fn history(&mut self, action: DraftAction, cx: &mut Context<Self>) {
+        if let Some(id) = self.id() {
+            self.start(Request::History { id, action }, cx);
+        }
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let can_open = !self.busy && !self.pending();
+        let selection = self.selection.as_ref();
+        let status = selection
+            .map(|s| {
+                let mut items = vec![s.source.file_name.clone()];
+                if let Some(summary) = &s.source.summary {
+                    items.push(summary.game_version.clone());
+                    if let Some(date) = &summary.game_date {
+                        items.push(date.clone());
+                    }
+                }
+                if let Some(language) = &s.source.language_db {
+                    items.push(language.file_name.clone());
+                }
+                if let Some(club) = &s.context.managed_club {
+                    items.push(club.name.clone());
+                }
+                items.join(" · ")
+            })
+            .unwrap_or_else(|| self.t("No save open", "Chưa mở save").into());
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .p_3()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .flex_1()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("ManagerHub"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(status),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("open")
+                            .primary()
+                            .label(self.t("Open save…", "Mở save…"))
+                            .disabled(!can_open)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open(false, window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("language-db")
+                            .label(self.t("Attach .dat", "Gắn .dat"))
+                            .disabled(selection.is_none() || self.busy)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open(true, window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("close")
+                            .label(self.t("Close save", "Đóng save"))
+                            .disabled(selection.is_none() || !can_open)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(id) = this.id() {
+                                    this.start(Request::Close { id }, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("mode")
+                            .label(if self.editor() { "Editor" } else { "Realism" })
+                            .disabled(selection.is_none() || self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(id) = this.id() {
+                                    let mode = if this.editor() {
+                                        ReadMode::Realism
+                                    } else {
+                                        ReadMode::Editor
+                                    };
+                                    this.start(Request::Mode { id, mode }, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("theme")
+                            .label(if self.dark {
+                                self.t("Light", "Sáng")
+                            } else {
+                                self.t("Dark", "Tối")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.dark = !this.dark;
+                                crate::theme::apply(this.dark, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("language")
+                            .label(match self.language {
+                                Language::English => "VI",
+                                Language::Vietnamese => "EN",
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.language = match this.language {
+                                    Language::English => Language::Vietnamese,
+                                    Language::Vietnamese => Language::English,
+                                };
+                                this.table.update(cx, |table, cx| {
+                                    table.delegate_mut().language = this.language;
+                                    table.refresh(cx);
+                                });
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .w_48()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(cx.theme().sidebar)
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .p_3()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t("DATABASE", "CƠ SỞ DỮ LIỆU")),
+            )
+            .children(KINDS.into_iter().enumerate().map(|(index, kind)| {
+                let button = Button::new(("kind", index))
+                    .label(self.language.kind(kind))
+                    .disabled(self.selection.is_none() || self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.browse_kind(kind, this.query.clone(), 0, cx);
+                    }));
+                if self.kind == kind && self.squad.is_none() {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            }))
+            .child(
+                div()
+                    .mt_4()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t("PLANNING", "LẬP KẾ HOẠCH")),
+            )
+            .child({
+                let button = Button::new("squad-planner")
+                    .label(self.t("Squad Planner", "Xếp đội hình"))
+                    .disabled(
+                        self.busy
+                            || self
+                                .selection
+                                .as_ref()
+                                .is_none_or(|s| s.context.managed_club.is_none()),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(id) = this.id() {
+                            this.start(Request::Squad { id }, cx);
+                        }
+                    }));
+                if self.squad.is_some() {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            })
+            .when(
+                self.selection
+                    .as_ref()
+                    .is_some_and(|s| s.context.managed_club.is_none()),
+                |this| {
+                    this.child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "Select your club in Clubs first.",
+                                "Chọn CLB quản lý trong mục Câu lạc bộ trước.",
+                            )),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .mt_4()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "One local save · Original read-only",
+                        "Một save cục bộ · Tệp gốc chỉ đọc",
+                    )),
+            )
+    }
+    fn roster(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.total;
+        let start = if total == 0 { 0 } else { self.offset + 1 };
+        let end = (self.offset + PAGE_SIZE).min(total);
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.language.kind(self.kind)),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{start}–{end} / {total}")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(
+                        Input::new(&self.search).disabled(self.busy || self.selection.is_none()),
+                    ))
+                    .child(
+                        Button::new("search")
+                            .label(self.t("Search", "Tìm kiếm"))
+                            .disabled(self.selection.is_none() || self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
+                    )
+                    .child(
+                        Button::new("sort")
+                            .label(match self.sort {
+                                IdentitySort::UidAsc => "UID ↑",
+                                IdentitySort::UidDesc => "UID ↓",
+                                IdentitySort::NameAsc => "A–Z",
+                                IdentitySort::NameDesc => "Z–A",
+                            })
+                            .disabled(self.selection.is_none() || self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sort = match this.sort {
+                                    IdentitySort::UidAsc => IdentitySort::UidDesc,
+                                    IdentitySort::UidDesc => IdentitySort::NameAsc,
+                                    IdentitySort::NameAsc => IdentitySort::NameDesc,
+                                    IdentitySort::NameDesc => IdentitySort::UidAsc,
+                                };
+                                this.search(cx);
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(cx.theme().radius)
+                    .child(DataTable::new(&self.table)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("prev")
+                            .label(self.t("Previous", "Trang trước"))
+                            .disabled(self.offset == 0 || self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.browse(this.offset.saturating_sub(PAGE_SIZE), cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("next")
+                            .label(self.t("Next", "Trang sau"))
+                            .disabled(end >= total || self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.browse(this.offset + PAGE_SIZE, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("inspect")
+                            .primary()
+                            .label(self.t("Inspect selected", "Xem bản ghi"))
+                            .disabled(
+                                self.busy
+                                    || self.selection.is_none()
+                                    || self.table.read(cx).selected_row().is_none(),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.inspect(cx))),
+                    ),
+            )
+    }
+    fn squad_planner(&self, squad: &SessionSquad, cx: &App) -> impl IntoElement {
+        let (total, unknown) = squad.roster_counts();
+        div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3().p_3()
+            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Squad Planner · Formation comparison", "Xếp đội hình · So sánh sơ đồ")))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{}: {total} · {}: {unknown}", self.t("Roster", "Đội hình"), self.t("Unknown positions", "Không rõ vị trí"))))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Unconstrained recommendation from public role inputs. No fabricated players or match forecasts.", "Gợi ý chưa ràng buộc từ chỉ số vai trò. Không tạo cầu thủ hoặc dự báo trận đấu giả.")))
+            .child(div().flex().gap_3().flex_1().min_h_0().children(squad.solutions().iter().enumerate().map(|(index, solution)| self.lineup(index, solution, cx))))
+    }
+    fn lineup(&self, index: usize, solution: &Solution, cx: &App) -> impl IntoElement {
+        let formation = match solution.formation {
+            Formation::FourThreeThree => "4-3-3",
+            Formation::FourTwoThreeOne => "4-2-3-1",
+        };
+        let score = solution
+            .average_role_score
+            .map(|score| format!("{score:.1}"))
+            .unwrap_or_else(|| "—".into());
+        div()
+            .id(("lineup", index))
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(cx.theme().radius)
+            .p_3()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(formation),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "{}: {} · {}: {score}",
+                        self.t("Assigned", "Đã xếp"),
+                        solution.lineup.len(),
+                        self.t("Mean role fit", "Điểm vai trò TB")
+                    )),
+            )
+            .when(!solution.complete, |this| {
+                this.child(div().text_sm().text_color(cx.theme().danger).child(self.t(
+                    "Incomplete XI · unavailable slots remain empty",
+                    "Chưa đủ XI · vị trí thiếu để trống",
+                )))
+            })
+            .children(
+                managerhub_domain::squad::slots(solution.formation)
+                    .iter()
+                    .map(|slot| {
+                        let assigned = solution.lineup.iter().find(|a| a.slot.id == slot.id);
+                        property(
+                            format!("{} · {}", slot.label(), slot.position),
+                            assigned
+                                .map(|a| {
+                                    format!(
+                                        "{} · {} · {:.0}%",
+                                        a.name,
+                                        a.role_score,
+                                        a.coverage * 100.0
+                                    )
+                                })
+                                .unwrap_or_else(|| "—".into()),
+                            cx,
+                        )
+                    }),
+            )
+    }
+    fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let mut panel = div()
+            .w_96()
+            .flex_none()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .border_l_1()
+            .border_color(theme.border);
+        let Some(inspection) = self.inspection.as_ref() else {
+            return panel
+                .child(
+                    div()
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.t("Record details", "Chi tiết bản ghi")),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(self.t(
+                            "Select a row, then inspect it.",
+                            "Chọn một dòng rồi xem chi tiết.",
+                        )),
+                );
+        };
+        let name = self.details.name.clone();
+        panel = panel
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(format!(
+                        "UID {} · {}",
+                        self.details.uid,
+                        if self.editor() { "Editor" } else { "Realism" }
+                    )),
+            );
+        if self.kind == EntityKind::Club
+            && let Ok(uid) = self.details.uid.parse::<i32>()
+        {
+            let managed = self
+                .selection
+                .as_ref()
+                .and_then(|s| s.context.managed_club.as_ref())
+                .is_some_and(|club| club.uid == uid);
+            panel = panel.child(
+                Button::new("managed-club")
+                    .label(if managed {
+                        self.t("Clear managed club", "Bỏ CLB quản lý")
+                    } else {
+                        self.t("Set managed club", "Chọn CLB quản lý")
+                    })
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(id) = this.id() {
+                            this.start(
+                                Request::ManagedClub {
+                                    id,
+                                    uid: (!managed).then_some(uid),
+                                },
+                                cx,
+                            );
+                        }
+                    })),
+            );
+        }
+        let sections = [
+            (Section::Overview, self.t("Info", "Thông tin")),
+            (Section::Attributes, self.t("Attributes", "Chỉ số")),
+            (Section::Roles, self.t("Roles", "Vai trò")),
+            (Section::Ability, self.t("Ability", "Năng lực")),
+            (Section::Draft, self.t("Draft", "Bản nháp")),
+        ];
+        panel = panel.child(
+            div().flex().flex_wrap().gap_1().children(
+                sections
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, (section, _))| match section {
+                        Section::Roles => inspection.roles.is_some(),
+                        Section::Ability => inspection.ability.is_some(),
+                        Section::Draft => inspection.drafts.is_some(),
+                        Section::Attributes => !self.details.attributes.is_empty(),
+                        _ => true,
+                    })
+                    .map(|(index, (section, label))| {
+                        let b = Button::new(("section", index))
+                            .small()
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.section = section;
+                                cx.notify();
+                            }));
+                        if self.section == section {
+                            b.primary()
+                        } else {
+                            b.ghost()
+                        }
+                    }),
+            ),
+        );
+        let mut content = div()
+            .id("detail-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_2();
+        match self.section {
+            Section::Overview | Section::Attributes => {
+                let rows = if self.section == Section::Attributes {
+                    &self.details.attributes
+                } else {
+                    &self.details.overview
+                };
+                content = content.children(rows.iter().map(|row| {
+                    let color = row.tier.map(|tier| {
+                        rgb(if self.dark {
+                            DARK_TIERS[tier]
+                        } else {
+                            LIGHT_TIERS[tier]
+                        })
+                        .into()
+                    });
+                    colored_property(row.label.clone(), row.value.clone(), color, cx)
+                }));
+            }
+            Section::Roles => {
+                if let Some(roles) = &inspection.roles {
+                    content =
+                        content
+                            .child(div().text_sm().text_color(theme.muted_foreground).child(
+                                self.t(
+                                    "Derived role-fit · coverage",
+                                    "Độ phù hợp ước tính · độ phủ",
+                                ),
+                            ))
+                            .children(roles.roles.iter().map(|role| {
+                                property(
+                                    role.title.to_owned(),
+                                    format!(
+                                        "{} · {:.0}%",
+                                        role.score
+                                            .map(|score| score.to_string())
+                                            .unwrap_or_else(|| "—".into()),
+                                        role.coverage * 100.0
+                                    ),
+                                    cx,
+                                )
+                            }));
+                }
+            }
+            Section::Ability => {
+                if let Some(ability) = &inspection.ability {
+                    content = content.child(div().text_sm().text_color(theme.muted_foreground).child(self.t("Editor only · Advisory RCA, never auto-matched or certified for writing.", "Chỉ Editor · RCA tham khảo, không tự cân bằng hay được chứng nhận ghi.")));
+                    for (label, snapshot) in [
+                        (self.t("Source", "Nguồn"), Some(&ability.source)),
+                        (
+                            self.t("Applied draft", "Bản nháp đã áp dụng"),
+                            ability.draft.as_ref(),
+                        ),
+                    ] {
+                        if let Some(snapshot) = snapshot {
+                            let local_value = |v: Option<u16>| {
+                                v.map(|n| n.to_string()).unwrap_or_else(|| "—".into())
+                            };
+                            let values = [
+                                ("CA", local_value(snapshot.ca)),
+                                ("PA", local_value(snapshot.pa)),
+                                (
+                                    self.t("Remaining potential", "Tiềm năng còn lại"),
+                                    snapshot
+                                        .remaining_potential
+                                        .map(|n| n.to_string())
+                                        .unwrap_or_else(|| "—".into()),
+                                ),
+                                (
+                                    self.t("Advisory RCA", "RCA tham khảo"),
+                                    local_value(snapshot.advisory_rca),
+                                ),
+                                (
+                                    self.t("Position", "Vị trí"),
+                                    snapshot
+                                        .rca_diagnostics
+                                        .selected_position
+                                        .unwrap_or("—")
+                                        .into(),
+                                ),
+                                (
+                                    self.t("Weight coverage", "Độ phủ trọng số"),
+                                    format!(
+                                        "{:.0}%",
+                                        snapshot.rca_diagnostics.observed_weight_coverage * 100.0
+                                    ),
+                                ),
+                                (
+                                    self.t("Diagnostic status", "Trạng thái phân tích"),
+                                    snapshot.rca_diagnostics.status.into(),
+                                ),
+                            ];
+                            content = content
+                                .child(
+                                    div()
+                                        .mt_2()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(label),
+                                )
+                                .children(
+                                    values.into_iter().map(|(k, v)| property(k.into(), v, cx)),
+                                );
+                        }
+                    }
+                }
+            }
+            Section::Draft => {
+                if let Some(fields) = &inspection.drafts {
+                    let end = (self.field_offset + 16).min(fields.fields.len());
+                    content =
+                        content
+                            .child(div().text_sm().text_color(theme.muted_foreground).child(
+                                self.t(
+                                    "Staged edits only. The original file is not modified.",
+                                    "Chỉ chỉnh bản nháp. Tệp gốc không bị sửa.",
+                                ),
+                            ))
+                            .children(
+                                fields.fields[self.field_offset.min(end)..end]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, field)| {
+                                        let index = index + self.field_offset;
+                                        let selected = self.field == Some(index);
+                                        let b = Button::new(("field", index))
+                                            .small()
+                                            .label(format!(
+                                                "{} · {}",
+                                                friendly(field.key.field),
+                                                display_value(&field.value)
+                                            ))
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.field = Some(index);
+                                                this.preview = None;
+                                                if let Some(field) = this
+                                                    .inspection
+                                                    .as_ref()
+                                                    .and_then(|v| v.drafts.as_ref())
+                                                    .and_then(|fields| fields.fields.get(index))
+                                                {
+                                                    let value = display_value(&field.value);
+                                                    this.input.update(cx, |input, cx| {
+                                                        input.set_value(value, window, cx)
+                                                    });
+                                                }
+                                                cx.notify();
+                                            }));
+                                        if selected { b.primary() } else { b.ghost() }
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("field-prev")
+                                            .small()
+                                            .label("‹")
+                                            .disabled(self.field_offset == 0)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.field_offset =
+                                                    this.field_offset.saturating_sub(16);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("field-next")
+                                            .small()
+                                            .label("›")
+                                            .disabled(end >= fields.fields.len())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.field_offset += 16;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            );
+                    if self.field.is_some() {
+                        content = content
+                            .child(Input::new(&self.input).disabled(self.busy))
+                            .child(
+                                Button::new("preview")
+                                    .label(self.t("Preview change", "Xem trước thay đổi"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.preview_field(cx))),
+                            );
+                    }
+                    if let Some(preview) = self.preview.as_ref() {
+                        content = content
+                            .children(preview.changes.iter().map(|change| {
+                                property(
+                                    friendly(change.key.field),
+                                    format!(
+                                        "{} → {}",
+                                        display_value(&change.before),
+                                        display_value(&change.after)
+                                    ),
+                                    cx,
+                                )
+                            }))
+                            .child(
+                                Button::new("apply")
+                                    .primary()
+                                    .label(self.t("Apply to draft", "Áp dụng bản nháp"))
+                                    .disabled(self.busy || preview.changes.is_empty())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let (Some(id), Some(preview)) =
+                                            (this.id(), this.preview.as_ref())
+                                        {
+                                            this.start(
+                                                Request::Apply {
+                                                    id,
+                                                    token: preview.token.clone(),
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            );
+                    }
+                }
+            }
+        }
+        panel.child(content)
+    }
+    fn status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = if let Some(error) = &self.error {
+            error.clone()
+        } else if self.busy {
+            self.t("Working…", "Đang xử lý…").into()
+        } else if self.pending() {
+            self.t(
+                "Pending draft · original unchanged",
+                "Có bản nháp · tệp gốc không đổi",
+            )
+            .into()
+        } else {
+            self.t(
+                "Local only · Original save protected",
+                "Cục bộ · Tệp save gốc được bảo vệ",
+            )
+            .into()
+        };
+        let draft = self.selection.as_ref().and_then(|s| s.draft.as_ref());
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(if self.error.is_some() {
+                        cx.theme().danger
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(status),
+            )
+            .when(
+                self.busy && self.cancellable && self.cancel.is_some(),
+                |this| {
+                    this.child(
+                        Button::new("cancel")
+                            .small()
+                            .label(self.t("Cancel", "Hủy"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(cancel) = &this.cancel {
+                                    cancel.store(true, Ordering::Release);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                },
+            )
+            .when(self.editor(), |this| {
+                this.child(
+                    Button::new("undo")
+                        .small()
+                        .label(self.t("Undo", "Hoàn tác"))
+                        .disabled(self.busy || draft.is_none_or(|d| d.undo_count == 0))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.history(DraftAction::Undo, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("redo")
+                        .small()
+                        .label(self.t("Redo", "Làm lại"))
+                        .disabled(self.busy || draft.is_none_or(|d| d.redo_count == 0))
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.history(DraftAction::Redo, cx)),
+                        ),
+                )
+                .child(
+                    Button::new("discard")
+                        .small()
+                        .danger()
+                        .label(if self.confirm_discard {
+                            self.t("Confirm discard", "Xác nhận bỏ")
+                        } else {
+                            self.t("Discard drafts…", "Bỏ bản nháp…")
+                        })
+                        .disabled(self.busy || !self.pending())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.confirm_discard {
+                                this.history(DraftAction::Discard, cx);
+                            } else {
+                                this.confirm_discard = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+                .when(self.confirm_discard, |this| {
+                    this.child(
+                        Button::new("cancel-discard")
+                            .small()
+                            .label(self.t("Keep drafts", "Giữ bản nháp"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_discard = false;
+                                cx.notify();
+                            })),
+                    )
+                })
+            })
+    }
+}
+
+impl Render for AppView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .font_family("Be Vietnam Pro")
+            .flex()
+            .flex_col()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.toolbar(cx))
+            .child(if self.selection.is_none() {
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Open your football career", "Mở sự nghiệp bóng đá")),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "FM2013 · Local save · Read-only original",
+                                "FM2013 · Save cục bộ · Tệp gốc chỉ đọc",
+                            )),
+                    )
+                    .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.sidebar(cx))
+                    .child(if let Some(squad) = &self.squad {
+                        self.squad_planner(squad, cx).into_any_element()
+                    } else {
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .child(self.roster(cx))
+                            .child(self.inspector(cx))
+                            .into_any_element()
+                    })
+                    .into_any_element()
+            })
+            .child(self.status(cx))
+    }
+}
+
+fn friendly(key: &str) -> String {
+    let mut result = String::new();
+    for (i, c) in key.chars().enumerate() {
+        if c == '.' || c == '_' {
+            result.push(' ');
+            continue;
+        }
+        if c.is_ascii_uppercase() && i != 0 && !result.ends_with(' ') {
+            result.push(' ');
+        }
+        if i == 0 {
+            result.extend(c.to_uppercase());
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+const DARK_TIERS: [u32; 7] = [
+    0x8993A0, 0xB2BAC5, 0xC29B6A, 0xD9B34C, 0xF6DC63, 0x55CE8A, 0xFF9D42,
+];
+const LIGHT_TIERS: [u32; 7] = [
+    0x46525e, 0x606a74, 0x805522, 0x79600c, 0x6e5800, 0x17683b, 0xa64406,
+];
+#[derive(Default)]
+struct DetailRows {
+    name: String,
+    uid: String,
+    overview: Vec<PropertyRow>,
+    attributes: Vec<PropertyRow>,
+}
+struct PropertyRow {
+    label: String,
+    value: String,
+    tier: Option<usize>,
+}
+impl DetailRows {
+    fn from_inspection(inspection: &Inspection) -> Self {
+        let data = serde_json::to_value(&inspection.detail.detail).unwrap_or(Value::Null);
+        let record = &data["record"];
+        let identity = &record["identity"];
+        let mut result = Self {
+            name: identity["name"].as_str().unwrap_or("—").to_owned(),
+            uid: identity["uid"].to_string(),
+            ..Self::default()
+        };
+        if let Some(map) = record.as_object() {
+            for (key, value) in map {
+                if key == "identity" {
+                    continue;
+                }
+                let attribute = matches!(key.as_str(), "attributes" | "positions");
+                let rows = if attribute {
+                    &mut result.attributes
+                } else {
+                    &mut result.overview
+                };
+                collect_rows(key, value, rows, 0);
+            }
+        }
+        result
+    }
+}
+fn collect_rows(key: &str, value: &Value, rows: &mut Vec<PropertyRow>, depth: usize) {
+    if rows.len() >= 256 || depth > 5 {
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (child, value) in map {
+                collect_rows(&format!("{key}.{child}"), value, rows, depth + 1);
+            }
+        }
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                collect_rows(&format!("{key}.{}", index + 1), value, rows, depth + 1);
+            }
+        }
+        _ => {
+            let rating = key.starts_with("attributes.")
+                || key.starts_with("positions.")
+                || key.starts_with("private.hiddenPlaying.")
+                || key.starts_with("private.personality.")
+                || key == "leftFoot"
+                || key == "rightFoot";
+            let tier = if rating {
+                value.as_i64().and_then(|v| attribute_tier(v, false))
+            } else {
+                None
+            };
+            let value = match value {
+                Value::Null => "—".into(),
+                Value::String(value) => value.clone(),
+                _ => value.to_string(),
+            };
+            rows.push(PropertyRow {
+                label: friendly(key),
+                value,
+                tier,
+            });
+        }
+    }
+}
+fn property(label: String, value: String, cx: &App) -> impl IntoElement {
+    colored_property(label, value, None, cx)
+}
+fn colored_property(
+    label: String,
+    value: String,
+    color: Option<Hsla>,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_start()
+        .justify_between()
+        .gap_3()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .py_1()
+        .child(
+            div()
+                .flex_1()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color.unwrap_or(cx.theme().foreground))
+                .child(value),
+        )
+}
+
+pub(crate) fn run() {
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(|cx| {
+        gpui_kit::init(cx);
+        let fonts: Vec<std::borrow::Cow<'static, [u8]>> = vec![
+            include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/BeVietnamPro-Medium.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf").as_slice().into(),
+            include_bytes!("../assets/fonts/BeVietnamPro-Bold.ttf").as_slice().into(),
+        ];
+        if let Err(error) = cx.text_system().add_fonts(fonts) { eprintln!("Cannot register native UI fonts: {error}"); }
+        crate::theme::apply(true, cx);
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() { cx.quit(); }
+        }).detach();
+        if let Err(error) = gpui_kit::open_window(WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(860.)), cx))),
+            window_min_size: Some(size(px(1100.), px(640.))),
+            titlebar: Some(TitlebarOptions { title: Some("ManagerHub".into()), ..Default::default() }),
+            ..Default::default()
+        }, cx, |window, cx| {
+            let view = cx.new(|cx| AppView::new(window, cx));
+            let weak = view.downgrade();
+            window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| {
+                if this.pending() || this.busy { this.error = Some(this.t("Finish the current operation and resolve drafts before exiting.", "Hoàn tất thao tác và xử lý bản nháp trước khi thoát.").into()); cx.notify(); false } else {true}
+            }).unwrap_or(true));
+            view
+        }) { eprintln!("ManagerHub could not open its native window: {error}"); cx.quit(); }
+    });
+}

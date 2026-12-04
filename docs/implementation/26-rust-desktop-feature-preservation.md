@@ -1,6 +1,6 @@
 # ManagerHub — Rust-first Desktop Migration & Feature Preservation Contract
 
-**Ngày:** 30/11/2026
+**Ngày:** 30/11/2026 · Cập nhật renderer 04/12/2026
 
 **Vai trò:** Tech Lead / Architecture Reviewer
 
@@ -22,7 +22,7 @@
 
 - ManagerHub là Windows desktop application cài bằng installer EXE/MSI; mở được offline, không phải mở browser hay chạy web server Node/Express ngầm.
 - Rust là core: file I/O, parser/writer binary, session, storage, permission checks, validation, query/indexing và các engine nghiệp vụ/tính toán chuyển dần sang Rust có kiểm chứng parity.
-- Tauri 2 là native host. Giữ React + TypeScript và component hiện có cho renderer. Đây là **Rust-first**, không phải bắt buộc rewrite UI 100% Rust; không tự chuyển sang egui/iced hoặc framework khác. Renderer chỉ giữ DTO trang hiển thị và UI state nhỏ, không giữ bản sao toàn bộ database.
+- Chủ dự án chọn **GPUI Kit, UI native Rust** ngày 04/12/2026. Renderer chỉ giữ DTO trang hiển thị và UI state nhỏ, truy cập session Rust trực tiếp qua adapter typed, không WebView2/React/IPC trong target. Tauri/React tiếp tục làm baseline parity và đường lui tạm thời, không xóa trước khi xác nhận tương đương.
 - FM2013 là mục tiêu native hiện tại; đúng edition/build, không suy diễn FM26/FM27 thành FM2013.
 - Open local `.fm` → decode đúng một lần cho revision nguồn → một shared DB → tất cả module sử dụng cùng session → chỉnh sửa draft → Ctrl+S có xác nhận → backup + kiểm tra + thay thế file gốc nếu writer đạt chứng nhận. Save As, CSV/JSON/HTML/TSV vẫn còn theo đúng use case; không bắt buộc qua CSV hay download trình duyệt.
 - Toàn bộ 27 module, 7 phase product delivery, Editor/Realism, các tính năng FMRTE-grade hiện có và các tính năng ManagerHub nâng cao được giữ nguyên.
@@ -70,12 +70,14 @@ Nếu main mới hơn snapshot: fetch, xác định exact SHA, diff các chức 
 - Writer thử nghiệm giới hạn `13.3.3f359652`; production web chỉ preview; same-decoder readback không phải independent game readback. Đừng coi native direct save đã hoạt động.
 - Kiểm tra baseline mới trên máy Windows người dùng là bước D0, không được tái sử dụng receipt của SHA trước cho bản mới.
 
-## 3. Kiến trúc target: Rust-first / one canonical data owner
+## 3. Kiến trúc target: Rust-native / one canonical data owner
+
+Các chi tiết Tauri IPC/React phía dưới chỉ mô tả baseline và oracle trong giai đoạn chuyển đổi. Thay transport bằng adapter GPUI, không thay schema/domain hoặc các gate. Giữ nguyên toàn bộ ma trận 27 module. Xem [slice GPUI và bằng chứng](36-gpui-native-renderer.md).
 
 ```mermaid
 flowchart TD
-    UI[React renderer - paged DTO and UI state] --> IPC[Typed Tauri commands]
-    IPC --> S[Native Session Service]
+    UI[GPUI native renderer - paged DTO and UI state] --> ADAPTER[Typed native presentation adapter]
+    ADAPTER --> S[Native Session Service]
     S --> AD[Edition and capability adapter]
     AD --> FM[FM2013 read / certified write]
     S --> DB[Bounded indexed repository]
@@ -92,7 +94,8 @@ flowchart TD
 ```text
 ManagerHub/
   apps/
-    web/                         existing shared React/Vite UI
+    desktop-native/              GPUI Kit native renderer over Rust session
+    web/                         existing React/Vite parity baseline
     desktop/
       src-tauri/                 Tauri wrapper + native command routing + capability manifest
   crates/
@@ -122,7 +125,7 @@ Chỉ thêm crate/package khi boundary có implementation thật; có thể gi�
 | Base facts and current draft | Rust repository + edit transactions | bounded entity detail/visible page, edit input chưa submit |
 | Derived role score, optimizer, RCA, plans, diagnostics | Rust domain, chuyển theo parity gate | kết quả bounded, user controls |
 | User preferences, plan/scenario/shortlist, persistent history | Rust artifact storage, explicit opt-in | visible metadata, active editor state |
-| Navigation, focus, language, component state | Shared React UI | state nhỏ, không duplicate facts |
+| Navigation, focus, language, component state | GPUI presentation (React baseline) | state nhỏ, không duplicate facts |
 | Crypto/writer/temporary paths/backup | Native only | diff, capability and confirmation status |
 | Mode Redaction/permissions | Native projection boundary, UI secondary guard | only mode-authorized fields |
 
@@ -353,7 +356,7 @@ Next storage slice: start with bounded user-owned metadata/player exports and a 
 
 ## 10. UI / UX preservation contract
 
-No visual overhaul in migration scope. Maintain current ManagerHub visual identity; functional parity does not require exact reproduction of FMRTE's proprietary UI.
+No product-scope overhaul in migration; native renderer may replace component implementation while preserving identity and all task paths. Maintain current ManagerHub visual identity; functional parity does not require exact reproduction of FMRTE's proprietary UI.
 
 - All existing routes/workspaces/menus/entry points; global active save and managed club context visible from every workspace. Add native Open, Save Changes, Save As, Close, Recovery/Restore, Recent Files and keyboard shortcuts (Ctrl+O, Ctrl+S, Ctrl+Shift+S where appropriate). No requirement to attach .fm association if conflicts with game; optional safe association only.
 - Retain compact Classic record navigation, Quick Edit modal, field groups, Mass Edit/preset preview, concise Player CA/PA/RCA, no oversized standalone calculator. Preserve original focus and selected entity on close; meaningful empty/disabled states.
@@ -466,7 +469,7 @@ D0–D6 are **architecture migration gates**, orthogonal to the original seven p
 | Gate | Work packages | Required exit |
 |---|---|---|
 | D0 — Baseline + architecture decision | Update precise ADR and narrow conflicting repo instructions (do not create competing AGENTS); map 27 modules and test ID baseline; run Windows current app tests and performance baseline; establish Rust/Tauri toolchain | Exact-SHA source/remote sync, feature and test inventory, baseline report, approved resource metrics, no regression. No runtime changes claimed |
-| D1 — Native shell | Tauri config, offline UI rendering, native menus/dialog/status, secure capabilities, shared UI/transport adapter, installer smoke | App launches Windows without Node server, UI preserved VI/EN/theme, no broken route; open path plumbing safe; writer disabled |
+| D1 — Native shell | GPUI native offline UI rendering, native menus/dialog/status, direct typed session adapter, installer smoke; retain Tauri baseline | App launches Windows without Node server, UI preserved VI/EN/theme, no broken route; open path plumbing safe; writer disabled |
 | D2 — Native reader/session & queries | Port exact-build reader and shared schema, optional names and auth, bounded decode, one session, API paged queries, active context; source/projection, stale cancellation | Differential across fixtures + source hash unchanged; MH-01/02/05 read parity; all tabs share source with one decode and memory pass. No full DB IPC |
 | D3 — Domain engines + editing draft + data | Migrate repo/storage/legacy user data; port domain to Rust by dependency graph, editors & sparse history, role/RCA/development, allocator, suite optimizer/tactics/recruit/finance/matchday/AI/reports | All 27 module current behavior mapped and exercised; differential and native integration, artifacts preserved, no hidden fields leak, resource gate; old runtime code only removed after cutover |
 | D4 — Safe native writer candidate | Transaction, permission, journal, backup, reparse/semantic diff, native replace/recovery; synthetic fixtures and disposable copies only | Fault injection + structural validation, no unverified direct save writes, field capability matrix and independent validation plan |

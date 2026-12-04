@@ -86,3 +86,7 @@ For agents recognizing project-local `.agents/skills/` (including Codex), clone 
 Keep sources pinned. To update: inspect upstream diffs, security behavior and licenses, replace sources from a specific commit, update `skills-lock.json`, run file-integrity/skill-reference checks and commit together. **Do not run the old installer blindly over vendored files**: it may replace pinned copies. For local provider-specific Impeccable hooks or full upstream engines, follow official installation guidance separately.
 
 The correct project plan is [7-phase full delivery](../docs/implementation/01-full-delivery-plan.md); all functionality (not MVP) uses these installed skills as relevant.
+
+## Native GPUI renderer (owner decision 2026-12-04)
+
+For changes under `apps/desktop-native`, use the project save-safety, football-intelligence and data-UX conventions plus the pinned official [GPUI coding skill](https://github.com/longbridge/gpui-kit/tree/v0.12.0/skills/gpui-kit) and [design guides](https://github.com/longbridge/gpui-kit/tree/v0.12.0/skills/gpui-kit-design-guides). These are upstream references at the exact dependency release, not additional locally installed skills. React/GSAP/Taste browser-specific implementation instructions apply to the preserved web baseline only; preserve their relevant UX semantics in the native renderer, and do not add a JS browser or motion runtime for GPUI. Refer to [native acceptance evidence](../docs/implementation/36-gpui-native-renderer.md).

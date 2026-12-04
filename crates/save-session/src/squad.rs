@@ -31,6 +31,16 @@ pub struct SessionSquad {
     comparison: Comparison,
 }
 
+impl SessionSquad {
+    /// Bounded native presentation access; does not expose the underlying repository.
+    pub fn solutions(&self) -> &[Solution; 2] {
+        &self.solutions
+    }
+    pub fn roster_counts(&self) -> (usize, usize) {
+        (self.total, self.unknown_positions)
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RosterChoice {
