@@ -24,6 +24,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod club_planning;
 mod development;
 mod mass;
 mod presets;
@@ -186,6 +187,7 @@ struct AppView {
     squad: Option<Box<SessionSquad>>,
     squad_controls: squad::SquadControls,
     scout: scout::ScoutView,
+    planning: Option<club_planning::PlanningView>,
     mass: Option<mass::MassForm>,
     development: Option<development::DevelopmentView>,
     draft_page: Option<DraftPage>,
@@ -265,6 +267,7 @@ impl AppView {
             squad: None,
             squad_controls: squad::SquadControls::new(window, cx),
             scout: scout::ScoutView::default(),
+            planning: None,
             mass: None,
             development: None,
             draft_page: None,
@@ -428,6 +431,7 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::Selection(selection)) => {
+                self.planning = None;
                 let same_source = self
                     .selection
                     .as_ref()
@@ -510,6 +514,7 @@ impl AppView {
                 );
             }
             Ok(Response::Squad { plans, result }) => {
+                self.planning = None;
                 self.scout.visible = false;
                 if self.id().as_deref() == Some(result.id()) {
                     self.mass = None;
@@ -533,7 +538,15 @@ impl AppView {
                     self.squad_controls.accept_candidates(candidates, cx);
                 }
             }
+            Ok(Response::ClubPlanning(result)) => {
+                if self.id().as_deref() == Some(result.id())
+                    && let Some(view) = self.planning.as_mut()
+                {
+                    view.receive(result);
+                }
+            }
             Ok(Response::Scout(result)) => {
+                self.planning = None;
                 if self.id().as_deref() == Some(result.id()) {
                     self.mass = None;
                     self.draft_page = None;
@@ -586,6 +599,7 @@ impl AppView {
                 }
             }
             Ok(Response::Page(page)) => {
+                self.planning = None;
                 self.scout.visible = false;
                 self.mass = None;
                 self.draft_page = None;
@@ -638,6 +652,7 @@ impl AppView {
                 self.preview = result.preview;
             }
             Ok(Response::DraftPage(page)) => {
+                self.planning = None;
                 self.scout.visible = false;
                 self.mass = None;
                 self.squad = None;
@@ -645,6 +660,7 @@ impl AppView {
                 self.draft_page = Some(page);
             }
             Ok(Response::Closed) => {
+                self.planning = None;
                 self.scout = scout::ScoutView::default();
                 self.squad_controls.reset();
                 self.mass = None;
@@ -915,6 +931,7 @@ impl AppView {
                         this.browse_kind(kind, this.query.clone(), 0, cx);
                     }));
                 if self.kind == kind
+                    && self.planning.is_none()
                     && !self.scout.visible
                     && self.development.is_none()
                     && self.squad.is_none()
@@ -972,6 +989,25 @@ impl AppView {
                     .disabled(self.busy || self.selection.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.open_scout(cx)));
                 if self.scout.visible {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            })
+            .child({
+                let button = Button::new("club-planning")
+                    .label(self.t("Club Planning", "Kế hoạch CLB"))
+                    .disabled(
+                        self.busy
+                            || self
+                                .selection
+                                .as_ref()
+                                .is_none_or(|s| s.context.managed_club.is_none()),
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_club_planning(window, cx)),
+                    );
+                if self.planning.is_some() {
                     button.primary()
                 } else {
                     button.ghost()
@@ -1561,7 +1597,9 @@ impl Render for AppView {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar(cx))
-                    .child(if self.scout.visible {
+                    .child(if let Some(view) = &self.planning {
+                        self.club_planning_panel(view, cx).into_any_element()
+                    } else if self.scout.visible {
                         self.scout_panel(cx).into_any_element()
                     } else if let Some(view) = &self.development {
                         self.development_panel(view, cx).into_any_element()

@@ -267,3 +267,32 @@ full Rust core regression finished with 162 passing and two explicitly ignored
 Release resource probes. Installed Windows visual/interaction checks, whole
 process resource evidence, independent real careers and remaining D3–D6 gates
 remain open.
+
+## D3 follow-up — GPUI Club Planning (MH-13/14/19/21/22/23, 2026-12-05)
+
+A managed-club-only native workbench exposes the four existing Rust planning
+models with typed session responses, not JSON reconstruction or a second
+career index. Contract runway uses 15 rows per page, observed finance source
+level, explicit GBP units, 13/26/52/104/156-week flat wage horizons, known
+player wage subtotal versus complete total, missingness, expiry/loan status
+and direct canonical player inspection. Transfer scenarios support buy, sell,
+renew, loan out and keep, validated candidate search (24 maximum, 8 visible),
+bounded numeric fee/wage assumptions with blank distinct from zero, budget
+status and before/after XI assignments; no automatic transactions. Youth
+pipeline uses observed ages 16–23, two formations, ten-row paging, observed
+eligible role/coverage, incumbent gap and direct player profile/development
+navigation. Succession and strategy carry the current Squad Planner A/B
+constraints into the 1/3/5-year continuity model, with explicit age, optional
+wage maximum, role-fit goal, retention reasons, released pins, successor,
+future XI and wage missingness. No assumed growth, renewed contracts,
+negotiated fee, board reaction or hidden values. Revision/source/club changes
+close the workbench; Editor staged values are labeled. No new dependencies.
+
+Verification: 6/6 native adapter tests exercise each of the five typed
+requests, invalid offsets/forged candidates and immutable original bytes.
+2/2 dual-runtime differential tests cover 3,547 decoded cases (116 runway,
+607 search, 1,208 transfer, 692 youth, 924 continuity) and Editor-only staged
+finance/contract isolation. Linux and Windows MSVC-target all-target Clippy,
+format and diff checks pass. Installed Windows interaction/focus/DPI,
+independent real careers, portable planning artifacts, full application
+resource measurement and remaining D3–D6 gates stay open.

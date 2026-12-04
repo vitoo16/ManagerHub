@@ -21,7 +21,9 @@ mod staff_briefing;
 pub use matchday::{MatchdayRequest, PlanKey as MatchdayPlanKey, SessionMatchday};
 mod club_planning;
 mod club_strategy;
-pub use club_planning::{ClubPlanningRequest, SessionClubPlanning};
+pub use club_planning::{
+    CONTRACT_PAGE_SIZE, ClubPlanningRequest, PlanningData, SessionClubPlanning,
+};
 mod recruitment;
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};

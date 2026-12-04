@@ -89,6 +89,9 @@ impl SquadControls {
         self.result = None;
         self.page = 0;
     }
+    pub(super) fn plans(&self) -> &[Plan; 2] {
+        &self.plans
+    }
     pub(super) fn accept_plans(&mut self, plans: [Plan; 2]) {
         if self.plans[self.active].formation != plans[self.active].formation {
             self.slot = None;

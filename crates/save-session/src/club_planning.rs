@@ -13,7 +13,7 @@ use managerhub_domain::{
 use managerhub_fm_save::{Finance, FinanceType, PublicContract};
 use serde::{Deserialize, Serialize};
 
-const PAGE_SIZE: usize = 15;
+pub const CONTRACT_PAGE_SIZE: usize = 15;
 const SEARCH_LIMIT: usize = 24;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -51,58 +51,58 @@ pub enum ClubPlanningRequest {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContractRow {
-    uid: i32,
-    name: String,
-    age: Option<u16>,
-    position: String,
-    wage: Option<i64>,
-    expiry: Option<String>,
-    days_remaining: Option<i32>,
-    loaned_in: bool,
+    pub uid: i32,
+    pub name: String,
+    pub age: Option<u16>,
+    pub position: String,
+    pub wage: Option<i64>,
+    pub expiry: Option<String>,
+    pub days_remaining: Option<i32>,
+    pub loaned_in: bool,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Runway {
-    finance: Finance,
-    total: usize,
-    rows: Vec<ContractRow>,
+    pub finance: Finance,
+    pub total: usize,
+    pub rows: Vec<ContractRow>,
     #[serde(flatten)]
-    totals: ContractTotals,
-    total_player_wage: Option<i64>,
-    flat_wage_cost: Option<i64>,
+    pub totals: ContractTotals,
+    pub total_player_wage: Option<i64>,
+    pub flat_wage_cost: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferCandidate {
-    uid: i32,
-    display_name: String,
-    club_uid: Option<i32>,
-    club_name: Option<String>,
-    wage: Option<i64>,
-    is_loaned_in: bool,
+    pub uid: i32,
+    pub display_name: String,
+    pub club_uid: Option<i32>,
+    pub club_name: Option<String>,
+    pub wage: Option<i64>,
+    pub is_loaned_in: bool,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferLineup {
-    before: Solution,
-    after: Solution,
-    roster_before: usize,
-    roster_after: usize,
-    fit_delta: Option<f64>,
+    pub before: Solution,
+    pub after: Solution,
+    pub roster_before: usize,
+    pub roster_after: usize,
+    pub fit_delta: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct TransferResult {
-    financial: FinancialResult,
-    lineup: TransferLineup,
+    pub financial: FinancialResult,
+    pub lineup: TransferLineup,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum PlanningData {
+pub enum PlanningData {
     Runway(Runway),
     Search(Vec<TransferCandidate>),
     Transfer(Box<TransferResult>),
@@ -120,6 +120,17 @@ pub struct SessionClubPlanning {
     data: PlanningData,
 }
 
+impl SessionClubPlanning {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn request(&self) -> &ClubPlanningRequest {
+        &self.request
+    }
+    pub fn data(&self) -> &PlanningData {
+        &self.data
+    }
+}
 impl ActiveSelection {
     fn planning_draft(&self, kind: DraftEntity, uid: i32, field: &str) -> Option<&DraftValue> {
         if self.selection.context.mode != ReadMode::Editor || !self.selection.draft_pending {
@@ -173,7 +184,7 @@ impl ActiveSelection {
         offset: usize,
         weeks: u16,
     ) -> Result<Runway, SessionError> {
-        if !HORIZONS.contains(&weeks) || !offset.is_multiple_of(PAGE_SIZE) {
+        if !HORIZONS.contains(&weeks) || !offset.is_multiple_of(CONTRACT_PAGE_SIZE) {
             return Err(SessionError::InvalidQuery);
         }
         let finance = self
@@ -204,7 +215,7 @@ impl ActiveSelection {
         let rows = order
             .into_iter()
             .skip(offset)
-            .take(PAGE_SIZE)
+            .take(CONTRACT_PAGE_SIZE)
             .map(|(_, uid)| {
                 let contract = self
                     .planning_contract(uid)
