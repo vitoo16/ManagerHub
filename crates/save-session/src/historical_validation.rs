@@ -518,7 +518,72 @@ impl Summary {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct HistoricalPlayerRow {
+    pub native_id: u32,
+    pub name: Option<String>,
+    pub kind: String,
+    pub club: Option<String>,
+}
+#[derive(Debug)]
+pub struct HistoricalPlayerDetail {
+    pub row: HistoricalPlayerRow,
+    pub attributes: BTreeMap<String, Option<u8>>,
+    pub positions: BTreeMap<String, Option<u8>>,
+    pub age: Option<u16>,
+    pub nation: Option<String>,
+}
+pub(crate) struct IndexedPlayer {
+    pub row: HistoricalPlayerRow,
+    pub start: usize,
+    pub end: usize,
+}
+fn observation_name(v: &Value) -> Option<String> {
+    v["value"]
+        .as_object()
+        .and_then(|value| value.get("name"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+fn player_row(v: &Value) -> HistoricalPlayerRow {
+    HistoricalPlayerRow {
+        native_id: number(&v["nativeId"]) as u32,
+        name: v["name"]["value"].as_str().map(str::to_owned),
+        kind: v["nativeKind"].as_str().unwrap_or("").into(),
+        club: observation_name(&v["club"]),
+    }
+}
+pub(crate) fn player_detail(raw: &str) -> Result<HistoricalPlayerDetail, SessionError> {
+    let v = parse::<Strict>(raw)?.0;
+    let values = |key: &str| -> Result<BTreeMap<String, Option<u8>>, SessionError> {
+        Ok(v[key]
+            .as_object()
+            .ok_or(SessionError::InvalidQuery)?
+            .iter()
+            .map(|(k, v)| {
+                (
+                    k.clone(),
+                    (!v["value"].is_null()).then(|| number(&v["value"]) as u8),
+                )
+            })
+            .collect())
+    };
+    Ok(HistoricalPlayerDetail {
+        row: player_row(&v),
+        attributes: values("attributes")?,
+        positions: values("positions")?,
+        age: (!v["calendarAge"]["value"].is_null())
+            .then(|| number(&v["calendarAge"]["value"]) as u16),
+        nation: observation_name(&v["primaryNation"]),
+    })
+}
 pub(crate) fn validate(raw: &str) -> Result<Validated, SessionError> {
+    validate_indexed(raw, None)
+}
+pub(crate) fn validate_indexed(
+    raw: &str,
+    mut index: Option<&mut Vec<IndexedPlayer>>,
+) -> Result<Validated, SessionError> {
     if raw.is_empty() || raw.len() > MAX_PROJECTION_BYTES {
         return invalid();
     }
@@ -672,6 +737,15 @@ pub(crate) fn validate(raw: &str) -> Result<Validated, SessionError> {
         let n = number(&v["nativeId"]);
         if !player(&v, id, mode) || !ids.insert(n) {
             return invalid();
+        }
+        if let Some(index) = index.as_mut() {
+            // raw_player is a borrowed slice of raw, never a newly parsed allocation.
+            let start = raw_player.get().as_ptr() as usize - raw.as_ptr() as usize;
+            index.push(IndexedPlayer {
+                row: player_row(&v),
+                start,
+                end: start + raw_player.get().len(),
+            });
         }
         pair.update(n.to_le_bytes());
         pair.update([u8::from(v["nativeKind"] == "playerStaff")]);

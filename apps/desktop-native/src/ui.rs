@@ -30,6 +30,7 @@ use std::sync::{
 mod club_planning;
 mod development;
 mod file_dialog;
+mod historical_library;
 mod inspection_library;
 mod mass;
 mod matchday;
@@ -191,6 +192,7 @@ struct AppView {
     preference_request: bool,
     inspection_library: inspection_library::LibraryControls,
     player_library: player_library::PlayerLibraryControls,
+    historical_library: historical_library::HistoricalControls,
     kind: EntityKind,
     sort: IdentitySort,
     query: IdentityQuery,
@@ -277,6 +279,7 @@ impl AppView {
             preference_request: false,
             inspection_library: Default::default(),
             player_library: player_library::PlayerLibraryControls::new(window, cx),
+            historical_library: historical_library::HistoricalControls::new(window, cx),
             kind: EntityKind::Player,
             sort: IdentitySort::UidAsc,
             query: IdentityQuery::default(),
@@ -458,6 +461,17 @@ impl AppView {
         if self.busy {
             return;
         }
+        if matches!(
+            &request,
+            Request::HistoricalLibrary(crate::workspace::HistoricalAction::Read(_))
+        ) || !matches!(
+            &request,
+            Request::HistoricalLibrary(_)
+                | Request::ReadPreferences
+                | Request::WritePreferences { .. }
+        ) {
+            self.historical_library.view = None;
+        }
         self.preference_request = matches!(
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
@@ -465,7 +479,7 @@ impl AppView {
         if !self.preference_request
             && !matches!(
                 &request,
-                Request::Inspections(_) | Request::PlayerLibrary(_)
+                Request::Inspections(_) | Request::PlayerLibrary(_) | Request::HistoricalLibrary(_)
             )
         {
             self.clear_preview();
@@ -512,6 +526,8 @@ impl AppView {
             Ok(Response::Inspections(view)) => self.accept_inspections(view),
             Ok(Response::PlayerLibrary(view)) => self.accept_player_library(view),
             Ok(Response::PlayerLibraryClosed) => self.player_library.view = None,
+            Ok(Response::HistoricalLibrary(view)) => self.accept_historical_library(view),
+            Ok(Response::HistoricalClosed) => self.historical_library.view = None,
             Err(error) => {
                 self.restore_uid = None;
                 self.error = Some(self.language.error(error));
@@ -520,6 +536,7 @@ impl AppView {
             Ok(Response::Selection(selection)) => {
                 self.inspection_library = Default::default();
                 self.player_library.view = None;
+                self.historical_library.view = None;
                 self.planning = None;
                 self.matchday = None;
                 let same_source = self
@@ -780,6 +797,7 @@ impl AppView {
             Ok(Response::Closed) => {
                 self.inspection_library = Default::default();
                 self.player_library.view = None;
+                self.historical_library.view = None;
                 self.planning = None;
                 self.matchday = None;
                 self.scout = scout::ScoutView::default();
@@ -999,6 +1017,7 @@ impl AppView {
                             .label(
                                 if self.inspection_library.view.is_some()
                                     || self.player_library.view.is_some()
+                                    || self.historical_library.view.is_some()
                                 {
                                     self.t("Back", "Quay lại")
                                 } else {
@@ -1007,7 +1026,14 @@ impl AppView {
                             )
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if this.player_library.view.is_some() {
+                                if this.historical_library.view.is_some() {
+                                    this.start(
+                                        Request::HistoricalLibrary(
+                                            crate::workspace::HistoricalAction::Close,
+                                        ),
+                                        cx,
+                                    );
+                                } else if this.player_library.view.is_some() {
                                     this.start(
                                         Request::PlayerLibrary(
                                             crate::workspace::PlayerLibraryAction::Close,
@@ -1743,7 +1769,9 @@ impl Render for AppView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
-            .child(if let Some(view) = &self.player_library.view {
+            .child(if let Some(view) = &self.historical_library.view {
+                self.historical_library_panel(view, cx).into_any_element()
+            } else if let Some(view) = &self.player_library.view {
                 self.player_library_panel(view, cx).into_any_element()
             } else if let Some(view) = &self.inspection_library.view {
                 self.inspections_panel(view, cx).into_any_element()

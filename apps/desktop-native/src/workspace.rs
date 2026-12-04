@@ -1,6 +1,8 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 mod development_library;
+mod historical_library;
 mod inspection_library;
+pub(crate) use historical_library::{HistoricalAction, HistoricalView};
 mod player_library;
 pub(crate) use inspection_library::{InspectionAction, InspectionView};
 pub(crate) use player_library::{PlayerLibraryAction, PlayerLibraryView};
@@ -40,6 +42,7 @@ pub(crate) enum Request {
     ReadPreferences,
     Inspections(InspectionAction),
     PlayerLibrary(PlayerLibraryAction),
+    HistoricalLibrary(HistoricalAction),
     WritePreferences {
         expected: Option<managerhub_save_session::preferences::Preferences>,
         value: managerhub_save_session::preferences::Preferences,
@@ -184,6 +187,8 @@ pub(crate) enum Response {
     Inspections(Box<InspectionView>),
     PlayerLibrary(Box<PlayerLibraryView>),
     PlayerLibraryClosed,
+    HistoricalLibrary(Box<HistoricalView>),
+    HistoricalClosed,
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
@@ -227,6 +232,7 @@ pub(crate) enum Response {
 pub(crate) struct Workspace {
     session: SelectionSession,
     player_library: player_library::PlayerLibraryState,
+    historical_library: historical_library::HistoricalState,
     pending_inspection_archive: Option<inspection_library::PendingArchive>,
     #[cfg(test)]
     artifact_root: Option<PathBuf>,
@@ -282,7 +288,16 @@ impl Workspace {
         ) {
             self.player_library = Default::default();
         }
+        if !matches!(
+            &request,
+            Request::HistoricalLibrary(_)
+                | Request::ReadPreferences
+                | Request::WritePreferences { .. }
+        ) {
+            self.historical_library = Default::default();
+        }
         match request {
+            Request::HistoricalLibrary(action) => self.historical_library(action),
             Request::PlayerLibrary(action) => self.player_library(action),
             Request::Inspections(action) => Ok(Response::Inspections(Box::new(
                 self.inspection_library(action)?,
@@ -2454,6 +2469,388 @@ mod tests {
         ));
         assert!(!stale.exists());
         assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn historical_snapshots_adapter_is_mode_scoped_and_portable() {
+        use HistoricalAction as Action;
+        use managerhub_save_session::historical_library::{self as history, Mode};
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            Command::new("node")
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .arg("tests/native/generate-historical-library-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let private = dir.path().join("private");
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(private.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let run = |w: &mut Workspace, action| -> Result<Box<HistoricalView>, SessionError> {
+            let Response::HistoricalLibrary(view) =
+                w.execute(Request::HistoricalLibrary(action), &cancel)?
+            else {
+                panic!("expected history");
+            };
+            Ok(view)
+        };
+        let first = run(&mut workspace, Action::Read(Mode::Realism)).unwrap();
+        assert!(!first.snapshot.initialized && !first.exported);
+        let r = dir.path().join("realism-archive.json");
+        let e = dir.path().join("editor-archive.json");
+        assert!(
+            run(
+                &mut workspace,
+                Action::ReviewImport {
+                    mode: Mode::Realism,
+                    path: r.clone()
+                }
+            )
+            .is_err()
+        );
+        let initialized = run(
+            &mut workspace,
+            Action::Initialize {
+                expected: first.snapshot.token,
+            },
+        )
+        .unwrap();
+        assert!(initialized.snapshot.initialized);
+        let preview = run(
+            &mut workspace,
+            Action::ReviewImport {
+                mode: Mode::Realism,
+                path: r.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(preview.review.as_ref().unwrap().player_count, 2);
+        assert!(preview.snapshot.items.is_empty());
+        let cancelled = run(&mut workspace, Action::CancelImport).unwrap();
+        assert!(cancelled.review.is_none() && cancelled.snapshot.items.is_empty());
+        assert!(
+            run(
+                &mut workspace,
+                Action::ConfirmImport {
+                    expected: cancelled.snapshot.token
+                }
+            )
+            .is_err()
+        );
+        let preview = run(
+            &mut workspace,
+            Action::ReviewImport {
+                mode: Mode::Realism,
+                path: r.clone(),
+            },
+        )
+        .unwrap();
+        let restored = run(
+            &mut workspace,
+            Action::ConfirmImport {
+                expected: preview.snapshot.token,
+            },
+        )
+        .unwrap();
+        let id = restored.snapshot.items[0].id.clone();
+        let expected = restored.snapshot.token;
+        assert!(
+            run(
+                &mut workspace,
+                Action::ReviewImport {
+                    mode: Mode::Realism,
+                    path: r.clone()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(
+            run(
+                &mut workspace,
+                Action::Open {
+                    id: id.clone(),
+                    expected: expected.clone()
+                }
+            )
+            .unwrap()
+            .page
+            .unwrap()
+            .total,
+            2
+        );
+        assert_eq!(
+            run(
+                &mut workspace,
+                Action::Browse {
+                    id: id.clone(),
+                    query: "43".into(),
+                    offset: 0
+                }
+            )
+            .unwrap()
+            .page
+            .unwrap()
+            .rows[0]
+                .native_id,
+            43
+        );
+        assert_eq!(
+            run(
+                &mut workspace,
+                Action::Inspect {
+                    id: id.clone(),
+                    uid: 43
+                }
+            )
+            .unwrap()
+            .detail
+            .unwrap()
+            .attributes["passing"],
+            None
+        );
+        assert!(
+            run(&mut workspace, Action::CloseSnapshot)
+                .unwrap()
+                .page
+                .is_none()
+        );
+        let out = dir.path().join("export.json");
+        assert!(
+            run(
+                &mut workspace,
+                Action::Export {
+                    id: id.clone(),
+                    expected: expected.clone(),
+                    path: out.clone()
+                }
+            )
+            .unwrap()
+            .exported
+        );
+        assert_eq!(fs::read(&out).unwrap(), fs::read(&r).unwrap());
+        assert!(
+            run(
+                &mut workspace,
+                Action::Export {
+                    id: id.clone(),
+                    expected,
+                    path: out
+                }
+            )
+            .is_err()
+        );
+        let editor = run(&mut workspace, Action::Read(Mode::Editor)).unwrap();
+        assert_eq!(editor.mode, Mode::Editor);
+        assert!(
+            editor.snapshot.items.is_empty() && editor.page.is_none() && editor.detail.is_none()
+        );
+        run(
+            &mut workspace,
+            Action::Initialize {
+                expected: editor.snapshot.token,
+            },
+        )
+        .unwrap();
+        assert!(
+            run(
+                &mut workspace,
+                Action::ReviewImport {
+                    mode: Mode::Realism,
+                    path: r.clone()
+                }
+            )
+            .is_err()
+        );
+        let editor = run(
+            &mut workspace,
+            Action::ReviewImport {
+                mode: Mode::Editor,
+                path: e,
+            },
+        )
+        .unwrap();
+        let editor = run(
+            &mut workspace,
+            Action::ConfirmImport {
+                expected: editor.snapshot.token,
+            },
+        )
+        .unwrap();
+        run(
+            &mut workspace,
+            Action::Open {
+                id: id.clone(),
+                expected: editor.snapshot.token,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            run(
+                &mut workspace,
+                Action::Inspect {
+                    id: id.clone(),
+                    uid: 42
+                }
+            )
+            .unwrap()
+            .detail
+            .unwrap()
+            .attributes["passing"],
+            Some(15)
+        );
+        // Switching the active career to Realism closes and prohibits private history.
+        assert!(
+            Command::new("node")
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .arg("tests/native/generate-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = dir
+            .path()
+            .join("13.3.3f359652-plain.fm")
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let selected = selection(
+            workspace
+                .execute(Request::Open(path.clone()), &cancel)
+                .unwrap(),
+        );
+        assert_eq!(selected.context.mode, ReadMode::Realism);
+        assert!(matches!(
+            run(&mut workspace, Action::Read(Mode::Editor)),
+            Err(SessionError::InvalidQuery)
+        ));
+        let selected = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: selected.id,
+                        mode: ReadMode::Editor,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert_eq!(
+            run(&mut workspace, Action::Read(Mode::Editor))
+                .unwrap()
+                .snapshot
+                .items
+                .len(),
+            1
+        );
+        let selected = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: selected.id,
+                        mode: ReadMode::Realism,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::Inspect {
+                    id: id.clone(),
+                    uid: 42
+                }
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        workspace
+            .execute(Request::Close { id: selected.id }, &cancel)
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), original);
+        let realism = run(&mut workspace, Action::Read(Mode::Realism)).unwrap();
+        assert_eq!(realism.mode, Mode::Realism);
+        assert!(realism.detail.is_none() && realism.page.is_none());
+        run(
+            &mut workspace,
+            Action::Remove {
+                id,
+                expected: realism.snapshot.token,
+            },
+        )
+        .unwrap();
+        assert!(
+            run(&mut workspace, Action::Read(Mode::Editor))
+                .unwrap()
+                .snapshot
+                .items
+                .is_empty()
+        );
+        assert!(matches!(
+            workspace
+                .execute(Request::HistoricalLibrary(Action::Close), &cancel)
+                .unwrap(),
+            Response::HistoricalClosed
+        ));
+        assert!(workspace.session.selected().is_none());
+        assert!(!private.join("artifacts-v1").exists());
+        let store = private.join("historical-library-v1");
+        // A separate old migration plan must be explicitly finished.
+        let partial = dir.path().join("partial");
+        let old = partial.join("historical-library-v1");
+        let t = history::read(&old, Mode::Realism).unwrap().token;
+        let summary = history::read_archive_path(&r, Mode::Realism)
+            .unwrap()
+            .summary;
+        history::control(
+            &old,
+            &t,
+            Mode::Realism,
+            history::Control::Begin {
+                summaries: vec![summary],
+            },
+        )
+        .unwrap();
+        let mut previous = Workspace {
+            artifact_root: Some(partial.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let pending = run(&mut previous, Action::Read(Mode::Realism)).unwrap();
+        assert_eq!(pending.snapshot.pending.len(), 1);
+        assert!(
+            run(
+                &mut previous,
+                Action::ReviewImport {
+                    mode: Mode::Realism,
+                    path: r
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                &mut previous,
+                Action::FinishPartial {
+                    expected: pending.snapshot.token
+                }
+            )
+            .unwrap()
+            .snapshot
+            .pending
+            .is_empty()
+        );
+        assert!(
+            history::read(&store, Mode::Realism)
+                .unwrap()
+                .items
+                .is_empty()
+        );
     }
 
     #[test]
