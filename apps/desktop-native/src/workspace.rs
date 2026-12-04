@@ -4,9 +4,10 @@ use managerhub_domain::{
     squad::{Formation, Plan},
 };
 use managerhub_save_session::{
-    DraftAction, DraftEntity, DraftFields, DraftInput, DraftPreview, EntityKind, IdentityQuery,
-    ReadMode, Selection, SelectionSession, SessionAbilityBudget, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionRoleFits, SessionSquad, open_language_path, open_selected_path,
+    BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPreview,
+    EntityKind, IdentityQuery, ReadMode, Selection, SelectionSession, SessionAbilityBudget,
+    SessionEntityDetail, SessionError, SessionIdentityPage, SessionRoleFits, SessionSquad,
+    open_language_path, open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -47,6 +48,12 @@ pub(crate) enum Request {
         id: String,
         input: DraftInput,
     },
+    Preset {
+        id: String,
+        kind: DraftEntity,
+        uid: i32,
+        preset: String,
+    },
     Apply {
         id: String,
         token: String,
@@ -73,6 +80,10 @@ pub(crate) enum Response {
     Squad(Box<SessionSquad>),
     Inspection(Box<Inspection>),
     Preview(DraftPreview),
+    Preset {
+        preset: String,
+        result: Box<BatchPreview>,
+    },
     Closed,
 }
 
@@ -189,6 +200,25 @@ impl Workspace {
             Request::Preview { id, input } => Ok(Response::Preview(
                 self.session.preview_draft(&id, vec![input])?,
             )),
+            Request::Preset {
+                id,
+                kind,
+                uid,
+                preset,
+            } => {
+                let result = self.session.preview_batch_draft(
+                    &id,
+                    BatchRequest::Preset {
+                        kind,
+                        uid,
+                        preset: preset.clone(),
+                    },
+                )?;
+                Ok(Response::Preset {
+                    preset,
+                    result: Box::new(result),
+                })
+            }
             Request::Apply { id, token } => Ok(Response::Selection(Box::new(
                 self.session.apply_draft(&id, &token)?.clone(),
             ))),
@@ -339,6 +369,18 @@ mod tests {
             }
         }
         let uid = player.unwrap();
+        assert!(matches!(
+            workspace.execute(
+                Request::Preset {
+                    id: opened.id.clone(),
+                    kind: DraftEntity::Player,
+                    uid,
+                    preset: "inspire_morale".into()
+                },
+                &cancel
+            ),
+            Err(SessionError::EditorRequired)
+        ));
         let language_path = dir.path().join("language.dat").canonicalize().unwrap();
         let language_bytes = fs::read(&language_path).unwrap();
         let attached = selection(
@@ -549,6 +591,170 @@ mod tests {
                 .execute(
                     Request::History {
                         id: editor.id.clone(),
+                        action: DraftAction::Discard,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        // All presets share the core's permission, validation and transaction path.
+        assert!(matches!(
+            workspace.execute(
+                Request::Preset {
+                    id: discarded.id.clone(),
+                    kind: DraftEntity::Player,
+                    uid,
+                    preset: "boost_finances_facilities".into(),
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        let Response::Preset { preset, result } = workspace
+            .execute(
+                Request::Preset {
+                    id: discarded.id.clone(),
+                    kind: DraftEntity::Player,
+                    uid,
+                    preset: "inspire_morale".into(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected preset preview");
+        };
+        assert_eq!(preset, "inspire_morale");
+        assert_eq!(result.counts.matched, 1);
+        assert_eq!(result.counts.changed, 1);
+        let player_preview = result.preview.unwrap();
+        assert!(
+            player_preview
+                .changes
+                .iter()
+                .all(|change| change.key.uid == uid
+                    && change.key.kind == DraftEntity::Player
+                    && change.before != change.after)
+        );
+        assert!(!workspace.session.has_pending_drafts());
+
+        let club_uid = club.unwrap();
+        let Response::Preset { result, .. } = workspace
+            .execute(
+                Request::Preset {
+                    id: discarded.id.clone(),
+                    kind: DraftEntity::Club,
+                    uid: club_uid,
+                    preset: "boost_finances_facilities".into(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected club preset preview");
+        };
+        assert_eq!(result.counts.matched, 1);
+        let club_preview = result.preview.unwrap();
+        assert!(
+            club_preview
+                .changes
+                .iter()
+                .all(|change| change.key.uid == club_uid && change.key.kind == DraftEntity::Club)
+        );
+        assert!(matches!(
+            workspace.execute(
+                Request::Apply {
+                    id: discarded.id.clone(),
+                    token: player_preview.token
+                },
+                &cancel
+            ),
+            Err(SessionError::StalePreview)
+        ));
+        let Response::Preset { result, .. } = workspace
+            .execute(
+                Request::Preset {
+                    id: discarded.id.clone(),
+                    kind: DraftEntity::Club,
+                    uid: club_uid,
+                    preset: "inspire_team".into(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected squad preset preview");
+        };
+        assert_eq!(result.counts.matched, squad.roster_counts().0);
+        assert_eq!(
+            result.counts.matched,
+            result.counts.changed + result.counts.unchanged + result.counts.unavailable
+        );
+        let squad_preview = result.preview.unwrap();
+        assert!(
+            squad_preview.changes.iter().all(
+                |change| change.key.kind == DraftEntity::Player && change.key.field == "morale"
+            )
+        );
+        assert!(!workspace.session.has_pending_drafts());
+        let applied = selection(
+            workspace
+                .execute(
+                    Request::Apply {
+                        id: discarded.id.clone(),
+                        token: squad_preview.token,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(applied.draft_pending);
+        assert_eq!(applied.draft.as_ref().unwrap().undo_count, 1);
+        let undone = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: applied.id.clone(),
+                        action: DraftAction::Undo,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert_eq!(undone.draft.as_ref().unwrap().changed_fields, 0);
+        let redone = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: undone.id.clone(),
+                        action: DraftAction::Redo,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(redone.draft.as_ref().unwrap().changed_fields > 0);
+        let Response::Preset { result, .. } = workspace
+            .execute(
+                Request::Preset {
+                    id: redone.id.clone(),
+                    kind: DraftEntity::Club,
+                    uid: club_uid,
+                    preset: "inspire_team".into(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected no-op squad preset");
+        };
+        assert_eq!(result.counts.changed, 0);
+        assert!(result.preview.is_none());
+        let discarded = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: redone.id.clone(),
                         action: DraftAction::Discard,
                     },
                     &cancel,
