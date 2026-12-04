@@ -117,6 +117,10 @@ pub struct SourceSummary {
     pub file_name: String,
     pub size: u64,
     pub sha256: String,
+    #[serde(skip)]
+    inspection_signature: String,
+    #[serde(skip)]
+    inspection_modified_ms: Option<u64>,
     pub compressed: bool,
     pub member_count: usize,
     pub summary: Option<SaveSummary>,
@@ -678,6 +682,24 @@ pub fn open_selected_path_with_identity(
     if expected_sha256.is_some_and(|expected| expected != sha256) {
         return Err(SessionError::SourceMismatch);
     }
+    // Capture only the original header and modification time from the verified
+    // open handle. Historical metadata will never reopen or decode the source.
+    file.seek(SeekFrom::Start(0))?;
+    let mut prefix = [0u8; 16];
+    if size < 16 {
+        return Err(DecodeError::CorruptDirectory.into());
+    }
+    file.read_exact(&mut prefix)?;
+    let inspection_signature = prefix
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let inspection_modified_ms = initial
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok());
     let archive = Archive::read(&mut file, size)?;
     check_cancel(cancel)?;
     let summary = archive
@@ -728,6 +750,8 @@ pub fn open_selected_path_with_identity(
             .to_owned(),
         size,
         sha256,
+        inspection_signature,
+        inspection_modified_ms,
         compressed: archive.compressed(),
         member_count: archive.members().len(),
         summary,
