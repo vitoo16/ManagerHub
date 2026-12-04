@@ -67,6 +67,7 @@ async function host(page: Page, options: {saved: unknown; legacy?: boolean; fail
       transformCallback:()=>1, invoke:async(command:string,args:object={})=>{
         if (command === 'read_native_player_library') return {token:'0'.repeat(64),items:[],pending:[]};
         if (command === 'read_native_inspections') return {token:'0'.repeat(64),records:[]};
+        if (command === 'native_recovery_status' || command === 'refresh_native_recovery') return {state:'not_initialized'};
         if(command === 'selected_save') return null;
         if(command === 'plugin:event|listen') return 1;
         if(command === 'plugin:event|unlisten') return;

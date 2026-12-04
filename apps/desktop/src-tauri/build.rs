@@ -8,6 +8,8 @@ fn main() {
             "finish_native_export",
             "abort_native_export",
             "selected_save",
+            "native_recovery_status",
+            "refresh_native_recovery",
             "read_native_preferences",
             "write_native_preferences",
             "read_native_inspections",

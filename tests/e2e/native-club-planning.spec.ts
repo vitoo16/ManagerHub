@@ -105,6 +105,7 @@ test('native club planning shares read-only session, rejects stale transfer resu
         if (command === 'write_native_preferences') return args.value;
         if (command === 'read_native_player_library') return {token:'0'.repeat(64),items:[],pending:[]};
         if (command === 'read_native_inspections') return {token:'0'.repeat(64),records:[]};
+        if (command === 'native_recovery_status' || command === 'refresh_native_recovery') return {state:'not_initialized'};
         if (command === 'selected_save')return selected;
         if(command==='plugin:event|listen')return 1;
         if(command==='plugin:event|unlisten'||command==='cancel_selection')return;
