@@ -1,5 +1,7 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 mod development_library;
+mod inspection_library;
+pub(crate) use inspection_library::{InspectionAction, InspectionView};
 mod scout_library;
 mod squad_library;
 pub(crate) use scout_library::{ScoutLibraryAction, ScoutLibraryView};
@@ -34,6 +36,7 @@ pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 
 pub(crate) enum Request {
     ReadPreferences,
+    Inspections(InspectionAction),
     WritePreferences {
         expected: Option<managerhub_save_session::preferences::Preferences>,
         value: managerhub_save_session::preferences::Preferences,
@@ -175,6 +178,7 @@ pub(crate) struct Inspection {
 }
 
 pub(crate) enum Response {
+    Inspections(Box<InspectionView>),
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
@@ -217,6 +221,7 @@ pub(crate) enum Response {
 #[derive(Default)]
 pub(crate) struct Workspace {
     session: SelectionSession,
+    pending_inspection_archive: Option<inspection_library::PendingArchive>,
     #[cfg(test)]
     artifact_root: Option<PathBuf>,
 }
@@ -266,6 +271,9 @@ impl Workspace {
             return Err(SessionError::Cancelled);
         }
         match request {
+            Request::Inspections(action) => Ok(Response::Inspections(Box::new(
+                self.inspection_library(action)?,
+            ))),
             Request::ReadPreferences => Ok(Response::Preferences(
                 managerhub_save_session::preferences::read(&self.preferences_root()?)?,
             )),
@@ -2415,6 +2423,207 @@ mod tests {
         ));
         assert!(!stale.exists());
         assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn inspection_library_native_roundtrip_is_historical_and_add_only() {
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(
+            Command::new("node")
+                .current_dir(root)
+                .arg("tests/native/generate-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = dir
+            .path()
+            .join("matchday-boundaries.fm")
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let private = dir.path().join("private");
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(private.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let run = |w: &mut Workspace, action| -> Result<Box<InspectionView>, SessionError> {
+            let Response::Inspections(view) = w.execute(Request::Inspections(action), &cancel)?
+            else {
+                panic!("expected inspections");
+            };
+            Ok(view)
+        };
+        let empty = run(&mut workspace, InspectionAction::Read).unwrap();
+        assert!(empty.token.is_none());
+        assert!(empty.records.is_empty());
+        let selected = selection(
+            workspace
+                .execute(Request::Open(path.clone()), &cancel)
+                .unwrap(),
+        );
+        let saved = run(
+            &mut workspace,
+            InspectionAction::Save {
+                id: selected.id.clone(),
+                expected: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.records.len(), 1);
+        assert_eq!(
+            saved.records[0].sha256.as_deref(),
+            Some(selected.source.sha256.as_str())
+        );
+        assert_eq!(saved.records[0].size, original.len() as u64);
+        assert_eq!(
+            saved.records[0].signature,
+            original[..16]
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let expected = saved.token.clone().unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                InspectionAction::Save {
+                    id: selected.id.clone(),
+                    expected: None
+                }
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(
+                &mut workspace,
+                InspectionAction::Save {
+                    id: "stale".into(),
+                    expected: Some(expected.clone())
+                }
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        let archive = dir.path().join("inspections.json");
+        assert!(
+            run(
+                &mut workspace,
+                InspectionAction::Export {
+                    path: archive.clone(),
+                    expected: expected.clone()
+                }
+            )
+            .unwrap()
+            .exported
+        );
+        let raw = fs::read_to_string(&archive).unwrap();
+        assert!(!raw.contains(&path.to_string_lossy().to_string()));
+        assert!(
+            run(
+                &mut workspace,
+                InspectionAction::Export {
+                    path: archive.clone(),
+                    expected: expected.clone()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read_to_string(&archive).unwrap(), raw);
+        let review = run(
+            &mut workspace,
+            InspectionAction::ReviewImport {
+                path: archive.clone(),
+            },
+        )
+        .unwrap()
+        .review
+        .unwrap();
+        assert_eq!((review.added, review.duplicates), (0, 1));
+        run(&mut workspace, InspectionAction::CancelImport).unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                InspectionAction::ConfirmImport {
+                    expected: Some(expected.clone())
+                }
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        let removed = run(
+            &mut workspace,
+            InspectionAction::Remove {
+                id: saved.records[0].id.clone(),
+                expected: expected.clone(),
+            },
+        )
+        .unwrap();
+        assert!(removed.records.is_empty());
+        assert!(matches!(
+            run(
+                &mut workspace,
+                InspectionAction::Remove {
+                    id: saved.records[0].id.clone(),
+                    expected
+                }
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        workspace
+            .execute(
+                Request::Close {
+                    id: selected.id.clone(),
+                },
+                &cancel,
+            )
+            .unwrap();
+        let review = run(
+            &mut workspace,
+            InspectionAction::ReviewImport {
+                path: archive.clone(),
+            },
+        )
+        .unwrap()
+        .review
+        .unwrap();
+        assert_eq!((review.added, review.duplicates), (1, 0));
+        assert!(
+            run(
+                &mut workspace,
+                InspectionAction::ConfirmImport {
+                    expected: removed.token.clone()
+                }
+            )
+            .unwrap()
+            .records
+            .len()
+                == 1
+        );
+        assert!(workspace.session.selected().is_none());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(
+            run(&mut workspace, InspectionAction::Read)
+                .unwrap()
+                .review
+                .is_none()
+        );
+        let corrupt = dir.path().join("corrupt.json");
+        fs::write(
+            &corrupt,
+            raw.replace("matchday-boundaries.fm", "changed.fm"),
+        )
+        .unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                InspectionAction::ReviewImport { path: corrupt }
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
     }
 
     #[test]

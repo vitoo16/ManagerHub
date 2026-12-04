@@ -119,6 +119,191 @@ pub struct Snapshot {
     pub records: Vec<Inspection>,
 }
 
+/// Compact renderer-safe historical metadata. No source paths, archive directory
+/// payloads or claim that the original still exists.
+#[derive(Debug, Clone)]
+pub struct InspectionSummary {
+    pub id: String,
+    pub name: String,
+    pub imported_at: String,
+    pub size: u64,
+    pub edition: Option<String>,
+    pub build: Option<String>,
+    pub support: &'static str,
+    pub signature: String,
+    pub sha256: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+impl Snapshot {
+    pub fn summaries(&self) -> Vec<InspectionSummary> {
+        self.records
+            .iter()
+            .map(|r| InspectionSummary {
+                id: r.id.clone(),
+                name: r.name.clone(),
+                imported_at: r.imported_at.clone(),
+                size: r.size,
+                edition: r.edition.clone(),
+                build: r.build.clone(),
+                support: match r.support {
+                    Support::Decoded => "decoded",
+                    Support::SignatureOnly => "signature_only",
+                    Support::Unrecognized => "unrecognized",
+                },
+                signature: r.signature.clone(),
+                sha256: r.sha256.clone(),
+                warnings: r.warnings.clone(),
+            })
+            .collect()
+    }
+
+    /// Exact versioned archive carrying the canonical records digest.
+    pub fn archive(&self) -> Result<String, SessionError> {
+        let records =
+            serde_json::to_string(&self.records).map_err(|_| SessionError::InvalidQuery)?;
+        if records.len() > MAX_CATALOG_BYTES {
+            return Err(SessionError::StorageLimit);
+        }
+        Ok(format!(
+            r#"{{"schema":"{ARCHIVE_SCHEMA}","records":{records},"sha256":"{}"}}"#,
+            digest(&records)
+        ))
+    }
+}
+
+impl crate::SelectionSession {
+    /// Persist the metadata observed at the original verified decode. No new I/O
+    /// against the career; current draft contents and location are not exported.
+    pub fn save_inspection(
+        &self,
+        id: &str,
+        root: &Path,
+        expected: Option<&str>,
+        imported_at: String,
+    ) -> Result<Snapshot, SessionError> {
+        let selected = self
+            .selected()
+            .filter(|s| s.id == id)
+            .ok_or(SessionError::StaleSelection)?;
+        let source = &selected.source;
+        let build = source
+            .summary
+            .as_ref()
+            .map(|s| s.game_version.clone())
+            .unwrap_or_default();
+        let mut warnings = vec![
+            "Historical metadata from a provisional native decode; not current file verification."
+                .to_owned(),
+        ];
+        if build.is_empty() {
+            warnings.push("Game version was not observed.".into());
+        }
+        let record = Inspection {
+            id: source.sha256.clone(),
+            name: source.file_name.clone(),
+            imported_at,
+            last_modified: source
+                .inspection_modified_ms
+                .ok_or(SessionError::InvalidQuery)?,
+            size: source.size,
+            sha256: Some(source.sha256.clone()),
+            signature: source.inspection_signature.clone(),
+            detected_family: signature_family(&source.inspection_signature)?,
+            edition: Some("FM2013".into()),
+            build: Some(build),
+            support: Support::Decoded,
+            inspection_status: Status::Inspected,
+            warnings,
+            archive_index: None,
+        };
+        let raw = serde_json::to_string(&serde_json::json!({"kind":"save","record": record}))
+            .map_err(|_| SessionError::InvalidQuery)?;
+        change(root, expected, &raw)
+    }
+}
+
+pub fn remove(root: &Path, expected: &str, id: &str) -> Result<Snapshot, SessionError> {
+    change(
+        root,
+        Some(expected),
+        &serde_json::json!({"kind":"remove","id": id}).to_string(),
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ArchiveReview {
+    pub added: usize,
+    pub duplicates: usize,
+}
+
+pub fn review_archive(
+    raw: &str,
+    current: Option<&Snapshot>,
+) -> Result<ArchiveReview, SessionError> {
+    if raw.len() > MAX_CATALOG_BYTES + 256 {
+        return Err(SessionError::StorageLimit);
+    }
+    let archive: InspectionArchive =
+        serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+    let records = archive.records()?;
+    let existing = current.map_or(&[][..], |s| s.records.as_slice());
+    let mut review = ArchiveReview {
+        added: 0,
+        duplicates: 0,
+    };
+    for record in &records {
+        match existing.iter().find(|r| r.id == record.id) {
+            Some(old) if old != record => return Err(SessionError::StorageConflict),
+            Some(_) => review.duplicates += 1,
+            None => review.added += 1,
+        }
+    }
+    if existing.len() + review.added > MAX_RECORDS {
+        return Err(SessionError::StorageLimit);
+    }
+    Ok(review)
+}
+
+pub fn import_archive(
+    root: &Path,
+    expected: Option<&str>,
+    raw: &str,
+) -> Result<Snapshot, SessionError> {
+    let current = read(root)?;
+    if current.as_ref().map(|s| s.token.as_str()) != expected {
+        return Err(SessionError::StorageConflict);
+    }
+    review_archive(raw, current.as_ref())?;
+    change(
+        root,
+        expected,
+        &format!(r#"{{"kind":"import","archive":{raw}}}"#),
+    )
+}
+
+/// Bounded read through an explicit native picker. No relative, linked or
+/// non-JSON paths; verify the file was unchanged over the read.
+pub fn read_archive_path(path: &Path) -> Result<String, SessionError> {
+    use std::io::Read;
+    let canonical = crate::validate_path(path, "json")?;
+    let mut file = crate::open_readonly(&canonical)?;
+    let initial = file.metadata()?;
+    let limit = MAX_CATALOG_BYTES + 256;
+    if initial.len() == 0 || initial.len() > limit as u64 {
+        return Err(SessionError::StorageLimit);
+    }
+    let mut raw = String::new();
+    (&mut file)
+        .take(limit as u64 + 1)
+        .read_to_string(&mut raw)?;
+    crate::verify_unchanged(path, &canonical, "json", &file, &initial)?;
+    if raw.len() > limit {
+        return Err(SessionError::StorageLimit);
+    }
+    Ok(raw)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InspectionArchive {

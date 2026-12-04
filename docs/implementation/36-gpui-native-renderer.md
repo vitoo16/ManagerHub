@@ -392,3 +392,37 @@ including restart with a fresh workspace, malformed/CAS rejection and no
 save selection. Linux and Windows MSVC-target all-target Clippy, format
 and diff checks pass. Physical Windows theme switching/focus/DPI remains
 untested; no module acceptance promotion.
+
+## D3 follow-up — GPUI Save Library and portable inspection archive (MH-01/27, 2026-12-05)
+
+An app-global native Save Library is available with or without an active
+career. It uses the existing Tauri-compatible `library-v1` catalogue and
+renders ten compact summaries per page with explicit details and confirmed
+metadata removal. A user-initiated save captures the already-observed
+fingerprint, filename, size, original header and modification timestamp from
+the exact selected decode, not a fresh decode or an original file copy.
+The additional source header evidence remains internal to Rust (not added
+to the existing serialized source DTO). No source paths, draft values or
+career records are generated into inspection metadata; historical evidence
+does not establish present file validity.
+
+The explicit native JSON picker exports the versioned inspection archive
+using the existing staged bounded add-only file service. Import reads only
+a bounded regular local JSON file, checks the exact schema and record SHA-256,
+reviews new/identical records, refuses conflicting IDs and quota breaches,
+and applies only on explicit confirmation with the matching catalogue
+token under the existing cross-process lock. Cancel never publishes.
+The archive review retains at most one bounded pending archive; does not
+change the active session. Existing browser IndexedDB needs an explicit
+archive export rather than silent migration.
+
+Verification: 10/10 native adapter tests, including native decoded metadata,
+exact header and byte provenance, export no-clobber, cancel, duplicate,
+stale token, archive tampering, delete/reimport without a selected save
+and original equality; six core inspection library tests pass. The
+updated Rust/TypeScript archive integration oracle validates both import
+and native-generated export, including Unicode and checksum; read-only
+selection regression passes. Linux and Windows MSVC-target strict Clippy,
+format and diff checks pass. Installed Windows picker/interaction checks,
+real-career validation and the remaining D3–D6 gates remain open. No
+acceptance promotion.

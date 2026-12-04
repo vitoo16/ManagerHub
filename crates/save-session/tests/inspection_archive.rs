@@ -19,13 +19,19 @@ fn browser_archive_is_accepted_by_native_store_and_roundtrips() {
     run("generate");
     let archive = fs::read_to_string(root.join("archive.json")).unwrap();
     let store = root.join("native");
-    let raw = format!(r#"{{"kind":"import","archive":{archive}}}"#);
-    let saved = inspection_library::change(&store, None, &raw).unwrap();
+    let preview = inspection_library::review_archive(&archive, None).unwrap();
+    assert_eq!((preview.added, preview.duplicates), (2, 0));
+    let saved = inspection_library::import_archive(&store, None, &archive).unwrap();
     let reopened = inspection_library::read(&store).unwrap().unwrap();
     assert_eq!(reopened.token, saved.token);
     fs::write(
         root.join("snapshot.json"),
         serde_json::to_vec(&reopened).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("native-archive.json"),
+        reopened.archive().unwrap(),
     )
     .unwrap();
     run("verify");

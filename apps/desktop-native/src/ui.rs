@@ -29,6 +29,7 @@ use std::sync::{
 
 mod club_planning;
 mod development;
+mod inspection_library;
 mod mass;
 mod matchday;
 mod presets;
@@ -186,6 +187,7 @@ struct AppView {
     dark: bool,
     preferences: Option<Option<Preferences>>,
     preference_request: bool,
+    inspection_library: inspection_library::LibraryControls,
     kind: EntityKind,
     sort: IdentitySort,
     query: IdentityQuery,
@@ -270,6 +272,7 @@ impl AppView {
             dark: true,
             preferences: None,
             preference_request: false,
+            inspection_library: Default::default(),
             kind: EntityKind::Player,
             sort: IdentitySort::UidAsc,
             query: IdentityQuery::default(),
@@ -455,7 +458,7 @@ impl AppView {
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
         );
-        if !self.preference_request {
+        if !self.preference_request && !matches!(&request, Request::Inspections(_)) {
             self.clear_preview();
         }
         let workspace = self.workspace.clone();
@@ -497,12 +500,14 @@ impl AppView {
                 ));
             }
             Ok(Response::Preferences(value)) => self.accept_preferences(value, cx),
+            Ok(Response::Inspections(view)) => self.accept_inspections(view),
             Err(error) => {
                 self.restore_uid = None;
                 self.error = Some(self.language.error(error));
                 self.clear_preview();
             }
             Ok(Response::Selection(selection)) => {
+                self.inspection_library = Default::default();
                 self.planning = None;
                 self.matchday = None;
                 let same_source = self
@@ -761,6 +766,7 @@ impl AppView {
                 self.draft_page = Some(page);
             }
             Ok(Response::Closed) => {
+                self.inspection_library = Default::default();
                 self.planning = None;
                 self.matchday = None;
                 self.scout = scout::ScoutView::default();
@@ -972,6 +978,28 @@ impl AppView {
                                         ReadMode::Editor
                                     };
                                     this.start(Request::Mode { id, mode }, cx);
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("save-library")
+                            .label(if self.inspection_library.view.is_some() {
+                                self.t("Back", "Quay lại")
+                            } else {
+                                self.t("Library", "Thư viện")
+                            })
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.inspection_library.view.is_some() {
+                                    this.inspection_library = Default::default();
+                                    cx.notify();
+                                } else {
+                                    this.start(
+                                        Request::Inspections(
+                                            crate::workspace::InspectionAction::Read,
+                                        ),
+                                        cx,
+                                    );
                                 }
                             })),
                     )
@@ -1691,7 +1719,9 @@ impl Render for AppView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
-            .child(if self.selection.is_none() {
+            .child(if let Some(view) = &self.inspection_library.view {
+                self.inspections_panel(view, cx).into_any_element()
+            } else if self.selection.is_none() {
                 div()
                     .flex_1()
                     .flex()
