@@ -14,6 +14,9 @@ use gpui_kit::{
 };
 use managerhub_domain::drafts::{DraftError, DraftValue};
 use managerhub_fm_save::{EntityIdentity, IdentitySort};
+use managerhub_save_session::preferences::{
+    Glass, Locale, Preferences, Schema, Theme as PreferenceTheme,
+};
 use managerhub_save_session::{
     BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPage, DraftPreview, EntityKind,
     IdentityQuery, ReadMode, Selection, SessionError, SessionSquad,
@@ -181,6 +184,8 @@ struct AppView {
     input: Entity<InputState>,
     language: Language,
     dark: bool,
+    preferences: Option<Option<Preferences>>,
+    preference_request: bool,
     kind: EntityKind,
     sort: IdentitySort,
     query: IdentityQuery,
@@ -263,6 +268,8 @@ impl AppView {
             input,
             language: Language::English,
             dark: true,
+            preferences: None,
+            preference_request: false,
             kind: EntityKind::Player,
             sort: IdentitySort::UidAsc,
             query: IdentityQuery::default(),
@@ -297,6 +304,45 @@ impl AppView {
         }
     }
 
+    fn change_preferences(&mut self, toggle_theme: bool, cx: &mut Context<Self>) {
+        let Some(expected) = self.preferences else {
+            return;
+        };
+        let mut value = expected.unwrap_or(Preferences {
+            schema: Schema::V1,
+            theme: PreferenceTheme::Dark,
+            locale: Locale::En,
+            glass: Glass::On,
+        });
+        if toggle_theme {
+            value.theme = if value.theme == PreferenceTheme::Dark {
+                PreferenceTheme::Light
+            } else {
+                PreferenceTheme::Dark
+            };
+        } else {
+            value.locale = if value.locale == Locale::En {
+                Locale::Vi
+            } else {
+                Locale::En
+            };
+        }
+        self.start(Request::WritePreferences { expected, value }, cx);
+    }
+    fn accept_preferences(&mut self, value: Option<Preferences>, cx: &mut Context<Self>) {
+        self.preferences = Some(value);
+        self.dark = value.is_none_or(|v| v.theme == PreferenceTheme::Dark);
+        self.language = if value.is_some_and(|v| v.locale == Locale::Vi) {
+            Language::Vietnamese
+        } else {
+            Language::English
+        };
+        crate::theme::apply(self.dark, cx);
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().language = self.language;
+            table.refresh(cx);
+        });
+    }
     fn t(&self, en: &'static str, vi: &'static str) -> &'static str {
         self.language.text(en, vi)
     }
@@ -405,7 +451,13 @@ impl AppView {
         if self.busy {
             return;
         }
-        self.clear_preview();
+        self.preference_request = matches!(
+            &request,
+            Request::ReadPreferences | Request::WritePreferences { .. }
+        );
+        if !self.preference_request {
+            self.clear_preview();
+        }
         let workspace = self.workspace.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancellable = matches!(&request, Request::Open(_) | Request::AttachLanguage { .. });
@@ -432,7 +484,19 @@ impl AppView {
         self.busy = false;
         self.cancel = None;
         self.cancellable = false;
+        let preference_request = std::mem::take(&mut self.preference_request);
         match result {
+            Err(error) if preference_request => {
+                self.preferences = None;
+                self.error = Some(format!(
+                    "{} ({error:?})",
+                    self.t(
+                        "Settings could not be read or saved. Reload settings to retry.",
+                        "Không thể đọc hoặc lưu thiết lập. Hãy tải lại thiết lập để thử lại."
+                    )
+                ));
+            }
+            Ok(Response::Preferences(value)) => self.accept_preferences(value, cx),
             Err(error) => {
                 self.restore_uid = None;
                 self.error = Some(self.language.error(error));
@@ -918,11 +982,10 @@ impl AppView {
                             } else {
                                 self.t("Dark", "Tối")
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.dark = !this.dark;
-                                crate::theme::apply(this.dark, cx);
-                                cx.notify();
-                            })),
+                            .disabled(self.busy || self.preferences.is_none())
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.change_preferences(true, cx)),
+                            ),
                     )
                     .child(
                         Button::new("language")
@@ -930,18 +993,21 @@ impl AppView {
                                 Language::English => "VI",
                                 Language::Vietnamese => "EN",
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.language = match this.language {
-                                    Language::English => Language::Vietnamese,
-                                    Language::Vietnamese => Language::English,
-                                };
-                                this.table.update(cx, |table, cx| {
-                                    table.delegate_mut().language = this.language;
-                                    table.refresh(cx);
-                                });
-                                cx.notify();
-                            })),
-                    ),
+                            .disabled(self.busy || self.preferences.is_none())
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.change_preferences(false, cx)),
+                            ),
+                    )
+                    .when(self.preferences.is_none() && !self.busy, |row| {
+                        row.child(
+                            Button::new("reload-settings")
+                                .small()
+                                .label(self.t("Reload settings", "Tải lại thiết lập"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.start(Request::ReadPreferences, cx)
+                                })),
+                        )
+                    }),
             )
     }
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1842,6 +1908,7 @@ pub(crate) fn run() {
             ..Default::default()
         }, cx, |window, cx| {
             let view = cx.new(|cx| AppView::new(window, cx));
+            view.update(cx, |this, cx| this.start(Request::ReadPreferences, cx));
             let weak = view.downgrade();
             window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| {
                 if this.pending() || this.busy { this.error = Some(this.t("Finish the current operation and resolve drafts before exiting.", "Hoàn tất thao tác và xử lý bản nháp trước khi thoát.").into()); cx.notify(); false } else {true}

@@ -371,3 +371,24 @@ unit test passes. Linux and Windows MSVC-target all-target Clippy, format
 and diff checks pass. Installed Windows save-dialog behavior, physical
 Windows visual/resource checks, independent real careers and D3–D6 gates
 remain open. No acceptance promotion.
+
+## D3 follow-up — GPUI durable appearance preferences (MH-27, 2026-12-05)
+
+The native app reads the existing `settings-v1/preferences.json` store on a
+background worker at startup, before enabling the theme/language controls.
+Dark/Light and EN/VI changes are acknowledged before the UI applies them,
+including table headings, and survive reopening the app. The existing
+Tauri-compatible glass field is preserved without claiming native blur
+support. Absent stores use local defaults without writing; conflicts,
+malformed records and link failures leave the prior values intact and expose
+a reload action. The shared core now takes a fixed-name advisory lock across
+cooperating GPUI and Tauri processes in addition to value CAS, so neither
+host overwrites a stale preference snapshot. No save selection, decode,
+draft transaction or new dependency.
+
+Verification: three focused core preference tests (including cross-host
+lock, invalid/link protection and isolation) and nine native adapter tests
+including restart with a fresh workspace, malformed/CAS rejection and no
+save selection. Linux and Windows MSVC-target all-target Clippy, format
+and diff checks pass. Physical Windows theme switching/focus/DPI remains
+untested; no module acceptance promotion.

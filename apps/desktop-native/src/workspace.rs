@@ -33,6 +33,11 @@ pub(crate) const PAGE_SIZE: usize = 100;
 pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 
 pub(crate) enum Request {
+    ReadPreferences,
+    WritePreferences {
+        expected: Option<managerhub_save_session::preferences::Preferences>,
+        value: managerhub_save_session::preferences::Preferences,
+    },
     Open(PathBuf),
     AttachLanguage {
         id: String,
@@ -170,6 +175,7 @@ pub(crate) struct Inspection {
 }
 
 pub(crate) enum Response {
+    Preferences(Option<managerhub_save_session::preferences::Preferences>),
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad {
@@ -231,6 +237,13 @@ impl Workspace {
         }
         development_library::artifact_root()
     }
+    fn preferences_root(&self) -> Result<PathBuf, SessionError> {
+        Ok(self
+            .artifact_root()?
+            .parent()
+            .ok_or(SessionError::InvalidPath)?
+            .join("settings-v1"))
+    }
     fn require_managed(&self, id: &str) -> Result<(), SessionError> {
         let selection = self
             .session
@@ -253,6 +266,16 @@ impl Workspace {
             return Err(SessionError::Cancelled);
         }
         match request {
+            Request::ReadPreferences => Ok(Response::Preferences(
+                managerhub_save_session::preferences::read(&self.preferences_root()?)?,
+            )),
+            Request::WritePreferences { expected, value } => Ok(Response::Preferences(Some(
+                managerhub_save_session::preferences::write(
+                    &self.preferences_root()?,
+                    expected,
+                    value,
+                )?,
+            ))),
             Request::Open(path) => {
                 if self.session.has_pending_drafts() {
                     return Err(SessionError::PendingDrafts);
@@ -2392,6 +2415,68 @@ mod tests {
         ));
         assert!(!stale.exists());
         assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn preferences_are_independent_of_selection_and_conflicts_fail_closed() {
+        use managerhub_save_session::preferences::{Glass, Locale, Preferences, Schema, Theme};
+        let dir = tempfile::tempdir().unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(dir.path().join("artifacts-v1")),
+            ..Default::default()
+        };
+        assert!(matches!(
+            workspace
+                .execute(Request::ReadPreferences, &cancel)
+                .unwrap(),
+            Response::Preferences(None)
+        ));
+        let value = Preferences {
+            schema: Schema::V1,
+            theme: Theme::Light,
+            glass: Glass::Off,
+            locale: Locale::Vi,
+        };
+        assert!(
+            matches!(workspace.execute(Request::WritePreferences { expected: None, value }, &cancel).unwrap(), Response::Preferences(Some(p)) if p == value)
+        );
+        let mut restarted = Workspace {
+            artifact_root: workspace.artifact_root.clone(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(restarted.execute(Request::ReadPreferences, &cancel).unwrap(), Response::Preferences(Some(p)) if p == value)
+        );
+        assert!(matches!(
+            restarted.execute(
+                Request::WritePreferences {
+                    expected: None,
+                    value
+                },
+                &cancel
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        let path = dir.path().join("settings-v1/preferences.json");
+        std::fs::write(&path, b"invalid").unwrap();
+        assert!(matches!(
+            workspace.execute(Request::ReadPreferences, &cancel),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(matches!(
+            workspace.execute(
+                Request::WritePreferences {
+                    expected: Some(value),
+                    value
+                },
+                &cancel
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert_eq!(std::fs::read(path).unwrap(), b"invalid");
+        assert!(workspace.session.selected().is_none());
+        assert!(!dir.path().join("artifacts-v1").exists());
     }
 
     #[test]
