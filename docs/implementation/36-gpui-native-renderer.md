@@ -34,7 +34,7 @@ This is a development invocation, not a distributable installer. Non-Windows run
 
 - **D0/D1:** renderer target implemented incrementally. Windows link/launch, native packaging, shortcuts, file association/recent saves, persisted VI/EN/theme preferences, zoom/DPI, accessibility, full visual acceptance and installed offline scenario remain open.
 - **D2:** this UI exposes bounded direct typed session access and all seven entity reads. Person-specific richer filters, source/career libraries, canonical metadata semantics and full real-save acceptance remain open.
-- **D3:** expose existing Rust domain and artifact services in GPUI in dependency order from the contract: full classic editor (mass edit, presets, complete field localization/grouping), Player Lab development, full Squad Planner constraints/persisted plans, tactical/set-piece workbench, scouting/recruitment, contracts/finance/youth, matchday/opposition/leadership, continuity/training/review/staff advisor and reporting/import/export. Preserve existing user data through verified storage migration; no rewriting formulas that already exist in Rust.
+- **D3:** expose existing Rust domain and artifact services in GPUI in dependency order from the contract: full classic editor (mass edit, complete field localization/grouping; presets implemented in the follow-up below), Player Lab development, full Squad Planner constraints/persisted plans, tactical/set-piece workbench, scouting/recruitment, contracts/finance/youth, matchday/opposition/leadership, continuity/training/review/staff advisor and reporting/import/export. Preserve existing user data through verified storage migration; no rewriting formulas that already exist in Rust.
 - **D4:** writer/recovery catalogue work continues independently under existing constraints. Candidate machinery stays unreachable from production UI until exact-field/build authorization and safe workflow are certified. No unauthorized merging of open recovery PRs.
 - **D5:** requires independently observed FM2013 load/edit/save/reload/restore on authorized disposable copies. No real save or game runtime was used here. No Ctrl+S writer enablement or RCA promotion.
 - **D6:** all 27 modules, existing seven-phase behavior and native resource budgets (including entire process tree, 10k/50k/150k/large career and repeated open/close/analysis) must reach parity before retiring Tauri/React; no RAM reduction claims without measurements.
@@ -55,4 +55,27 @@ Local environment: Linux x86_64, Rust/Cargo 1.100.1, Node 24.22.3, MSVC target s
 | Windows launch, EXE/MSI, actual visual/screen-reader and memory/resource tests | Not run: Linux-only execution environment, no Windows GUI/game runtime |
 | D5 writer certification | Not run / blocked on independent authorized game validation |
 
-The first parallel Rust test run hit a transient existing player-library capacity test conflict; the isolated retry and subsequent serial run passed that test. An earlier sequential differential run before npm install lacked workspace symlinks; npm ci resolved the dependency. The final full core run is recorded separately below. Existing ignored resource probes are not skipped acceptance obligations. Artifact symlink and timestamp unit tests rerun after the mechanical compiler-lint cleanup passed 2/2.
+The first parallel Rust test run hit a transient existing player-library capacity test conflict; the isolated retry and subsequent serial run passed that test. An earlier sequential differential run before npm install lacked workspace symlinks; npm ci resolved the dependency. The final full core run from the initial batch is not claimed here; see the fresh follow-up checks below. Existing ignored resource probes are not skipped acceptance obligations. Artifact symlink and timestamp unit tests rerun after the mechanical compiler-lint cleanup passed 2/2.
+
+
+## D3 follow-up — GPUI preset editor (MH-03/27, 2026-12-05)
+
+All ten existing FM2013 presets are available in a dedicated Editor-only inspector tab:
+six player, one club and three squad operations. The catalogue supplies the target and
+English label; the renderer adds Vietnamese labels without duplicating rule definitions.
+The selected entity UID and scope are shown before preview. Core validation computes the
+record counts (matched, changed, unavailable, unchanged), exact before/after field changes
+and revision-bound token. Each preview renders at most 12 field changes per page and
+explicitly confirms the complete transaction count; no-op results cannot be applied.
+Changing the section/selection or starting another request clears the old UI preview.
+Manual edits share the same bounded preview component and apply path. Undo/Redo and
+discard use the existing atomic draft history. No writer, auto-match RCA, new database,
+dependency or original save modification is introduced.
+
+Verification: all 21 desktop-native/domain tests passed (3 adapter and 18 domain tests,
+including the expanded synthetic read/edit/preview/undo/redo/discard flow and exact original
+byte equality). The Windows MSVC source check passed with Clippy `-D warnings` on all
+native targets. Linux all-target Clippy for desktop-native, domain, save-session and fm-save also passed.
+The serial core run also passed all 100 fm-save/save-session unit tests (two opt-in Release resource probes remain ignored) and all 34 save-session differential tests, including preset equivalence and source-byte preservation.
+This is not a linked Windows executable or visual acceptance. Mass Edit
+and complete field localization remain open; no full module or migration gate is promoted.

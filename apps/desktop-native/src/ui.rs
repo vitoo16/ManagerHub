@@ -17,14 +17,16 @@ use managerhub_domain::{
 };
 use managerhub_fm_save::{EntityIdentity, IdentitySort};
 use managerhub_save_session::{
-    DraftAction, DraftInput, DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection,
-    SessionError, SessionSquad,
+    BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPreview, EntityKind, IdentityQuery,
+    ReadMode, Selection, SessionError, SessionSquad,
 };
 use serde_json::Value;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+
+mod presets;
 
 const KINDS: [EntityKind; 7] = [
     EntityKind::Player,
@@ -151,6 +153,7 @@ enum Section {
     Roles,
     Ability,
     Draft,
+    Presets,
 }
 
 struct AppView {
@@ -178,6 +181,9 @@ struct AppView {
     field: Option<usize>,
     field_offset: usize,
     preview: Option<DraftPreview>,
+    batch_counts: Option<BatchCounts>,
+    preview_preset: Option<String>,
+    preview_offset: usize,
     confirm_discard: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -219,7 +225,7 @@ impl AppView {
         });
         let input_subscription = cx.subscribe(&input, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
-                this.preview = None;
+                this.clear_preview();
                 cx.notify();
             }
         });
@@ -248,6 +254,9 @@ impl AppView {
             field: None,
             field_offset: 0,
             preview: None,
+            batch_counts: None,
+            preview_preset: None,
+            preview_offset: 0,
             confirm_discard: false,
             _subscriptions: vec![subscription, selection_subscription, input_subscription],
         }
@@ -269,13 +278,19 @@ impl AppView {
             .as_ref()
             .is_some_and(|value| value.draft_pending)
     }
+    fn clear_preview(&mut self) {
+        self.preview = None;
+        self.batch_counts = None;
+        self.preview_preset = None;
+        self.preview_offset = 0;
+    }
     fn clear_inspection(&mut self) {
         self.inspection = None;
         self.details = DetailRows::default();
         self.section = Section::Overview;
         self.field = None;
         self.field_offset = 0;
-        self.preview = None;
+        self.clear_preview();
     }
 
     fn open(&mut self, language_db: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -338,6 +353,7 @@ impl AppView {
         if self.busy {
             return;
         }
+        self.clear_preview();
         let workspace = self.workspace.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancellable = matches!(&request, Request::Open(_) | Request::AttachLanguage { .. });
@@ -367,7 +383,7 @@ impl AppView {
             Err(error) => {
                 self.restore_uid = None;
                 self.error = Some(self.language.error(error));
-                self.preview = None;
+                self.clear_preview();
             }
             Ok(Response::Selection(selection)) => {
                 self.squad = None;
@@ -444,10 +460,15 @@ impl AppView {
                 self.section = Section::Overview;
                 self.field = None;
                 self.field_offset = 0;
-                self.preview = None;
+                self.clear_preview();
             }
             Ok(Response::Preview(preview)) => {
                 self.preview = Some(preview);
+            }
+            Ok(Response::Preset { preset, result }) => {
+                self.batch_counts = Some(result.counts);
+                self.preview_preset = Some(preset);
+                self.preview = result.preview;
             }
             Ok(Response::Closed) => {
                 self.squad = None;
@@ -551,7 +572,7 @@ impl AppView {
                 field: field.key.field.into(),
                 value,
             };
-            self.preview = None;
+            self.clear_preview();
             self.start(Request::Preview { id, input }, cx);
         }
     }
@@ -1041,6 +1062,7 @@ impl AppView {
             (Section::Roles, self.t("Roles", "Vai trò")),
             (Section::Ability, self.t("Ability", "Năng lực")),
             (Section::Draft, self.t("Draft", "Bản nháp")),
+            (Section::Presets, self.t("Presets", "Thiết lập sẵn")),
         ];
         panel = panel.child(
             div().flex().flex_wrap().gap_1().children(
@@ -1051,6 +1073,9 @@ impl AppView {
                         Section::Roles => inspection.roles.is_some(),
                         Section::Ability => inspection.ability.is_some(),
                         Section::Draft => inspection.drafts.is_some(),
+                        Section::Presets => inspection.drafts.as_ref().is_some_and(|fields| {
+                            matches!(fields.kind, DraftEntity::Player | DraftEntity::Club)
+                        }),
                         Section::Attributes => !self.details.attributes.is_empty(),
                         _ => true,
                     })
@@ -1058,7 +1083,11 @@ impl AppView {
                         let b = Button::new(("section", index))
                             .small()
                             .label(label)
+                            .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.section != section {
+                                    this.clear_preview();
+                                }
                                 this.section = section;
                                 cx.notify();
                             }));
@@ -1185,6 +1214,11 @@ impl AppView {
                     }
                 }
             }
+            Section::Presets => {
+                if let Some(fields) = &inspection.drafts {
+                    content = content.child(self.preset_panel(fields.kind, fields.uid, cx));
+                }
+            }
             Section::Draft => {
                 if let Some(fields) = &inspection.drafts {
                     let end = (self.field_offset + 16).min(fields.fields.len());
@@ -1213,7 +1247,7 @@ impl AppView {
                                             .disabled(self.busy)
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.field = Some(index);
-                                                this.preview = None;
+                                                this.clear_preview();
                                                 if let Some(field) = this
                                                     .inspection
                                                     .as_ref()
@@ -1266,39 +1300,7 @@ impl AppView {
                                     .on_click(cx.listener(|this, _, _, cx| this.preview_field(cx))),
                             );
                     }
-                    if let Some(preview) = self.preview.as_ref() {
-                        content = content
-                            .children(preview.changes.iter().map(|change| {
-                                property(
-                                    friendly(change.key.field),
-                                    format!(
-                                        "{} → {}",
-                                        display_value(&change.before),
-                                        display_value(&change.after)
-                                    ),
-                                    cx,
-                                )
-                            }))
-                            .child(
-                                Button::new("apply")
-                                    .primary()
-                                    .label(self.t("Apply to draft", "Áp dụng bản nháp"))
-                                    .disabled(self.busy || preview.changes.is_empty())
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let (Some(id), Some(preview)) =
-                                            (this.id(), this.preview.as_ref())
-                                        {
-                                            this.start(
-                                                Request::Apply {
-                                                    id,
-                                                    token: preview.token.clone(),
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                            );
-                    }
+                    content = content.child(self.preview_panel(cx));
                 }
             }
         }
