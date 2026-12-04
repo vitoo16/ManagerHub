@@ -4,10 +4,10 @@ use managerhub_domain::{
     squad::{Formation, Plan},
 };
 use managerhub_save_session::{
-    BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPreview,
-    EntityKind, IdentityQuery, ReadMode, Selection, SelectionSession, SessionAbilityBudget,
-    SessionEntityDetail, SessionError, SessionIdentityPage, SessionRoleFits, SessionSquad,
-    open_language_path, open_selected_path,
+    BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage,
+    DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection, SelectionSession,
+    SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage, SessionRoleFits,
+    SessionSquad, open_language_path, open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -15,6 +15,7 @@ use std::{
 };
 
 pub(crate) const PAGE_SIZE: usize = 100;
+pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 
 pub(crate) enum Request {
     Open(PathBuf),
@@ -54,6 +55,14 @@ pub(crate) enum Request {
         uid: i32,
         preset: String,
     },
+    Mass {
+        id: String,
+        batch: BatchRequest,
+    },
+    DraftPage {
+        id: String,
+        offset: usize,
+    },
     Apply {
         id: String,
         token: String,
@@ -84,6 +93,8 @@ pub(crate) enum Response {
         preset: String,
         result: Box<BatchPreview>,
     },
+    Mass(Box<BatchPreview>),
+    DraftPage(DraftPage),
     Closed,
 }
 
@@ -219,6 +230,17 @@ impl Workspace {
                     result: Box::new(result),
                 })
             }
+            Request::Mass { id, batch } => {
+                if !matches!(batch, BatchRequest::Mass { .. }) {
+                    return Err(SessionError::InvalidQuery);
+                }
+                Ok(Response::Mass(Box::new(
+                    self.session.preview_batch_draft(&id, batch)?,
+                )))
+            }
+            Request::DraftPage { id, offset } => Ok(Response::DraftPage(
+                self.session.draft_changes(&id, offset, DRAFT_PAGE_SIZE)?,
+            )),
             Request::Apply { id, token } => Ok(Response::Selection(Box::new(
                 self.session.apply_draft(&id, &token)?.clone(),
             ))),
@@ -750,6 +772,166 @@ mod tests {
         };
         assert_eq!(result.counts.changed, 0);
         assert!(result.preview.is_none());
+        let discarded = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: redone.id.clone(),
+                        action: DraftAction::Discard,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        use managerhub_save_session::{BatchScope, MassField};
+        let mass_request = |id: String, field: &str, value| Request::Mass {
+            id,
+            batch: BatchRequest::Mass {
+                kind: DraftEntity::Player,
+                scope: BatchScope {
+                    all: false,
+                    search: String::new(),
+                    club_uid: Some(club_uid),
+                    maximum_age: None,
+                },
+                fields: vec![MassField {
+                    field: field.into(),
+                    value,
+                }],
+            },
+        };
+        assert!(matches!(
+            workspace.execute(
+                mass_request(discarded.id.clone(), "squadNumber", 15),
+                &cancel
+            ),
+            Err(SessionError::Draft(_))
+        ));
+        let Response::Mass(result) = workspace
+            .execute(mass_request(discarded.id.clone(), "actualCa", 200), &cancel)
+            .unwrap()
+        else {
+            panic!("expected mass preview");
+        };
+        assert_eq!(result.counts.matched, squad.roster_counts().0);
+        let mass_preview = result.preview.unwrap();
+        let n = mass_preview.changes.len();
+        assert!(n > 0);
+        assert!(
+            mass_preview
+                .changes
+                .iter()
+                .all(|c| c.key.field == "actualCa" && c.after == DraftValue::Number(200))
+        );
+        assert!(!workspace.session.has_pending_drafts());
+        let applied = selection(
+            workspace
+                .execute(
+                    Request::Apply {
+                        id: discarded.id.clone(),
+                        token: mass_preview.token,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let Response::DraftPage(page) = workspace
+            .execute(
+                Request::DraftPage {
+                    id: applied.id.clone(),
+                    offset: 0,
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected draft page");
+        };
+        assert_eq!(page.total, n);
+        assert!(page.changes.len() <= DRAFT_PAGE_SIZE);
+        assert!(page.changes.iter().all(|c| c.key.field == "actualCa"
+            && c.value == DraftValue::Number(200)
+            && c.value != c.original));
+
+        let Response::Mass(no_op) = workspace
+            .execute(mass_request(applied.id.clone(), "actualCa", 200), &cancel)
+            .unwrap()
+        else {
+            panic!("expected mass no-op");
+        };
+        assert!(no_op.preview.is_none());
+        let realism = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: applied.id.clone(),
+                        mode: ReadMode::Realism,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(matches!(
+            workspace.execute(
+                Request::DraftPage {
+                    id: realism.id.clone(),
+                    offset: 0
+                },
+                &cancel
+            ),
+            Err(SessionError::EditorRequired)
+        ));
+        assert!(matches!(
+            workspace.execute(mass_request(realism.id.clone(), "actualCa", 199), &cancel),
+            Err(SessionError::EditorRequired)
+        ));
+        let editor = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: realism.id,
+                        mode: ReadMode::Editor,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let undone = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: editor.id.clone(),
+                        action: DraftAction::Undo,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let Response::DraftPage(page) = workspace
+            .execute(
+                Request::DraftPage {
+                    id: undone.id.clone(),
+                    offset: 0,
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected empty page");
+        };
+        assert_eq!(page.total, 0);
+        let redone = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: undone.id.clone(),
+                        action: DraftAction::Redo,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert_eq!(redone.draft.as_ref().unwrap().changed_fields, n);
         let discarded = selection(
             workspace
                 .execute(

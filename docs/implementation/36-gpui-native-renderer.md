@@ -34,7 +34,7 @@ This is a development invocation, not a distributable installer. Non-Windows run
 
 - **D0/D1:** renderer target implemented incrementally. Windows link/launch, native packaging, shortcuts, file association/recent saves, persisted VI/EN/theme preferences, zoom/DPI, accessibility, full visual acceptance and installed offline scenario remain open.
 - **D2:** this UI exposes bounded direct typed session access and all seven entity reads. Person-specific richer filters, source/career libraries, canonical metadata semantics and full real-save acceptance remain open.
-- **D3:** expose existing Rust domain and artifact services in GPUI in dependency order from the contract: full classic editor (mass edit, complete field localization/grouping; presets implemented in the follow-up below), Player Lab development, full Squad Planner constraints/persisted plans, tactical/set-piece workbench, scouting/recruitment, contracts/finance/youth, matchday/opposition/leadership, continuity/training/review/staff advisor and reporting/import/export. Preserve existing user data through verified storage migration; no rewriting formulas that already exist in Rust.
+- **D3:** expose existing Rust domain and artifact services in GPUI in dependency order from the contract: full classic editor (mass edit, canonical draft field localization/grouping and presets implemented in the follow-ups below; full editor parity still requires installed validation and certified write), Player Lab development, full Squad Planner constraints/persisted plans, tactical/set-piece workbench, scouting/recruitment, contracts/finance/youth, matchday/opposition/leadership, continuity/training/review/staff advisor and reporting/import/export. Preserve existing user data through verified storage migration; no rewriting formulas that already exist in Rust.
 - **D4:** writer/recovery catalogue work continues independently under existing constraints. Candidate machinery stays unreachable from production UI until exact-field/build authorization and safe workflow are certified. No unauthorized merging of open recovery PRs.
 - **D5:** requires independently observed FM2013 load/edit/save/reload/restore on authorized disposable copies. No real save or game runtime was used here. No Ctrl+S writer enablement or RCA promotion.
 - **D6:** all 27 modules, existing seven-phase behavior and native resource budgets (including entire process tree, 10k/50k/150k/large career and repeated open/close/analysis) must reach parity before retiring Tauri/React; no RAM reduction claims without measurements.
@@ -79,3 +79,38 @@ native targets. Linux all-target Clippy for desktop-native, domain, save-session
 The serial core run also passed all 100 fm-save/save-session unit tests (two opt-in Release resource probes remain ignored) and all 34 save-session differential tests, including preset equivalence and source-byte preservation.
 This is not a linked Windows executable or visual acceptance. Mass Edit
 and complete field localization remain open; no full module or migration gate is promoted.
+
+
+## D3 follow-up — GPUI Mass Edit, draft review and field grouping (MH-03/27, 2026-12-05)
+
+The Editor-only navigation provides a dedicated Mass Edit workspace and a separate
+applied-draft review. Quick player CA/morale supports either or both fields; the
+registry-owned numeric mass fields for player, staff and club are grouped and named
+in Vietnamese and English. A filtered scope requires search and/or a valid club UID;
+the all-records choice is explicit and excludes name/club filters. Player maximum
+age is optional; managed club UID is a convenient explicit scope input. Whole-number
+inputs use the canonical field ranges, and aliases, squad number and non-mass
+fields are not offered. The authoritative session performs the complete scope and
+transaction validation and rejects overflow above its existing 2,048-field limit.
+There is no per-record mutation before explicit preview confirmation. The existing
+12-field shared preview shows exact changed values and batch counts; no-op and
+stale previews cannot apply. Form changes invalidate the displayed preview.
+
+The single-record editor now uses 128 canonical field labels obtained from the
+existing browser labels and VI translations, with position abbreviations and
+semantic groups. The same presentation catalogue is used for single edit, mass edit,
+preset preview and applied draft review. Labels are presentation data only: the
+domain registry remains the single admission authority. The review requests only
+25 applied changes at a time, showing original → staged. Undo/Redo refresh the page;
+mass application stays in the same editor and does not decode the save again.
+The only manifest addition is a direct reference to the already-locked workspace
+serde dependency for typed UI labels. No new transitive library, database, writer,
+or original-file mutation.
+
+Verification: 6/6 native adapter/form/label tests, the existing Mass Edit differential
+test (scoped, atomic, no-op and limit invariants), formatting and all-target Clippy
+on Linux and Windows MSVC target pass. The synthetic adapter test covers the actual
+session mass transaction, original/staged diff, mode isolation, undo/redo/discard and
+original byte equality. Previous full 164-test Rust regression was on the preset
+merge tree; core rules are unchanged in this batch. Windows link/run, accessibility,
+resource measurements, broader editor navigation and certified save acceptance remain open.
