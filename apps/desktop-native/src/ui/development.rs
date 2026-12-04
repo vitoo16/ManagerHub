@@ -47,7 +47,7 @@ fn default_scenario() -> Scenario {
         locked: Vec::new(),
     }
 }
-fn option_name(id: &str, vi: bool) -> String {
+pub(super) fn option_name(id: &str, vi: bool) -> String {
     static LABELS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     let titles = LABELS.get_or_init(|| {
         serde_json::from_str(include_str!("../../assets/role-labels-vi.json"))

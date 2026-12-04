@@ -113,6 +113,7 @@ impl AppView {
         }
         self.clear_inspection();
         self.squad = None;
+        self.scout.visible = false;
         self.draft_page = None;
         self.mass = Some(MassForm::new(mode, window, cx));
         self.error = None;

@@ -1,6 +1,8 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 mod development_library;
+mod scout_library;
 mod squad_library;
+pub(crate) use scout_library::{ScoutLibraryAction, ScoutLibraryView};
 mod tactical_library;
 pub(crate) use development_library::{LibraryAction, LibraryChange, LibraryView};
 use managerhub_domain::{
@@ -11,10 +13,10 @@ use managerhub_domain::{
 };
 use managerhub_save_session::{
     AllocationRequest, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields,
-    DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection,
-    SelectionSession, SessionAbilityBudget, SessionDevelopment, SessionEntityDetail, SessionError,
-    SessionIdentityPage, SessionRoleFits, SessionSetPiece, SessionSquad, SessionSquadCandidates,
-    SessionTactical, open_language_path, open_selected_path,
+    DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode, ScoutRequest,
+    Selection, SelectionSession, SessionAbilityBudget, SessionDevelopment, SessionEntityDetail,
+    SessionError, SessionIdentityPage, SessionRoleFits, SessionScout, SessionSetPiece,
+    SessionSquad, SessionSquadCandidates, SessionTactical, open_language_path, open_selected_path,
 };
 pub(crate) use squad_library::{SquadLibraryAction, SquadLibraryView};
 use std::{
@@ -79,6 +81,19 @@ pub(crate) enum Request {
         lineup: BTreeMap<String, String>,
         routine: String,
         preferences: BTreeMap<String, String>,
+    },
+    Scout {
+        id: String,
+        request: ScoutRequest,
+    },
+    ScoutAdd {
+        id: String,
+        uid: i32,
+        ids: Vec<String>,
+    },
+    ScoutLibrary {
+        id: String,
+        action: ScoutLibraryAction,
     },
     Development {
         id: String,
@@ -151,6 +166,8 @@ pub(crate) enum Response {
         plan: usize,
         result: Box<SessionSetPiece>,
     },
+    Scout(Box<SessionScout>),
+    ScoutLibrary(Box<ScoutLibraryView>),
     Development(Box<SessionDevelopment>),
     DevelopmentLibrary(Box<LibraryView>),
     Inspection(Box<Inspection>),
@@ -347,6 +364,21 @@ impl Workspace {
                     )?),
                 })
             }
+            Request::Scout { id, request } => {
+                Ok(Response::Scout(Box::new(self.session.scout(&id, request)?)))
+            }
+            Request::ScoutAdd { id, uid, mut ids } => {
+                let player_id = self.session.scout_player_id(&id, uid)?;
+                if !ids.contains(&player_id) {
+                    ids.push(player_id);
+                }
+                Ok(Response::Scout(Box::new(
+                    self.session.scout(&id, ScoutRequest::Shortlist { ids })?,
+                )))
+            }
+            Request::ScoutLibrary { id, action } => Ok(Response::ScoutLibrary(Box::new(
+                self.scout_library_at(&id, action, &self.artifact_root()?)?,
+            ))),
             Request::Development {
                 id,
                 uid,
@@ -736,6 +768,122 @@ mod tests {
         );
         assert_eq!(managed.session_id, opened.session_id);
         assert_eq!(managed.context.managed_club.as_ref().map(|c| c.uid), club);
+        use managerhub_save_session::ScoutResult;
+        let mut scout = |request| {
+            let Response::Scout(result) = workspace.execute(request, &cancel)? else {
+                panic!("expected scouting result")
+            };
+            assert_eq!(result.id(), managed.id);
+            Ok::<_, SessionError>(result)
+        };
+        let shortlist = scout(Request::ScoutAdd {
+            id: managed.id.clone(),
+            uid,
+            ids: vec![],
+        })
+        .unwrap();
+        let ScoutResult::Shortlist { rows } = shortlist.data() else {
+            panic!("expected shortlist")
+        };
+        assert_eq!(rows.len(), 1);
+        let player_id = rows[0].player.id.clone();
+        let ids = vec![player_id.clone()];
+        assert!(
+            matches!(scout(Request::ScoutAdd { id: managed.id.clone(), uid, ids: ids.clone() }).unwrap().data(), ScoutResult::Shortlist { rows } if rows.len() == 1)
+        );
+        assert!(
+            scout(Request::ScoutAdd {
+                id: managed.id.clone(),
+                uid: i32::MAX,
+                ids: vec![]
+            })
+            .is_err()
+        );
+        assert!(
+            matches!(scout(Request::Scout { id: managed.id.clone(), request: ScoutRequest::Roles { ids: ids.clone(), role_id: "advanced-forward".into(), reference_id: Some(player_id.clone()) } }).unwrap().data(), ScoutResult::Roles { rows, reference } if rows.len() == 1 && reference.as_ref().is_some_and(|r| r.player.id == player_id))
+        );
+        assert!(matches!(
+            scout(Request::Scout {
+                id: managed.id.clone(),
+                request: ScoutRequest::Contribution {
+                    player_id: player_id.clone(),
+                    club_uid: club,
+                    formation: Formation::FourThreeThree
+                }
+            })
+            .unwrap()
+            .data(),
+            ScoutResult::Contribution(_)
+        ));
+        assert!(
+            matches!(scout(Request::Scout { id: managed.id.clone(), request: ScoutRequest::Club { ids: ids.clone(), club_uid: club.unwrap(), formation: Formation::FourThreeThree, slot_id: "st".into(), candidate_id: Some(player_id) } }).unwrap().data(), ScoutResult::Club { slot_need, .. } if slot_need.slot.id == "st" && slot_need.candidates.len() == 1)
+        );
+        let mut scout_library = |action| {
+            let Response::ScoutLibrary(result) = workspace.execute(
+                Request::ScoutLibrary {
+                    id: managed.id.clone(),
+                    action,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("expected scout library")
+            };
+            assert_eq!(result.id, managed.id);
+            Ok::<_, SessionError>(result)
+        };
+        assert!(
+            scout_library(ScoutLibraryAction::Read)
+                .unwrap()
+                .saved
+                .is_none()
+        );
+        let saved = scout_library(ScoutLibraryAction::Save {
+            ids: ids.clone(),
+            expected: None,
+        })
+        .unwrap()
+        .saved
+        .unwrap();
+        assert_eq!(saved.player_ids, ids);
+        assert!(saved.saved_at.ends_with('Z'));
+        assert!(matches!(
+            scout_library(ScoutLibraryAction::Save {
+                ids: vec![],
+                expected: None
+            }),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            scout_library(ScoutLibraryAction::Forget {
+                expected: "stale".into()
+            }),
+            Err(SessionError::StorageConflict)
+        ));
+        let restored = scout_library(ScoutLibraryAction::Restore {
+            expected: saved.raw.clone(),
+        })
+        .unwrap()
+        .restored
+        .unwrap();
+        assert!(matches!(restored.data(), ScoutResult::Shortlist { rows } if rows.len() == 1));
+        assert!(
+            matches!(restored.request(), ScoutRequest::Shortlist { ids: restored_ids } if *restored_ids == ids)
+        );
+        assert!(
+            scout_library(ScoutLibraryAction::Forget {
+                expected: saved.raw
+            })
+            .unwrap()
+            .saved
+            .is_none()
+        );
+        assert!(
+            scout_library(ScoutLibraryAction::Read)
+                .unwrap()
+                .saved
+                .is_none()
+        );
         let Response::Squad {
             plans,
             result: squad,
