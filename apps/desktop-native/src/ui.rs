@@ -87,6 +87,14 @@ impl Language {
                 "The session changed. Refresh the selection.",
                 "Phiên đã thay đổi. Hãy chọn lại bản ghi.",
             ),
+            SessionError::StorageConflict => self.text(
+                "Saved library changed. Refresh before editing.",
+                "Thư viện đã thay đổi. Hãy tải lại trước khi chỉnh sửa.",
+            ),
+            SessionError::StorageLimit => self.text(
+                "Storage limit reached. Remove an unwanted record first.",
+                "Đã đạt giới hạn lưu trữ. Xóa một mục không cần thiết trước.",
+            ),
             SessionError::InvalidQuery => self.text(
                 "No matching data or invalid query.",
                 "Không có dữ liệu phù hợp hoặc truy vấn không hợp lệ.",
@@ -477,6 +485,19 @@ impl AppView {
                 self.draft_page = None;
                 self.clear_inspection();
                 self.squad = Some(squad);
+            }
+            Ok(Response::DevelopmentLibrary(mut library)) => {
+                if self.id().as_ref() == Some(&library.id)
+                    && let Some(view) = self.development.as_mut()
+                    && view.uid == library.uid
+                {
+                    let restore = library.restore.take();
+                    view.receive_library(library);
+                    if let Some(scenario) = restore {
+                        view.restore_scenario(scenario);
+                        self.calculate_development(false, cx);
+                    }
+                }
             }
             Ok(Response::Development(result)) => {
                 if self.id().as_ref() == Some(&result.id)
@@ -1175,7 +1196,7 @@ impl AppView {
                     .label(self.t("Player Development", "Phát triển cầu thủ"))
                     .outline()
                     .disabled(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_development(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.open_development(window, cx))),
             );
         }
         let sections = [

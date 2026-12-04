@@ -4398,6 +4398,8 @@ dependencies = [
 name = "managerhub-desktop-native"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "dirs 7.0.0",
  "gpui-kit",
  "managerhub-domain",
  "managerhub-fm-save",

@@ -14,20 +14,21 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_RECORDS: usize = 20;
+pub const MAX_DEVELOPMENT_RECORDS: usize = 20;
 const MAX_JSON: usize = 64_000;
 const MAX_BYTES: usize = MAX_JSON * 3;
 const SCHEMA: &str = "managerhub.development-library.v1";
 const IMPORTANCE: &str = "managerhub-role-importance-v1";
 
-#[derive(Deserialize, Serialize)]
+/// The existing persisted v1 record, shared by both native renderers.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Record {
-    id: String,
-    name: String,
-    saved_at: String,
-    revision: String,
-    scenario: Scenario,
+pub struct DevelopmentRecord {
+    pub id: String,
+    pub name: String,
+    pub saved_at: String,
+    pub revision: String,
+    pub scenario: Scenario,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -37,7 +38,7 @@ struct Library {
     model: String,
     importance_model: String,
     scope: String,
-    records: Vec<Record>,
+    records: Vec<DevelopmentRecord>,
 }
 
 #[derive(Debug, Serialize)]
@@ -47,6 +48,106 @@ pub struct DevelopmentLibrarySnapshot {
     pub revision: String,
     pub raw: Option<String>,
     pub token: Option<String>,
+}
+
+/// Absolute targets, not inferred differences from a discarded baseline.
+#[derive(Debug, Serialize)]
+pub struct DevelopmentRebaseRow {
+    pub key: String,
+    pub current: Option<u8>,
+    pub previous_target: Option<u8>,
+    pub proposed: Option<u8>,
+    pub status: DevelopmentRebaseStatus,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum DevelopmentRebaseStatus {
+    Retained,
+    Satisfied,
+    Locked,
+    Missing,
+}
+#[derive(Debug, Serialize)]
+pub struct DevelopmentRebase {
+    pub rows: Vec<DevelopmentRebaseRow>,
+    pub scenario: Option<Scenario>,
+}
+
+fn rebase(record: &DevelopmentRecord, player: &RcaPlayerInput) -> DevelopmentRebase {
+    use DevelopmentRebaseStatus::*;
+    let rating = |key: &str| {
+        player
+            .attributes
+            .get(key)
+            .filter(|v| v.fract() == 0.0 && (1.0..=20.0).contains(*v))
+            .map(|v| *v as u8)
+    };
+    let mut scenario = record.scenario.clone();
+    let mut rows = Vec::new();
+    for (key, target) in &record.scenario.overrides {
+        let current = rating(key);
+        let (proposed, status) = match current {
+            None => (None, Missing),
+            Some(value) if value >= *target => {
+                scenario.overrides.remove(key);
+                (Some(value), Satisfied)
+            }
+            Some(_) => (Some(*target), Retained),
+        };
+        rows.push(DevelopmentRebaseRow {
+            key: key.clone(),
+            current,
+            previous_target: Some(*target),
+            proposed,
+            status,
+        });
+    }
+    for key in &record.scenario.locked {
+        let current = rating(key);
+        rows.push(DevelopmentRebaseRow {
+            key: key.clone(),
+            current,
+            previous_target: None,
+            proposed: current,
+            status: if current.is_some() { Locked } else { Missing },
+        });
+    }
+    DevelopmentRebase {
+        scenario: valid_saved_scenario(&scenario, Some(player))
+            .then_some(scenario)
+            .filter(|_| rows.iter().all(|r| r.status != Missing)),
+        rows,
+    }
+}
+
+impl DevelopmentLibrarySnapshot {
+    /// Read the already-validated record list; renderer never chooses a storage key.
+    pub fn records(&self) -> Result<Vec<DevelopmentRecord>, SessionError> {
+        self.raw
+            .as_deref()
+            .map(|raw| {
+                serde_json::from_str::<Library>(raw)
+                    .map(|library| library.records)
+                    .map_err(|_| SessionError::InvalidQuery)
+            })
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
+    /// Encode candidates using the existing v1 envelope. The authoritative write
+    /// still validates every record and performs revision/token comparison.
+    pub fn proposed_raw(&self, records: Vec<DevelopmentRecord>) -> Result<String, SessionError> {
+        if records.len() > MAX_DEVELOPMENT_RECORDS {
+            return Err(SessionError::StorageLimit);
+        }
+        serde_json::to_string(&Library {
+            schema: SCHEMA.into(),
+            model: MODEL.into(),
+            importance_model: IMPORTANCE.into(),
+            scope: self.scope.clone(),
+            records,
+        })
+        .map_err(|_| SessionError::InvalidQuery)
+    }
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -101,7 +202,7 @@ impl Context {
             || library.model != MODEL
             || library.importance_model != IMPORTANCE
             || library.scope != self.scope
-            || library.records.len() > MAX_RECORDS
+            || library.records.len() > MAX_DEVELOPMENT_RECORDS
         {
             return Err(SessionError::InvalidQuery);
         }
@@ -201,6 +302,35 @@ impl SelectionSession {
         self.development_library_context(id, uid, root)?.read(root)
     }
 
+    /// Review one stale record from its authoritative library, with no write.
+    pub fn preview_development_rebase(
+        &self,
+        id: &str,
+        uid: i32,
+        root: &Path,
+        revision: &str,
+        expected: Option<&str>,
+        record_id: &str,
+    ) -> Result<DevelopmentRebase, SessionError> {
+        let context = self.development_library_context(id, uid, root)?;
+        if context.revision != revision {
+            return Err(SessionError::StaleSelection);
+        }
+        let snapshot = context.read(root)?;
+        if snapshot.token.as_deref() != expected {
+            return Err(SessionError::StorageConflict);
+        }
+        let record = snapshot
+            .records()?
+            .into_iter()
+            .find(|r| r.id == record_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        if record.revision == revision {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(rebase(&record, &context.player))
+    }
+
     /// Compare-and-swap under the host session lock; None means a missing file,
     /// including legacy import. Preserve the old library on conflict or invalid data.
     pub fn write_development_library(
@@ -223,5 +353,78 @@ impl SelectionSession {
         }
         persist_record(root, &context.path, &canonical, expected.is_none())?;
         Ok(context.snapshot(Some(canonical)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use managerhub_domain::roles::RoleTarget;
+
+    #[test]
+    fn rebase_uses_absolute_targets_and_missing_inputs_block_copy() {
+        let record = DevelopmentRecord {
+            id: "old".into(),
+            name: "Old".into(),
+            saved_at: "2026-12-01T12:00:00.000Z".into(),
+            revision: "0".repeat(64),
+            scenario: Scenario {
+                target: RoleTarget::new("MC", "central-midfielder", "support").unwrap(),
+                benchmark: 16,
+                overrides: BTreeMap::from([("passing".into(), 14), ("decisions".into(), 17)]),
+                locked: vec!["teamwork".into()],
+            },
+        };
+        let mut player = RcaPlayerInput {
+            attributes: BTreeMap::from([
+                ("passing".into(), 15.0),
+                ("decisions".into(), 12.0),
+                ("teamwork".into(), 10.0),
+            ]),
+            ..Default::default()
+        };
+        let review = rebase(&record, &player);
+        let next = review.scenario.unwrap();
+        assert_eq!(next.overrides, BTreeMap::from([("decisions".into(), 17)]));
+        assert_eq!(next.locked, record.scenario.locked);
+        assert_eq!(
+            review
+                .rows
+                .iter()
+                .find(|r| r.key == "passing")
+                .unwrap()
+                .status,
+            DevelopmentRebaseStatus::Satisfied
+        );
+        assert_eq!(
+            review
+                .rows
+                .iter()
+                .find(|r| r.key == "decisions")
+                .unwrap()
+                .status,
+            DevelopmentRebaseStatus::Retained
+        );
+        assert_eq!(
+            review
+                .rows
+                .iter()
+                .find(|r| r.key == "teamwork")
+                .unwrap()
+                .status,
+            DevelopmentRebaseStatus::Locked
+        );
+        player.attributes.remove("teamwork");
+        let review = rebase(&record, &player);
+        assert!(review.scenario.is_none());
+        assert_eq!(
+            review
+                .rows
+                .iter()
+                .find(|r| r.key == "teamwork")
+                .unwrap()
+                .status,
+            DevelopmentRebaseStatus::Missing
+        );
     }
 }

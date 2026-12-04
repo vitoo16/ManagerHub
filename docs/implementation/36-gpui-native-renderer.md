@@ -137,3 +137,33 @@ existing development differential regression verifies staged-public input and
 no transactions. Linux and Windows MSVC target Clippy pass. Saved scenario
 library, revision-aware restoration/rebase, legacy migration, installed Windows
 interaction/visual/resource acceptance and further D3 modules remain open.
+
+## D3 follow-up — GPUI saved development scenarios (MH-06/07, 2026-12-05)
+
+The native development panel now reads the existing source/player-scoped
+`managerhub.development-library.v1` records from the same Tauri private
+`com.managerhub.desktop/artifacts-v1` directory. The session validates each record,
+mode-visible revision, path, size and CAS token. The renderer exposes explicit
+named save, restore into A/B, rename, duplicate and confirmed delete (20-record
+limit). Restore re-reads the selected record and refuses a stale revision or
+changed library. No automatic application or source save mutation. The original
+browser schema remains unchanged; typed Rust accessors reuse the canonical
+envelope, validation and atomic persistence path.
+
+For an older source revision, the session reviews absolute attribute targets
+against the actual present values. Already satisfied targets are removed, higher
+targets remain, locks use the current observed values and missing inputs block
+a rebased copy. The UI displays the review before allowing an explicitly named
+new copy; it never replaces the prior record. The implementation ports the
+existing browser absolute-target behavior and does not assume the old baseline.
+The existing chrono and dirs packages are referenced directly with locked
+versions; the lockfile adds no transitive packages.
+
+Verification: six adapter tests exercise the real request path, named local
+storage, conflict rejection, explicit restoration, rename/duplicate/delete,
+no draft creation and source byte equality. A rebase unit test covers retained,
+satisfied, locked and missing states; the existing native v1 differential test
+checks revision and browser-wire compatibility. Linux and Windows-target source
+Clippy pass. Browser localStorage import/export, full cross-process installed
+storage interoperability, Windows visual/runtime checks and remaining D3 parity
+are still unaccepted.
