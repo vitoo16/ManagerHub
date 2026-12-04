@@ -606,3 +606,4 @@ impl CatalogueReview<'_> {
 
 #[cfg(test)]
 mod tests;
+mod worker;

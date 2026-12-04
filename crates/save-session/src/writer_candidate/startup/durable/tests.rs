@@ -1,17 +1,17 @@
 use super::super::super::tests::{NEW, OLD, ready};
 use super::*;
 
-fn create(cancel: &AtomicBool) -> (TempDir, Catalogue) {
+pub(super) fn create(cancel: &AtomicBool) -> (TempDir, Catalogue) {
     let owner = tempfile::tempdir().unwrap();
     let catalogue = Catalogue::create(owner.path(), cancel).unwrap();
     (owner, catalogue)
 }
 
-fn fixture(catalogue: &Catalogue, cancel: &AtomicBool) -> Fixture {
+pub(super) fn fixture(catalogue: &Catalogue, cancel: &AtomicBool) -> Fixture {
     catalogue.new_fixture(OLD, cancel).unwrap()
 }
 
-fn installed(catalogue: &Catalogue, cancel: &AtomicBool) -> Fixture {
+pub(super) fn installed(catalogue: &Catalogue, cancel: &AtomicBool) -> Fixture {
     let fixture = fixture(catalogue, cancel);
     let opened = required(&fixture.path(SOURCE), cancel).unwrap();
     catalogue
@@ -26,7 +26,7 @@ fn only<'a>(catalogue: &'a Catalogue, cancel: &AtomicBool) -> Reviewed<Catalogue
     entries.pop().unwrap().result
 }
 
-fn record_path(catalogue: &Catalogue, fixture: &Fixture) -> PathBuf {
+pub(super) fn record_path(catalogue: &Catalogue, fixture: &Fixture) -> PathBuf {
     catalogue.records().join(format!(
         "{}.json",
         fixture.root.file_name().unwrap().to_str().unwrap()
