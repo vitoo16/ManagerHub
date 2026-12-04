@@ -24,6 +24,28 @@ const DISPLACED_SOURCE: &str = "displaced-source.fm";
 const RESTORE_STAGE: &str = "restore-stage.fm";
 const DISPLACED_CANDIDATE: &str = "displaced-candidate.fm";
 const JOURNAL_LIMIT: usize = 4096;
+// Conservative allowance for journal, filesystem allocation rounding and metadata.
+// Free-space checks do not reserve disk blocks; every actual I/O can still fail.
+const SPACE_MARGIN: u64 = 1024 * 1024;
+
+#[cfg(windows)]
+use managerhub_windows_fixture_ops::available_bytes;
+
+#[cfg(unix)]
+fn available_bytes(root: &Path) -> std::io::Result<u64> {
+    let stats = rustix::fs::statvfs(root)?;
+    stats
+        .f_bavail
+        .checked_mul(stats.f_frsize)
+        .ok_or_else(|| std::io::Error::other("free-space count overflow"))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn available_bytes(_: &Path) -> std::io::Result<u64> {
+    Err(std::io::Error::other("free-space probe unavailable"))
+}
+
+type SpaceProbe = Box<dyn Fn(&Path) -> std::io::Result<u64>>;
 
 type Result<T> = std::result::Result<T, SessionError>;
 
@@ -136,7 +158,16 @@ fn sync_directory(path: &Path) -> Result<()> {
 
 /// Bounded streaming staging, with cancellation and no mutation of the selected file.
 /// Closing the writable handle before validation avoids holding a write handle during reparse.
-fn stage(root: &Path, mut input: impl Read, cancel: &AtomicBool) -> Result<TempPath> {
+fn stage(root: &Path, input: impl Read, cancel: &AtomicBool) -> Result<TempPath> {
+    stage_bounded(root, input, MAX_SAVE_BYTES, cancel)
+}
+
+fn stage_bounded(
+    root: &Path,
+    mut input: impl Read,
+    limit: u64,
+    cancel: &AtomicBool,
+) -> Result<TempPath> {
     let mut temp = Builder::new().suffix(".fm").tempfile_in(root)?;
     let mut total = 0u64;
     let mut buffer = [0u8; 64 * 1024];
@@ -147,7 +178,7 @@ fn stage(root: &Path, mut input: impl Read, cancel: &AtomicBool) -> Result<TempP
             break;
         }
         total += count as u64;
-        if total > MAX_SAVE_BYTES {
+        if total > limit {
             return Err(SessionError::StorageLimit);
         }
         temp.write_all(&buffer[..count])?;
@@ -310,6 +341,7 @@ struct Fixture {
     _directory: TempDir,
     root: PathBuf,
     identity: Handle,
+    space: SpaceProbe,
 }
 
 impl Fixture {
@@ -325,6 +357,7 @@ impl Fixture {
             _directory: directory,
             root,
             identity,
+            space: Box::new(available_bytes),
         };
         publish_new(stage(&fixture.root, input, cancel)?, &fixture.path(SOURCE))?;
         Ok(fixture)
@@ -338,6 +371,17 @@ impl Fixture {
         reject_link_ancestors(&self.root)?;
         if Handle::from_path(&self.root)? != self.identity {
             return Err(SessionError::StorageConflict);
+        }
+        Ok(())
+    }
+
+    fn require_space(&self, additional: u64) -> Result<()> {
+        self.verify_root()?;
+        let required = additional
+            .checked_add(SPACE_MARGIN)
+            .ok_or(SessionError::StorageLimit)?;
+        if (self.space)(&self.root)? < required {
+            return Err(SessionError::StorageLimit);
         }
         Ok(())
     }
@@ -387,12 +431,45 @@ impl Fixture {
     where
         V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
     {
+        self.prepare_bounded(opened, input, MAX_SAVE_BYTES, verify, cancel)
+    }
+
+    fn prepare_bytes<'a, V>(
+        &'a self,
+        opened: &Stamp,
+        input: &[u8],
+        verify: V,
+        cancel: &AtomicBool,
+    ) -> Result<Prepared<'a, V>>
+    where
+        V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
+    {
+        self.prepare_bounded(opened, input, input.len() as u64, verify, cancel)
+    }
+
+    fn prepare_bounded<'a, V>(
+        &'a self,
+        opened: &Stamp,
+        input: impl Read,
+        candidate_limit: u64,
+        verify: V,
+        cancel: &AtomicBool,
+    ) -> Result<Prepared<'a, V>>
+    where
+        V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
+    {
         let _lock = self.lock()?;
         let observed = self.inspect_locked(cancel)?;
         if observed.state() != Recovery::Unprepared || observed.source.as_ref() != Some(opened) {
             return Err(SessionError::SourceChanged);
         }
-        let temp = stage(&self.root, input, cancel)?;
+        // Generic readers budget their entire capped size. Immutable preview bytes
+        // have an exact length. Both must leave room for the independent backup.
+        if !(1..=MAX_SAVE_BYTES).contains(&candidate_limit) {
+            return Err(SessionError::StorageLimit);
+        }
+        self.require_space(candidate_limit + opened.digest.size)?;
+        let temp = stage_bounded(&self.root, input, candidate_limit, cancel)?;
         let staged = required(temp.as_ref(), cancel)?;
         if staged.digest == opened.digest {
             return Err(SessionError::InvalidQuery);
@@ -407,7 +484,8 @@ impl Fixture {
         {
             return Err(SessionError::SourceChanged);
         }
-        self.verify_root()?;
+        self.require_space(opened.digest.size)?;
+        check_cancel(cancel)?;
         publish_new(temp, &self.path(CANDIDATE))?;
         let candidate = required(&self.path(CANDIDATE), cancel)?;
         if candidate != staged {
@@ -481,18 +559,30 @@ impl Fixture {
         {
             return Err(SessionError::StorageConflict);
         }
+        let backup_size = observed
+            .backup
+            .as_ref()
+            .ok_or(SessionError::StorageConflict)?
+            .digest
+            .size;
         if observed.source.is_none() {
+            self.require_space(backup_size)?;
             // No existing source to replace. Preserve all prior failed-restore evidence;
             // add-only publication never clobbers a source that appears in the meantime.
-            let temp = stage(&self.root, open_readonly(&self.path(BACKUP))?, cancel)?;
+            let temp = stage_bounded(
+                &self.root,
+                open_readonly(&self.path(BACKUP))?,
+                backup_size,
+                cancel,
+            )?;
             let staged = required(temp.as_ref(), cancel)?;
             if Some(&staged.digest) != observed.backup.as_ref().map(|s| &s.digest)
                 || self.inspect_locked(cancel)? != observed
             {
                 return Err(SessionError::StorageConflict);
             }
+            self.require_space(0)?;
             check_cancel(cancel)?;
-            self.verify_root()?;
             publish_new(temp, &self.path(SOURCE))?;
             let restored = self.inspect_locked(&AtomicBool::new(false))?;
             if !moved(restored.source.as_ref(), Some(&staged))
@@ -512,15 +602,21 @@ impl Fixture {
             return Err(SessionError::StorageConflict);
         }
         let new_stage = if observed.restore_stage.is_none() {
-            let temp = stage(&self.root, open_readonly(&self.path(BACKUP))?, cancel)?;
+            self.require_space(backup_size)?;
+            let temp = stage_bounded(
+                &self.root,
+                open_readonly(&self.path(BACKUP))?,
+                backup_size,
+                cancel,
+            )?;
             let staged = required(temp.as_ref(), cancel)?;
             if Some(&staged.digest) != observed.backup.as_ref().map(|s| &s.digest)
                 || self.inspect_locked(cancel)? != observed
             {
                 return Err(SessionError::StorageConflict);
             }
+            self.require_space(0)?;
             check_cancel(cancel)?;
-            self.verify_root()?;
             publish_new(temp, &self.path(RESTORE_STAGE))?;
             Some(staged)
         } else {
@@ -536,6 +632,7 @@ impl Fixture {
         {
             return Err(SessionError::StorageConflict);
         }
+        self.require_space(0)?;
         check_cancel(cancel)?;
         self.replace_checked(
             &self.path(RESTORE_STAGE),
@@ -595,13 +692,23 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
         let source = fixture.path(SOURCE);
         let candidate = fixture.path(CANDIDATE);
         let backup = fixture.path(BACKUP);
-        let temp = stage(&fixture.root, open_readonly(&source)?, cancel)?;
+        let source_size = self
+            .snapshot
+            .source
+            .as_ref()
+            .ok_or(SessionError::SourceChanged)?
+            .digest
+            .size;
+        fixture.require_space(source_size)?;
+        let temp = stage_bounded(&fixture.root, open_readonly(&source)?, source_size, cancel)?;
         let staged = required(temp.as_ref(), cancel)?;
         if Some(&staged.digest) != self.snapshot.source.as_ref().map(|s| &s.digest)
             || fixture.inspect_locked(cancel)? != self.snapshot
         {
             return Err(SessionError::SourceChanged);
         }
+        fixture.require_space(0)?;
+        check_cancel(cancel)?;
         publish_new(temp, &backup)?;
         let ready = fixture.inspect_locked(cancel)?;
         if ready.state() != Recovery::BackupReady
@@ -618,6 +725,7 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
         if fixture.inspect_locked(cancel)? != ready {
             return Err(SessionError::SourceChanged);
         }
+        fixture.require_space(0)?;
         check_cancel(cancel)?;
         fixture.replace_checked(&candidate, &fixture.path(DISPLACED_SOURCE), replace)?;
         checkpoint(Cut::Replaced)?;
@@ -647,4 +755,5 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
     }
 }
 
+mod admission;
 mod tests;

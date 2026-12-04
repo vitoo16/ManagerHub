@@ -2118,6 +2118,7 @@ dependencies = [
  "managerhub-domain",
  "managerhub-fm-save",
  "managerhub-windows-fixture-ops",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",
