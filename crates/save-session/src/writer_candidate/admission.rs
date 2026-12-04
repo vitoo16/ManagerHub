@@ -1,4 +1,8 @@
 //! Pairs the fixture transaction with the actual native draft session; no host route.
+use super::startup::{
+    Reviewed,
+    durable::{Catalogue, CatalogueCut, Unregistered},
+};
 use super::*;
 use crate::{DraftEntity, SelectionSession, open_selected_path_with_identity};
 use managerhub_domain::drafts::{DraftFieldChange, DraftValue};
@@ -110,9 +114,10 @@ struct Pending {
 /// Owns the session so separately created sessions with coincident revision IDs
 /// cannot validate one another's drafts. The fixture is the only possible destination.
 struct BoundFixture<'a> {
+    catalogue: &'a Catalogue,
     fixture: &'a Fixture,
     session: SelectionSession,
-    opened: Stamp,
+    opened: Unregistered,
     key: [u8; 32],
     pending: Option<Pending>,
 }
@@ -154,28 +159,30 @@ fn verify_receipt_pair(
 }
 
 impl<'a> BoundFixture<'a> {
-    fn open(fixture: &'a Fixture, key: [u8; 32], cancel: &AtomicBool) -> Result<Self> {
-        let observed = fixture.inspect(cancel)?;
-        if observed.state() != Recovery::Unprepared {
-            return Err(SessionError::StorageConflict);
-        }
-        let opened = observed.source.ok_or(SessionError::SourceChanged)?;
-        if opened.digest.size > MAX_FIXTURE_BYTES {
-            return Err(SessionError::StorageLimit);
+    fn open(
+        catalogue: &'a Catalogue,
+        fixture: &'a Fixture,
+        key: [u8; 32],
+        cancel: &AtomicBool,
+    ) -> Reviewed<Self> {
+        let opened = catalogue.inspect_unregistered(fixture, cancel)?;
+        if opened.source.digest.size > MAX_FIXTURE_BYTES {
+            return Err(SessionError::StorageLimit.into());
         }
         let source = open_selected_path_with_identity(
             &fixture.path(SOURCE),
             cancel,
-            Some(&opened.digest.sha256),
+            Some(&opened.source.digest.sha256),
         )?;
-        if source.source().size != opened.digest.size
-            || fixture.inspect(cancel)?.source.as_ref() != Some(&opened)
+        if source.source().size != opened.source.digest.size
+            || catalogue.inspect_unregistered(fixture, cancel)? != opened
         {
-            return Err(SessionError::SourceChanged);
+            return Err(SessionError::SourceChanged.into());
         }
         let mut session = SelectionSession::default();
         session.select(source)?;
         Ok(Self {
+            catalogue,
             fixture,
             session,
             opened,
@@ -188,8 +195,8 @@ impl<'a> BoundFixture<'a> {
         let active = self.session.editor(revision)?;
         let source = &active.selection.source;
         if Path::new(&source.path) != self.fixture.path(SOURCE)
-            || source.size != self.opened.digest.size
-            || source.sha256 != self.opened.digest.sha256
+            || source.size != self.opened.source.digest.size
+            || source.sha256 != self.opened.source.digest.sha256
         {
             return Err(SessionError::SourceMismatch);
         }
@@ -249,32 +256,31 @@ impl<'a> BoundFixture<'a> {
         revision: &str,
         envelope: [u8; 32],
         cancel: &AtomicBool,
-    ) -> Result<Receipt> {
+    ) -> Reviewed<Receipt> {
         self.pending = None;
         let (change, edit) = self.admitted_change(revision)?;
         check_cancel(cancel)?;
-        let observed = self.fixture.inspect(cancel)?;
-        if observed.state() != Recovery::Unprepared
-            || observed.source.as_ref() != Some(&self.opened)
-        {
-            return Err(SessionError::SourceChanged);
+        let observed = self.catalogue.inspect_unregistered(self.fixture, cancel)?;
+        if observed != self.opened {
+            return Err(SessionError::SourceChanged.into());
         }
         let mut source = Vec::new();
         open_readonly(&self.fixture.path(SOURCE))?
             .take(MAX_FIXTURE_BYTES + 1)
             .read_to_end(&mut source)?;
         check_cancel(cancel)?;
-        if digest(&source) != self.opened.digest
-            || required(&self.fixture.path(SOURCE), cancel)? != self.opened
+        if digest(&source) != self.opened.source.digest
+            || required(&self.fixture.path(SOURCE), cancel)? != self.opened.source
         {
-            return Err(SessionError::SourceChanged);
+            return Err(SessionError::SourceChanged.into());
         }
-        let candidate = encode_finishing_fixture(&source, &self.key, edit, envelope, cancel)?;
+        let candidate = encode_finishing_fixture(&source, &self.key, edit, envelope, cancel)
+            .map_err(SessionError::from)?;
         let replacement = digest(&candidate);
         self.fixture
-            .require_space(replacement.size + self.opened.digest.size)?;
-        if self.fixture.inspect(cancel)? != observed {
-            return Err(SessionError::SourceChanged);
+            .require_space(replacement.size + self.opened.source.digest.size)?;
+        if self.catalogue.inspect_unregistered(self.fixture, cancel)? != observed {
+            return Err(SessionError::SourceChanged.into());
         }
         let token = NEXT_RECEIPT
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
@@ -285,7 +291,7 @@ impl<'a> BoundFixture<'a> {
             token,
             destination: self.fixture.path(SOURCE),
             backup: self.fixture.path(BACKUP),
-            original: self.opened.digest.clone(),
+            original: self.opened.source.digest.clone(),
             replacement,
             change,
         };
@@ -299,30 +305,37 @@ impl<'a> BoundFixture<'a> {
 
     /// Consume a matching receipt exactly once. A stale or failed confirmation
     /// cannot be retried automatically; inspect the preserved fixture evidence.
-    fn confirm(&mut self, receipt: &Receipt, cancel: &AtomicBool) -> Result<Inspection> {
+    fn confirm(&mut self, receipt: &Receipt, cancel: &AtomicBool) -> Reviewed<Inspection> {
+        self.confirm_with_checkpoint(receipt, cancel, |_| Ok(()))
+    }
+
+    fn confirm_with_checkpoint(
+        &mut self,
+        receipt: &Receipt,
+        cancel: &AtomicBool,
+        checkpoint: impl FnMut(CatalogueCut) -> Result<()>,
+    ) -> Reviewed<Inspection> {
         let pending = self.pending.take().ok_or(SessionError::StalePreview)?;
         if pending.receipt != *receipt {
-            return Err(SessionError::StalePreview);
+            return Err(SessionError::StalePreview.into());
         }
         let (change, _) = self.admitted_change(&receipt.revision)?;
         if change != receipt.change
             || self.session.active(&receipt.revision)?.selection.session_id != receipt.session
             || digest(&pending.candidate) != receipt.replacement
         {
-            return Err(SessionError::StalePreview);
+            return Err(SessionError::StalePreview.into());
         }
         let edit = pending.edit;
         let key = &self.key;
-        self.fixture
-            .prepare_bytes(
-                &self.opened,
-                pending.candidate.as_slice(),
-                |before, after, cancel| {
-                    verify_receipt_pair(before, after, cancel, key, receipt, edit)
-                },
-                cancel,
-            )?
-            .commit(cancel, |_| Ok(()))
+        self.catalogue.commit_bytes(
+            self.fixture,
+            &self.opened,
+            pending.candidate.as_slice(),
+            |before, after, cancel| verify_receipt_pair(before, after, cancel, key, receipt, edit),
+            cancel,
+            checkpoint,
+        )
     }
 }
 

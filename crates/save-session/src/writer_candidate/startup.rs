@@ -46,7 +46,7 @@ impl From<std::io::Error> for Block {
     }
 }
 
-type Reviewed<T> = std::result::Result<T, Block>;
+pub(super) type Reviewed<T> = std::result::Result<T, Block>;
 
 #[derive(Debug, PartialEq, Eq)]
 struct EntryStamp {
@@ -339,6 +339,6 @@ impl Review<'_> {
     }
 }
 
-mod durable;
+pub(super) mod durable;
 #[cfg(test)]
 mod tests;
