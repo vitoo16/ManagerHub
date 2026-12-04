@@ -167,3 +167,36 @@ checks revision and browser-wire compatibility. Linux and Windows-target source
 Clippy pass. Browser localStorage import/export, full cross-process installed
 storage interoperability, Windows visual/runtime checks and remaining D3 parity
 are still unaccepted.
+
+## D3 follow-up — GPUI Squad Planner constraints and saved A/B (MH-11, 2026-12-05)
+
+The native managed-club workspace now exposes independent A/B hypotheses and
+the two canonical formations. The user can pin an eligible player to a slot,
+unlock, exclude/include a player, reset constraints and switch formation
+(explicitly clearing only slot locks). Candidate search requests at most the
+existing 60 bounded matches per roster/slot, shown ten at a time. Slot coverage
+shows scored/eligible counts; incomplete solutions do not invent assignments.
+Same-formation, complete-XI comparisons use the domain comparison result;
+different formations are not scored against one another as equivalent roles.
+The session validates current-revision club membership and saved-plan shape
+before solving. Renderer never supplies player ratings. The accepted A/B inputs
+are retained across navigation and same-club mode revisions; changing source or
+managed club resets in-memory plans. Revision changes invalidate candidates and
+library snapshots, and invalidated constraints can be explicitly cleared.
+
+The saved-plan panel reads, saves or explicitly restores the existing
+`managerhub.squad-plans.v1` record with the active A/B key and constraints.
+No auto-restore or autosave. Typed accessors use the existing scope digest,
+artifact path, canonical validation, atomic file replacement, and a reviewed
+raw-record comparison under the session lock. Confirmed Forget deletes only
+that saved artifact; the current hypotheses and original save remain unchanged.
+Invalid old records fail closed rather than being overwritten. No additional
+dependencies, full roster copies, game drafts or writer access.
+
+Verification: 6/6 native adapter tests (slot search, lock and exclude constraints,
+forged membership rejection, v1 save/read/restore/forget and conflict handling,
+source bytes unchanged); existing native squad projection, staged-position and
+saved membership differential tests, and the artifact scope/restart/browser
+schema differential test pass. Linux and MSVC-target source Clippy pass.
+Installed Windows interaction, cross-process storage interoperability, legacy
+migration, tactical/set-piece workbench and remaining D3/D4–D6 acceptance stay open.

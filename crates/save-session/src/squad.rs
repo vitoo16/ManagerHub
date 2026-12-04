@@ -36,6 +36,12 @@ impl SessionSquad {
     pub fn solutions(&self) -> &[Solution; 2] {
         &self.solutions
     }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn comparison(&self) -> &Comparison {
+        &self.comparison
+    }
     pub fn roster_counts(&self) -> (usize, usize) {
         (self.total, self.unknown_positions)
     }
@@ -44,11 +50,11 @@ impl SessionSquad {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RosterChoice {
-    player_id: String,
-    name: String,
-    position: String,
-    score: Option<u8>,
-    coverage: Option<f64>,
+    pub player_id: String,
+    pub name: String,
+    pub position: String,
+    pub score: Option<u8>,
+    pub coverage: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,6 +68,27 @@ pub struct SessionSquadCandidates {
     search: String,
     records: Vec<RosterChoice>,
     total: usize,
+}
+
+impl SessionSquadCandidates {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn formation(&self) -> Formation {
+        self.formation
+    }
+    pub fn slot_id(&self) -> Option<&str> {
+        self.slot_id.as_deref()
+    }
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+    pub fn records(&self) -> &[RosterChoice] {
+        &self.records
+    }
+    pub fn total(&self) -> usize {
+        self.total
+    }
 }
 
 type LineupPlayer<'a> = (

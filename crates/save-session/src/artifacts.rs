@@ -85,6 +85,20 @@ struct SquadRecord {
     plans: Pair<Plan>,
 }
 
+/// Typed presentation of the existing v1 squad plan record.
+#[derive(Debug)]
+pub struct SavedSquadPlans {
+    pub raw: String,
+    pub plans: [Plan; 2],
+    pub active: super::MatchdayPlanKey,
+    pub saved_at: String,
+}
+#[derive(Debug)]
+pub struct SquadPlanInput {
+    pub plans: [Plan; 2],
+    pub active: super::MatchdayPlanKey,
+    pub saved_at: String,
+}
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TacticalRecord {
@@ -363,6 +377,51 @@ impl SelectionSession {
             self.read_artifact(id, kind, root)?;
         }
         persist_record(root, &path, &canonical, import_only)
+    }
+
+    pub fn read_saved_squad_plans(
+        &self,
+        id: &str,
+        root: &Path,
+    ) -> Result<Option<SavedSquadPlans>, SessionError> {
+        let Some(raw) = self.read_artifact(id, ArtifactKind::SquadPlans, root)? else {
+            return Ok(None);
+        };
+        let record: SquadRecord =
+            serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+        Ok(Some(SavedSquadPlans {
+            raw,
+            plans: [record.plans.a, record.plans.b],
+            active: record.active,
+            saved_at: record.saved_at,
+        }))
+    }
+
+    /// Reuse the v1 envelope and compare the reviewed record under the host session lock.
+    pub fn save_squad_plans(
+        &self,
+        id: &str,
+        root: &Path,
+        input: SquadPlanInput,
+        expected: Option<&str>,
+    ) -> Result<SavedSquadPlans, SessionError> {
+        let current = self.read_saved_squad_plans(id, root)?;
+        if current.as_ref().map(|record| record.raw.as_str()) != expected {
+            return Err(SessionError::StorageConflict);
+        }
+        let (digest, _) = self.artifact_binding(id, ArtifactKind::SquadPlans, root)?;
+        let [a, b] = input.plans;
+        let raw = serde_json::to_string(&SquadRecord {
+            schema: "managerhub.squad-plans.v1".into(),
+            dataset_sha256: digest,
+            saved_at: input.saved_at,
+            active: input.active,
+            plans: Pair { a, b },
+        })
+        .map_err(|_| SessionError::InvalidQuery)?;
+        self.write_artifact(id, ArtifactKind::SquadPlans, root, &raw, expected.is_none())?;
+        self.read_saved_squad_plans(id, root)?
+            .ok_or(SessionError::Io)
     }
 
     /// A portable backup is one existing user-owned record. Review is read-only;
