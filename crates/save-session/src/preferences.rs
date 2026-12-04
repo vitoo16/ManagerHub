@@ -2,12 +2,13 @@
 //! The host supplies a fixed private directory; the renderer supplies typed values only.
 use crate::{
     SessionError,
-    artifacts::{persist_record, read_record},
+    artifacts::{lock_catalogue, persist_record, read_record},
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 const FILE: &str = "preferences.json";
+const LOCK: &str = "preferences.lock";
 const MAX_BYTES: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -52,13 +53,14 @@ pub fn read(root: &Path) -> Result<Option<Preferences>, SessionError> {
         .transpose()
 }
 
-/// Caller serializes access within the host. Compare against the last observed
-/// value, including absence, before replacement. Invalid records are not overwritten.
+/// Compare against the last observed value, including absence, under the shared
+/// cross-process lock. Invalid records are not overwritten.
 pub fn write(
     root: &Path,
     expected: Option<Preferences>,
     preferences: Preferences,
 ) -> Result<Preferences, SessionError> {
+    let _lock = lock_catalogue(root, LOCK)?;
     if read(root)? != expected {
         return Err(SessionError::StorageConflict);
     }
@@ -111,7 +113,14 @@ mod tests {
             Err(SessionError::StorageConflict)
         );
         assert_eq!(write(&root, Some(CHANGED), CHANGED).unwrap(), CHANGED);
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+        let lock = lock_catalogue(&root, LOCK).unwrap();
+        assert_eq!(
+            write(&root, Some(CHANGED), DEFAULT),
+            Err(SessionError::StorageConflict)
+        );
+        drop(lock);
+        assert_eq!(read(&root).unwrap(), Some(CHANGED));
         assert_eq!(
             fs::read(sibling.join("unchanged.json")).unwrap(),
             b"artifacts"
