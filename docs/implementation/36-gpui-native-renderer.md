@@ -114,3 +114,26 @@ session mass transaction, original/staged diff, mode isolation, undo/redo/discar
 original byte equality. Previous full 164-test Rust regression was on the preset
 merge tree; core rules are unchanged in this batch. Windows link/run, accessibility,
 resource measurements, broader editor navigation and certified save acceptance remain open.
+
+## D3 follow-up — GPUI Player Development A/B (MH-06/07, 2026-12-05)
+
+The native player inspector opens a dedicated read-only Player Development
+workspace using the existing Rust selection's visible or staged public inputs.
+Two independently editable what-if scenarios choose the position, concrete role
+and duty from the canonical FM2013 catalogue (including existing VI role labels).
+The 1–20 reference level, role score and coverage, familiarity, weight × gap
+priorities and bounded per-attribute overrides/locks use the domain's original
+rules. Attributes absent from the source cannot be filled in. The 1–40 point
+allocator previews exact changes and unused points; applying the proposal only
+updates the active hypothesis. Advisory RCA, weights and PA warning appear only
+in Editor; none is certified or a feasible CA/training prediction. Results bind
+to the selection revision and UID. No scenario action creates a draft, accesses
+a writer or re-decodes the active save. The scenario view is cleared on selection
+revision changes.
+
+Verification: native adapter tests cover catalogue validity, VI label coverage,
+Realism/Editor isolation, allocation totals and original byte equality. The
+existing development differential regression verifies staged-public input and
+no transactions. Linux and Windows MSVC target Clippy pass. Saved scenario
+library, revision-aware restoration/rebase, legacy migration, installed Windows
+interaction/visual/resource acceptance and further D3 modules remain open.

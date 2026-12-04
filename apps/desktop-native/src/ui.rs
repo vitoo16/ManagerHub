@@ -27,6 +27,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod development;
 mod mass;
 mod presets;
 
@@ -177,6 +178,7 @@ struct AppView {
     total: usize,
     squad: Option<Box<SessionSquad>>,
     mass: Option<mass::MassForm>,
+    development: Option<development::DevelopmentView>,
     draft_page: Option<DraftPage>,
     busy: bool,
     cancel: Option<Arc<AtomicBool>>,
@@ -253,6 +255,7 @@ impl AppView {
             total: 0,
             squad: None,
             mass: None,
+            development: None,
             draft_page: None,
             busy: false,
             cancel: None,
@@ -311,6 +314,7 @@ impl AppView {
         self.preview_offset = 0;
     }
     fn clear_inspection(&mut self) {
+        self.development = None;
         self.inspection = None;
         self.details = DetailRows::default();
         self.section = Section::Overview;
@@ -473,6 +477,14 @@ impl AppView {
                 self.draft_page = None;
                 self.clear_inspection();
                 self.squad = Some(squad);
+            }
+            Ok(Response::Development(result)) => {
+                if self.id().as_ref() == Some(&result.id)
+                    && let Some(view) = self.development.as_mut()
+                    && view.uid == result.uid
+                {
+                    view.result = Some(result);
+                }
             }
             Ok(Response::Page(page)) => {
                 self.mass = None;
@@ -800,6 +812,7 @@ impl AppView {
                         this.browse_kind(kind, this.query.clone(), 0, cx);
                     }));
                 if self.kind == kind
+                    && self.development.is_none()
                     && self.squad.is_none()
                     && self.mass.is_none()
                     && self.draft_page.is_none()
@@ -1156,6 +1169,15 @@ impl AppView {
                     })),
             );
         }
+        if inspection.roles.is_some() {
+            panel = panel.child(
+                Button::new("development-open")
+                    .label(self.t("Player Development", "Phát triển cầu thủ"))
+                    .outline()
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_development(cx))),
+            );
+        }
         let sections = [
             (Section::Overview, self.t("Info", "Thông tin")),
             (Section::Attributes, self.t("Attributes", "Chỉ số")),
@@ -1474,7 +1496,9 @@ impl Render for AppView {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar(cx))
-                    .child(if let Some(form) = &self.mass {
+                    .child(if let Some(view) = &self.development {
+                        self.development_panel(view, cx).into_any_element()
+                    } else if let Some(form) = &self.mass {
                         self.mass_panel(form, cx).into_any_element()
                     } else if let Some(page) = &self.draft_page {
                         self.draft_review(page, cx).into_any_element()

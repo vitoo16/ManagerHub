@@ -1,13 +1,14 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 use managerhub_domain::{
+    development::Scenario,
     drafts::DraftValue,
     squad::{Formation, Plan},
 };
 use managerhub_save_session::{
-    BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields, DraftInput, DraftPage,
-    DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection, SelectionSession,
-    SessionAbilityBudget, SessionEntityDetail, SessionError, SessionIdentityPage, SessionRoleFits,
-    SessionSquad, open_language_path, open_selected_path,
+    AllocationRequest, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields,
+    DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode, Selection,
+    SelectionSession, SessionAbilityBudget, SessionDevelopment, SessionEntityDetail, SessionError,
+    SessionIdentityPage, SessionRoleFits, SessionSquad, open_language_path, open_selected_path,
 };
 use std::{
     path::PathBuf,
@@ -40,6 +41,12 @@ pub(crate) enum Request {
     },
     Squad {
         id: String,
+    },
+    Development {
+        id: String,
+        uid: i32,
+        scenarios: Box<[Scenario; 2]>,
+        allocation: Option<AllocationRequest>,
     },
     ManagedClub {
         id: String,
@@ -87,6 +94,7 @@ pub(crate) enum Response {
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad(Box<SessionSquad>),
+    Development(Box<SessionDevelopment>),
     Inspection(Box<Inspection>),
     Preview(DraftPreview),
     Preset {
@@ -197,6 +205,14 @@ impl Workspace {
                     });
                 Ok(Response::Squad(Box::new(self.session.squad(&id, plans)?)))
             }
+            Request::Development {
+                id,
+                uid,
+                scenarios,
+                allocation,
+            } => Ok(Response::Development(Box::new(
+                self.session.development(&id, uid, *scenarios, allocation)?,
+            ))),
             Request::ManagedClub { id, uid } => {
                 let mode = self
                     .session
@@ -391,6 +407,55 @@ mod tests {
             }
         }
         let uid = player.unwrap();
+        use managerhub_domain::roles::{RoleTarget, role_choices};
+        let labels: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(include_str!("../assets/role-labels-vi.json")).unwrap();
+        let mut count = 0;
+        for role in role_choices() {
+            assert!(labels.get(role.id).is_some_and(|v| !v.is_empty()));
+            for position in role.positions {
+                for duty in role.duties.iter().filter(|d| d.as_str() != "automatic") {
+                    let target = RoleTarget::new(position, role.id, duty).unwrap();
+                    assert_eq!(target.position(), position);
+                    assert_eq!(target.role_id(), role.id);
+                    assert_eq!(target.duty(), duty);
+                    count += 1;
+                }
+            }
+        }
+        assert!(count > 0);
+        assert!(RoleTarget::new("MC", "central-midfielder", "automatic").is_none());
+        assert!(RoleTarget::new("MC", "not-a-role", "support").is_none());
+        let scenario = Scenario {
+            target: RoleTarget::new("MC", "central-midfielder", "support").unwrap(),
+            benchmark: 16,
+            overrides: Default::default(),
+            locked: Vec::new(),
+        };
+        let request_development = |id: String| Request::Development {
+            id,
+            uid,
+            scenarios: Box::new([scenario.clone(), scenario.clone()]),
+            allocation: Some(AllocationRequest {
+                scenario: scenario.clone(),
+                points: 6,
+            }),
+        };
+        let Response::Development(realism_dev) = workspace
+            .execute(request_development(opened.id.clone()), &cancel)
+            .unwrap()
+        else {
+            panic!("expected development");
+        };
+        assert_eq!(realism_dev.mode, ReadMode::Realism);
+        assert!(
+            realism_dev
+                .results
+                .iter()
+                .all(|result| result.editor.is_none())
+        );
+        let allocation = realism_dev.allocation.as_ref().unwrap();
+        assert_eq!(allocation.used + allocation.unused, 6);
         assert!(matches!(
             workspace.execute(
                 Request::Preset {
@@ -465,6 +530,20 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(editor.session_id, opened.session_id);
+        let Response::Development(editor_dev) = workspace
+            .execute(request_development(editor.id.clone()), &cancel)
+            .unwrap()
+        else {
+            panic!("expected development");
+        };
+        assert_eq!(editor_dev.mode, ReadMode::Editor);
+        assert!(
+            editor_dev
+                .results
+                .iter()
+                .all(|result| result.editor.is_some())
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
         assert!(matches!(
             workspace.execute(
                 Request::Inspect {
