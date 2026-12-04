@@ -188,12 +188,21 @@ impl Registration {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum CatalogueCut {
+pub(in crate::writer_candidate) enum CatalogueCut {
+    Prepared,
     Sealed,
     Transaction(Cut),
 }
 
-struct Catalogue {
+/// In-memory admission anchor for an unregistered, pristine fixture. The
+/// transaction lock object must remain the same across open/preview/confirm.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::writer_candidate) struct Unregistered {
+    pub(in crate::writer_candidate) source: Stamp,
+    lock: StableId,
+}
+
+pub(in crate::writer_candidate) struct Catalogue {
     root: PathBuf,
     namespace: Stored<Namespace>,
     workspace: Workspace,
@@ -202,7 +211,7 @@ struct Catalogue {
 impl Catalogue {
     /// The parent belongs to an isolated test. Initialize only a vacant namespace;
     /// never repair an existing/malformed marker or create an implicit replacement.
-    fn create(root: &Path, cancel: &AtomicBool) -> Reviewed<Self> {
+    pub(in crate::writer_candidate) fn create(root: &Path, cancel: &AtomicBool) -> Reviewed<Self> {
         reject_link_ancestors(root)?;
         if !names(root, 1, cancel)?.is_empty() {
             return Err(Block::Invalid(SessionError::StorageConflict));
@@ -222,7 +231,7 @@ impl Catalogue {
 
     /// A fresh process can reconstruct the fixture namespace from a bounded marker.
     /// No root/lock/record is created on open.
-    fn open(root: &Path, cancel: &AtomicBool) -> Reviewed<Self> {
+    pub(in crate::writer_candidate) fn open(root: &Path, cancel: &AtomicBool) -> Reviewed<Self> {
         check_cancel(cancel)?;
         reject_link_ancestors(root)?;
         let root = root.canonicalize()?;
@@ -300,7 +309,11 @@ impl Catalogue {
         Ok(entries)
     }
 
-    fn new_fixture(&self, input: impl Read, cancel: &AtomicBool) -> Reviewed<Fixture> {
+    pub(in crate::writer_candidate) fn new_fixture(
+        &self,
+        input: impl Read,
+        cancel: &AtomicBool,
+    ) -> Reviewed<Fixture> {
         let _lock = self.lock(cancel)?;
         if self.entries(cancel)?.len() == MAX_TRANSACTIONS {
             return Err(Block::Invalid(SessionError::StorageLimit));
@@ -312,6 +325,11 @@ impl Catalogue {
             .take()
             .ok_or(SessionError::StorageConflict)?;
         let _retained = directory.keep();
+        {
+            let lock = fixture.lock()?;
+            lock.0.sync_all()?;
+        }
+        sync_directory(&fixture.root)?;
         sync_directory(self.workspace.path())?;
         Ok(fixture)
     }
@@ -328,30 +346,111 @@ impl Catalogue {
         Ok(stored)
     }
 
-    /// The fixture commit is admitted once by an immutable, flushed registration
-    /// before backup or replacement. Hold locks in catalogue -> transaction order.
-    fn commit<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>>(
+    /// A named direct member without any existing registration (including an
+    /// invalid record) is the only destination for a new confirmation.
+    fn unregistered_name<'a>(
         &self,
-        prepared: Prepared<'_, V>,
+        fixture: &'a Fixture,
         cancel: &AtomicBool,
-        mut checkpoint: impl FnMut(CatalogueCut) -> Result<()>,
-    ) -> Reviewed<Inspection> {
-        let _catalogue_lock = self.lock(cancel)?;
+    ) -> Reviewed<&'a str> {
+        self.verify(cancel)?;
         let entries = self.entries(cancel)?;
-        let fixture = prepared.fixture;
-        if fixture.root.parent() != Some(self.workspace.path()) {
-            return Err(Block::RegistrationMismatch);
-        }
+        fixture.verify_root()?;
         let name = fixture
             .root
             .file_name()
             .and_then(OsStr::to_str)
             .ok_or(SessionError::InvalidPath)?;
-        if !entries.contains(OsStr::new(name)) || !transaction_name(OsStr::new(name)) {
+        if fixture.root.parent() != Some(self.workspace.path())
+            || !entries.contains(OsStr::new(name))
+            || !transaction_name(OsStr::new(name))
+            || regular_file(&self.records().join(format!("{name}.json")))?.is_some()
+        {
             return Err(Block::RegistrationMismatch);
         }
+        Ok(name)
+    }
+
+    pub(in crate::writer_candidate) fn inspect_unregistered(
+        &self,
+        fixture: &Fixture,
+        cancel: &AtomicBool,
+    ) -> Reviewed<Unregistered> {
+        let _catalogue_lock = self.lock(cancel)?;
+        self.unregistered_name(fixture, cancel)?;
         let lock = existing_lock(fixture)?;
         let before = inventory(fixture, &lock, cancel)?;
+        let snapshot = fixture.inspect_locked(cancel)?;
+        self.unregistered_name(fixture, cancel)?;
+        if inventory(fixture, &lock, cancel)? != before {
+            return Err(Block::RegistrationMismatch);
+        }
+        if snapshot.state() != Recovery::Unprepared {
+            return Err(Block::Invalid(SessionError::SourceChanged));
+        }
+        Ok(Unregistered {
+            source: snapshot.source.ok_or(SessionError::SourceChanged)?,
+            lock: identity_of(&lock.0)?,
+        })
+    }
+
+    /// Keep the catalogue and existing transaction locks across preparation,
+    /// exact semantic verification, registration and replacement. No staged
+    /// artifact can be created by confirmation in a foreign/busy catalogue.
+    pub(in crate::writer_candidate) fn commit_bytes<
+        V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
+    >(
+        &self,
+        fixture: &Fixture,
+        opened: &Unregistered,
+        bytes: &[u8],
+        verify: V,
+        cancel: &AtomicBool,
+        mut checkpoint: impl FnMut(CatalogueCut) -> Result<()>,
+    ) -> Reviewed<Inspection> {
+        let _catalogue_lock = self.lock(cancel)?;
+        self.unregistered_name(fixture, cancel)?;
+        let lock = existing_lock(fixture)?;
+        if identity_of(&lock.0)? != opened.lock {
+            return Err(Block::RegistrationMismatch);
+        }
+        inventory(fixture, &lock, cancel)?;
+        let prepared = fixture.prepare_bounded_locked(
+            &opened.source,
+            bytes,
+            bytes.len() as u64,
+            verify,
+            cancel,
+        )?;
+        checkpoint(CatalogueCut::Prepared)?;
+        self.commit_locked(prepared, &lock, cancel, checkpoint)
+    }
+
+    /// Generic transaction fault harness; session-bound confirmation instead
+    /// uses commit_bytes so both locks cover preparation as well.
+    fn commit<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>>(
+        &self,
+        prepared: Prepared<'_, V>,
+        cancel: &AtomicBool,
+        checkpoint: impl FnMut(CatalogueCut) -> Result<()>,
+    ) -> Reviewed<Inspection> {
+        let _catalogue_lock = self.lock(cancel)?;
+        self.unregistered_name(prepared.fixture, cancel)?;
+        let lock = existing_lock(prepared.fixture)?;
+        self.commit_locked(prepared, &lock, cancel, checkpoint)
+    }
+
+    /// Flush immutable registration before backup, reusing the transaction kernel.
+    fn commit_locked<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>>(
+        &self,
+        prepared: Prepared<'_, V>,
+        lock: &TransactionLock,
+        cancel: &AtomicBool,
+        mut checkpoint: impl FnMut(CatalogueCut) -> Result<()>,
+    ) -> Reviewed<Inspection> {
+        let fixture = prepared.fixture;
+        let name = self.unregistered_name(fixture, cancel)?;
+        let before = inventory(fixture, lock, cancel)?;
         let snapshot = fixture.inspect_locked(cancel)?;
         if snapshot != prepared.snapshot || snapshot.state() != Recovery::Prepared {
             return Err(Block::Invalid(SessionError::SourceChanged));
@@ -369,13 +468,13 @@ impl Catalogue {
         };
         publish_record(&self.records(), &format!("{name}.json"), &registration)?;
         let stored = self.record(name)?;
-        if stored.value != registration || inventory(fixture, &lock, cancel)? != before {
+        if stored.value != registration || inventory(fixture, lock, cancel)? != before {
             return Err(Block::RegistrationMismatch);
         }
         checkpoint(CatalogueCut::Sealed)?;
         check_cancel(cancel)?;
         self.verify(cancel)?;
-        if self.record(name)? != stored || inventory(fixture, &lock, cancel)? != before {
+        if self.record(name)? != stored || inventory(fixture, lock, cancel)? != before {
             return Err(Block::RegistrationMismatch);
         }
         let verify_seal = |cancel: &AtomicBool| -> Reviewed<()> {
@@ -384,7 +483,7 @@ impl Catalogue {
                 return Err(Block::RegistrationMismatch);
             }
             stored.value.verify_anchor(fixture)?;
-            inventory(fixture, &lock, cancel)?;
+            inventory(fixture, lock, cancel)?;
             Ok(())
         };
         let installed = prepared.commit_locked(
@@ -410,7 +509,10 @@ impl Catalogue {
         Ok(installed)
     }
 
-    fn scan(&self, cancel: &AtomicBool) -> Reviewed<Vec<CatalogueEntry<'_>>> {
+    pub(in crate::writer_candidate) fn scan(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Reviewed<Vec<CatalogueEntry<'_>>> {
         let _lock = self.lock(cancel)?;
         let entries = self.entries(cancel)?;
         let mut remaining = MAX_HASH_BYTES;
@@ -468,23 +570,23 @@ impl Catalogue {
     }
 }
 
-struct CatalogueEntry<'a> {
-    name: OsString,
-    result: Reviewed<CatalogueReview<'a>>,
+pub(in crate::writer_candidate) struct CatalogueEntry<'a> {
+    pub(in crate::writer_candidate) name: OsString,
+    pub(in crate::writer_candidate) result: Reviewed<CatalogueReview<'a>>,
 }
 
-struct CatalogueReview<'a> {
+pub(in crate::writer_candidate) struct CatalogueReview<'a> {
     catalogue: &'a Catalogue,
     stored: Stored<Registration>,
     review: Review<'a>,
 }
 
 impl CatalogueReview<'_> {
-    fn state(&self) -> Recovery {
+    pub(in crate::writer_candidate) fn state(&self) -> Recovery {
         self.review.state()
     }
 
-    fn restore(self, cancel: &AtomicBool) -> Reviewed<Inspection> {
+    pub(in crate::writer_candidate) fn restore(self, cancel: &AtomicBool) -> Reviewed<Inspection> {
         let _lock = self.catalogue.lock(cancel)?;
         self.catalogue.entries(cancel)?;
         if self.catalogue.record(&self.stored.value.name)? != self.stored {

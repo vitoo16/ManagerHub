@@ -475,6 +475,20 @@ impl Fixture {
         V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
     {
         let _lock = self.lock()?;
+        self.prepare_bounded_locked(opened, input, candidate_limit, verify, cancel)
+    }
+
+    fn prepare_bounded_locked<'a, V>(
+        &'a self,
+        opened: &Stamp,
+        input: impl Read,
+        candidate_limit: u64,
+        verify: V,
+        cancel: &AtomicBool,
+    ) -> Result<Prepared<'a, V>>
+    where
+        V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>,
+    {
         let observed = self.inspect_locked(cancel)?;
         if observed.state() != Recovery::Unprepared || observed.source.as_ref() != Some(opened) {
             return Err(SessionError::SourceChanged);
