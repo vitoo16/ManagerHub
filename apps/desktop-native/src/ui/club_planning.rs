@@ -19,6 +19,8 @@ use managerhub_save_session::{
     CONTRACT_PAGE_SIZE, ClubPlanningRequest, PlanningData, SessionClubPlanning,
 };
 
+mod library;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Runway,
@@ -28,6 +30,8 @@ enum Tab {
 }
 pub(super) struct PlanningView {
     tab: Tab,
+    library: Option<Box<crate::workspace::WorkbenchView>>,
+    confirm_remove: Option<String>,
     result: Option<Box<SessionClubPlanning>>,
     search_result: Option<Box<SessionClubPlanning>>,
     search_page: usize,
@@ -82,6 +86,8 @@ impl PlanningView {
             .collect();
         Self {
             tab: Tab::Runway,
+            library: None,
+            confirm_remove: None,
             result: None,
             search_result: None,
             search_page: 0,
@@ -188,6 +194,7 @@ impl AppView {
         self.draft_page = None;
         self.squad = None;
         self.scout.visible = false;
+        self.matchday = None;
         self.planning = Some(PlanningView::new(window, cx));
         self.run_planning(0, cx);
     }
@@ -259,7 +266,7 @@ impl AppView {
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Club planning","Kế hoạch CLB")))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("{} · {}",club.map_or_else(||"—".into(),|c|format!("UID {}",c.uid)), self.t("Observed data and explicit assumptions only; no save changes, negotiation or growth prediction.","Chỉ dữ liệu quan sát và giả định rõ ràng; không sửa save, dự báo đàm phán hay phát triển."))))
             .child(div().flex().flex_wrap().gap_2().children([(Tab::Runway,self.t("Contracts & finance","Hợp đồng & tài chính")),(Tab::Transfer,self.t("Transfer scenario","Kịch bản chuyển nhượng")),(Tab::Youth,self.t("Youth pipeline","Cầu thủ trẻ")),(Tab::Continuity,self.t("Succession & strategy","Kế thừa & chiến lược"))].into_iter().enumerate().map(|(i,(tab,label))|choice(Button::new(("planning-tab",i)).label(label).disabled(self.busy||tab==view.tab)
-                .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.planning.as_mut(){v.tab=tab;v.result=None;}
+                .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.planning.as_mut(){v.tab=tab;v.result=None;v.library=None;v.confirm_remove=None;}
                     if matches!(tab,Tab::Runway|Tab::Youth){this.run_planning(0,cx);}cx.notify();})),view.tab==tab))));
         if self.editor() {
             panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Editor mode: staged values take precedence where present; original remains unchanged.","Editor: ưu tiên giá trị bản nháp nếu có; tệp gốc không đổi.")));
@@ -553,6 +560,8 @@ impl AppView {
                                     if let Some(v) = this.planning.as_mut() {
                                         v.plan_index = i;
                                         v.result = None;
+                                        v.library = None;
+                                        v.confirm_remove = None;
                                     }
                                     cx.notify();
                                 })),
@@ -635,6 +644,9 @@ impl AppView {
         }
         if let Some(result) = view.result.as_ref() {
             panel = panel.child(self.planning_results(result, cx));
+        }
+        if view.tab == Tab::Continuity {
+            panel = panel.child(self.continuity_library_panel(view, cx));
         }
         panel
     }

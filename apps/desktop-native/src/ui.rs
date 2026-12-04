@@ -27,6 +27,7 @@ use std::sync::{
 mod club_planning;
 mod development;
 mod mass;
+mod matchday;
 mod presets;
 mod scout;
 mod squad;
@@ -188,6 +189,7 @@ struct AppView {
     squad_controls: squad::SquadControls,
     scout: scout::ScoutView,
     planning: Option<club_planning::PlanningView>,
+    matchday: Option<matchday::MatchdayView>,
     mass: Option<mass::MassForm>,
     development: Option<development::DevelopmentView>,
     draft_page: Option<DraftPage>,
@@ -268,6 +270,7 @@ impl AppView {
             squad_controls: squad::SquadControls::new(window, cx),
             scout: scout::ScoutView::default(),
             planning: None,
+            matchday: None,
             mass: None,
             development: None,
             draft_page: None,
@@ -432,6 +435,7 @@ impl AppView {
             }
             Ok(Response::Selection(selection)) => {
                 self.planning = None;
+                self.matchday = None;
                 let same_source = self
                     .selection
                     .as_ref()
@@ -515,6 +519,7 @@ impl AppView {
             }
             Ok(Response::Squad { plans, result }) => {
                 self.planning = None;
+                self.matchday = None;
                 self.scout.visible = false;
                 if self.id().as_deref() == Some(result.id()) {
                     self.mass = None;
@@ -538,7 +543,24 @@ impl AppView {
                     self.squad_controls.accept_candidates(candidates, cx);
                 }
             }
+            Ok(Response::Workbench(result)) => {
+                if self.id().as_deref() == Some(result.snapshot.id()) {
+                    if let Some(view) = self.matchday.as_mut() {
+                        view.receive_library(result);
+                    } else if let Some(view) = self.planning.as_mut() {
+                        view.receive_library(result);
+                    }
+                }
+            }
+            Ok(Response::Matchday(result)) => {
+                if self.id().as_deref() == Some(result.id())
+                    && let Some(view) = self.matchday.as_mut()
+                {
+                    view.receive(result);
+                }
+            }
             Ok(Response::ClubPlanning(result)) => {
+                self.matchday = None;
                 if self.id().as_deref() == Some(result.id())
                     && let Some(view) = self.planning.as_mut()
                 {
@@ -547,6 +569,7 @@ impl AppView {
             }
             Ok(Response::Scout(result)) => {
                 self.planning = None;
+                self.matchday = None;
                 if self.id().as_deref() == Some(result.id()) {
                     self.mass = None;
                     self.draft_page = None;
@@ -600,6 +623,7 @@ impl AppView {
             }
             Ok(Response::Page(page)) => {
                 self.planning = None;
+                self.matchday = None;
                 self.scout.visible = false;
                 self.mass = None;
                 self.draft_page = None;
@@ -653,6 +677,7 @@ impl AppView {
             }
             Ok(Response::DraftPage(page)) => {
                 self.planning = None;
+                self.matchday = None;
                 self.scout.visible = false;
                 self.mass = None;
                 self.squad = None;
@@ -661,6 +686,7 @@ impl AppView {
             }
             Ok(Response::Closed) => {
                 self.planning = None;
+                self.matchday = None;
                 self.scout = scout::ScoutView::default();
                 self.squad_controls.reset();
                 self.mass = None;
@@ -932,6 +958,7 @@ impl AppView {
                     }));
                 if self.kind == kind
                     && self.planning.is_none()
+                    && self.matchday.is_none()
                     && !self.scout.visible
                     && self.development.is_none()
                     && self.squad.is_none()
@@ -1008,6 +1035,23 @@ impl AppView {
                         cx.listener(|this, _, window, cx| this.open_club_planning(window, cx)),
                     );
                 if self.planning.is_some() {
+                    button.primary()
+                } else {
+                    button.ghost()
+                }
+            })
+            .child({
+                let button = Button::new("matchday-workspace")
+                    .label(self.t("Matchday & staff", "Trận đấu & ban huấn luyện"))
+                    .disabled(
+                        self.busy
+                            || self
+                                .selection
+                                .as_ref()
+                                .is_none_or(|s| s.context.managed_club.is_none()),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.open_matchday(window, cx)));
+                if self.matchday.is_some() {
                     button.primary()
                 } else {
                     button.ghost()
@@ -1597,7 +1641,9 @@ impl Render for AppView {
                     .min_h_0()
                     .flex()
                     .child(self.sidebar(cx))
-                    .child(if let Some(view) = &self.planning {
+                    .child(if let Some(view) = &self.matchday {
+                        self.matchday_panel(view, cx).into_any_element()
+                    } else if let Some(view) = &self.planning {
                         self.club_planning_panel(view, cx).into_any_element()
                     } else if self.scout.visible {
                         self.scout_panel(cx).into_any_element()

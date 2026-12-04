@@ -4,7 +4,8 @@ mod workbench_legacy;
 #[cfg(test)]
 mod writer_candidate;
 pub use workbench::{
-    WorkbenchChange, WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot,
+    MAX_WORKBENCH_RECORDS, ManualMatchReview, SavedWorkbenchRecord, WorkbenchChange, WorkbenchKind,
+    WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
 };
 pub mod file_export;
 pub mod historical_library;
@@ -18,7 +19,9 @@ pub use artifacts::{
 };
 mod matchday;
 mod staff_briefing;
-pub use matchday::{MatchdayRequest, PlanKey as MatchdayPlanKey, SessionMatchday};
+pub use matchday::{
+    MatchdayData, MatchdayRequest, PlanKey as MatchdayPlanKey, ReviewContext, SessionMatchday,
+};
 mod club_planning;
 mod club_strategy;
 pub use club_planning::{

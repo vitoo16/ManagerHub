@@ -48,6 +48,9 @@ pub(super) struct TacticalView {
     confirm_forget: bool,
 }
 impl TacticalView {
+    pub(super) fn scenario(&self, index: usize) -> &Scenario {
+        &self.scenarios[index]
+    }
     fn new(squad: &SessionSquad, active: usize) -> Self {
         let mut view = Self {
             scenarios: squad

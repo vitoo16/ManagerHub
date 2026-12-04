@@ -296,3 +296,50 @@ finance/contract isolation. Linux and Windows MSVC-target all-target Clippy,
 format and diff checks pass. Installed Windows interaction/focus/DPI,
 independent real careers, portable planning artifacts, full application
 resource measurement and remaining D3–D6 gates stay open.
+
+## D3 follow-up — GPUI Matchday, staff and saved workbench assumptions (MH-15/16/17/18/20/23/24/26, 2026-12-05)
+
+The native managed-club workspace uses the selected actual Squad Planner A/B
+constraints and revision for six distinct VI/EN sections. Temporary Plan C
+chooses one to three starters from a complete XI, preserves slots or
+reorganizes using the canonical engine, and reports incoming players, released
+pins, coverage and comparable score delta. Leadership ranks visible
+leadership/teamwork and lets the manager choose distinct local captain/vice;
+incomplete evidence is shown separately. Training uses a 1–20 benchmark,
+paginated team role-gap ranking, individual observed attribute priorities with
+the existing seven-tier palette and a link to the player profile. Opposition
+search is bounded to 24 clubs (8 per page), excludes the managed club, and
+always evaluates the original Realism projection in the selected formation.
+The deterministic offline four-perspective staff brief uses actual current
+Tactical Lab geometry when available, otherwise explicitly labeled canonical
+default geometry; it summarizes cautions, squad depth, youth and contracts.
+No predicted fitness, injury, reaction, negotiated result, actual tactics or
+match-event decoding is attributed to these models.
+
+Post-match separates the canonical intended XI and provisional save/build
+provenance from explicit manual opponent/date/score/shots/possession and
+manager notes. Blank numeric fields remain unknown; paired score, range,
+calendar and UTF-16 note bounds reuse the existing v1 validation. Preview is
+required before saving. The typed native adapter reuses the five existing
+`managerhub.football-workbench.v1` record kinds: Plan C, leadership, training,
+continuity and review. Each library is limited to 12 snapshots; save is
+add-only and token/revision bound under the existing cross-process catalogue
+lock. Current records can be explicitly restored, old revisions remain visible
+but cannot be restored, and deletion requires explicit confirmation. Restore
+recomputes the current plan, not a remembered solution. Continuity criteria
+are accessible from Club Planning. New source/revision/club closes the view,
+no original-save or automatic draft mutation, no new dependency.
+
+Verification: 7/7 native adapter tests (including the new complete-XI
+matchday fixture, every typed request, forged/duplicate absence rejection,
+manual review validation, all five library types, exact typed roundtrip,
+prior-revision visibility, stale token and mismatched-kind refusal, original
+byte equality). Two Matchday differential tests cover 4,294 decoded oracle
+comparisons (1,008 contingency, 308 leadership, 288 opponent, 226 search,
+1,232 training, 616 review and 616 briefing); one staff briefing and one
+workbench scope/revision/token/backup differential test also pass. Linux and
+Windows MSVC-target source Clippy, format and diff checks pass. The two
+previously ignored Release kernel probes run on 64 MiB disposable fixtures
+and pass (not whole-app resource measurements). Native CSV/report export,
+portable UI archive migration, season aggregate, actual Windows interaction,
+independent real-career validation and remaining D3–D6 gates are open.

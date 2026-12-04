@@ -1,0 +1,317 @@
+//! Explicit local save/restore/forget. Library records are scoped to plan and source revision.
+use super::*;
+use crate::workspace::{WorkbenchAction, WorkbenchView};
+use managerhub_save_session::{
+    MAX_WORKBENCH_RECORDS, WorkbenchKind, WorkbenchRequest, WorkbenchValue,
+};
+
+impl MatchdayView {
+    fn kind(&self) -> Option<WorkbenchKind> {
+        Some(match self.tab {
+            Tab::Contingency => WorkbenchKind::Contingency,
+            Tab::Leadership => WorkbenchKind::Leadership,
+            Tab::Training => WorkbenchKind::Training,
+            Tab::Review => WorkbenchKind::Review,
+            _ => return None,
+        })
+    }
+    pub(in crate::ui) fn receive_library(&mut self, view: Box<WorkbenchView>) {
+        if self.kind() == Some(view.request.kind) && self.key() == view.request.active {
+            self.library = Some(view);
+            self.confirm_remove = None;
+        }
+    }
+    fn saved_value(&self) -> Option<WorkbenchValue> {
+        Some(match self.tab {
+            Tab::Contingency
+                if !self.absent.is_empty()
+                    && self.result.as_ref().is_some_and(|r| {
+                        matches!(r.data(), MatchdayData::Contingency(Some(_)))
+                    }) =>
+            {
+                WorkbenchValue::Contingency {
+                    absent_ids: self.absent.clone(),
+                    strategy: self.strategy,
+                }
+            }
+            Tab::Leadership if self.captain.is_some() || self.vice.is_some() => {
+                WorkbenchValue::Leadership {
+                    captain_id: self.captain.clone().unwrap_or_default(),
+                    vice_id: self.vice.clone().unwrap_or_default(),
+                }
+            }
+            Tab::Training
+                if self
+                    .result
+                    .as_ref()
+                    .is_some_and(|r| matches!(r.data(), MatchdayData::Training(Some(_)))) =>
+            {
+                WorkbenchValue::Training(self.benchmark)
+            }
+            Tab::Review => WorkbenchValue::Review(self.observations.preview.clone()?),
+            _ => return None,
+        })
+    }
+}
+impl AppView {
+    fn matchday_library_request(&mut self, action: WorkbenchAction, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let (Some(id), Some(v)) = (self.id(), self.matchday.as_ref()) else {
+            return;
+        };
+        let Some(kind) = v.kind() else {
+            return;
+        };
+        let request = WorkbenchRequest {
+            kind,
+            active: v.key(),
+            plan: self.squad_controls.plans()[v.plan_index].clone(),
+        };
+        self.start(
+            Request::Workbench {
+                id,
+                request,
+                action,
+            },
+            cx,
+        );
+    }
+    fn restore_matchday_record(
+        &mut self,
+        record_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(v) = self.matchday.as_mut() else {
+            return;
+        };
+        let Some(record) = v
+            .library
+            .as_ref()
+            .and_then(|l| l.records.iter().find(|r| r.current && r.id == record_id))
+        else {
+            return;
+        };
+        if v.kind() != Some(record.value.kind()) {
+            return;
+        }
+        let mut recalculate = false;
+        match record.value.clone() {
+            WorkbenchValue::Contingency {
+                absent_ids,
+                strategy,
+            } => {
+                v.absent = absent_ids;
+                v.strategy = strategy;
+                v.result = None;
+                recalculate = !v.absent.is_empty();
+            }
+            WorkbenchValue::Leadership {
+                captain_id,
+                vice_id,
+            } => {
+                v.captain = (!captain_id.is_empty()).then_some(captain_id);
+                v.vice = (!vice_id.is_empty()).then_some(vice_id);
+            }
+            WorkbenchValue::Training(benchmark) => {
+                v.benchmark = benchmark;
+                v.result = None;
+                v.player = None;
+                recalculate = true;
+            }
+            WorkbenchValue::Review(review) => {
+                v.observations.restore(&review, window, cx);
+                // Rebuild the current intended XI. The user must preview again before saving.
+                recalculate = true;
+            }
+            WorkbenchValue::Continuity(_) => return,
+        }
+        v.confirm_remove = None;
+        if recalculate {
+            self.calculate_matchday(cx);
+        }
+        cx.notify();
+    }
+    pub(super) fn matchday_library_panel(
+        &self,
+        v: &MatchdayView,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut panel = div().flex().flex_col().gap_2();
+        if v.kind().is_none() {
+            return panel;
+        }
+        let complete = v
+            .leadership
+            .as_ref()
+            .is_some_and(|r| matches!(r.data(), MatchdayData::Leadership(Some(_))));
+        panel=panel.p_3().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
+            .child(div().flex().items_center().gap_2().child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(self.t("Saved assumptions","Giả định đã lưu")))
+                .child(Button::new("matchday-library-read").small().outline().label(self.t("Read library","Đọc thư viện")).disabled(self.busy||!complete)
+                    .on_click(cx.listener(|this,_,_,cx|this.matchday_library_request(WorkbenchAction::Read,cx)))))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Current source/club/plan revision only. Prior revisions stay visible but cannot be restored.","Chỉ revision nguồn/CLB/kế hoạch hiện tại. Revision cũ vẫn hiển thị nhưng không thể khôi phục.")));
+        let Some(lib) = v.library.as_ref() else {
+            return panel;
+        };
+        panel = panel.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_sm()
+                        .child(format!("{} / {MAX_WORKBENCH_RECORDS}", lib.records.len())),
+                )
+                .child(
+                    Button::new("matchday-library-save")
+                        .primary()
+                        .small()
+                        .label(self.t("Save new snapshot", "Lưu bản chụp mới"))
+                        .disabled(
+                            self.busy
+                                || lib.records.len() >= MAX_WORKBENCH_RECORDS
+                                || v.saved_value().is_none(),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(v) = this.matchday.as_ref()
+                                && let Some(l) = v.library.as_ref()
+                                && let Some(value) = v.saved_value()
+                            {
+                                let action = WorkbenchAction::Save {
+                                    revision: l.snapshot.revision().into(),
+                                    expected: l.snapshot.token().map(str::to_owned),
+                                    value,
+                                };
+                                this.matchday_library_request(action, cx);
+                            }
+                        })),
+                ),
+        );
+        for (i, r) in lib.records.iter().enumerate() {
+            let restore_id = r.id.clone();
+            let remove_id = r.id.clone();
+            let summary = match &r.value {
+                WorkbenchValue::Contingency { absent_ids, .. } => format!(
+                    "{}: {}",
+                    self.t("Absent starters", "Cầu thủ vắng"),
+                    absent_ids.len()
+                ),
+                WorkbenchValue::Leadership {
+                    captain_id,
+                    vice_id,
+                } => format!(
+                    "{} · {}",
+                    captain_id.split(':').next_back().unwrap_or("—"),
+                    vice_id.split(':').next_back().unwrap_or("—")
+                ),
+                WorkbenchValue::Training(n) => format!("{}: {n}", self.t("Benchmark", "Mốc")),
+                WorkbenchValue::Review(review) => format!(
+                    "{} · {} · {} : {}",
+                    review.opponent,
+                    review.match_date,
+                    value(review.goals_for),
+                    value(review.goals_against)
+                ),
+                WorkbenchValue::Continuity(criteria) => {
+                    format!("{}: {}", self.t("Years", "Năm"), criteria.years)
+                }
+            };
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .py_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().font_weight(FontWeight::MEDIUM).child(summary))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{} · {} UTC",
+                                        if r.current {
+                                            self.t("Current revision", "Revision hiện tại")
+                                        } else {
+                                            self.t("Prior revision", "Revision cũ")
+                                        },
+                                        r.saved_at
+                                    )),
+                            ),
+                    )
+                    .child(
+                        Button::new(("matchday-library-restore", i))
+                            .small()
+                            .outline()
+                            .label(self.t("Restore", "Khôi phục"))
+                            .disabled(self.busy || !r.current)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.restore_matchday_record(&restore_id, window, cx)
+                            })),
+                    )
+                    .child(if v.confirm_remove.as_ref() == Some(&r.id) {
+                        Button::new(("matchday-library-confirm", i))
+                            .danger()
+                            .small()
+                            .label(self.t("Confirm delete", "Xác nhận xóa"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(l) =
+                                    this.matchday.as_ref().and_then(|v| v.library.as_ref())
+                                {
+                                    let action = WorkbenchAction::Remove {
+                                        revision: l.snapshot.revision().into(),
+                                        expected: l.snapshot.token().map(str::to_owned),
+                                        record_id: remove_id.clone(),
+                                    };
+                                    this.matchday_library_request(action, cx);
+                                }
+                            }))
+                    } else {
+                        Button::new(("matchday-library-forget", i))
+                            .outline()
+                            .small()
+                            .label(self.t("Delete", "Xóa"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(v) = this.matchday.as_mut() {
+                                    v.confirm_remove = Some(remove_id.clone());
+                                }
+                                cx.notify();
+                            }))
+                    }),
+            );
+        }
+        if v.confirm_remove.is_some() {
+            panel = panel.child(
+                Button::new("matchday-library-cancel")
+                    .outline()
+                    .small()
+                    .label(self.t("Cancel delete", "Hủy xóa"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(v) = this.matchday.as_mut() {
+                            v.confirm_remove = None;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        panel
+    }
+}
