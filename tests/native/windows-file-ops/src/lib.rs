@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx, ReplaceFileW,
+    FILE_ID_INFO, FileIdInfo, GetDiskFreeSpaceExW, GetFileInformationByHandleEx, ReplaceFileW,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,4 +98,26 @@ pub fn replace_file(replaced: &Path, replacement: &Path, displaced: &Path) -> io
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Free bytes available to the calling account on the fixture's volume.
+/// This is a snapshot, not a reservation or a guarantee that a write will succeed.
+#[allow(unsafe_code)]
+pub fn available_bytes(directory: &Path) -> io::Result<u64> {
+    let path = wide_path(directory)?;
+    let mut available = 0u64;
+    // SAFETY: the NUL-terminated path and writable u64 live through the call;
+    // the two unused optional outputs are explicitly null.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(available)
 }
