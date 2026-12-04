@@ -17,60 +17,60 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YouthRow {
-    id: String,
-    uid: i32,
-    name: String,
-    age: u16,
-    position: String,
-    best: Option<YouthRole>,
-    incumbent: Option<String>,
-    fit_gap: Option<i16>,
-    starts_in_model: bool,
-    contract_expiry: Option<String>,
-    wage: Option<i32>,
+    pub id: String,
+    pub uid: i32,
+    pub name: String,
+    pub age: u16,
+    pub position: String,
+    pub best: Option<YouthRole>,
+    pub incumbent: Option<String>,
+    pub fit_gap: Option<i16>,
+    pub starts_in_model: bool,
+    pub contract_expiry: Option<String>,
+    pub wage: Option<i32>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct YouthReport {
-    rows: Vec<YouthRow>,
-    total: usize,
-    unknown_age: usize,
+    pub rows: Vec<YouthRow>,
+    pub total: usize,
+    pub unknown_age: usize,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SuccessionRow {
-    assignment: Assignment,
-    age_at_horizon: Option<u16>,
-    expiry: Option<String>,
-    issues: Vec<RetentionIssue>,
-    replacement: Option<Assignment>,
-    replacement_age: Option<u16>,
+    pub assignment: Assignment,
+    pub age_at_horizon: Option<u16>,
+    pub expiry: Option<String>,
+    pub issues: Vec<RetentionIssue>,
+    pub replacement: Option<Assignment>,
+    pub replacement_age: Option<u16>,
 }
 
 #[derive(Debug, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
-struct Wages {
-    known: Option<i64>,
-    missing: Option<usize>,
-    total: Option<i64>,
+pub struct Wages {
+    pub known: Option<i64>,
+    pub missing: Option<usize>,
+    pub total: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContinuityReport {
-    horizon: String,
-    rows: Vec<SuccessionRow>,
-    future: Solution,
-    current_wages: Wages,
-    future_wages: Wages,
-    roster_count: usize,
-    retained_count: usize,
-    at_risk: usize,
-    released_pins: Vec<String>,
-    fit_goal_met: Option<bool>,
-    comparison: Comparison,
+    pub horizon: String,
+    pub rows: Vec<SuccessionRow>,
+    pub future: Solution,
+    pub current_wages: Wages,
+    pub future_wages: Wages,
+    pub roster_count: usize,
+    pub retained_count: usize,
+    pub at_risk: usize,
+    pub released_pins: Vec<String>,
+    pub fit_goal_met: Option<bool>,
+    pub comparison: Comparison,
 }
 
 impl ActiveSelection {

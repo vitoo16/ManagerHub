@@ -12,11 +12,12 @@ use managerhub_domain::{
     tactical::Scenario as TacticalScenario,
 };
 use managerhub_save_session::{
-    AllocationRequest, BatchPreview, BatchRequest, DraftAction, DraftEntity, DraftFields,
-    DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode, ScoutRequest,
-    Selection, SelectionSession, SessionAbilityBudget, SessionDevelopment, SessionEntityDetail,
-    SessionError, SessionIdentityPage, SessionRoleFits, SessionScout, SessionSetPiece,
-    SessionSquad, SessionSquadCandidates, SessionTactical, open_language_path, open_selected_path,
+    AllocationRequest, BatchPreview, BatchRequest, ClubPlanningRequest, DraftAction, DraftEntity,
+    DraftFields, DraftInput, DraftPage, DraftPreview, EntityKind, IdentityQuery, ReadMode,
+    ScoutRequest, Selection, SelectionSession, SessionAbilityBudget, SessionClubPlanning,
+    SessionDevelopment, SessionEntityDetail, SessionError, SessionIdentityPage, SessionRoleFits,
+    SessionScout, SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical,
+    open_language_path, open_selected_path,
 };
 pub(crate) use squad_library::{SquadLibraryAction, SquadLibraryView};
 use std::{
@@ -81,6 +82,10 @@ pub(crate) enum Request {
         lineup: BTreeMap<String, String>,
         routine: String,
         preferences: BTreeMap<String, String>,
+    },
+    ClubPlanning {
+        id: String,
+        request: ClubPlanningRequest,
     },
     Scout {
         id: String,
@@ -166,6 +171,7 @@ pub(crate) enum Response {
         plan: usize,
         result: Box<SessionSetPiece>,
     },
+    ClubPlanning(Box<SessionClubPlanning>),
     Scout(Box<SessionScout>),
     ScoutLibrary(Box<ScoutLibraryView>),
     Development(Box<SessionDevelopment>),
@@ -367,6 +373,9 @@ impl Workspace {
             Request::Scout { id, request } => {
                 Ok(Response::Scout(Box::new(self.session.scout(&id, request)?)))
             }
+            Request::ClubPlanning { id, request } => Ok(Response::ClubPlanning(Box::new(
+                self.session.club_planning(&id, request)?,
+            ))),
             Request::ScoutAdd { id, uid, mut ids } => {
                 let player_id = self.session.scout_player_id(&id, uid)?;
                 if !ids.contains(&player_id) {
@@ -768,6 +777,101 @@ mod tests {
         );
         assert_eq!(managed.session_id, opened.session_id);
         assert_eq!(managed.context.managed_club.as_ref().map(|c| c.uid), club);
+        use managerhub_domain::{
+            club_planning::{Assumptions, Decision},
+            club_strategy::ContinuityCriteria,
+        };
+        use managerhub_save_session::{CONTRACT_PAGE_SIZE, PlanningData};
+        let mut planning = |request| {
+            let Response::ClubPlanning(result) = workspace.execute(
+                Request::ClubPlanning {
+                    id: managed.id.clone(),
+                    request,
+                },
+                &cancel,
+            )?
+            else {
+                panic!("expected club planning")
+            };
+            assert_eq!(result.id(), managed.id);
+            Ok::<_, SessionError>(result)
+        };
+        let runway = planning(ClubPlanningRequest::Runway {
+            offset: 0,
+            weeks: 52,
+        })
+        .unwrap();
+        assert!(matches!(
+            runway.request(),
+            ClubPlanningRequest::Runway {
+                offset: 0,
+                weeks: 52
+            }
+        ));
+        let PlanningData::Runway(r) = runway.data() else {
+            panic!("expected runway")
+        };
+        assert!(r.total > 0 && r.rows.len() <= CONTRACT_PAGE_SIZE);
+        let managed_player = r.rows[0].uid;
+        let search = planning(ClubPlanningRequest::Search {
+            decision: Decision::Keep,
+            query: managed_player.to_string(),
+        })
+        .unwrap();
+        assert!(
+            matches!(search.data(), PlanningData::Search(rows) if rows.iter().any(|row|row.uid==managed_player))
+        );
+        let transfer = planning(ClubPlanningRequest::Transfer {
+            uid: managed_player,
+            formation: Formation::FourThreeThree,
+            assumptions: Assumptions {
+                decision: Decision::Keep,
+                fee_gbp: None,
+                weekly_club_wage_gbp: None,
+                weeks: 52,
+            },
+        })
+        .unwrap();
+        assert!(
+            matches!(transfer.data(), PlanningData::Transfer(r) if r.financial.wage_delta==Some(0) && r.lineup.roster_after==r.lineup.roster_before)
+        );
+        assert!(matches!(
+            planning(ClubPlanningRequest::Transfer {
+                uid: i32::MAX,
+                formation: Formation::FourThreeThree,
+                assumptions: Assumptions {
+                    decision: Decision::Buy,
+                    fee_gbp: Some(0),
+                    weekly_club_wage_gbp: Some(0),
+                    weeks: 52
+                }
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(
+            matches!(planning(ClubPlanningRequest::Youth{formation:Formation::FourThreeThree,max_age:21,offset:0}).unwrap().data(),PlanningData::Youth(r) if r.rows.len()<=10)
+        );
+        assert!(matches!(
+            planning(ClubPlanningRequest::Continuity {
+                plan: default_squad_plans()[0].clone(),
+                criteria: ContinuityCriteria {
+                    years: 3,
+                    max_age: 32,
+                    maximum_weekly_wage_gbp: None,
+                    minimum_average_fit: 65
+                }
+            })
+            .unwrap()
+            .data(),
+            PlanningData::Continuity(_)
+        ));
+        assert!(matches!(
+            planning(ClubPlanningRequest::Runway {
+                offset: 1,
+                weeks: 52
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
         use managerhub_save_session::ScoutResult;
         let mut scout = |request| {
             let Response::Scout(result) = workspace.execute(request, &cancel)? else {
