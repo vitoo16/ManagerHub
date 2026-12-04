@@ -21,6 +21,8 @@ const LOCK: &str = "catalogue.lock";
 const MAX_COUNT: usize = 20;
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 pub const MAX_ROSTER_BYTES: usize = 48 * 1024 * 1024;
+const ARCHIVE_SCHEMA: &str = "managerhub.player-export-archive.v1";
+const MAX_ARCHIVE_BYTES: usize = MAX_ROSTER_BYTES + 256;
 const MAX_PLAYERS: usize = 20_000;
 // The exported attribute vocabulary is a wire-format allowlist, not another scoring model.
 const ATTRIBUTES: &[&str] = &[
@@ -103,12 +105,12 @@ fn unique_attributes<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Summary {
-    id: String,
-    saved_at: String,
-    file_name: String,
-    imported_at: String,
-    player_count: usize,
-    attribute_count: usize,
+    pub id: String,
+    pub saved_at: String,
+    pub file_name: String,
+    pub imported_at: String,
+    pub player_count: usize,
+    pub attribute_count: usize,
 }
 
 #[derive(Deserialize)]
@@ -170,9 +172,9 @@ struct Catalogue {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    token: String,
-    items: Vec<Summary>,
-    pending: Vec<Summary>,
+    pub token: String,
+    pub items: Vec<Summary>,
+    pub pending: Vec<Summary>,
 }
 
 #[derive(Deserialize)]
@@ -217,15 +219,15 @@ fn valid_catalogue(c: &Catalogue) -> bool {
             .iter()
             .all(|s| valid_summary(s) && ids.insert(&s.id))
 }
-fn validate(raw: &str) -> Result<Summary, SessionError> {
+fn parse_record(raw: &str) -> Result<(Record, Summary), SessionError> {
     if raw.is_empty() || raw.len() > MAX_ROSTER_BYTES {
         return Err(SessionError::StorageLimit);
     }
     let record: Record = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
     let d = &record.dataset;
     let summary = Summary {
-        id: record.id,
-        saved_at: record.saved_at,
+        id: record.id.clone(),
+        saved_at: record.saved_at.clone(),
         file_name: d.file_name.clone(),
         imported_at: d.imported_at.clone(),
         player_count: d.players.len(),
@@ -261,7 +263,11 @@ fn validate(raw: &str) -> Result<Summary, SessionError> {
     {
         return Err(SessionError::InvalidQuery);
     }
-    Ok(summary)
+    Ok((record, summary))
+}
+
+fn validate(raw: &str) -> Result<Summary, SessionError> {
+    parse_record(raw).map(|(_, summary)| summary)
 }
 
 fn roster_path(root: &Path, id: &str) -> PathBuf {
@@ -465,12 +471,19 @@ pub fn import_archive(
     save(root, expected, raw, false)
 }
 
-pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
+fn open_record(
+    root: &Path,
+    requested: &str,
+    expected: Option<&str>,
+) -> Result<(String, Record, Summary), SessionError> {
     if !valid_id(requested) {
         return Err(SessionError::InvalidQuery);
     }
     let _lock = lock_catalogue(root, LOCK)?;
-    let (_, c) = load(root)?.ok_or(SessionError::InvalidQuery)?;
+    let (token, c) = load(root)?.ok_or(SessionError::InvalidQuery)?;
+    if expected.is_some_and(|expected| expected != token) {
+        return Err(SessionError::StorageConflict);
+    }
     if !c.pending.is_empty() {
         return Err(SessionError::StorageConflict);
     }
@@ -481,11 +494,245 @@ pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
         .ok_or(SessionError::InvalidQuery)?;
     let raw = read_record(root, &roster_path(root, requested), MAX_ROSTER_BYTES)?
         .ok_or(SessionError::InvalidQuery)?;
-    if digest(&raw) != e.sha256 || validate(&raw)? != e.summary {
+    let (record, summary) = parse_record(&raw)?;
+    if digest(&raw) != e.sha256 || summary != e.summary {
         return Err(SessionError::InvalidQuery);
     }
     // Preserve exact JSON property order for existing browser roster fingerprints.
-    Ok(raw)
+    Ok((raw, record, summary))
+}
+
+pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
+    open_record(root, requested, None).map(|(raw, _, _)| raw)
+}
+
+/// Pointer-free public projections of a single selected export roster.
+#[derive(Debug, Clone)]
+pub struct PlayerRow {
+    pub id: String,
+    pub name: String,
+    pub position: Option<String>,
+    pub age: Option<u8>,
+    pub club: Option<String>,
+    pub nationality: Option<String>,
+}
+
+impl From<&Player> for PlayerRow {
+    fn from(p: &Player) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            position: p.position.clone(),
+            age: p.age,
+            club: p.club.clone(),
+            nationality: p.nationality.clone(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RosterPage {
+    pub query: String,
+    pub summary: Summary,
+    pub total: usize,
+    pub offset: usize,
+    pub rows: Vec<PlayerRow>,
+}
+
+#[derive(Debug)]
+pub struct PlayerDetail {
+    pub row: PlayerRow,
+    pub attributes: BTreeMap<String, u8>,
+}
+
+pub struct OpenRoster {
+    pub summary: Summary,
+    data: Dataset,
+}
+
+pub fn open_roster(root: &Path, id: &str, expected: &str) -> Result<OpenRoster, SessionError> {
+    let (_, record, summary) = open_record(root, id, Some(expected))?;
+    Ok(OpenRoster {
+        summary,
+        data: record.dataset,
+    })
+}
+
+impl OpenRoster {
+    pub fn page(&self, query: &str, offset: usize) -> Result<RosterPage, SessionError> {
+        if query.encode_utf16().count() > 120 || offset > MAX_PLAYERS || !offset.is_multiple_of(50)
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let original_query = query.to_owned();
+        let query = query.trim().to_lowercase();
+        let mut total = 0;
+        let mut rows = Vec::new();
+        for player in &self.data.players {
+            if query.is_empty()
+                || [&player.name, &player.id]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&query))
+                || player
+                    .club
+                    .as_ref()
+                    .is_some_and(|s| s.to_lowercase().contains(&query))
+            {
+                if total >= offset && rows.len() < 50 {
+                    rows.push(PlayerRow::from(player));
+                }
+                total += 1;
+            }
+        }
+        if offset > 0 && offset >= total {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(RosterPage {
+            query: original_query,
+            summary: self.summary.clone(),
+            total,
+            offset,
+            rows,
+        })
+    }
+
+    pub fn detail(&self, id: &str) -> Result<PlayerDetail, SessionError> {
+        let player = self
+            .data
+            .players
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(SessionError::InvalidQuery)?;
+        Ok(PlayerDetail {
+            row: PlayerRow::from(player),
+            attributes: player.attributes.clone(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveEnvelope {
+    schema: String,
+    sha256: String,
+    record: Box<serde_json::value::RawValue>,
+}
+
+pub struct PlayerArchive {
+    pub summary: Summary,
+    raw: Box<serde_json::value::RawValue>,
+    hash: String,
+}
+
+pub struct PlayerArchiveReview {
+    pub summary: Summary,
+    pub duplicate: bool,
+}
+
+fn envelope(raw: &str, sha: &str) -> String {
+    format!(r#"{{"schema":"{ARCHIVE_SCHEMA}","sha256":"{sha}","record":{raw}}}"#)
+}
+
+/// The browser archive requires JSON.stringify-compatible compact bytes, not
+/// a reserialized record. Typed validation handles structure, duplicate keys
+/// and numeric ranges; here we reject noncanonical whitespace/escape spellings.
+fn compact_portable_record(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b' ' | b'\t' | b'\r' | b'\n' | b'-' => return false,
+            b'"' => {
+                let start = index;
+                let mut escaped = false;
+                index += 1;
+                while index < bytes.len() && bytes[index] != b'"' {
+                    if bytes[index] == b'\\' {
+                        escaped = true;
+                        index += 1;
+                    }
+                    index += 1;
+                }
+                if index >= bytes.len() {
+                    return false;
+                }
+                index += 1;
+                if escaped {
+                    let token = &raw[start..index];
+                    if !serde_json::from_str::<String>(token)
+                        .ok()
+                        .and_then(|value| serde_json::to_string(&value).ok())
+                        .is_some_and(|canonical| canonical == token)
+                    {
+                        return false;
+                    }
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    true
+}
+
+pub fn read_archive_path(path: &Path) -> Result<PlayerArchive, SessionError> {
+    let raw = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
+    let archive: ArchiveEnvelope =
+        serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+    let record = archive.record.get();
+    if archive.schema != ARCHIVE_SCHEMA
+        || !hash(&archive.sha256)
+        || digest(record) != archive.sha256
+        || envelope(record, &archive.sha256) != raw
+        || !compact_portable_record(record)
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    let summary = validate(record)?;
+    Ok(PlayerArchive {
+        summary,
+        raw: archive.record,
+        hash: archive.sha256,
+    })
+}
+
+impl PlayerArchive {
+    pub fn review(
+        &self,
+        root: &Path,
+        expected: Option<&str>,
+    ) -> Result<PlayerArchiveReview, SessionError> {
+        let catalogue = compare(root, expected)?;
+        if !catalogue.pending.is_empty() {
+            return Err(SessionError::StorageConflict);
+        }
+        let existing = catalogue
+            .entries
+            .iter()
+            .find(|e| e.summary.id == self.summary.id);
+        let duplicate = match existing {
+            Some(e) if e.summary == self.summary && e.sha256 == self.hash => true,
+            Some(_) => return Err(SessionError::StorageConflict),
+            None if catalogue.entries.len() >= MAX_COUNT => return Err(SessionError::StorageLimit),
+            None => false,
+        };
+        Ok(PlayerArchiveReview {
+            summary: self.summary.clone(),
+            duplicate,
+        })
+    }
+
+    pub fn import(self, root: &Path, expected: Option<&str>) -> Result<Snapshot, SessionError> {
+        import_archive(root, expected, self.raw.get(), &self.hash)
+    }
+}
+
+pub fn export_archive(root: &Path, id: &str, expected: &str) -> Result<String, SessionError> {
+    let (raw, _, _) = open_record(root, id, Some(expected))?;
+    if !compact_portable_record(&raw) {
+        return Err(SessionError::InvalidQuery);
+    }
+    let sha = digest(&raw);
+    Ok(envelope(&raw, &sha))
 }
 
 #[cfg(test)]
@@ -504,6 +751,54 @@ mod tests {
     }
     fn raw(key: &str) -> String {
         record(key).to_string()
+    }
+
+    #[test]
+    fn portable_envelope_requires_exact_browser_compact_spellings() {
+        let dir = tempdir().unwrap();
+        let raw = raw("portable");
+        let path = dir.path().join("archive.json");
+        fs::write(&path, envelope(&raw, &digest(&raw))).unwrap();
+        assert_eq!(read_archive_path(&path).unwrap().summary.id, "portable");
+        let escaped = raw.replace("Nguyễn", "Nguy\\u1ec5n");
+        let pretty = serde_json::to_string_pretty(&record("portable")).unwrap();
+        for invalid in [escaped, pretty] {
+            fs::write(&path, envelope(&invalid, &digest(&invalid))).unwrap();
+            assert!(matches!(
+                read_archive_path(&path),
+                Err(SessionError::InvalidQuery)
+            ));
+        }
+    }
+
+    #[test]
+    fn opened_roster_pages_remain_bounded_without_redecoding() {
+        let dir = tempdir().unwrap();
+        let mut payload = record("paged");
+        let template = payload["dataset"]["players"][0].clone();
+        payload["dataset"]["players"] = json!(
+            (0..123)
+                .map(|i| {
+                    let mut player = template.clone();
+                    player["id"] = json!(format!("row-{i}"));
+                    player["name"] = json!(format!("Nguyễn {i}"));
+                    player
+                })
+                .collect::<Vec<_>>()
+        );
+        let saved = save(dir.path(), None, &payload.to_string(), false).unwrap();
+        let roster = open_roster(dir.path(), "paged", &saved.token).unwrap();
+        assert_eq!(roster.page("", 0).unwrap().rows.len(), 50);
+        assert_eq!(roster.page("", 50).unwrap().rows.len(), 50);
+        let last = roster.page("", 100).unwrap();
+        assert_eq!((last.rows.len(), last.total), (23, 123));
+        assert_eq!(last.rows[0].id, "row-100");
+        assert_eq!(roster.page("NGUYỄN 12", 0).unwrap().total, 4);
+        assert!(roster.page("", 150).is_err());
+        assert!(roster.page("", 1).is_err());
+        fs::write(roster_path(dir.path(), "paged"), "broken").unwrap();
+        assert_eq!(roster.detail("row-100").unwrap().attributes["passing"], 12);
+        assert!(export_archive(dir.path(), "paged", &saved.token).is_err());
     }
 
     #[test]

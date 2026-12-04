@@ -39,98 +39,38 @@ impl AppView {
     }
 
     fn inspection_picker(&mut self, export: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
+        use super::file_dialog::FileDialog;
         let Some(view) = self.inspection_library.view.as_ref() else {
             return;
         };
         let expected = view.token.clone();
-        if export && expected.is_none() {
-            return;
-        }
-        self.busy = true;
-        self.error = None;
-        self.notice = None;
-        cx.notify();
-        if export {
-            let Some(directory) = dirs::document_dir().or_else(dirs::home_dir) else {
-                self.busy = false;
-                self.error = Some(
-                    self.t(
-                        "No local document directory.",
-                        "Không tìm thấy thư mục tài liệu.",
-                    )
-                    .into(),
-                );
-                cx.notify();
-                return;
-            };
-            let receiver = cx.prompt_for_new_path(&directory, Some("ManagerHub-inspections.json"));
-            cx.spawn_in(window, async move |view, cx| {
-                let result = receiver.await;
-                _ = view.update_in(cx, |this, _, cx| {
-                    this.busy = false;
-                    match result {
-                        Ok(Ok(Some(path))) if this.inspection_library.view.is_some() => {
-                            if let Some(expected) = expected {
-                                this.inspection_request(
-                                    InspectionAction::Export { path, expected },
-                                    cx,
-                                );
-                            }
-                        }
-                        Ok(Ok(_)) => {}
-                        _ => {
-                            this.error = Some(
-                                this.t("File picker failed.", "Không thể mở hộp chọn tệp.")
-                                    .into(),
-                            )
-                        }
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+        let stale = self.t("Library changed; retry.", "Thư viện đã thay đổi; thử lại.");
+        let dialog = if export {
+            FileDialog::Save("ManagerHub-inspections.json".into())
         } else {
-            let receiver = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: false,
-                prompt: Some(
-                    self.t(
-                        "Select ManagerHub inspection archive (.json)",
-                        "Chọn kho metadata ManagerHub (.json)",
-                    )
-                    .into(),
-                ),
-            });
-            cx.spawn_in(window, async move |view, cx| {
-                let result = receiver.await;
-                _ = view.update_in(cx, |this, _, cx| {
-                    this.busy = false;
-                    match result {
-                        Ok(Ok(Some(mut paths))) if this.inspection_library.view.is_some() => {
-                            if let Some(path) = paths.pop() {
-                                this.inspection_request(
-                                    InspectionAction::ReviewImport { path },
-                                    cx,
-                                );
-                            }
-                        }
-                        Ok(Ok(_)) => {}
-                        _ => {
-                            this.error = Some(
-                                this.t("File picker failed.", "Không thể mở hộp chọn tệp.")
-                                    .into(),
-                            )
-                        }
+            FileDialog::Open(self.t(
+                "Select ManagerHub inspection archive (.json)",
+                "Chọn kho metadata ManagerHub (.json)",
+            ))
+        };
+        self.choose_file(
+            dialog,
+            move |this, path| {
+                if this.inspection_library.view.is_none() {
+                    return Err(stale);
+                }
+                Ok(Request::Inspections(if export {
+                    InspectionAction::Export {
+                        path,
+                        expected: expected.ok_or(stale)?,
                     }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+                } else {
+                    InspectionAction::ReviewImport { path }
+                }))
+            },
+            window,
+            cx,
+        );
     }
 
     pub(super) fn inspections_panel(
@@ -144,7 +84,7 @@ impl AppView {
         let controls = &self.inspection_library;
         let disabled = self.busy || review.is_some();
         let mut panel = div().id("inspections-scroll").flex_1().min_w_0().min_h_0().overflow_y_scroll().p_4().flex().flex_col().gap_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Save Library", "Thư viện save")))
+            .child(div().flex().items_center().gap_2().child(div().flex_1().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Save Library", "Thư viện save"))).child(Button::new("player-export-library").small().label(self.t("Player exports","Xuất cầu thủ")).disabled(self.busy).on_click(cx.listener(|this,_,_,cx|this.start(Request::PlayerLibrary(crate::workspace::PlayerLibraryAction::Read),cx)))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Historical inspection metadata only. Open the original .fm separately to verify or work with it. No file path or save bytes are stored here.", "Chỉ lưu metadata kiểm tra trong quá khứ. Mở tệp .fm riêng để xác thực hoặc làm việc. Không lưu đường dẫn hay nội dung save.")))
             .child(div().flex().gap_2().flex_wrap()
                 .child(Button::new("inspections-refresh").small().label(self.t("Refresh", "Tải lại")).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.inspection_request(InspectionAction::Read, cx))))

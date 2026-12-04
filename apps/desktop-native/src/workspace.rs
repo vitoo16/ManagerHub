@@ -1,7 +1,9 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
 mod development_library;
 mod inspection_library;
+mod player_library;
 pub(crate) use inspection_library::{InspectionAction, InspectionView};
+pub(crate) use player_library::{PlayerLibraryAction, PlayerLibraryView};
 mod scout_library;
 mod squad_library;
 pub(crate) use scout_library::{ScoutLibraryAction, ScoutLibraryView};
@@ -37,6 +39,7 @@ pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 pub(crate) enum Request {
     ReadPreferences,
     Inspections(InspectionAction),
+    PlayerLibrary(PlayerLibraryAction),
     WritePreferences {
         expected: Option<managerhub_save_session::preferences::Preferences>,
         value: managerhub_save_session::preferences::Preferences,
@@ -179,6 +182,8 @@ pub(crate) struct Inspection {
 
 pub(crate) enum Response {
     Inspections(Box<InspectionView>),
+    PlayerLibrary(Box<PlayerLibraryView>),
+    PlayerLibraryClosed,
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
@@ -221,6 +226,7 @@ pub(crate) enum Response {
 #[derive(Default)]
 pub(crate) struct Workspace {
     session: SelectionSession,
+    player_library: player_library::PlayerLibraryState,
     pending_inspection_archive: Option<inspection_library::PendingArchive>,
     #[cfg(test)]
     artifact_root: Option<PathBuf>,
@@ -270,7 +276,14 @@ impl Workspace {
         if cancelled.load(Ordering::Acquire) {
             return Err(SessionError::Cancelled);
         }
+        if !matches!(
+            &request,
+            Request::PlayerLibrary(_) | Request::ReadPreferences | Request::WritePreferences { .. }
+        ) {
+            self.player_library = Default::default();
+        }
         match request {
+            Request::PlayerLibrary(action) => self.player_library(action),
             Request::Inspections(action) => Ok(Response::Inspections(Box::new(
                 self.inspection_library(action)?,
             ))),
@@ -2441,6 +2454,254 @@ mod tests {
         ));
         assert!(!stale.exists());
         assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn player_export_library_is_bounded_and_portable_without_career() {
+        use PlayerLibraryAction as Action;
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(
+            Command::new("node")
+                .current_dir(root)
+                .args(["tests/native/validate-player-library-ipc.mjs", "generate"])
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let private = dir.path().join("private");
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(private.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let run = |w: &mut Workspace, action| -> Result<Box<PlayerLibraryView>, SessionError> {
+            let Response::PlayerLibrary(view) =
+                w.execute(Request::PlayerLibrary(action), &cancel)?
+            else {
+                panic!("expected player library");
+            };
+            Ok(view)
+        };
+        let archive = dir.path().join("archive.json");
+        assert!(
+            run(&mut workspace, Action::Read)
+                .unwrap()
+                .snapshot
+                .is_none()
+        );
+        let review = run(
+            &mut workspace,
+            Action::ReviewImport {
+                path: archive.clone(),
+            },
+        )
+        .unwrap()
+        .review
+        .unwrap();
+        assert!(!review.duplicate);
+        assert_eq!(review.summary.player_count, 2);
+        run(&mut workspace, Action::CancelImport).unwrap();
+        assert!(matches!(
+            run(&mut workspace, Action::ConfirmImport { expected: None }),
+            Err(SessionError::InvalidQuery)
+        ));
+        run(
+            &mut workspace,
+            Action::ReviewImport {
+                path: archive.clone(),
+            },
+        )
+        .unwrap();
+        let saved = run(&mut workspace, Action::ConfirmImport { expected: None })
+            .unwrap()
+            .snapshot
+            .unwrap();
+        let id = saved.items[0].id.clone();
+        let token = saved.token;
+        let preview = run(
+            &mut workspace,
+            Action::ReviewImport {
+                path: archive.clone(),
+            },
+        )
+        .unwrap()
+        .review
+        .unwrap();
+        assert!(preview.duplicate);
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::ConfirmImport {
+                    expected: Some(token.clone())
+                }
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::Open {
+                    id: id.clone(),
+                    expected: "stale".into()
+                }
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        let opened = run(
+            &mut workspace,
+            Action::Open {
+                id: id.clone(),
+                expected: token.clone(),
+            },
+        )
+        .unwrap()
+        .page
+        .unwrap();
+        assert_eq!(opened.total, 2);
+        let player = opened.rows[0].id.clone();
+        assert_eq!(opened.rows[0].name, "Nguyễn Văn A");
+        let filtered = run(
+            &mut workspace,
+            Action::Browse {
+                id: id.clone(),
+                query: "NGUYỄN".into(),
+                offset: 0,
+            },
+        )
+        .unwrap()
+        .page
+        .unwrap();
+        assert_eq!(filtered.total, 1);
+        let detail = run(
+            &mut workspace,
+            Action::Inspect {
+                id: id.clone(),
+                player,
+            },
+        )
+        .unwrap()
+        .detail
+        .unwrap();
+        assert_eq!(detail.attributes.len(), 48);
+        assert!(detail.attributes.values().all(|v| (1..=20).contains(v)));
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::Browse {
+                    id: id.clone(),
+                    query: String::new(),
+                    offset: 50
+                }
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::Inspect {
+                    id: "wrong".into(),
+                    player: "wrong".into()
+                }
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        run(&mut workspace, Action::CloseRoster).unwrap();
+        assert!(
+            run(
+                &mut workspace,
+                Action::Export {
+                    id: id.clone(),
+                    expected: token.clone(),
+                    path: dir.path().join("exported.json")
+                }
+            )
+            .unwrap()
+            .exported
+        );
+        assert_eq!(
+            fs::read(dir.path().join("exported.json")).unwrap(),
+            fs::read(&archive).unwrap()
+        );
+        assert!(
+            run(
+                &mut workspace,
+                Action::Export {
+                    id: id.clone(),
+                    expected: token.clone(),
+                    path: archive.clone()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            run(
+                &mut workspace,
+                Action::Remove {
+                    id: id.clone(),
+                    expected: token
+                }
+            )
+            .unwrap()
+            .snapshot
+            .unwrap()
+            .items
+            .is_empty()
+        );
+        assert!(matches!(
+            workspace
+                .execute(Request::PlayerLibrary(Action::Close), &cancel)
+                .unwrap(),
+            Response::PlayerLibraryClosed
+        ));
+        assert!(workspace.session.selected().is_none());
+        assert!(!private.join("artifacts-v1").exists());
+        // A prior host's pending migration may only be finished explicitly.
+        let partial_root = dir.path().join("partial");
+        let previous = partial_root.join("player-library-v1");
+        let summary = managerhub_save_session::player_library::read_archive_path(&archive)
+            .unwrap()
+            .summary;
+        let pending = managerhub_save_session::player_library::control(
+            &previous,
+            None,
+            managerhub_save_session::player_library::Control::Begin {
+                summaries: vec![summary],
+            },
+        )
+        .unwrap();
+        let mut partial = Workspace {
+            artifact_root: Some(partial_root.join("artifacts-v1")),
+            ..Default::default()
+        };
+        assert_eq!(
+            run(&mut partial, Action::Read)
+                .unwrap()
+                .snapshot
+                .unwrap()
+                .pending
+                .len(),
+            1
+        );
+        assert!(matches!(
+            run(&mut partial, Action::ReviewImport { path: archive }),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            run(
+                &mut partial,
+                Action::FinishPartial {
+                    expected: pending.token
+                }
+            )
+            .unwrap()
+            .snapshot
+            .unwrap()
+            .pending
+            .is_empty()
+        );
     }
 
     #[test]

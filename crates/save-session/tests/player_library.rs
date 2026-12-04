@@ -51,10 +51,15 @@ fn portable_archive_roundtrip_preserves_browser_parser_and_fingerprint() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     oracle(root, "generate");
-    let original = fs::read_to_string(root.join("original.json")).unwrap();
-    let sha = fs::read_to_string(root.join("archive-sha.txt")).unwrap();
+    let archive = player_library::read_archive_path(&root.join("archive.json")).unwrap();
     let store = root.join("native");
-    let saved = player_library::import_archive(&store, None, &original, &sha).unwrap();
+    assert!(!archive.review(&store, None).unwrap().duplicate);
+    let saved = archive.import(&store, None).unwrap();
+    let exported = player_library::export_archive(&store, "legacy-uuid", &saved.token).unwrap();
+    assert_eq!(
+        exported,
+        fs::read_to_string(root.join("archive.json")).unwrap()
+    );
     fs::write(
         root.join("restored.json"),
         player_library::open(&store, "legacy-uuid").unwrap(),

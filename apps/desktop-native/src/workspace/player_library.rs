@@ -1,0 +1,207 @@
+//! App-global imported roster library, independent of career and Editor data.
+use super::{Response, Workspace};
+use managerhub_save_session::{
+    SessionError,
+    file_export::{ExportSlot, MAX_EXPORT_CHUNK},
+    player_library::{
+        self as library, Control, OpenRoster, PlayerArchive, PlayerArchiveReview, PlayerDetail,
+        RosterPage, Snapshot,
+    },
+};
+use std::path::PathBuf;
+
+pub(crate) enum PlayerLibraryAction {
+    Read,
+    Open {
+        id: String,
+        expected: String,
+    },
+    Browse {
+        id: String,
+        query: String,
+        offset: usize,
+    },
+    Inspect {
+        id: String,
+        player: String,
+    },
+    CloseRoster,
+    Remove {
+        id: String,
+        expected: String,
+    },
+    FinishPartial {
+        expected: String,
+    },
+    Export {
+        id: String,
+        expected: String,
+        path: PathBuf,
+    },
+    ReviewImport {
+        path: PathBuf,
+    },
+    ConfirmImport {
+        expected: Option<String>,
+    },
+    CancelImport,
+    Close,
+}
+
+pub(crate) struct PlayerLibraryView {
+    pub(crate) snapshot: Option<Snapshot>,
+    pub(crate) page: Option<RosterPage>,
+    pub(crate) detail: Option<PlayerDetail>,
+    pub(crate) review: Option<PlayerArchiveReview>,
+    pub(crate) exported: bool,
+}
+
+#[derive(Default)]
+pub(super) struct PlayerLibraryState {
+    opened: Option<(String, OpenRoster)>,
+    pending: Option<(Option<String>, PlayerArchive)>,
+    query: String,
+    offset: usize,
+    detail: Option<String>,
+}
+impl PlayerLibraryState {
+    fn close_roster(&mut self) {
+        self.opened = None;
+        self.query.clear();
+        self.offset = 0;
+        self.detail = None;
+    }
+}
+
+impl Workspace {
+    pub(super) fn player_library(
+        &mut self,
+        action: PlayerLibraryAction,
+    ) -> Result<Response, SessionError> {
+        if matches!(action, PlayerLibraryAction::Close) {
+            self.player_library = Default::default();
+            return Ok(Response::PlayerLibraryClosed);
+        }
+        let private = self.artifact_root()?;
+        let private = private.parent().ok_or(SessionError::InvalidPath)?;
+        let root = private.join("player-library-v1");
+        let state = &mut self.player_library;
+        let mut snapshot = library::read(&root)?;
+        let token = snapshot.as_ref().map(|s| s.token.as_str());
+        if state
+            .opened
+            .as_ref()
+            .is_some_and(|(old, _)| Some(old.as_str()) != token)
+        {
+            state.close_roster();
+        }
+        if !matches!(&action, PlayerLibraryAction::ConfirmImport { .. }) {
+            state.pending = None;
+        }
+        let mut review = None;
+        let mut exported = false;
+        let mut prepared_page = None;
+        let mut prepared_detail = None;
+        match action {
+            PlayerLibraryAction::Read | PlayerLibraryAction::CancelImport => {}
+            PlayerLibraryAction::Open { id, expected } => {
+                state.close_roster();
+                state.opened = Some((
+                    expected.clone(),
+                    library::open_roster(&root, &id, &expected)?,
+                ));
+            }
+            PlayerLibraryAction::Browse { id, query, offset } => {
+                let (_, roster) = state
+                    .opened
+                    .as_ref()
+                    .filter(|(_, r)| r.summary.id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                prepared_page = Some(roster.page(&query, offset)?);
+                state.query = query;
+                state.offset = offset;
+                state.detail = None;
+            }
+            PlayerLibraryAction::Inspect { id, player } => {
+                let (_, roster) = state
+                    .opened
+                    .as_ref()
+                    .filter(|(_, r)| r.summary.id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                prepared_detail = Some(roster.detail(&player)?);
+                state.detail = Some(player);
+            }
+            PlayerLibraryAction::CloseRoster => state.close_roster(),
+            PlayerLibraryAction::Remove { id, expected } => {
+                snapshot = Some(library::control(
+                    &root,
+                    Some(&expected),
+                    Control::Remove { id },
+                )?);
+                state.close_roster();
+            }
+            PlayerLibraryAction::FinishPartial { expected } => {
+                snapshot = Some(library::control(
+                    &root,
+                    Some(&expected),
+                    Control::FinishPartial,
+                )?);
+                state.close_roster();
+            }
+            PlayerLibraryAction::Export { id, expected, path } => {
+                // Keep at most one decoded imported roster payload in memory during export.
+                state.close_roster();
+                let raw = library::export_archive(&root, &id, &expected)?;
+                let mut slot = ExportSlot::default();
+                let receipt = slot.begin(&path, "json", raw.len(), private)?;
+                for chunk in raw.as_bytes().chunks(MAX_EXPORT_CHUNK) {
+                    slot.append(&receipt, chunk)?;
+                }
+                slot.finish(&receipt)?;
+                exported = true;
+            }
+            PlayerLibraryAction::ReviewImport { path } => {
+                state.close_roster();
+                let archive = library::read_archive_path(&path)?;
+                review = Some(archive.review(&root, token)?);
+                state.pending = Some((token.map(str::to_owned), archive));
+            }
+            PlayerLibraryAction::ConfirmImport { expected } => {
+                let (reviewed, archive) = state.pending.take().ok_or(SessionError::InvalidQuery)?;
+                if reviewed != expected || expected.as_deref() != token {
+                    return Err(SessionError::StorageConflict);
+                }
+                if archive.review(&root, token)?.duplicate {
+                    return Err(SessionError::StorageConflict);
+                }
+                snapshot = Some(archive.import(&root, token)?);
+                state.close_roster();
+            }
+            PlayerLibraryAction::Close => unreachable!(),
+        }
+        let page = if prepared_page.is_some() {
+            prepared_page
+        } else {
+            state
+                .opened
+                .as_ref()
+                .map(|(_, r)| r.page(&state.query, state.offset))
+                .transpose()?
+        };
+        let detail = if prepared_detail.is_some() {
+            prepared_detail
+        } else {
+            match (state.opened.as_ref(), state.detail.as_deref()) {
+                (Some((_, r)), Some(id)) => Some(r.detail(id)?),
+                _ => None,
+            }
+        };
+        Ok(Response::PlayerLibrary(Box::new(PlayerLibraryView {
+            snapshot,
+            page,
+            detail,
+            review,
+            exported,
+        })))
+    }
+}
