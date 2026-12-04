@@ -2854,6 +2854,84 @@ mod tests {
     }
 
     #[test]
+    fn native_player_file_review_cancel_confirm_and_reopen() {
+        use PlayerLibraryAction as Action;
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private");
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(private.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let run = |w: &mut Workspace, action| -> Result<Box<PlayerLibraryView>, SessionError> {
+            let Response::PlayerLibrary(view) =
+                w.execute(Request::PlayerLibrary(action), &cancel)?
+            else {
+                panic!("expected player library");
+            };
+            Ok(view)
+        };
+        let raw = dir.path().join("roster.csv");
+        let source =
+            "Name,Position,Age,Passing,CA,PA\nNguyễn Văn A,ST,22,15,180,200\nTwo,GK,61,?,150,190";
+        fs::write(&raw, source).unwrap();
+        let review = run(&mut workspace, Action::ReviewFile { path: raw.clone() }).unwrap();
+        assert_eq!(review.review.as_ref().unwrap().summary.player_count, 2);
+        assert_eq!(review.review.as_ref().unwrap().warnings.len(), 2);
+        assert!(review.snapshot.is_none());
+        run(&mut workspace, Action::CancelImport).unwrap();
+        assert!(run(&mut workspace, Action::ConfirmImport { expected: None }).is_err());
+        let reviewed = run(&mut workspace, Action::ReviewFile { path: raw.clone() }).unwrap();
+        let id = reviewed.review.unwrap().summary.id;
+        // The exact reviewed bytes are retained; changing the source after review
+        // does not silently change what the user approved.
+        fs::write(&raw, "Name,Passing\nDifferent,20").unwrap();
+        let saved = run(&mut workspace, Action::ConfirmImport { expected: None })
+            .unwrap()
+            .snapshot
+            .unwrap();
+        assert_eq!(saved.items[0].id, id);
+        let roster = run(
+            &mut workspace,
+            Action::Open {
+                id: id.clone(),
+                expected: saved.token.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(roster.page.unwrap().rows[0].name, "Nguyễn Văn A");
+        let result = run(
+            &mut workspace,
+            Action::Inspect {
+                id: id.clone(),
+                player: "export-row-1".into(),
+            },
+        )
+        .unwrap()
+        .detail
+        .unwrap();
+        assert_eq!(result.attributes["passing"], 15);
+        assert_eq!(result.attributes.len(), 1);
+        let out = dir.path().join("archive.json");
+        run(
+            &mut workspace,
+            Action::Export {
+                id,
+                expected: saved.token,
+                path: out.clone(),
+            },
+        )
+        .unwrap();
+        assert!(managerhub_save_session::player_library::read_archive_path(&out).is_ok());
+        assert_eq!(
+            fs::read_to_string(raw).unwrap(),
+            "Name,Passing\nDifferent,20"
+        );
+        assert!(workspace.session.selected().is_none());
+    }
+
+    #[test]
     fn player_export_library_is_bounded_and_portable_without_career() {
         use PlayerLibraryAction as Action;
         use std::{fs, process::Command};

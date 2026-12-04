@@ -565,3 +565,45 @@ Windows PowerShell and a linked/running Windows GPUI binary are not present;
 the NSIS and smoke sources are **not execution-verified**, and the native
 stage correctly returns BLOCKED here. No EXE was staged, shipped or
 installed; no resource, accessibility or installer acceptance result.
+
+## D3 follow-up — direct GPUI player file import (MH-03/07/11/27, 2026-12-05)
+
+The native Player Export Library now also accepts explicit regular local
+UTF-8 .csv/.tsv and FM-style .html/.htm print exports. Header identity and
+attribute aliases are shared with the existing TypeScript parser; CSV
+handles BOM, comma/semicolon/tab selection, escaped quotes, embedded
+newlines, duplicate columns and masked/invalid observations. HTML uses
+the already locked html5ever 0.27 tokenizer in an inert, non-DOM
+table reader: no JS, rendering, link/image load or network access. It
+selects the largest table (first tie), handles omitted cell/row closing
+tags and character entities; active/resource/control content is ignored.
+Nested tables and malformed/oversize inputs are rejected rather than
+guessed. No Windows browser/WebView is involved in the native import.
+
+Rows normalize as they arrive, with one completed candidate and current
+table at most for HTML. Limits: 12 million UTF-16 units / 36 million
+UTF-8 bytes, 20,000 players, 160 columns, 64 KiB cell bound, existing
+4,096-unit observed text fields and 48 MiB bounded canonical roster
+serialization. Input is explicitly selected, identity/size/modification
+checked and otherwise untouched. Missing values remain unavailable;
+CA/PA-like columns are warned about and never promoted. In addition to
+metadata, the VI/EN import preview shows parsed warning counts. The
+existing add-only confirm/cancel and catalogue token guard retain the
+exact reviewed normalized bytes, not an implicit second source read.
+Save/reopen/export use the same portable roster schema, separate from any
+selected career. There is one direct dependency edge to an already locked
+GPUI dependency; actual native Windows normal package/versions/declared
+licenses graph is unchanged at 378 package versions.
+
+Verification: 13 native adapter tests, four player-library integration
+tests (five normalized datasets match the actual TypeScript CSV parser;
+both HTML datasets also match the actual TypeScript DOMParser in
+Chromium; original and native-exported archive round trips; malformed and
+20,000/20,001 row bounds), and ten focused player-library core tests.
+The Local CI full/release Rust test stage now enables the actual browser
+HTML differential on its already installed Chromium. Full web regression:
+475 Vitest and 153 Node tests, strict typecheck/lint, formatting and
+bundle budgets pass; Linux and MSVC-target Clippy pass. Invalid encoding,
+nested and oversized tables fail closed; comprehensive arbitrary HTML
+browser-repair behavior is not claimed. Imported-roster analysis beyond
+browsing and installed Windows interaction/acceptance remain open.

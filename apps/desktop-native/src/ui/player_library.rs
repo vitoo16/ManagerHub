@@ -118,6 +118,63 @@ impl AppView {
             cx,
         );
     }
+    fn player_export_file_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = FileDialog::Open(self.t(
+            "Choose player export (.csv, .tsv, .html, .htm)",
+            "Chọn file xuất cầu thủ (.csv, .tsv, .html, .htm)",
+        ));
+        let stale = self.t("Library changed; retry.", "Thư viện đã thay đổi; thử lại.");
+        self.choose_file(
+            dialog,
+            move |this, path| {
+                if this.player_library.view.is_none() {
+                    return Err(stale);
+                }
+                Ok(Request::PlayerLibrary(Action::ReviewFile { path }))
+            },
+            window,
+            cx,
+        );
+    }
+    fn player_import_warning(&self, warning: &str) -> String {
+        let known = match warning {
+            "No recognized attribute columns. Player names are imported but role analysis is unavailable." =>
+                Some(self.t("No recognized attribute columns. Player names are imported but role analysis is unavailable.", "Không nhận diện cột thuộc tính. Vẫn nhập tên, nhưng chưa phân tích vai trò được.")),
+            "No position column. Position familiarity cannot be assessed." =>
+                Some(self.t("No position column. Position familiarity cannot be assessed.", "Không có cột vị trí; chưa thể đánh giá độ quen vị trí.")),
+            "CA/PA-like export columns were not accepted as verified hidden game values." =>
+                Some(self.t("CA/PA-like export columns were not accepted as verified hidden game values.", "Các cột giống CA/PA không được chấp nhận là giá trị ẩn đã xác thực.")),
+            _ => None,
+        };
+        if let Some(known) = known {
+            return known.into();
+        }
+        for (suffix, translated) in [
+            (
+                " rows without a player name were skipped.",
+                self.t(
+                    "rows without a player name were skipped.",
+                    "dòng thiếu tên cầu thủ được bỏ qua.",
+                ),
+            ),
+            (
+                " unavailable or unrecognized attribute cells were left unknown.",
+                self.t(
+                    "unavailable or unrecognized attribute cells were left unknown.",
+                    "ô thuộc tính thiếu hoặc không hợp lệ được giữ ở trạng thái chưa biết.",
+                ),
+            ),
+        ] {
+            if let Some(count) = warning.strip_suffix(suffix)
+                && !count.is_empty()
+                && count.bytes().all(|b| b.is_ascii_digit())
+            {
+                return format!("{count} {translated}");
+            }
+        }
+        warning.to_owned()
+    }
+
     pub(super) fn player_library_panel(
         &self,
         view: &PlayerLibraryView,
@@ -159,6 +216,15 @@ impl AppView {
                             this.player_archive_picker(None, window, cx)
                         })),
                 )
+                .child(
+                    Button::new("player-library-source-import")
+                        .small()
+                        .label(self.t("Review CSV/HTML…", "Xem trước CSV/HTML…"))
+                        .disabled(disabled)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.player_export_file_picker(window, cx)
+                        })),
+                )
                 .child(format!("{} / 20", snapshot.map_or(0, |s| s.items.len()))),
         );
         if let Some(preview) = &view.review {
@@ -194,6 +260,12 @@ impl AppView {
                                 "Roster mới · không thay thế bản ghi cũ.",
                             )
                         })
+                        .children(preview.warnings.iter().map(|warning| {
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.player_import_warning(warning))
+                        }))
                         .child(
                             div()
                                 .flex()

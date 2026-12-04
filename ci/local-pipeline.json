@@ -52,7 +52,10 @@
     },
     {
       "id": "rust-test",
-      "command": "cargo test --workspace --locked"
+      "command": "cargo test --workspace --locked",
+      "env": {
+        "MH_TEST_HTML_BROWSER": "1"
+      }
     },
     {
       "id": "desktop-package",
