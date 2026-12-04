@@ -9,7 +9,9 @@
 ## Experience principle
 ManagerHub should feel like a well-run football analysis department, **not** a marketing landing page or gambling dashboard. Optimize for scanning, comparing and making defensible decisions. Four priorities: (1) accurate labeled data, (2) tactical spatial context, (3) explainable recommendations, (4) fluid but restrained interactions.
 
-Reference frameworks:
+For the owner-approved GPUI Kit native renderer (2026-12-04), these are semantic and UX requirements, not dependencies on CSS, DOM, React or GSAP. Use GPUI components, native focus, bounded virtual lists and the existing font/tier palette. Retain equivalent user journeys and validate Windows DPI/accessibility; the existing web design remains the reference until native parity.
+
+Reference frameworks (existing renderer):
 - Vercel Web Interface Guidelines for accessibility/interaction correctness.
 - Taste v2 app-screen workflow for dashboard and analytics, using its dedicated rules and app inspector; public-page recipes are not for dense operational UI.
 - Impeccable for deliberate shaping, critique, audit, hardening and final polish.

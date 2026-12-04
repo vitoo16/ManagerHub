@@ -1,0 +1,617 @@
+//! The native presentation adapter. The existing Rust session remains the only data owner.
+use managerhub_domain::{
+    drafts::DraftValue,
+    squad::{Formation, Plan},
+};
+use managerhub_save_session::{
+    DraftAction, DraftEntity, DraftFields, DraftInput, DraftPreview, EntityKind, IdentityQuery,
+    ReadMode, Selection, SelectionSession, SessionAbilityBudget, SessionEntityDetail, SessionError,
+    SessionIdentityPage, SessionRoleFits, SessionSquad, open_language_path, open_selected_path,
+};
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+pub(crate) const PAGE_SIZE: usize = 100;
+
+pub(crate) enum Request {
+    Open(PathBuf),
+    AttachLanguage {
+        id: String,
+        path: PathBuf,
+    },
+    Browse {
+        id: String,
+        kind: EntityKind,
+        query: IdentityQuery,
+        offset: usize,
+    },
+    Inspect {
+        id: String,
+        kind: EntityKind,
+        uid: i32,
+    },
+    Mode {
+        id: String,
+        mode: ReadMode,
+    },
+    Squad {
+        id: String,
+    },
+    ManagedClub {
+        id: String,
+        uid: Option<i32>,
+    },
+    Preview {
+        id: String,
+        input: DraftInput,
+    },
+    Apply {
+        id: String,
+        token: String,
+    },
+    History {
+        id: String,
+        action: DraftAction,
+    },
+    Close {
+        id: String,
+    },
+}
+
+pub(crate) struct Inspection {
+    pub(crate) detail: SessionEntityDetail,
+    pub(crate) drafts: Option<DraftFields>,
+    pub(crate) roles: Option<SessionRoleFits>,
+    pub(crate) ability: Option<SessionAbilityBudget>,
+}
+
+pub(crate) enum Response {
+    Selection(Box<Selection>),
+    Page(SessionIdentityPage),
+    Squad(Box<SessionSquad>),
+    Inspection(Box<Inspection>),
+    Preview(DraftPreview),
+    Closed,
+}
+
+#[derive(Default)]
+pub(crate) struct Workspace {
+    session: SelectionSession,
+}
+
+impl Workspace {
+    pub(crate) fn execute(
+        &mut self,
+        request: Request,
+        cancelled: &AtomicBool,
+    ) -> Result<Response, SessionError> {
+        if cancelled.load(Ordering::Acquire) {
+            return Err(SessionError::Cancelled);
+        }
+        match request {
+            Request::Open(path) => {
+                if self.session.has_pending_drafts() {
+                    return Err(SessionError::PendingDrafts);
+                }
+                let opened = open_selected_path(&path, cancelled)?;
+                if cancelled.load(Ordering::Acquire) {
+                    return Err(SessionError::Cancelled);
+                }
+                Ok(Response::Selection(Box::new(
+                    self.session.select(opened)?.clone(),
+                )))
+            }
+            Request::AttachLanguage { id, path } => {
+                let opened = open_language_path(&path, cancelled)?;
+                if cancelled.load(Ordering::Acquire) {
+                    return Err(SessionError::Cancelled);
+                }
+                Ok(Response::Selection(Box::new(
+                    self.session.attach_language(&id, opened)?.clone(),
+                )))
+            }
+            Request::Browse {
+                id,
+                kind,
+                query,
+                offset,
+            } => Ok(Response::Page(
+                self.session.query(&id, kind, query, offset, PAGE_SIZE)?,
+            )),
+            Request::Inspect { id, kind, uid } => {
+                let detail = self.session.entity_detail(&id, kind, uid)?;
+                let drafts = if detail.mode == ReadMode::Editor {
+                    draft_kind(kind)
+                        .map(|kind| self.session.draft_fields(&id, kind, uid))
+                        .transpose()?
+                } else {
+                    None
+                };
+                let roles = if kind == EntityKind::Player {
+                    Some(self.session.role_fits(&id, uid, None)?)
+                } else {
+                    None
+                };
+                let ability = if kind == EntityKind::Player && detail.mode == ReadMode::Editor {
+                    Some(self.session.ability_budget(&id, uid, None)?)
+                } else {
+                    None
+                };
+                Ok(Response::Inspection(Box::new(Inspection {
+                    detail,
+                    drafts,
+                    roles,
+                    ability,
+                })))
+            }
+            Request::Mode { id, mode } => {
+                let club = self
+                    .session
+                    .selected()
+                    .and_then(|selection| selection.context.managed_club.as_ref())
+                    .map(|club| club.uid);
+                Ok(Response::Selection(Box::new(
+                    self.session.set_context(&id, mode, club)?.clone(),
+                )))
+            }
+            Request::Squad { id } => {
+                let selection = self
+                    .session
+                    .selected()
+                    .ok_or(SessionError::StaleSelection)?;
+                if selection.id != id {
+                    return Err(SessionError::StaleSelection);
+                }
+                if selection.context.managed_club.is_none() {
+                    return Err(SessionError::InvalidQuery);
+                }
+                let plans =
+                    [Formation::FourThreeThree, Formation::FourTwoThreeOne].map(|formation| Plan {
+                        formation,
+                        locked_slots: Default::default(),
+                        excluded_player_ids: Vec::new(),
+                    });
+                Ok(Response::Squad(Box::new(self.session.squad(&id, plans)?)))
+            }
+            Request::ManagedClub { id, uid } => {
+                let mode = self
+                    .session
+                    .selected()
+                    .ok_or(SessionError::StaleSelection)?
+                    .context
+                    .mode;
+                Ok(Response::Selection(Box::new(
+                    self.session.set_context(&id, mode, uid)?.clone(),
+                )))
+            }
+            Request::Preview { id, input } => Ok(Response::Preview(
+                self.session.preview_draft(&id, vec![input])?,
+            )),
+            Request::Apply { id, token } => Ok(Response::Selection(Box::new(
+                self.session.apply_draft(&id, &token)?.clone(),
+            ))),
+            Request::History { id, action } => Ok(Response::Selection(Box::new(
+                self.session.draft_action(&id, action)?.clone(),
+            ))),
+            Request::Close { id } => {
+                self.session.close(&id)?;
+                Ok(Response::Closed)
+            }
+        }
+    }
+}
+
+pub(crate) fn draft_kind(kind: EntityKind) -> Option<DraftEntity> {
+    match kind {
+        EntityKind::Player => Some(DraftEntity::Player),
+        EntityKind::Staff => Some(DraftEntity::Staff),
+        EntityKind::Club => Some(DraftEntity::Club),
+        EntityKind::Stadium => Some(DraftEntity::Stadium),
+        _ => None,
+    }
+}
+
+pub(crate) fn display_value(value: &DraftValue) -> String {
+    match value {
+        DraftValue::Number(value) => value.to_string(),
+        DraftValue::Date(value) => value.clone(),
+    }
+}
+
+/// Existing seven semantic display tiers. Zero is accepted only for fields whose
+/// source contract permits it; ability, reputation and role fit use other scales.
+pub(crate) fn attribute_tier(value: i64, allow_zero: bool) -> Option<usize> {
+    if value < i64::from(!allow_zero) || value > 20 {
+        return None;
+    }
+    Some(match value {
+        0..=6 => 0,
+        7..=9 => 1,
+        10..=11 => 2,
+        12..=14 => 3,
+        15..=16 => 4,
+        17..=19 => 5,
+        _ => 6,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn selection(response: Response) -> Box<Selection> {
+        let Response::Selection(value) = response else {
+            panic!("expected selection")
+        };
+        value
+    }
+
+    #[test]
+    fn native_session_round_trip_keeps_original_immutable() {
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(
+            Command::new("node")
+                .current_dir(root)
+                .arg("tests/native/generate-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let path = dir
+            .path()
+            .join("13.3.3f359652-plain.fm")
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace::default();
+        let opened = selection(
+            workspace
+                .execute(Request::Open(path.clone()), &cancel)
+                .unwrap(),
+        );
+        assert_eq!(opened.context.mode, ReadMode::Realism);
+        let kinds = [
+            EntityKind::Player,
+            EntityKind::Staff,
+            EntityKind::Club,
+            EntityKind::Team,
+            EntityKind::Stadium,
+            EntityKind::Nation,
+            EntityKind::Competition,
+        ];
+        let mut player = None;
+        let mut club = None;
+        for kind in kinds {
+            let Response::Page(page) = workspace
+                .execute(
+                    Request::Browse {
+                        id: opened.id.clone(),
+                        kind,
+                        query: IdentityQuery::default(),
+                        offset: 0,
+                    },
+                    &cancel,
+                )
+                .unwrap()
+            else {
+                panic!("expected page")
+            };
+            assert!(page.records.len() <= PAGE_SIZE);
+            let uid = page
+                .records
+                .first()
+                .expect("synthetic fixture contains all entity kinds")
+                .uid;
+            let Response::Inspection(inspection) = workspace
+                .execute(
+                    Request::Inspect {
+                        id: opened.id.clone(),
+                        kind,
+                        uid,
+                    },
+                    &cancel,
+                )
+                .unwrap()
+            else {
+                panic!("expected details")
+            };
+            assert_eq!(inspection.detail.mode, ReadMode::Realism);
+            assert!(inspection.drafts.is_none());
+            assert!(inspection.ability.is_none());
+            assert!(
+                serde_json::to_value(&inspection.detail).unwrap()["record"]
+                    .get("private")
+                    .is_none()
+            );
+            if kind == EntityKind::Player {
+                player = Some(uid);
+                assert!(inspection.roles.is_some());
+            }
+            if kind == EntityKind::Club {
+                club = Some(uid);
+            }
+        }
+        let uid = player.unwrap();
+        let language_path = dir.path().join("language.dat").canonicalize().unwrap();
+        let language_bytes = fs::read(&language_path).unwrap();
+        let attached = selection(
+            workspace
+                .execute(
+                    Request::AttachLanguage {
+                        id: opened.id.clone(),
+                        path: language_path.clone(),
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert_eq!(attached.session_id, opened.session_id);
+        assert!(attached.source.language_db.is_some());
+        assert_eq!(language_bytes, fs::read(language_path).unwrap());
+        let managed = selection(
+            workspace
+                .execute(
+                    Request::ManagedClub {
+                        id: attached.id.clone(),
+                        uid: club,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert_eq!(managed.session_id, opened.session_id);
+        assert_eq!(managed.context.managed_club.as_ref().map(|c| c.uid), club);
+        let Response::Squad(squad) = workspace
+            .execute(
+                Request::Squad {
+                    id: managed.id.clone(),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected squad")
+        };
+        assert_eq!(squad.solutions()[0].formation, Formation::FourThreeThree);
+        assert_eq!(squad.solutions()[1].formation, Formation::FourTwoThreeOne);
+        assert!(
+            squad
+                .solutions()
+                .iter()
+                .all(|solution| solution.lineup.len() <= 11)
+        );
+        assert!(squad.roster_counts().0 > 0);
+
+        let editor = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: managed.id.clone(),
+                        mode: ReadMode::Editor,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert_eq!(editor.session_id, opened.session_id);
+        assert!(matches!(
+            workspace.execute(
+                Request::Inspect {
+                    id: opened.id.clone(),
+                    kind: EntityKind::Player,
+                    uid
+                },
+                &cancel
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        let Response::Inspection(inspected) = workspace
+            .execute(
+                Request::Inspect {
+                    id: editor.id.clone(),
+                    kind: EntityKind::Player,
+                    uid,
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected details")
+        };
+        let ability = inspected.ability.as_ref().unwrap();
+        assert!(!ability.source.auto_match_available);
+        let fields = inspected.drafts.unwrap();
+        let field = fields
+            .fields
+            .iter()
+            .find(|f| f.key.field == "attributes.finishing")
+            .unwrap();
+        let next = if field.value == DraftValue::Number(20) {
+            19
+        } else {
+            20
+        };
+        assert!(!display_value(&field.value).is_empty());
+        let Response::Preview(preview) = workspace
+            .execute(
+                Request::Preview {
+                    id: editor.id.clone(),
+                    input: DraftInput {
+                        kind: DraftEntity::Player,
+                        uid,
+                        field: "attributes.finishing".into(),
+                        value: DraftValue::Number(next),
+                    },
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected preview")
+        };
+        assert_eq!(preview.changes[0].after, DraftValue::Number(next));
+        let applied = selection(
+            workspace
+                .execute(
+                    Request::Apply {
+                        id: editor.id.clone(),
+                        token: preview.token,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(applied.draft_pending);
+        assert!(matches!(
+            workspace.execute(
+                Request::Close {
+                    id: applied.id.clone()
+                },
+                &cancel
+            ),
+            Err(SessionError::PendingDrafts)
+        ));
+        assert!(matches!(
+            workspace.execute(Request::Open(path.clone()), &cancel),
+            Err(SessionError::PendingDrafts)
+        ));
+        let undone = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: applied.id.clone(),
+                        action: DraftAction::Undo,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(undone.draft_pending); // Redo history remains pending work.
+        assert_eq!(undone.draft.as_ref().unwrap().changed_fields, 0);
+        assert_eq!(undone.draft.as_ref().unwrap().redo_count, 1);
+        let redone = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: undone.id.clone(),
+                        action: DraftAction::Redo,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(redone.draft_pending);
+        let realism = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: redone.id.clone(),
+                        mode: ReadMode::Realism,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let Response::Inspection(inspected) = workspace
+            .execute(
+                Request::Inspect {
+                    id: realism.id.clone(),
+                    kind: EntityKind::Player,
+                    uid,
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("expected details")
+        };
+        assert!(inspected.drafts.is_none());
+        let editor = selection(
+            workspace
+                .execute(
+                    Request::Mode {
+                        id: realism.id.clone(),
+                        mode: ReadMode::Editor,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let discarded = selection(
+            workspace
+                .execute(
+                    Request::History {
+                        id: editor.id.clone(),
+                        action: DraftAction::Discard,
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        assert!(matches!(
+            workspace.execute(
+                Request::Close {
+                    id: discarded.id.clone()
+                },
+                &cancel
+            ),
+            Ok(Response::Closed)
+        ));
+        assert_eq!(original, fs::read(path).unwrap());
+    }
+
+    #[test]
+    fn attribute_tiers_preserve_exact_display_scale() {
+        assert_eq!(attribute_tier(0, false), None);
+        assert_eq!(attribute_tier(0, true), Some(0));
+        for (value, expected) in [
+            (1, 0),
+            (6, 0),
+            (7, 1),
+            (9, 1),
+            (10, 2),
+            (11, 2),
+            (12, 3),
+            (14, 3),
+            (15, 4),
+            (16, 4),
+            (17, 5),
+            (19, 5),
+            (20, 6),
+        ] {
+            assert_eq!(attribute_tier(value, false), Some(expected));
+        }
+        assert_eq!(attribute_tier(-1, true), None);
+        assert_eq!(attribute_tier(21, true), None);
+    }
+
+    #[test]
+    fn no_selection_or_cancelled_request_cannot_read_or_mutate() {
+        let mut workspace = Workspace::default();
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(
+            workspace.execute(
+                Request::Browse {
+                    id: "1".into(),
+                    kind: EntityKind::Player,
+                    query: IdentityQuery::default(),
+                    offset: 0
+                },
+                &cancel
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            workspace.execute(Request::Open(Path::new("missing.fm").to_owned()), &cancel),
+            Err(SessionError::Cancelled)
+        ));
+    }
+}

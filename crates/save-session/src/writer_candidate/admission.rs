@@ -283,7 +283,7 @@ impl<'a> BoundFixture<'a> {
             return Err(SessionError::SourceChanged.into());
         }
         let token = NEXT_RECEIPT
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| SessionError::IdExhausted)?;
         let receipt = Receipt {
             session: self.session.active(revision)?.selection.session_id.clone(),

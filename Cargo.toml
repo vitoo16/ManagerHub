@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/fm-save", "crates/save-session", "crates/domain", "apps/desktop/src-tauri", "tests/native/windows-file-ops"]
+members = ["crates/fm-save", "crates/save-session", "crates/domain", "apps/desktop/src-tauri", "apps/desktop-native", "tests/native/windows-file-ops"]
 default-members = ["crates/fm-save", "crates/save-session", "crates/domain"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.96"
+rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]

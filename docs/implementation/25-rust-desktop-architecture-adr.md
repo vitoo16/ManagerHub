@@ -2,8 +2,8 @@
 
 **Date:** 2026-11-30
 **Source baseline:** `main @ 301a7aab8fa5d4bf2ebd81ea368df3eafc47afd1` (PR #134)
-**Decision (owner-approved target, 2026-11-30):** Rust-first locally installed Windows desktop application, with Tauri 2 and the existing React renderer; certified direct save-file editing at the selected original path rather than the browser import/download workflow.
-**Status:** accepted product/architecture direction; implementation, native build and writer certification pending. No actual career files changed. The [feature-preservation and migration contract](26-rust-desktop-feature-preservation.md) owns the detailed execution gates and behavior matrix.
+**Decision (owner-approved target, updated 2026-12-04):** Rust-native locally installed Windows desktop application using GPUI Kit; no Tauri, React, WebView2 or JavaScript runtime in the target desktop process. Certified direct save-file editing remains at the selected original path rather than the browser import/download workflow. The 2026-11-30 Tauri/React decision is superseded only for the renderer and packaging; preserve the existing app as the migration/parity baseline until equivalent native acceptance.
+**Status:** accepted product/architecture direction; first GPUI native vertical slice is implemented on a feature branch; installed Windows runtime, full feature parity, native resource gate and writer certification are pending. No actual career files changed. The [feature-preservation and migration contract](26-rust-desktop-feature-preservation.md) owns the detailed execution gates and behavior matrix.
 **Scope:** all MH-01..MH-27 and existing seven-phase delivery plan retained. FM2013 first exact-build target. Follow AGENTS.md and execution charter. This is an explicit architecture change, not an MVP or product restart.
 
 ## 1. User contract
@@ -18,14 +18,17 @@
 
 ## 2. Technology decision
 
+**Renderer update:** All remaining references to Tauri IPC, WebView2, React build or browser benchmarking below describe the previous host and retained parity tests, not new GPUI runtime dependencies. Apply the same trust, lifecycle, memory and acceptance requirements to GPUI direct typed calls.
+
 | Option | Tradeoff | Decision |
 |---|---|---|
-| Tauri 2 + Rust + existing React/Vite renderer | Native OS access, uses system WebView2 on Windows; single renderer reused. Requires Rust toolchain and native IPC/security work. WebView2 processes still use memory. | Adopt target; measure resource gate on Windows before release. |
+| **GPUI Kit + existing Rust core** | Native GPU-rendered widgets, direct typed session access, no system WebView; new UI/UX and accessibility parity work required. | Owner-selected 2026-12-04; measured Windows resource/visual/installer gates remain mandatory. |
+| Tauri 2 + Rust + existing React/Vite renderer | Native OS access, uses system WebView2 on Windows; single renderer reused. Requires Rust toolchain and native IPC/security work. WebView2 processes still use memory. | Superseded target; retain as parity/fallback until native acceptance. |
 | Electron | Easier Node integration but packages Chromium/Node; memory and installer overhead are unfavorable for this workload. | Not selected. |
 | .NET native WPF/WinUI | Potentially lean native UI, but substantial rewrite of existing React features, UI primitives/i18n and tests. Performance benefits not assumed without measured prototype. | Keep as fallback only if desktop envelope demonstrably unattainable. |
 | Browser File System Access only | Could support selected file writes in some browsers, but permissions and browser dependence conflict with requested installed app, direct integration, controlled native lifecycle. | Not product target. |
 
-The Tauri layer is a native host, not a web site launched from an installer. Production bundle is local. No runtime Node/Express server and no Electron sidecar. Keep npm workspaces, the existing React renderer and every established business rule. Rust is the target owner for file I/O, codec, session, data access, permissions, draft transactions and football calculations, migrated incrementally with parity tests. Do not big-bang rewrite the 27 modules or maintain two production implementations of the same rule. Existing TS parser/writer serve as differential oracle during staged migration; remove redundant runtime paths after certified cutover.
+The target GPUI UI is a thin native presentation adapter over `managerhub-save-session`, `managerhub-fm-save` and `managerhub-domain`; the existing Rust core owns all I/O and football facts. Use GPUI Kit 0.12.0 with `gpui-pre`, components and assets, no WebView/terminal/shell feature. Native graphs, tables, forms, focus and navigation replace the React presentation incrementally; do not duplicate business logic or retain a second live full database. Existing Tauri/React remains a distinct transition executable and TS differential oracle, not embedded in the native executable. Retire it only after feature, user-data, a11y and installed-app parity. Keep Cargo/npm locks and existing tests during transition. See [native renderer slice and evidence](36-gpui-native-renderer.md).
 
 **SQLite** is the selected candidate for disk-backed indexed working data when a full career is too large for the bounded in-memory store. Begin with a resource benchmark and a single typed repository boundary, then introduce SQLite if needed for the accepted dataset envelope; never store an additional full JS database and full Rust database merely to add SQLite. Keep source .fm as authoritative, not SQLite. Cache keys include content SHA, schema, adapter version and mode/revision; transactional migrations, quota and opt-in persistent cache.
 
@@ -34,9 +37,10 @@ The Tauri layer is a native host, not a web site launched from an installer. Pro
 ```text
 ManagerHub/
   apps/
-    web/                 shared existing React/Vite UI; no duplicate screens
-    desktop/             Tauri build configuration, native application commands
-      src-tauri/          Rust entry point, capabilities, Windows packaging
+    desktop-native/      GPUI Kit native renderer; direct typed Rust session
+    web/                 existing React/Vite migration baseline
+    desktop/             temporary Tauri parity host and packaging
+      src-tauri/          existing native commands; no new duplicate engine
   crates/
     fm-save/              exact-build container codec, reader, writer & validation
     save-session/         file identity/lifecycle, transaction/recovery, query facade
@@ -97,9 +101,9 @@ Existing exact-build limitation (observed at baseline):
 ## 5. Native resource architecture (previous audit applies)
 
 ```text
-Tauri single Windows host
-  React renderer (active view, small typed result pages)
-    typed commands (session + revision, not arbitrary filesystem)
+GPUI native Windows host
+  GPUI renderer (active view, small typed result pages)
+    typed session calls (session + revision, not arbitrary filesystem)
   Rust core
     file service + cancellation + transaction coordinator
     one active dataset owner (indexed entities, sparse draft, optional disk-backed pages)

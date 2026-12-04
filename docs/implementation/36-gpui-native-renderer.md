@@ -1,0 +1,58 @@
+# GPUI native Windows renderer — first implementation batch
+
+**Decision:** owner-approved 2026-12-04; supersedes Tauri/React as the target UI, not the 27-module product or the D0–D6 acceptance plan. Baseline: `main@2998b193b714a6d82acd1a92ffe1b59f15050ea0`. The existing web/Tauri app remains the feature/data/installer parity baseline. No direct-save certification is implied.
+
+## Dependencies and guidance
+
+- GPUI Kit `=0.12.0`, upstream [v0.12.0](https://github.com/longbridge/gpui-kit/tree/v0.12.0) (`7fa360ad951364126c9d76b4842e2765b054c19f`), `default-features = false`, `gpui-pre`, `component`, `assets`. Use the [coding skill](https://github.com/longbridge/gpui-kit/tree/v0.12.0/skills/gpui-kit) and [design guides](https://github.com/longbridge/gpui-kit/tree/v0.12.0/skills/gpui-kit-design-guides) at the matching version. Reviewed their instructions; no unreviewed scripts executed or remote skills installed.
+- Pins the workspace toolchain to **stable Rust 1.100.1**: GPUI upstream uses `trim_prefix` and `DropGuard`, which are unstable on the former 1.96.0. No vendored/patched GPUI crate or bootstrap flag. Existing locked package versions remain present; the expanded lock includes GPUI's platform/rendering dependencies. The selected Windows *normal* dependency graph contains GPUI Kit/GPUI Pre/GPUI Component, no Tauri/Wry/WebView2/GPUI WebView/terminal. Existing source gets only mechanical compiler compatibility updates and bounded typed squad getters.
+- Locally bundled Be Vietnam Pro regular, medium, semibold and bold TTF weights from the public font upstream, with OFL and exact revision in `apps/desktop-native/assets/fonts/`. Theme palette mirrors the existing UI semantic colors; seven attribute tiers use the same thresholds and colors. Fonts, layout, contrast and DPI still require installed Windows visual/a11y validation.
+
+## Code and behavior
+
+`apps/desktop-native` is a real executable using the existing production reader, session and domain crates. It is **not** a new database or demo app. Native UI owns only one Selection metadata projection, a 100-row page, one selected record/derived property projection, one bounded two-XI comparison and input state. The Rust session is the sole retained dataset owner. Each request is revision-scoped, serialized on a background worker, with busy/error states; native file chooser and cooperative cancellation on opening `.fm` or attaching `.dat`. The renderer does not copy a full database, read game memory or write the selected save.
+
+| Implemented native entry point | Scope / retained capability |
+|---|---|
+| Open/close career | Native file chooser; source summary, file/version/date, attached language and managed club labels. Pending draft/history blocks replacement, closing and window exit. |
+| Database | All seven entity kinds, bounded virtual table, name/UID search, UID/name sort and page controls; selected record via button or double-click. |
+| Session context | Realism starts by default; Rust-owned Editor/Realism and managed-club selection; language database attachment; revision invalidates stale detail/preview. |
+| Player intelligence | Selected entity information and attribute values; native role fits and coverage, Editor-only source/applied-draft CA/PA/advisory RCA (no auto-match). |
+| Classic draft editor | Registry-authorized fields for player/staff/club/stadium; numeric/date input, exact diff preview and explicit apply, Undo/Redo/confirmed discard. Bounded field paging. No direct save button or writer route. |
+| Squad Planner | Select a managed club and compare unconstrained 4-3-3 and 4-2-3-1 best XI using the existing optimizer, role coverage and incomplete-lineup states. No invented players or forecasts. |
+| UI shell | Native GPUI table/button/input, bilingual EN/VI shell and principal actions, theme toggle, semantic tint/attribute palette and registered font. Field-name and role localization is not yet complete. |
+
+On a Windows development machine with MSVC build tools and pin available:
+
+```powershell
+cargo run --locked -p managerhub-desktop-native
+```
+
+This is a development invocation, not a distributable installer. Non-Windows runs provide a clear Windows-target notice; pure adapter tests run on Linux. Existing desktop:dev and desktop:build continue to run the Tauri baseline until GPUI installed-release acceptance.
+
+## Acceptance and outstanding work (same canonical gates)
+
+- **D0/D1:** renderer target implemented incrementally. Windows link/launch, native packaging, shortcuts, file association/recent saves, persisted VI/EN/theme preferences, zoom/DPI, accessibility, full visual acceptance and installed offline scenario remain open.
+- **D2:** this UI exposes bounded direct typed session access and all seven entity reads. Person-specific richer filters, source/career libraries, canonical metadata semantics and full real-save acceptance remain open.
+- **D3:** expose existing Rust domain and artifact services in GPUI in dependency order from the contract: full classic editor (mass edit, presets, complete field localization/grouping), Player Lab development, full Squad Planner constraints/persisted plans, tactical/set-piece workbench, scouting/recruitment, contracts/finance/youth, matchday/opposition/leadership, continuity/training/review/staff advisor and reporting/import/export. Preserve existing user data through verified storage migration; no rewriting formulas that already exist in Rust.
+- **D4:** writer/recovery catalogue work continues independently under existing constraints. Candidate machinery stays unreachable from production UI until exact-field/build authorization and safe workflow are certified. No unauthorized merging of open recovery PRs.
+- **D5:** requires independently observed FM2013 load/edit/save/reload/restore on authorized disposable copies. No real save or game runtime was used here. No Ctrl+S writer enablement or RCA promotion.
+- **D6:** all 27 modules, existing seven-phase behavior and native resource budgets (including entire process tree, 10k/50k/150k/large career and repeated open/close/analysis) must reach parity before retiring Tauri/React; no RAM reduction claims without measurements.
+
+## Verification
+
+Local environment: Linux x86_64, Rust/Cargo 1.100.1, Node 24.22.3, MSVC target std and LLVM resource compiler 19. No hosted workflow dispatched. Linux cross-target compilation and Clippy are source checks only; neither is a linked/executed Windows binary. Synthetic fixture tests are not independent FM certification.
+
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Pass |
+| `cargo clippy --locked -p managerhub-desktop-native --all-targets --target x86_64-pc-windows-msvc -- -D warnings` | Pass, including native renderer and test source |
+| `cargo clippy --locked -j 1 -p managerhub-desktop-native -p managerhub-save-session -p managerhub-fm-save -p managerhub-domain --all-targets -- -D warnings` | Pass on Linux |
+| `cargo test --locked -p managerhub-desktop-native` (included in core run) | 3/3: no-selection/cancellation, tier boundaries, actual synthetic career round trip with all entity kinds, permission isolation, language attachment, club context, both formations, preview/apply/undo/redo/discard and original byte equality |
+| `npm ci --no-audit --no-fund` then `npm run check` | Pass: TypeScript check, 475 Vitest, 145 Node tests, Vite build and bundle budgets |
+| Existing Tauri host cross-target source check | Inconclusive: `windows` v0.62.2 compiler process SIGKILL, repeated with one build job; no claim of new host acceptance |
+| Windows launch, EXE/MSI, actual visual/screen-reader and memory/resource tests | Not run: Linux-only execution environment, no Windows GUI/game runtime |
+| D5 writer certification | Not run / blocked on independent authorized game validation |
+
+The first parallel Rust test run hit a transient existing player-library capacity test conflict; the isolated retry and subsequent serial run passed that test. An earlier sequential differential run before npm install lacked workspace symlinks; npm ci resolved the dependency. The final full core run is recorded separately below. Existing ignored resource probes are not skipped acceptance obligations. Artifact symlink and timestamp unit tests rerun after the mechanical compiler-lint cleanup passed 2/2.
