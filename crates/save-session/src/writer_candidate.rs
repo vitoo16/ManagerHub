@@ -20,6 +20,7 @@ const SOURCE: &str = "source.fm";
 const CANDIDATE: &str = "candidate.fm";
 const BACKUP: &str = "backup.fm";
 const JOURNAL: &str = "intent.json";
+const LOCK: &str = "transaction.lock";
 const DISPLACED_SOURCE: &str = "displaced-source.fm";
 const RESTORE_STAGE: &str = "restore-stage.fm";
 const DISPLACED_CANDIDATE: &str = "displaced-candidate.fm";
@@ -102,12 +103,20 @@ struct Stamp {
 }
 
 fn stamp(path: &Path, cancel: &AtomicBool) -> Result<Option<Stamp>> {
+    let mut remaining = u64::MAX;
+    stamp_bounded(path, cancel, &mut remaining)
+}
+
+fn stamp_bounded(path: &Path, cancel: &AtomicBool, remaining: &mut u64) -> Result<Option<Stamp>> {
     let Some(initial) = regular_file(path)? else {
         return Ok(None);
     };
     if !(1..=MAX_SAVE_BYTES).contains(&initial.len()) {
         return Err(SessionError::StorageLimit);
     }
+    *remaining = remaining
+        .checked_sub(initial.len())
+        .ok_or(SessionError::StorageLimit)?;
     let mut file = open_readonly(path)?;
     let identity = file_identity(&file)?;
     if file_identity(&open_readonly(path)?)? != identity {
@@ -338,7 +347,9 @@ impl Drop for TransactionLock {
 
 /// No method accepts a caller-chosen destination or opens an actual career for writing.
 struct Fixture {
-    _directory: TempDir,
+    // Normal fixtures own their temporary directory. Startup reviews borrow the
+    // enclosing test namespace and must never delete an attached transaction.
+    _directory: Option<TempDir>,
     root: PathBuf,
     identity: Handle,
     space: SpaceProbe,
@@ -354,7 +365,7 @@ impl Fixture {
         reject_link_ancestors(&root)?;
         let identity = Handle::from_path(&root)?;
         let fixture = Self {
-            _directory: directory,
+            _directory: Some(directory),
             root,
             identity,
             space: Box::new(available_bytes),
@@ -388,12 +399,17 @@ impl Fixture {
 
     fn lock(&self) -> Result<TransactionLock> {
         self.verify_root()?;
-        let lock = TransactionLock(lock_catalogue(&self.root, "transaction.lock")?);
+        let lock = TransactionLock(lock_catalogue(&self.root, LOCK)?);
         self.verify_root()?;
         Ok(lock)
     }
 
     fn inspect_locked(&self, cancel: &AtomicBool) -> Result<Inspection> {
+        let mut remaining = u64::MAX;
+        self.inspect_bounded(cancel, &mut remaining)
+    }
+
+    fn inspect_bounded(&self, cancel: &AtomicBool, remaining: &mut u64) -> Result<Inspection> {
         self.verify_root()?;
         let intent = read_record(&self.root, &self.path(JOURNAL), JOURNAL_LIMIT)?
             .map(|raw| {
@@ -407,12 +423,12 @@ impl Fixture {
             .transpose()?;
         Ok(Inspection {
             intent,
-            source: stamp(&self.path(SOURCE), cancel)?,
-            candidate: stamp(&self.path(CANDIDATE), cancel)?,
-            backup: stamp(&self.path(BACKUP), cancel)?,
-            displaced_source: stamp(&self.path(DISPLACED_SOURCE), cancel)?,
-            restore_stage: stamp(&self.path(RESTORE_STAGE), cancel)?,
-            displaced_candidate: stamp(&self.path(DISPLACED_CANDIDATE), cancel)?,
+            source: stamp_bounded(&self.path(SOURCE), cancel, remaining)?,
+            candidate: stamp_bounded(&self.path(CANDIDATE), cancel, remaining)?,
+            backup: stamp_bounded(&self.path(BACKUP), cancel, remaining)?,
+            displaced_source: stamp_bounded(&self.path(DISPLACED_SOURCE), cancel, remaining)?,
+            restore_stage: stamp_bounded(&self.path(RESTORE_STAGE), cancel, remaining)?,
+            displaced_candidate: stamp_bounded(&self.path(DISPLACED_CANDIDATE), cancel, remaining)?,
         })
     }
 
@@ -550,6 +566,15 @@ impl Fixture {
         replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
     ) -> Result<Inspection> {
         let _lock = self.lock()?;
+        self.restore_locked(confirmed, cancel, replace)
+    }
+
+    fn restore_locked(
+        &self,
+        confirmed: &Inspection,
+        cancel: &AtomicBool,
+        replace: impl FnOnce(&Path, &Path, &Path) -> std::io::Result<()>,
+    ) -> Result<Inspection> {
         let observed = self.inspect_locked(cancel)?;
         if &observed != confirmed
             || !matches!(
@@ -756,4 +781,5 @@ impl<V: Fn(&mut File, &mut File, &AtomicBool) -> Result<()>> Prepared<'_, V> {
 }
 
 mod admission;
+mod startup;
 mod tests;

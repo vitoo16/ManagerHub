@@ -3,8 +3,8 @@ use super::*;
 use std::io::{Cursor, Error, ErrorKind, Seek, SeekFrom};
 use std::sync::atomic::Ordering;
 
-const OLD: &[u8] = b"synthetic transaction source, not FM data";
-const NEW: &[u8] = b"synthetic transaction target, not FM data";
+pub(super) const OLD: &[u8] = b"synthetic transaction source, not FM data";
+pub(super) const NEW: &[u8] = b"synthetic transaction target, not FM data";
 
 fn unchanged(fixture: &Fixture) {
     assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), OLD);
@@ -29,7 +29,7 @@ fn setup() -> (Fixture, Stamp) {
     (fixture, opened)
 }
 
-fn ready<'a>(
+pub(super) fn ready<'a>(
     fixture: &'a Fixture,
     opened: &Stamp,
     cancel: &AtomicBool,
@@ -650,18 +650,57 @@ fn abrupt_child_exit_recovers_from_disk_without_live_preview() {
     const EXIT_CODE: i32 = 77;
     let cancel = AtomicBool::new(false);
 
+    use super::startup::{Block, Workspace};
+
     // The subprocess creates a NEW private random subdirectory, never attaches to an
     // existing career. exit() bypasses destructors, including TempDir and lock cleanup.
     if let Some(parent) = std::env::var_os(PARENT_ENV) {
-        let cut = match std::env::var(CUT_ENV).unwrap().as_str() {
+        let cut = std::env::var(CUT_ENV).unwrap();
+        let fixture = Workspace::new_fixture(Path::new(&parent), OLD, &cancel).unwrap();
+        let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
+        if cut == "abandoned-stage" {
+            // Read once, write one chunk, then die while the temporary is unpublished.
+            struct ExitDuringStage(bool);
+            impl Read for ExitDuringStage {
+                fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+                    if self.0 {
+                        std::process::exit(EXIT_CODE);
+                    }
+                    self.0 = true;
+                    buffer[..NEW.len()].copy_from_slice(NEW);
+                    Ok(NEW.len())
+                }
+            }
+            let _ = fixture.prepare(&opened, ExitDuringStage(false), validate_pair, &cancel);
+            panic!("stage did not reach process exit");
+        }
+        let prepared = ready(&fixture, &opened, &cancel);
+        if cut == "missing-source" {
+            let _ = prepared.commit_with_replace(
+                &cancel,
+                |_| Ok(()),
+                |source, _, _| {
+                    // Inject a partial failure outcome, not a claim about the native API.
+                    fs::remove_file(source)?;
+                    std::process::exit(EXIT_CODE);
+                },
+            );
+            panic!("partial replacement did not reach process exit");
+        }
+        if cut == "restore-stage" {
+            let installed = prepared.commit(&cancel, |_| Ok(())).unwrap();
+            let _ = fixture.restore_with_replace(&installed, &cancel, |_, _, _| {
+                std::process::exit(EXIT_CODE);
+            });
+            panic!("restore did not reach process exit");
+        }
+        let cut = match cut.as_str() {
             "intent" => Cut::IntentDurable,
             "backup" => Cut::BackupDurable,
             "replaced" => Cut::Replaced,
             _ => panic!("unexpected cut"),
         };
-        let fixture = Fixture::create(tempfile::tempdir_in(parent).unwrap(), OLD, &cancel).unwrap();
-        let opened = required(&fixture.path(SOURCE), &cancel).unwrap();
-        ready(&fixture, &opened, &cancel)
+        prepared
             .commit(&cancel, |point| {
                 if point == cut {
                     std::process::exit(EXIT_CODE);
@@ -673,45 +712,59 @@ fn abrupt_child_exit_recovers_from_disk_without_live_preview() {
     }
 
     for (cut, expected) in [
-        ("intent", Recovery::Prepared),
-        ("backup", Recovery::BackupReady),
-        ("replaced", Recovery::ReplacementBytesMatch),
+        ("intent", Some(Recovery::Prepared)),
+        ("backup", Some(Recovery::BackupReady)),
+        ("replaced", Some(Recovery::ReplacementBytesMatch)),
+        ("restore-stage", Some(Recovery::ReplacementBytesMatch)),
+        ("missing-source", Some(Recovery::RestoreAvailable)),
+        ("abandoned-stage", None),
     ] {
-        let parent = tempfile::tempdir().unwrap();
+        let workspace = Workspace::new().unwrap();
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "writer_candidate::tests::abrupt_child_exit_recovers_from_disk_without_live_preview"])
-            .env(PARENT_ENV, parent.path())
+            .env(PARENT_ENV, workspace.path())
             .env(CUT_ENV, cut)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(EXIT_CODE), "{:?}", output);
-        let entries = fs::read_dir(parent.path())
-            .unwrap()
-            .collect::<std::io::Result<Vec<_>>>()
-            .unwrap();
+        let mut entries = workspace.scan(&cancel).unwrap();
         assert_eq!(entries.len(), 1);
-        let root = entries[0].path().canonicalize().unwrap();
-        assert_eq!(
-            root.parent(),
-            Some(parent.path().canonicalize().unwrap().as_path())
-        );
-        // Attach only to the child fixture inside the directory owned by this test.
-        // No retained in-memory preview, lock or prior file handles from the child.
-        let identity = Handle::from_path(&root).unwrap();
-        let fixture = Fixture {
-            _directory: parent,
-            root,
-            identity,
-            space: Box::new(available_bytes),
+        let entry = entries.pop().unwrap();
+        let root = workspace.path().join(&entry.name);
+        let Some(expected) = expected else {
+            let Err(Block::UnreviewedArtifacts(artifacts)) = entry.reviewed() else {
+                panic!("unpublished orphan must be retained and block recovery");
+            };
+            assert_eq!(artifacts.len(), 1);
+            assert_eq!(fs::read(root.join(&artifacts[0])).unwrap(), NEW);
+            assert_eq!(fs::read(root.join(SOURCE)).unwrap(), OLD);
+            assert!(!root.join(JOURNAL).exists());
+            continue;
         };
-        let observed = fixture.inspect(&cancel).unwrap();
-        assert_eq!(observed.state(), expected);
-        if expected == Recovery::ReplacementBytesMatch {
-            assert_eq!(fs::read(fixture.path(SOURCE)).unwrap(), NEW);
-            assert_eq!(fs::read(fixture.path(BACKUP)).unwrap(), OLD);
-            fixture.restore(&observed, &cancel).unwrap();
+        let review = entry.reviewed().unwrap();
+        assert_eq!(review.state(), expected);
+        if matches!(
+            expected,
+            Recovery::ReplacementBytesMatch | Recovery::RestoreAvailable
+        ) {
+            if expected == Recovery::ReplacementBytesMatch {
+                assert_eq!(fs::read(root.join(SOURCE)).unwrap(), NEW);
+            } else {
+                assert!(!root.join(SOURCE).exists());
+            }
+            assert_eq!(fs::read(root.join(BACKUP)).unwrap(), OLD);
+            if cut == "restore-stage" {
+                assert_eq!(fs::read(root.join(RESTORE_STAGE)).unwrap(), OLD);
+            }
+            review.restore(&cancel).unwrap();
+        } else {
+            assert!(matches!(
+                review.restore(&cancel),
+                Err(Block::Invalid(SessionError::StorageConflict))
+            ));
         }
-        unchanged(&fixture);
+        assert_eq!(fs::read(root.join(SOURCE)).unwrap(), OLD);
+        assert!(root.join(JOURNAL).is_file());
     }
 }
 
