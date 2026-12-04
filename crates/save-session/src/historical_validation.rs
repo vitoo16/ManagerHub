@@ -200,7 +200,7 @@ impl<'de> Deserialize<'de> for Players<'de> {
     }
 }
 
-fn profile() -> &'static Value {
+pub(crate) fn profile() -> &'static Value {
     static PROFILE: OnceLock<Value> = OnceLock::new();
     PROFILE.get_or_init(|| {
         serde_json::from_str(include_str!(
@@ -525,7 +525,7 @@ pub struct HistoricalPlayerRow {
     pub kind: String,
     pub club: Option<String>,
 }
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HistoricalPlayerDetail {
     pub row: HistoricalPlayerRow,
     pub attributes: BTreeMap<String, Option<u8>>,

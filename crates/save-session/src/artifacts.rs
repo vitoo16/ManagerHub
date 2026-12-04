@@ -201,7 +201,17 @@ pub(super) fn regular_file(path: &Path) -> Result<Option<Metadata>, SessionError
 
 /// An advisory, fixed-name lock protects an app-private catalogue across hosts.
 /// Readers need no lock because the catalogue itself is replaced atomically.
-pub(super) fn lock_catalogue(root: &Path, name: &str) -> Result<File, SessionError> {
+// Explicitly unlock before descriptor close. On Unix a subprocess created
+// concurrently may temporarily inherit the locked open file description
+// until exec; close-only release can spuriously reject the next operation.
+pub(super) struct CatalogueLock(pub(super) File);
+impl Drop for CatalogueLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+pub(super) fn lock_catalogue(root: &Path, name: &str) -> Result<CatalogueLock, SessionError> {
     safe_root(root, true)?;
     let path = root.join(name);
     regular_file(&path)?;
@@ -215,7 +225,7 @@ pub(super) fn lock_catalogue(root: &Path, name: &str) -> Result<File, SessionErr
         return Err(SessionError::InvalidPath);
     }
     file.try_lock().map_err(|_| SessionError::StorageConflict)?;
-    Ok(file)
+    Ok(CatalogueLock(file))
 }
 
 pub(super) fn read_record(
@@ -654,4 +664,27 @@ mod tests {
         symlink(&root, &indirect).unwrap();
         assert_eq!(safe_root(&indirect, false), Err(SessionError::InvalidPath));
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn catalogue_lock_releases_even_with_duplicated_descriptor() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = lock_catalogue(dir.path(), "test.lock").unwrap();
+    // Model the inherited file description without a nondeterministic
+    // subprocess scheduling race.
+    let inherited = lock.0.try_clone().unwrap();
+    assert!(matches!(
+        lock_catalogue(dir.path(), "test.lock"),
+        Err(SessionError::StorageConflict)
+    ));
+    drop(lock);
+    let next = lock_catalogue(dir.path(), "test.lock").unwrap();
+    drop(inherited);
+    assert!(matches!(
+        lock_catalogue(dir.path(), "test.lock"),
+        Err(SessionError::StorageConflict)
+    ));
+    drop(next);
+    assert!(lock_catalogue(dir.path(), "test.lock").is_ok());
 }

@@ -607,3 +607,37 @@ bundle budgets pass; Linux and MSVC-target Clippy pass. Invalid encoding,
 nested and oversized tables fail closed; comprehensive arbitrary HTML
 browser-repair behavior is not claimed. Imported-roster analysis beyond
 browsing and installed Windows interaction/acceptance remain open.
+
+### D3 follow-up — explicit GPUI historical observation comparison (MH-04)
+
+A selected snapshot-local player may now be kept as a compact validated
+observation while the worker releases its full projection before opening
+the second snapshot. The second snapshot must be distinct in both ID and
+source hash, and compatible with the first mode and fixed FM2013
+build/reader/binary profile. The operator explicitly selects a second
+player (not an automatic UID join) and confirms both snapshot IDs and
+player IDs against the current catalogue token. Changing a selection,
+browsing, leaving the panel or changing mode/career invalidates the
+comparison. Catalogue changes reject stale confirmations. Nothing is
+persisted by the comparison.
+
+The VI/EN panel presents both independently selected records and the
+caller-declared career and capture labels, warns about differing career
+labels, and states that identity, lineage, chronology and actual player
+development are unverified. Attributes and positions show the signed
+second-minus-first differences, comparable counts and em dashes for
+unknown/redacted fields (including zero-valued position familiarity as
+a valid observation). Realism never reveals Editor values. TypeScript
+domain oracle differentials cover explicit independent UIDs, same-UID
+manual pairing, positive/negative/zero differences, missing positions,
+and complete Realism redaction. No raw capture reader, game writer,
+installed Windows or actual career acceptance is claimed by this slice.
+
+A concurrent historical integration run also exposed a transient
+close-only catalogue lock conflict while other tests spawned Node
+fixture generators. The shared lock now explicitly unlocks before
+descriptor close (the isolated fixture writer already used this
+pattern); a deterministic Unix duplicated-descriptor regression
+proves release while an inherited descriptor remains open, with
+separately opened competing writers still rejected. No writer gate
+or storage conflict/CAS rule was relaxed.

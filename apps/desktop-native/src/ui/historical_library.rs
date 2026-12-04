@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use managerhub_save_session::{
     DraftEntity,
-    historical_library::{HistoryPage, Mode},
+    historical_library::{HistoricalDifference, HistoricalObservation, HistoryPage, Mode},
 };
 
 pub(super) struct HistoricalControls {
@@ -20,6 +20,7 @@ pub(super) struct HistoricalControls {
     search: Entity<InputState>,
     confirming: Option<String>,
     finish_partial: bool,
+    compare_positions: bool,
     _subscription: Subscription,
 }
 impl HistoricalControls {
@@ -35,6 +36,7 @@ impl HistoricalControls {
             search,
             confirming: None,
             finish_partial: false,
+            compare_positions: false,
             _subscription: subscription,
         }
     }
@@ -49,6 +51,13 @@ impl AppView {
         }
         self.historical_library.confirming = None;
         self.historical_library.finish_partial = false;
+        if view
+            .comparison
+            .as_ref()
+            .is_none_or(|pair| pair.result.is_none())
+        {
+            self.historical_library.compare_positions = false;
+        }
         self.historical_library.view = Some(view);
     }
     fn history_action(&mut self, action: Action, cx: &mut Context<Self>) {
@@ -148,6 +157,9 @@ impl AppView {
                     .disabled(self.busy || (m == Mode::Editor && self.selection.is_some() && !self.editor()))
                     .on_click(cx.listener(move|this,_,_,cx|this.history_action(Action::Read(m),cx)))))
                 .child(div().text_sm().text_color(cx.theme().muted_foreground).child(if mode == Mode::Realism {self.t("Private observations remain hidden", "Ẩn quan sát riêng tư")} else {self.t("Private historical observations", "Quan sát lịch sử riêng tư")})));
+        if view.comparison.is_some() {
+            return panel.child(self.history_comparison(view, cx));
+        }
         if let Some(page) = &view.page {
             return panel.child(self.history_page(view, page, cx));
         }
@@ -220,6 +232,260 @@ impl AppView {
         }
         panel
     }
+    fn observation_identity(
+        &self,
+        label: &'static str,
+        observation: &HistoricalObservation,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let summary = observation.summary();
+        let player = &observation.player().row;
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                "{} · #{}",
+                player.name.as_deref().unwrap_or("—"),
+                player.native_id
+            )))
+            .child(div().text_sm().child(format!(
+                "{} · {}",
+                player.kind,
+                player.club.as_deref().unwrap_or("—")
+            )))
+            .child(div().text_sm().child(summary.file_name.clone()))
+            .child(div().text_sm().child(format!(
+                "{} · {}",
+                summary.career_label, summary.captured_at
+            )))
+    }
+    fn comparison_row(
+        &self,
+        field: &HistoricalDifference,
+        attribute: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let label = if attribute {
+            self.field_label(DraftEntity::Player, &format!("attributes.{}", field.key))
+        } else {
+            field.label.clone()
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(div().flex_1().min_w_0().child(label))
+            .child(
+                div()
+                    .w(px(70.))
+                    .text_center()
+                    .child(field.first.map_or("—".into(), |n| n.to_string())),
+            )
+            .child(
+                div()
+                    .w(px(70.))
+                    .text_center()
+                    .child(field.second.map_or("—".into(), |n| n.to_string())),
+            )
+            .child(
+                div()
+                    .w(px(70.))
+                    .text_center()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(field.difference.map_or("—".into(), |n| {
+                        if n > 0 {
+                            format!("+{n}")
+                        } else {
+                            n.to_string()
+                        }
+                    })),
+            )
+    }
+    fn history_comparison(
+        &self,
+        view: &HistoricalView,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let pair = view.comparison.as_ref().expect("comparison view");
+        let mut panel = div().flex().flex_col().gap_3()
+            .child(div().flex().items_center().gap_2()
+                .child(div().flex_1().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.t("Compare observations", "So sánh quan sát")))
+                .child(Button::new("history-compare-cancel").small().label(self.t("End comparison", "Kết thúc so sánh")).disabled(self.busy).on_click(cx.listener(|this,_,_,cx|this.history_action(Action::CancelComparison,cx)))))
+            .child(div().text_sm().child(self.t("Select both records explicitly. Identity, career relationship, chronological order and development are unverified. Differences are second minus first; missing or redacted fields are not zero.", "Tự chọn cả hai bản ghi. Chưa xác minh danh tính, liên hệ career, thứ tự thời gian hay sự phát triển. Chênh lệch là bản thứ hai trừ bản đầu; trường thiếu hoặc bị ẩn không phải số 0.")))
+            .child(div().flex().flex_wrap().gap_3().p_3().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
+                .child(div().flex_1().min_w(px(180.)).child(self.observation_identity(self.t("First observation","Quan sát thứ nhất"), &pair.first, cx)))
+                .when_some(pair.second.as_ref(), |el, second| el.child(div().flex_1().min_w(px(180.)).child(self.observation_identity(self.t("Second observation","Quan sát thứ hai"), second, cx)))));
+        if let Some(second) = &pair.second {
+            if pair.first.summary().career_label != second.summary().career_label {
+                panel = panel.child(div().text_sm().child(self.t(
+                    "Warning: the caller-declared career labels differ.",
+                    "Lưu ý: nhãn career tự khai báo khác nhau.",
+                )));
+            }
+            if let Some(result) = &pair.result {
+                let fields = if self.historical_library.compare_positions {
+                    &result.positions
+                } else {
+                    &result.attributes
+                };
+                panel = panel
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .children([false, true].into_iter().enumerate().map(
+                                |(i, positions)| {
+                                    Button::new(("history-compare-group", i))
+                                        .small()
+                                        .label(if positions {
+                                            self.t("Positions", "Vị trí")
+                                        } else {
+                                            self.t("Attributes", "Thuộc tính")
+                                        })
+                                        .when(
+                                            self.historical_library.compare_positions == positions,
+                                            |b| b.primary(),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.historical_library.compare_positions = positions;
+                                            cx.notify();
+                                        }))
+                                },
+                            ))
+                            .child(div().text_sm().child(format!(
+                                "{} / {} {}",
+                                fields.iter().filter(|f| f.difference.is_some()).count(),
+                                fields.len(),
+                                self.t("comparable", "so sánh được")
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(div().flex_1().child(self.t("Field", "Trường")))
+                            .child(
+                                div()
+                                    .w(px(70.))
+                                    .text_center()
+                                    .child(self.t("First", "Thứ nhất")),
+                            )
+                            .child(
+                                div()
+                                    .w(px(70.))
+                                    .text_center()
+                                    .child(self.t("Second", "Thứ hai")),
+                            )
+                            .child(div().w(px(70.)).text_center().child("Δ")),
+                    )
+                    .children(fields.iter().map(|f| {
+                        self.comparison_row(f, !self.historical_library.compare_positions, cx)
+                    }));
+            } else {
+                let first = (
+                    pair.first.summary().id.clone(),
+                    pair.first.player().row.native_id,
+                );
+                let second = (second.summary().id.clone(), second.player().row.native_id);
+                let expected = view.snapshot.token.clone();
+                panel = panel.child(
+                    Button::new("history-compare-confirm")
+                        .primary()
+                        .label(self.t(
+                            "Confirm explicitly selected pair",
+                            "Xác nhận cặp đã tự chọn",
+                        ))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.history_action(
+                                Action::ConfirmComparison {
+                                    first: first.clone(),
+                                    second: second.clone(),
+                                    expected: expected.clone(),
+                                },
+                                cx,
+                            )
+                        })),
+                );
+            }
+        }
+        if let Some(page) = &view.page {
+            return panel.child(self.history_page(view, page, cx));
+        }
+        let candidates = view
+            .snapshot
+            .items
+            .iter()
+            .filter(|s| pair.first.compatible(s))
+            .collect::<Vec<_>>();
+        panel = panel.child(self.t(
+            "Choose a distinct second snapshot in the same mode.",
+            "Chọn ảnh chụp thứ hai khác nguồn trong cùng chế độ.",
+        ));
+        if candidates.is_empty() {
+            panel = panel.child(self.t(
+                "No compatible second snapshot. End comparison to import another archive.",
+                "Không có ảnh chụp thứ hai phù hợp. Kết thúc so sánh để nhập kho khác.",
+            ));
+        }
+        for (i, r) in candidates.into_iter().enumerate() {
+            let id = r.id.clone();
+            let expected = view.snapshot.token.clone();
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(cx.theme().radius)
+                    .p_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(r.file_name.clone())
+                            .child(div().text_sm().child(format!(
+                                "{} · {} · {}",
+                                r.career_label, r.captured_at, r.player_count
+                            ))),
+                    )
+                    .child(
+                        Button::new(("history-compare-pick", i))
+                            .small()
+                            .label(self.t("Select snapshot", "Chọn ảnh chụp"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.history_action(
+                                    Action::PickComparison {
+                                        id: id.clone(),
+                                        expected: expected.clone(),
+                                    },
+                                    cx,
+                                )
+                            })),
+                    ),
+            );
+        }
+        panel
+    }
     fn history_page(
         &self,
         view: &HistoricalView,
@@ -244,7 +510,11 @@ impl AppView {
                     .child(
                         Button::new("history-close-snapshot")
                             .small()
-                            .label(self.t("Close snapshot", "Đóng ảnh chụp"))
+                            .label(if view.comparison.is_some() {
+                                self.t("Change second snapshot", "Đổi ảnh chụp thứ hai")
+                            } else {
+                                self.t("Close snapshot", "Đóng ảnh chụp")
+                            })
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.history_action(Action::CloseSnapshot, cx)
@@ -305,7 +575,9 @@ impl AppView {
                             })),
                     ),
             );
-        if let Some(detail) = &view.detail {
+        if let Some(detail) = &view.detail
+            && view.comparison.is_none()
+        {
             panel =
                 panel.child(
                     div()
@@ -332,6 +604,27 @@ impl AppView {
                             ),
                             cx,
                         ))
+                        .child(
+                            Button::new("history-compare-start")
+                                .small()
+                                .label(self.t("Compare observations…", "So sánh quan sát…"))
+                                .disabled(self.busy)
+                                .on_click(cx.listener({
+                                    let id = page.summary.id.clone();
+                                    let uid = detail.row.native_id;
+                                    let expected = view.snapshot.token.clone();
+                                    move |this, _, _, cx| {
+                                        this.history_action(
+                                            Action::BeginComparison {
+                                                id: id.clone(),
+                                                uid,
+                                                expected: expected.clone(),
+                                            },
+                                            cx,
+                                        )
+                                    }
+                                })),
+                        )
                         .child(div().text_sm().child(self.t(
                             "Observed attributes · missing or redacted = —",
                             "Thuộc tính quan sát · thiếu hoặc bị ẩn = —",
@@ -406,7 +699,11 @@ impl AppView {
                     .child(
                         Button::new(("history-details", i))
                             .small()
-                            .label(self.t("Details", "Chi tiết"))
+                            .label(if view.comparison.is_some() {
+                                self.t("Select player", "Chọn cầu thủ")
+                            } else {
+                                self.t("Details", "Chi tiết")
+                            })
                             .disabled(self.busy)
                             .on_click(cx.listener({
                                 let id = page.summary.id.clone();

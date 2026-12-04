@@ -4,8 +4,8 @@ use managerhub_save_session::{
     ReadMode, SessionError,
     file_export::{ExportSlot, MAX_EXPORT_CHUNK},
     historical_library::{
-        self as library, Control, HistoricalArchive, HistoricalPlayerDetail, HistoryPage, Mode,
-        OpenHistorical, Snapshot, Summary,
+        self as library, Control, HistoricalArchive, HistoricalComparison, HistoricalObservation,
+        HistoricalPlayerDetail, HistoryPage, Mode, OpenHistorical, Snapshot, Summary,
     },
 };
 use std::path::PathBuf;
@@ -32,6 +32,21 @@ pub(crate) enum HistoricalAction {
         uid: u32,
     },
     CloseSnapshot,
+    BeginComparison {
+        id: String,
+        uid: u32,
+        expected: String,
+    },
+    PickComparison {
+        id: String,
+        expected: String,
+    },
+    ConfirmComparison {
+        first: (String, u32),
+        second: (String, u32),
+        expected: String,
+    },
+    CancelComparison,
     ReviewImport {
         mode: Mode,
         path: PathBuf,
@@ -56,13 +71,25 @@ pub(crate) struct HistoricalView {
     pub(crate) snapshot: Snapshot,
     pub(crate) page: Option<HistoryPage>,
     pub(crate) detail: Option<HistoricalPlayerDetail>,
+    pub(crate) comparison: Option<ComparisonView>,
     pub(crate) review: Option<Summary>,
     pub(crate) exported: bool,
+}
+#[derive(Clone)]
+pub(crate) struct ComparisonView {
+    pub(crate) first: HistoricalObservation,
+    pub(crate) second: Option<HistoricalObservation>,
+    pub(crate) result: Option<HistoricalComparison>,
+}
+struct ComparisonState {
+    token: String,
+    view: ComparisonView,
 }
 pub(super) struct HistoricalState {
     mode: Mode,
     opened: Option<(String, OpenHistorical)>,
     pending: Option<(String, HistoricalArchive)>,
+    comparison: Option<ComparisonState>,
     query: String,
     offset: usize,
     detail: Option<u32>,
@@ -73,6 +100,7 @@ impl Default for HistoricalState {
             mode: Mode::Realism,
             opened: None,
             pending: None,
+            comparison: None,
             query: String::new(),
             offset: 0,
             detail: None,
@@ -80,7 +108,15 @@ impl Default for HistoricalState {
     }
 }
 impl HistoricalState {
+    fn reset(&mut self) {
+        self.close_snapshot();
+        self.comparison = None;
+    }
     fn close_snapshot(&mut self) {
+        if let Some(pair) = &mut self.comparison {
+            pair.view.second = None;
+            pair.view.result = None;
+        }
         self.opened = None;
         self.query.clear();
         self.offset = 0;
@@ -115,7 +151,7 @@ impl Workspace {
         let root = private.join("historical-library-v1");
         let state = &mut self.historical_library;
         if matches!(action, HistoricalAction::Read(_)) {
-            state.close_snapshot();
+            state.reset();
             state.mode = mode;
         }
         let mut snapshot = library::read(&root, mode)?;
@@ -123,11 +159,29 @@ impl Workspace {
             .opened
             .as_ref()
             .is_some_and(|(old, _)| old != &snapshot.token)
+            || state
+                .comparison
+                .as_ref()
+                .is_some_and(|p| p.token != snapshot.token)
         {
-            state.close_snapshot();
+            state.reset();
         }
         if !matches!(action, HistoricalAction::ConfirmImport { .. }) {
             state.pending = None;
+        }
+        // Invalidate comparison and its compact selection on unrelated
+        // actions, including mutations to the library.
+        if !matches!(
+            &action,
+            HistoricalAction::BeginComparison { .. }
+                | HistoricalAction::PickComparison { .. }
+                | HistoricalAction::ConfirmComparison { .. }
+                | HistoricalAction::CancelComparison
+                | HistoricalAction::CloseSnapshot
+                | HistoricalAction::Browse { .. }
+                | HistoricalAction::Inspect { .. }
+        ) {
+            state.comparison = None;
         }
         let mut review = None;
         let mut exported = false;
@@ -154,23 +208,104 @@ impl Workspace {
                 let (_, opened) = state
                     .opened
                     .as_ref()
-                    .filter(|(_, r)| r.summary.id == id)
+                    .filter(|(_, r)| r.summary().id == id)
                     .ok_or(SessionError::StaleSelection)?;
                 prepared_page = Some(opened.page(&query, offset)?);
                 state.query = query;
                 state.offset = offset;
                 state.detail = None;
+                if let Some(pair) = &mut state.comparison {
+                    pair.view.second = None;
+                    pair.view.result = None;
+                }
             }
             HistoricalAction::Inspect { id, uid } => {
                 let (_, opened) = state
                     .opened
                     .as_ref()
-                    .filter(|(_, r)| r.summary.id == id)
+                    .filter(|(_, r)| r.summary().id == id)
                     .ok_or(SessionError::StaleSelection)?;
                 prepared_detail = Some(opened.detail(uid)?);
                 state.detail = Some(uid);
+                if let Some(pair) = &mut state.comparison {
+                    pair.view.second = Some(opened.observation(uid)?);
+                    pair.view.result = None;
+                }
             }
             HistoricalAction::CloseSnapshot => state.close_snapshot(),
+            HistoricalAction::BeginComparison { id, uid, expected } => {
+                if expected != snapshot.token
+                    || state.detail != Some(uid)
+                    || state.comparison.is_some()
+                {
+                    return Err(SessionError::StaleSelection);
+                }
+                let (_, opened) = state
+                    .opened
+                    .as_ref()
+                    .filter(|(_, r)| r.summary().id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                let first = opened.observation(uid)?;
+                state.close_snapshot(); // release full first projection before second opens
+                state.comparison = Some(ComparisonState {
+                    token: expected,
+                    view: ComparisonView {
+                        first,
+                        second: None,
+                        result: None,
+                    },
+                });
+            }
+            HistoricalAction::PickComparison { id, expected } => {
+                let pair = state
+                    .comparison
+                    .as_ref()
+                    .filter(|p| p.token == expected && snapshot.token == expected)
+                    .ok_or(SessionError::StaleSelection)?;
+                let candidate = snapshot
+                    .items
+                    .iter()
+                    .find(|r| r.id == id)
+                    .ok_or(SessionError::InvalidQuery)?;
+                if !pair.view.first.compatible(candidate) {
+                    return Err(SessionError::InvalidQuery);
+                }
+                state.close_snapshot();
+                state.opened = Some((
+                    expected.clone(),
+                    library::open_indexed(&root, mode, &expected, &id)?,
+                ));
+            }
+            HistoricalAction::ConfirmComparison {
+                first,
+                second,
+                expected,
+            } => {
+                let pair = state
+                    .comparison
+                    .as_mut()
+                    .filter(|p| p.token == expected && snapshot.token == expected)
+                    .ok_or(SessionError::StaleSelection)?;
+                let selected = pair
+                    .view
+                    .second
+                    .as_ref()
+                    .ok_or(SessionError::StaleSelection)?;
+                if (
+                    pair.view.first.summary().id.as_str(),
+                    pair.view.first.player().row.native_id,
+                ) != (first.0.as_str(), first.1)
+                    || (
+                        selected.summary().id.as_str(),
+                        selected.player().row.native_id,
+                    ) != (second.0.as_str(), second.1)
+                    || state.detail != Some(second.1)
+                {
+                    return Err(SessionError::StaleSelection);
+                }
+                pair.view.result = Some(library::compare_observations(&pair.view.first, selected)?);
+            }
+            HistoricalAction::CancelComparison => state.reset(),
             HistoricalAction::ReviewImport {
                 mode: selected,
                 path,
@@ -239,6 +374,7 @@ impl Workspace {
             snapshot,
             page,
             detail,
+            comparison: state.comparison.as_ref().map(|p| p.view.clone()),
             review,
             exported,
         })))
