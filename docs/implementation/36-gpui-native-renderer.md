@@ -697,3 +697,41 @@ completed successfully (exit 0) on the implementation/test tree above;
 14 native adapter and 102 save-session library tests passed, with the two
 pre-existing opt-in resource probes ignored. All integration and domain
 suites also completed successfully; no independent Windows run was made.
+
+### D4 follow-up — GPUI read-only startup recovery inventory (MH-01/03/05/27)
+
+Baseline `main@89353b4cad2b3cab11340e8fc36b6223a74870c1`.
+Port the existing reviewed read-only observation core from PR #149
+(`9994703f1d09de2953c130da9d122066fbdf28c5`) to the owner-selected GPUI
+host; do not merge its outdated Tauri host changes. The native workspace
+derives the reserved `save-recovery-v1` namespace from the existing
+app-local artifact root, not a renderer parameter. A single app-global
+monitor starts on window creation; its metadata observation runs on the
+background executor, independently of the career workspace lock and the
+preference read. The Save Library displays localized VI/EN status and a
+single-flight manual refresh, including interrupted/blocked, missing,
+empty and unverified retained evidence. It explicitly warns that absence
+of entries cannot prove the original save is safe.
+
+The observer never creates the namespace, reads payloads, traverses entry
+directories, deletes evidence, opens a transaction, interprets recovery
+authority, or restores/writes an original. It bounds ancestor inspection
+to 64 and direct entries to 32, rejects links/reparse points and special
+entries, and checks two sorted metadata snapshots plus directory identity.
+Only status, bounded count or typed failure reason reaches the renderer;
+no filenames or paths are shown. This is a best-effort filesystem
+observation, not a race-proof security boundary, guaranteed deadline for
+OS metadata calls, durable catalogue, or recovery certification. The
+test-only candidate/transaction/restore gates remain unchanged; no new
+dependencies, storage format, or runtime writer are introduced.
+
+Verification on Linux x86_64, pinned Rust 1.100.1, implementation/test
+tree `1e7e3e2eb56881f4917cce7b6a8f115fc71cdb81`: 111 save-session
+library tests passed, two pre-existing opt-in probes ignored, including
+nine inventory tests (absence without creation, empty/retained evidence,
+entry limit, malformed namespace, links and special entries, changed
+metadata/root identity, single-flight/drop, bounded path-free status).
+All 14 native adapter tests passed. Strict Linux four-crate and Windows
+MSVC native all-target Clippy, format and diff checks pass. No Windows execution, installed UI,
+app-private namespace ACL, real-save recovery or resource certification.
+No D4/D5 acceptance or production writer enablement.

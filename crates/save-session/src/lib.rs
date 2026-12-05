@@ -18,6 +18,7 @@ pub mod inspection_library;
 pub mod player_library;
 mod portable_json;
 pub mod preferences;
+pub mod recovery_inventory;
 pub use artifacts::{
     ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind, SavedScoutShortlist,
     SavedSquadPlans, SavedTacticalScenarios, SquadPlanInput,

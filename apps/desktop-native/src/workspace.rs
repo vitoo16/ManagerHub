@@ -238,6 +238,14 @@ pub(crate) struct Workspace {
     artifact_root: Option<PathBuf>,
 }
 
+/// Resolve the same app-private data root as all existing native artifacts.
+/// No renderer input can supply or redirect the recovery observation path.
+#[cfg(windows)]
+pub(crate) fn observe_recovery(job: managerhub_save_session::recovery_inventory::InventoryJob) {
+    let artifact_root = development_library::artifact_root().ok();
+    job.observe(artifact_root.as_deref().and_then(std::path::Path::parent));
+}
+
 pub(crate) fn default_squad_plans() -> [Plan; 2] {
     [Formation::FourThreeThree, Formation::FourTwoThreeOne].map(|formation| Plan {
         formation,

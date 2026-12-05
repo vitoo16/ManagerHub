@@ -36,6 +36,7 @@ mod mass;
 mod matchday;
 mod player_library;
 mod presets;
+mod recovery;
 mod reports;
 mod scout;
 mod squad;
@@ -190,6 +191,7 @@ struct AppView {
     dark: bool,
     preferences: Option<Option<Preferences>>,
     preference_request: bool,
+    recovery: Arc<managerhub_save_session::recovery_inventory::RecoveryInventory>,
     inspection_library: inspection_library::LibraryControls,
     player_library: player_library::PlayerLibraryControls,
     historical_library: historical_library::HistoricalControls,
@@ -277,6 +279,7 @@ impl AppView {
             dark: true,
             preferences: None,
             preference_request: false,
+            recovery: Default::default(),
             inspection_library: Default::default(),
             player_library: player_library::PlayerLibraryControls::new(window, cx),
             historical_library: historical_library::HistoricalControls::new(window, cx),
@@ -2014,7 +2017,10 @@ pub(crate) fn run() {
             ..Default::default()
         }, cx, |window, cx| {
             let view = cx.new(|cx| AppView::new(window, cx));
-            view.update(cx, |this, cx| this.start(Request::ReadPreferences, cx));
+            view.update(cx, |this, cx| {
+                this.start(Request::ReadPreferences, cx);
+                this.refresh_recovery(cx);
+            });
             let weak = view.downgrade();
             window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| {
                 if this.pending() || this.busy { this.error = Some(this.t("Finish the current operation and resolve drafts before exiting.", "Hoàn tất thao tác và xử lý bản nháp trước khi thoát.").into()); cx.notify(); false } else {true}
