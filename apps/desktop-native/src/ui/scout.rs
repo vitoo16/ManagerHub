@@ -96,14 +96,14 @@ impl ScoutView {
         self.page = 0;
     }
 }
-fn choice(button: Button, selected: bool) -> Button {
+pub(super) fn choice(button: Button, selected: bool) -> Button {
     if selected {
         button.primary()
     } else {
         button.outline()
     }
 }
-fn formation_label(f: Formation) -> &'static str {
+pub(super) fn formation_label(f: Formation) -> &'static str {
     match f {
         Formation::FourThreeThree => "4-3-3",
         Formation::FourTwoThreeOne => "4-2-3-1",
@@ -112,18 +112,20 @@ fn formation_label(f: Formation) -> &'static str {
 fn num(n: Option<u8>) -> String {
     n.map_or_else(|| "—".into(), |n| n.to_string())
 }
-fn delta(n: Option<f64>) -> String {
+pub(super) fn delta(n: Option<f64>) -> String {
     n.map_or_else(|| "—".into(), |n| format!("{n:+.1}"))
 }
-fn assignment(a: Option<&Assignment>) -> String {
+pub(super) fn assignment(a: Option<&Assignment>) -> String {
     a.map_or_else(
         || "—".into(),
         |a| format!("{} · {} · {}", a.name, a.slot.label(), a.role_score),
     )
 }
-fn status_label(status: &str, vi: bool) -> String {
+pub(super) fn status_label(status: &str, vi: bool) -> String {
     let (en, v) = match status {
-        "player-not-found" => ("Not in selected roster", "Không thuộc đội đã chọn"),
+        "candidate-not-found" | "player-not-found" => {
+            ("Not in selected roster", "Không thuộc đội đã chọn")
+        }
         "insufficient-data" => ("Incomplete baseline XI", "XI gốc chưa đủ"),
         "not-selected" => ("Not selected in best XI", "Không được chọn trong XI"),
         "required-for-complete-xi" => ("Required to complete XI", "Cần để đủ XI"),
@@ -596,7 +598,12 @@ impl AppView {
             )
         })
     }
-    fn solution_summary(&self, label: &str, s: Option<&Solution>, cx: &App) -> impl IntoElement {
+    pub(super) fn solution_summary(
+        &self,
+        label: &str,
+        s: Option<&Solution>,
+        cx: &App,
+    ) -> impl IntoElement {
         property(
             label.into(),
             s.map_or_else(
