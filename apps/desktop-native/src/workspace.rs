@@ -3109,6 +3109,57 @@ mod tests {
         .unwrap();
         assert_eq!(result.attributes["passing"], 15);
         assert_eq!(result.attributes.len(), 1);
+        assert!(result.roles.iter().all(|r| r.score.is_none()));
+        let ranked = run(
+            &mut workspace,
+            Action::Browse {
+                id: id.clone(),
+                query: String::new(),
+                offset: 0,
+                role: Some("advanced-forward".into()),
+            },
+        )
+        .unwrap()
+        .page
+        .unwrap();
+        assert!(
+            ranked
+                .rows
+                .iter()
+                .all(|r| r.role_fit.unwrap().score.is_none())
+        );
+        // A concurrent catalogue update cannot reuse a previously selected ranking.
+        let store = private.join("player-library-v1");
+        let other = managerhub_save_session::player_library::read_export_path(
+            &raw,
+            "2026-12-06T00:00:00.000Z",
+        )
+        .unwrap();
+        let saved = other.import(&store, Some(&saved.token)).unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::Browse {
+                    id: id.clone(),
+                    query: String::new(),
+                    offset: 0,
+                    role: Some("advanced-forward".into()),
+                }
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        let refreshed = run(&mut workspace, Action::Read).unwrap();
+        assert!(refreshed.page.is_none() && refreshed.detail.is_none());
+        assert_eq!(refreshed.snapshot.unwrap().items.len(), 2);
+        let reopened = run(
+            &mut workspace,
+            Action::Open {
+                id: id.clone(),
+                expected: saved.token.clone(),
+            },
+        )
+        .unwrap();
+        assert!(reopened.page.unwrap().role.is_none() && reopened.detail.is_none());
         let out = dir.path().join("archive.json");
         run(
             &mut workspace,
@@ -3240,6 +3291,7 @@ mod tests {
                 id: id.clone(),
                 query: "NGUYỄN".into(),
                 offset: 0,
+                role: None,
             },
         )
         .unwrap()
@@ -3258,13 +3310,79 @@ mod tests {
         .unwrap();
         assert_eq!(detail.attributes.len(), 48);
         assert!(detail.attributes.values().all(|v| (1..=20).contains(v)));
+        assert_eq!(detail.roles.len(), 10);
+        let role = "advanced-forward".to_owned();
+        let ranked = run(
+            &mut workspace,
+            Action::Browse {
+                id: id.clone(),
+                query: String::new(),
+                offset: 0,
+                role: Some(role.clone()),
+            },
+        )
+        .unwrap();
+        assert!(ranked.detail.is_none());
+        let ranked = ranked.page.unwrap();
+        assert_eq!(ranked.total, 2);
+        assert_eq!(ranked.role.as_deref(), Some(role.as_str()));
+        assert!(ranked.rows.iter().all(|row| row.role_fit.is_some()));
+        let selected = &ranked.rows[0];
+        let inspection = run(
+            &mut workspace,
+            Action::Inspect {
+                id: id.clone(),
+                player: selected.id.clone(),
+            },
+        )
+        .unwrap();
+        let score = inspection
+            .detail
+            .unwrap()
+            .roles
+            .into_iter()
+            .find(|r| r.id == role)
+            .unwrap();
+        assert_eq!(score.score, selected.role_fit.unwrap().score);
+        assert_eq!(
+            inspection.page.unwrap().role.as_deref(),
+            Some(role.as_str())
+        );
         assert!(matches!(
             run(
                 &mut workspace,
                 Action::Browse {
                     id: id.clone(),
                     query: String::new(),
-                    offset: 50
+                    offset: 0,
+                    role: Some("invalid".into())
+                }
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+        let plain = run(
+            &mut workspace,
+            Action::Browse {
+                id: id.clone(),
+                query: "NGUYỄN".into(),
+                offset: 0,
+                role: None,
+            },
+        )
+        .unwrap();
+        assert!(plain.detail.is_none());
+        let plain = plain.page.unwrap();
+        assert_eq!(plain.total, 1);
+        assert!(plain.role.is_none() && plain.rows[0].role_fit.is_none());
+
+        assert!(matches!(
+            run(
+                &mut workspace,
+                Action::Browse {
+                    id: id.clone(),
+                    query: String::new(),
+                    offset: 50,
+                    role: None,
                 }
             ),
             Err(SessionError::InvalidQuery)

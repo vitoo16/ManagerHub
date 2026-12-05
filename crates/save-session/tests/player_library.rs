@@ -74,6 +74,49 @@ fn portable_archive_roundtrip_preserves_browser_parser_and_fingerprint() {
 }
 
 #[test]
+fn imported_role_analysis_and_rankings_match_typescript() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    oracle(root, "generate");
+    let archive = player_library::read_archive_path(&root.join("archive.json")).unwrap();
+    let store = root.join("native");
+    let id = archive.summary.id.clone();
+    let saved = archive.import(&store, None).unwrap();
+    let mut roster = player_library::open_roster(&store, &id, &saved.token).unwrap();
+    let details: Vec<_> = roster
+        .page("", 0)
+        .unwrap()
+        .rows
+        .iter()
+        .map(|row| {
+            let detail = roster.detail(&row.id).unwrap();
+            serde_json::json!({"id": row.id, "roles":detail.roles})
+        })
+        .collect();
+    let rankings: Vec<_> = managerhub_domain::roles::role_choices()
+        .filter(|r| r.baseline)
+        .map(|role| {
+            let page = roster.ranked_page("", 0, role.id).unwrap();
+            let rows: Vec<_> = page
+                .rows
+                .iter()
+                .map(|row| {
+                    let fit = row.role_fit.unwrap();
+                    serde_json::json!({"id":row.id, "score":fit.score, "coverage":fit.coverage})
+                })
+                .collect();
+            serde_json::json!({"role":role.id,"rows":rows})
+        })
+        .collect();
+    fs::write(
+        root.join("role-analysis.json"),
+        serde_json::to_vec(&serde_json::json!({"details":details,"rankings":rankings})).unwrap(),
+    )
+    .unwrap();
+    oracle(root, "verify-role-analysis");
+}
+
+#[test]
 fn native_direct_player_files_match_typescript_and_export_portable_archives() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -172,8 +215,21 @@ fn direct_player_files_reject_malformed_limits_and_hidden_data() {
     let store = root.join("native");
     let id = maximum.summary.id.clone();
     let saved = maximum.import(&store, None).unwrap();
-    let opened = player_library::open_roster(&store, &id, &saved.token).unwrap();
+    let mut opened = player_library::open_roster(&store, &id, &saved.token).unwrap();
     assert_eq!(opened.page("", 19_950).unwrap().rows.len(), 50);
+    let first = opened.ranked_page("", 0, "advanced-forward").unwrap();
+    let last = opened.ranked_page("", 19_950, "advanced-forward").unwrap();
+    assert_eq!(first.total, 20_000);
+    assert_eq!(last.total, 20_000);
+    assert_eq!(last.rows.len(), 50);
+    assert_eq!(last.rows.last().unwrap().id, "export-row-20000");
+    assert!(
+        first
+            .rows
+            .iter()
+            .chain(&last.rows)
+            .all(|r| r.role_fit.unwrap().score.is_none())
+    );
     let html = root.join("nested.html");
     fs::write(&html,"<table><tr><td>Name</td><td>Pas</td></tr><tr><td>A<table><tr><td>fake</td></tr></table></td><td>15</td></tr></table>").unwrap();
     assert!(player_library::read_export_path(&html, ts).is_err());
