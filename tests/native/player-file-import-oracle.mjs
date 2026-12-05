@@ -39,6 +39,7 @@ if (action === 'generate') {
     const record=JSON.parse(archive.raw);
     assert(isNativePlayerExport(record));
     assert.deepEqual(record.dataset,parsePlayerExport(csv,file,date));
+    assert.equal(JSON.stringify(record.dataset),JSON.stringify(parsePlayerExport(csv,file,date)), "Exact browser property order for the same direct import");
     assert.equal(encodePlayerArchive(await portablePlayerRecordFromValue(record)),encodePlayerArchive(archive));
   }
   console.log('Actual TypeScript CSV parser and native exports agree for all five normalized datasets; exact native archive bytes re-export unchanged.');

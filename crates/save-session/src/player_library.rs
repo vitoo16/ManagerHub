@@ -1,8 +1,12 @@
 //! Opt-in game-export rosters, not decoded career facts. Only the chosen roster crosses IPC.
 mod import;
 mod planning;
+mod shortlist;
 pub use import::read_export_path;
 pub use planning::RosterAnalysis;
+pub use shortlist::{
+    ImportedRoleComparison, ImportedShortlistAction, ImportedShortlistRow, ImportedShortlistView,
+};
 
 use crate::{
     SessionError,
@@ -570,14 +574,17 @@ pub struct OpenRoster {
     pub summary: Summary,
     data: Dataset,
     ranked: Option<RankedRoster>,
+    shortlist: shortlist::State,
 }
 
 pub fn open_roster(root: &Path, id: &str, expected: &str) -> Result<OpenRoster, SessionError> {
-    let (_, record, summary) = open_record(root, id, Some(expected))?;
+    let (raw, record, summary) = open_record(root, id, Some(expected))?;
+    let shortlist = shortlist::State::new(shortlist::roster_digest(&raw), expected.to_owned());
     Ok(OpenRoster {
         summary,
         data: record.dataset,
         ranked: None,
+        shortlist,
     })
 }
 

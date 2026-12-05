@@ -14,11 +14,11 @@ const positions = ['GK', 'D (L)', 'D (C)', 'D (C)', 'D (R)', 'CM/DM', 'CM/DM', '
 const labels = Object.values(ATTRIBUTE_LABELS);
 const pool = (prefix, club, count, skill = 12) => positions.slice(0, count).map((pos, i) => [prefix + i, pos, club, skill]);
 const records = {
-  mixed: [...pool('home', 'Hải Phòng', 12), ...pool('gap', 'Gap', 10), ...[
+  mixed: [...pool('home', 'Hải Phòng', 12), ...pool('gap', 'Gap', 10),
     ['strong', 'ST (C)', 'Away', 19], ['weak', 'ST (C)', 'Away', 1],
     ['unknown', 'ST (C)', '', 16], ['sparse', 'ST (C)', 'Away', null],
     ['unsupported', 'Sweeper?', 'Away', 20],
-  ]],
+  ],
   limited: pool('only', 'Solo', 11),
   sparse: pool('missing', 'Solo', 11, null),
 };

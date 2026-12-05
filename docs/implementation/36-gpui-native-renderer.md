@@ -788,3 +788,66 @@ Installed GPUI Windows UI/keyboard/DPI, real-career acceptance,
 shortlist storage/migration, per-slot external candidate/depth comparison
 and other imported-roster planning parity remain open. No D3/D5/D6
 acceptance promotion, no runtime writer, no paid hosted CI.
+
+### D3 follow-up — GPUI imported scouting shortlist and portable backup (MH-12)
+
+Baseline `main@784562893bb099f7466a8b61e38dad1ef5d624cc`.
+Player Export Library now has a third, VI/EN Scouting Shortlist section.
+An inspected player can be added or removed from Players or Shortlist.
+The worker owns at most 50 ordered unique row IDs, scoped to exactly the
+opened roster and catalogue token. The shortlist displays identity, declared
+position/club and best observed FM2013 baseline role, score and coverage.
+Compare all candidates in one chosen baseline role with an optional
+same-export reference (including a non-shortlisted player). Score/coverage
+and stable shortlist-order ties reuse the existing role engine; weighted
+coverage below 65% suppresses score, and both sides need a score for
+a signed point difference. Candidate and reference evidence and missing
+attributes are visible. Lists are paged ten rows at a time. No CA/PA,
+transfer fee, wage, native positional familiarity or signing verdict
+is inferred from export attributes.
+
+Explicit Save, Restore and two-step Forget use the existing compact
+`managerhub.scout-shortlist.v1` inner contract; only roster SHA-256,
+timestamp and row IDs are persisted in a separate
+`artifacts-v1/scout-export-<digest>.json` scope. The browser-compatible
+hash is calculated from borrowed original compact JSON fields, with a
+24,000,000-byte payload limit. New direct CSV/TSV/HTML imports stream
+attribute keys in header order so the same browser-normalized dataset
+has the same fingerprint. Existing stored roster/archive bytes are
+never rewritten; earlier native-import archives with sorted attribute
+keys retain their original identity and may differ from a separate
+browser import of the original file. Noncompact legacy or oversized
+fingerprint payloads support temporary shortlist and CSV only, with
+persistence explicitly disabled rather than guessing source binding.
+No automatic restoration, no fallback write on corrupt storage.
+
+The user can export a provisional formula-safe quoted CSV with BOM,
+and export the exact saved v1 shortlist backup for browser portability.
+Backup review validates envelope, SHA-256, schema, time, exact roster
+binding, unique membership and bounded size. Review distinguishes
+available, identical and conflicting local records. Explicit confirmation
+uses the reviewed hash and add-only publication; a concurrent save,
+wrong hash, cancellation, stale catalogue or another worker roster action
+invalidates or rejects confirmation. Import creates only the saved
+record; Restore is a separate operation. CAS checks protect Save and
+Forget. The bounded file export helper refuses existing destinations and
+managed private paths. There is no duplication of the decoded roster,
+no save-file or Editor mutation, and no new dependency or hosted CI.
+
+Verification on Linux x86_64, implementation/test tree
+`04a5e33e1acf5547fd10cf21415a73ab1f0bcff8`: three imported-shortlist integration tests (including
+53-row TypeScript oracle, exact v1 record/CSV/backup/score evidence,
+direct-file hash, 50 cap, invalid IDs, duplicate/backups, conflicts,
+concurrent save, corruption, stale source, noncompact legacy fallback),
+seven player-library integration tests, 111 save-session library tests
+(two existing opt-in probes ignored), and 15 native adapter tests pass.
+Direct import oracle now also compares exact browser dataset property
+order for all five input fixtures. Strict Linux four-crate and Windows
+MSVC native all-target Clippy, Rust format and diff checks, web lint,
+typecheck, 475 Vitest + 153 Node tests, build and bundle budgets pass.
+The pre-existing needless spread in the planning oracle was removed
+to satisfy strict lint without changing its fixture data. Installed
+Windows UI/keyboard/DPI/resource acceptance, independent real-career
+certification, same-export slot/depth external-candidate comparison
+and broader imported-roster planning parity remain open; no D3/D5/D6
+or module acceptance promotion, and no runtime writer.

@@ -12,7 +12,10 @@ use html5ever::{
     },
 };
 use icu_normalizer::DecomposingNormalizer;
-use serde::Deserialize;
+use serde::{
+    Deserialize, Serialize, Serializer,
+    ser::{SerializeMap, SerializeSeq},
+};
 use std::{collections::BTreeMap, path::Path, sync::OnceLock};
 
 const MAX_TEXT_UNITS: usize = 12_000_000;
@@ -473,6 +476,95 @@ fn html(text: &str) -> Result<Rows, SessionError> {
     tokenizer.sink.best.ok_or(SessionError::InvalidQuery)
 }
 
+// Browser JSON.stringify preserves attribute insertion order. The decoded
+// model uses a lookup map, so stream the original header order at the wire
+// boundary without copying the roster or rewriting existing archives.
+struct OrderedAttributes<'a>(&'a Player, &'a [String]);
+impl Serialize for OrderedAttributes<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.0.attributes.len()))?;
+        for key in self.1 {
+            if let Some(value) = self.0.attributes.get(key) {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WirePlayer<'a> {
+    id: &'a str,
+    name: &'a str,
+    position: &'a Option<String>,
+    age: Option<u8>,
+    club: &'a Option<String>,
+    nationality: &'a Option<String>,
+    attributes: OrderedAttributes<'a>,
+    source: &'a str,
+    verification: &'a str,
+}
+struct OrderedPlayers<'a>(&'a Dataset);
+impl Serialize for OrderedPlayers<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.players.len()))?;
+        for player in &self.0.players {
+            seq.serialize_element(&WirePlayer {
+                id: &player.id,
+                name: &player.name,
+                position: &player.position,
+                age: player.age,
+                club: &player.club,
+                nationality: &player.nationality,
+                attributes: OrderedAttributes(player, &self.0.attribute_columns),
+                source: &player.source,
+                verification: &player.verification,
+            })?;
+        }
+        seq.end()
+    }
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireDataset<'a> {
+    file_name: &'a str,
+    imported_at: &'a str,
+    players: OrderedPlayers<'a>,
+    attribute_columns: &'a [String],
+    warnings: &'a [String],
+    source: &'a str,
+    actual_ca_available: bool,
+    potential_ability_available: bool,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRecord<'a> {
+    id: &'a str,
+    saved_at: &'a str,
+    schema_version: u8,
+    dataset: WireDataset<'a>,
+}
+impl<'a> From<&'a Record> for WireRecord<'a> {
+    fn from(record: &'a Record) -> Self {
+        let d = &record.dataset;
+        Self {
+            id: &record.id,
+            saved_at: &record.saved_at,
+            schema_version: record.schema_version,
+            dataset: WireDataset {
+                file_name: &d.file_name,
+                imported_at: &d.imported_at,
+                players: OrderedPlayers(d),
+                attribute_columns: &d.attribute_columns,
+                warnings: &d.warnings,
+                source: &d.source,
+                actual_ca_available: d.actual_ca_available,
+                potential_ability_available: d.potential_ability_available,
+            },
+        }
+    }
+}
+
 struct RecordBuffer {
     bytes: Vec<u8>,
     exceeded: bool,
@@ -533,7 +625,7 @@ pub fn read_export_path(path: &Path, imported_at: &str) -> Result<PlayerArchive,
         bytes: Vec::new(),
         exceeded: false,
     };
-    serde_json::to_writer(&mut buffer, &data).map_err(|_| {
+    serde_json::to_writer(&mut buffer, &WireRecord::from(&data)).map_err(|_| {
         if buffer.exceeded {
             SessionError::StorageLimit
         } else {

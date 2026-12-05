@@ -89,12 +89,12 @@ pub struct ReportArtifact {
     pub csv: String,
     pub rows: usize,
 }
-struct Csv {
+pub(super) struct Csv {
     text: String,
     rows: usize,
 }
 impl Csv {
-    fn new(columns: &[&str]) -> Self {
+    pub(super) fn new(columns: &[&str]) -> Self {
         let mut value = Self {
             text: "\u{feff}".into(),
             rows: 0,
@@ -103,7 +103,7 @@ impl Csv {
         value.rows = 0;
         value
     }
-    fn row<S: AsRef<str>>(&mut self, values: impl IntoIterator<Item = S>) {
+    pub(super) fn row<S: AsRef<str>>(&mut self, values: impl IntoIterator<Item = S>) {
         for (i, value) in values.into_iter().enumerate() {
             if i > 0 {
                 self.text.push(',');
@@ -127,7 +127,7 @@ impl Csv {
         self.text.push_str("\r\n");
         self.rows += 1;
     }
-    fn finish(self) -> Result<ReportArtifact, SessionError> {
+    pub(super) fn finish(self) -> Result<ReportArtifact, SessionError> {
         // These reports contain only bounded native DTOs; do not allow accidental bulk export.
         if self.text.len() > 1024 * 1024 || self.rows > 1000 {
             return Err(SessionError::StorageLimit);
