@@ -529,6 +529,18 @@ impl AppView {
             Ok(Response::HistoricalLibrary(view)) => self.accept_historical_library(view),
             Ok(Response::HistoricalClosed) => self.historical_library.view = None,
             Err(error) => {
+                if matches!(
+                    error,
+                    SessionError::StaleSelection | SessionError::StorageConflict
+                ) && self
+                    .player_library
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.page.is_some())
+                {
+                    // A catalogue change invalidates the roster and derived ranking.
+                    self.player_library.view = None;
+                }
                 if self
                     .historical_library
                     .view

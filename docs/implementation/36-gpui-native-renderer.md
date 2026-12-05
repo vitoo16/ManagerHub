@@ -641,3 +641,59 @@ pattern); a deterministic Unix duplicated-descriptor regression
 proves release while an inherited descriptor remains open, with
 separately opened competing writers still rejected. No writer gate
 or storage conflict/CAS rule was relaxed.
+
+### D3 follow-up — GPUI imported roster role ranking and evidence (MH-09/12)
+
+Baseline `main@0780b7a9aecfd2d3ffc37f7cbf6fa546ffc920ac`. The Player
+Export Library now offers an explicit role ranking across all matches in
+one selected imported roster. The existing ten baseline role profiles and
+`managerhub-domain::roles::{baseline_role_fit, analyze_roles}` are the
+single scoring authority; no new model or scoring dependencies. Sorting is
+score descending, weighted coverage descending, then original source row;
+unknown scores remain visible after scored players (not a zero score).
+Search, clear ranking, pagination and selection stay on the same validated
+roster. The worker retains just one order of at most 20,000 row indices and
+compact scores for the current normalized query/role; a changed query, role,
+plain browsing, catalogue token, roster or career releases the order. No
+second dataset or extra source read is needed. Each response exposes at
+most 50 rows, and the selected detail exposes only ten role results.
+
+The VI/EN native detail separates Attributes from Role Analysis. A role's
+explanation presents the observed 1–20 values, model weights, and missing
+attributes, using the existing labels. The reference weights are explicitly
+FM2013; a local export does not verify the source edition, native position
+familiarity, eligibility, actual CA/PA, or match outcomes. The 65% weighted
+coverage threshold is enforced by the existing engine. No role-based
+analysis changes the source, applies edits, joins imported identities to
+a decoded career or produces transfer advice. No storage/schema/lockfile
+changes. The catalogue CAS boundary still rejects stale selections; the
+native view drops stale rankings when the worker reports conflict/staleness.
+
+Verification (Linux x86_64, Rust/Cargo 1.100.1, Node 24.22.3; implementation
+and test tree before this documentation update
+`67d2982ac23ea7b3ce016241eb6d0c30cee6f575`): strict Linux and Windows MSVC
+target Clippy, format/diff checks, 475 Vitest and 153 Node tests, Vite build
+and bundle budgets pass. Added tests for all ten role scores, evidence,
+missingness and ranking against the actual TypeScript role engine (full and
+partial observations), 123-row tie/unknown pagination, empty searches,
+invalid role/offset, cleared rank, 20,000 fully observed rows and sparse
+20,000-row imports, adapter details and stale catalogue rejection. Source
+bytes and portable archive export remain unchanged.
+
+A temporary Debug core-only synthetic probe with 20,000 rows and all seven
+advanced-forward input attributes (values 1–20) measured a plain 50-row
+page at 0.53 ms, first ranked page at 58.0 ms, cached last page at 0.029 ms,
+and clearing ranking at 0.25 ms. Sampled Linux process RSS was 29,748 KiB
+at all four points after opening the roster. This is one local observation,
+not p95, peak memory, representative career decode, or the installed-app
+D6 budget. The transient probe was removed; no production evidence code.
+Windows GUI/keyboard/DPI/theme verification, installed release/upgrade,
+independent game certification and other imported-roster planning parity
+remain open. No module, stage or writer acceptance is promoted.
+
+The full serial regression command
+`cargo test --locked -j 2 -p managerhub-desktop-native -p managerhub-save-session -p managerhub-fm-save -p managerhub-domain -- --test-threads=1`
+completed successfully (exit 0) on the implementation/test tree above;
+14 native adapter and 102 save-session library tests passed, with the two
+pre-existing opt-in resource probes ignored. All integration and domain
+suites also completed successfully; no independent Windows run was made.

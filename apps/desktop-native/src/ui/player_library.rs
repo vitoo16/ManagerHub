@@ -10,13 +10,17 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use managerhub_save_session::DraftEntity;
+use managerhub_domain::roles::role_choices;
+use managerhub_save_session::{DraftEntity, player_library::PlayerDetail};
 
 pub(super) struct PlayerLibraryControls {
     pub(super) view: Option<Box<PlayerLibraryView>>,
     search: Entity<InputState>,
     confirming: Option<String>,
     finish_partial: bool,
+    choose_role: bool,
+    show_roles: bool,
+    explained_role: Option<String>,
     _subscription: Subscription,
 }
 impl PlayerLibraryControls {
@@ -32,6 +36,9 @@ impl PlayerLibraryControls {
             search,
             confirming: None,
             finish_partial: false,
+            choose_role: false,
+            show_roles: false,
+            explained_role: None,
             _subscription: subscription,
         }
     }
@@ -44,6 +51,20 @@ impl AppView {
                 self.t("Player archive saved.", "Đã lưu kho xuất cầu thủ.")
                     .into(),
             );
+        }
+        let previous = self
+            .player_library
+            .view
+            .as_ref()
+            .and_then(|v| v.detail.as_ref())
+            .map(|d| d.row.id.as_str());
+        let current = view.detail.as_ref().map(|d| d.row.id.as_str());
+        if previous != current || current.is_none() {
+            self.player_library.show_roles = false;
+            self.player_library.explained_role = None;
+        }
+        if view.page.is_none() {
+            self.player_library.choose_role = false;
         }
         self.player_library.confirming = None;
         self.player_library.finish_partial = false;
@@ -66,6 +87,7 @@ impl AppView {
                 id: page.summary.id.clone(),
                 query: self.player_library.search.read(cx).value().to_string(),
                 offset,
+                role: page.role.clone(),
             },
             cx,
         );
@@ -84,10 +106,201 @@ impl AppView {
                 id: page.summary.id.clone(),
                 query: page.query.clone(),
                 offset,
+                role: page.role.clone(),
             },
             cx,
         );
     }
+    fn rank_export_roster(&mut self, role: Option<String>, cx: &mut Context<Self>) {
+        let Some(page) = self
+            .player_library
+            .view
+            .as_ref()
+            .and_then(|v| v.page.as_ref())
+        else {
+            return;
+        };
+        self.player_library.choose_role = false;
+        self.player_library_action(
+            Action::Browse {
+                id: page.summary.id.clone(),
+                query: page.query.clone(),
+                offset: 0,
+                role,
+            },
+            cx,
+        );
+    }
+
+    fn roster_role_controls(
+        &self,
+        page: &managerhub_save_session::player_library::RosterPage,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected = page.role.as_deref();
+        let mut controls = div().flex().flex_col().gap_2().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("export-roster-role-chooser")
+                        .small()
+                        .outline()
+                        .label(self.t("Rank by role", "Xếp theo vai trò"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.player_library.choose_role = !this.player_library.choose_role;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .child(selected.map_or_else(
+                            || self.t("Source order", "Thứ tự nguồn").into(),
+                            |role| super::development::option_name(role, self.vi()),
+                        )),
+                )
+                .when(selected.is_some(), |row| {
+                    row.child(
+                        Button::new("export-roster-clear-role")
+                            .small()
+                            .label(self.t("Clear ranking", "Bỏ xếp hạng"))
+                            .disabled(self.busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.rank_export_roster(None, cx)),
+                            ),
+                    )
+                }),
+        );
+        if self.player_library.choose_role {
+            controls = controls.child(div().flex().flex_wrap().gap_2().children(
+                role_choices().filter(|r| r.baseline).map(|role| {
+                    let button = Button::new(format!("export-roster-role-{}", role.id))
+                        .small()
+                        .label(super::development::option_name(role.id, self.vi()));
+                    let button = if selected == Some(role.id) {
+                        button.primary()
+                    } else {
+                        button.outline()
+                    };
+                    button
+                        .disabled(self.busy || selected == Some(role.id))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.rank_export_roster(Some(role.id.into()), cx);
+                        }))
+                }),
+            ));
+        }
+        if selected.is_some() || self.player_library.choose_role {
+            controls = controls.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "FM2013 reference weights · attribute fit / 100 · score needs 65% weighted coverage. The source edition, position familiarity and eligibility are unverified.",
+                "Trọng số tham chiếu FM2013 · độ hợp thuộc tính / 100 · cần độ phủ trọng số 65%. Chưa xác thực phiên bản nguồn, độ quen vị trí và điều kiện thi đấu.")));
+        }
+        controls
+    }
+
+    fn export_role_detail(
+        &self,
+        detail: &PlayerDetail,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut panel = div().flex().flex_col().gap_1()
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "FM2013 reference attribute fit only · not CA/PA, native role rating, positional eligibility or match prediction. Scores need 65% weighted coverage.",
+                "Chỉ đánh giá thuộc tính theo mẫu FM2013 · không phải CA/PA, điểm vai trò trong game, điều kiện vị trí hay dự báo trận đấu. Cần độ phủ trọng số 65%.")));
+        for role in &detail.roles {
+            let expanded = self.player_library.explained_role.as_deref() == Some(role.id);
+            panel = panel.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(super::development::option_name(role.id, self.vi())),
+                    )
+                    .child(format!(
+                        "{} · {:.1}%",
+                        role.score
+                            .map_or_else(|| "—".into(), |v| format!("{v}/100")),
+                        role.coverage * 100.0
+                    ))
+                    .child(
+                        Button::new(format!("export-role-evidence-{}", role.id))
+                            .small()
+                            .label(if expanded {
+                                self.t("Hide weights", "Ẩn trọng số")
+                            } else {
+                                self.t("Explain", "Giải thích")
+                            })
+                            .on_click(cx.listener({
+                                let id = role.id;
+                                move |this, _, _, cx| {
+                                    this.player_library.explained_role =
+                                        (this.player_library.explained_role.as_deref() != Some(id))
+                                            .then(|| id.to_owned());
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            );
+            if expanded {
+                panel = panel.child(
+                    div()
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().muted)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_sm().child(self.t(
+                            "Observed attribute × model weight",
+                            "Thuộc tính quan sát × trọng số mô hình",
+                        )))
+                        .children(role.evidence().iter().map(|e| {
+                            property(
+                                self.field_label(
+                                    DraftEntity::Player,
+                                    &format!("attributes.{}", e.attribute()),
+                                ),
+                                format!("{} × {}", e.value(), e.weight()),
+                                cx,
+                            )
+                        }))
+                        .when(!role.missing().is_empty(), |box_| {
+                            box_.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{}: {}",
+                                        self.t("Missing", "Thiếu"),
+                                        role.missing()
+                                            .iter()
+                                            .map(|key| self.field_label(
+                                                DraftEntity::Player,
+                                                &format!("attributes.{key}")
+                                            ))
+                                            .collect::<Vec<_>>()
+                                            .join(", ")
+                                    )),
+                            )
+                        }),
+                );
+            }
+        }
+        panel
+    }
+
     fn player_archive_picker(
         &mut self,
         export: Option<(String, String)>,
@@ -484,6 +697,7 @@ impl AppView {
                             ),
                     ),
             )
+            .child(self.roster_role_controls(page, cx))
             .child(
                 div()
                     .flex()
@@ -550,38 +764,79 @@ impl AppView {
                         ),
                         cx,
                     ))
-                    .child(div().flex().flex_wrap().gap_2().children(
-                        detail.attributes.iter().map(|(key, n)| {
-                            let label =
-                                self.field_label(DraftEntity::Player, &format!("attributes.{key}"));
-                            div()
-                                .w(px(180.))
-                                .p_1()
-                                .flex()
-                                .justify_between()
-                                .child(label)
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(
-                                            super::attribute_tier(i64::from(*n), false)
-                                                .map(|tier| {
-                                                    rgb(if self.dark {
-                                                        super::DARK_TIERS[tier]
-                                                    } else {
-                                                        super::LIGHT_TIERS[tier]
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new("export-detail-attributes")
+                                    .small()
+                                    .label(self.t("Attributes", "Thuộc tính"))
+                                    .disabled(!self.player_library.show_roles)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.player_library.show_roles = false;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("export-detail-roles")
+                                    .small()
+                                    .label(self.t("Role analysis", "Phân tích vai trò"))
+                                    .disabled(self.player_library.show_roles)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.player_library.show_roles = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when(self.player_library.show_roles, |panel| {
+                        panel.child(self.export_role_detail(detail, cx))
+                    })
+                    .when(!self.player_library.show_roles, |panel| {
+                        panel.child(div().flex().flex_wrap().gap_2().children(
+                            detail.attributes.iter().map(|(key, n)| {
+                                let label = self
+                                    .field_label(DraftEntity::Player, &format!("attributes.{key}"));
+                                div()
+                                    .w(px(180.))
+                                    .p_1()
+                                    .flex()
+                                    .justify_between()
+                                    .child(label)
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(
+                                                super::attribute_tier(i64::from(*n), false)
+                                                    .map(|tier| {
+                                                        rgb(if self.dark {
+                                                            super::DARK_TIERS[tier]
+                                                        } else {
+                                                            super::LIGHT_TIERS[tier]
+                                                        })
+                                                        .into()
                                                     })
-                                                    .into()
-                                                })
-                                                .unwrap_or(cx.theme().foreground),
-                                        )
-                                        .child(n.to_string()),
-                                )
-                        }),
+                                                    .unwrap_or(cx.theme().foreground),
+                                            )
+                                            .child(n.to_string()),
+                                    )
+                            }),
+                        ))
+                    }),
+            );
+        }
+        if page.rows.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "No players match this search.",
+                        "Không có cầu thủ khớp tìm kiếm.",
                     )),
             );
         }
-        for (i, row) in page.rows.iter().enumerate() {
+        for row in &page.rows {
             panel = panel.child(
                 div()
                     .flex()
@@ -602,8 +857,15 @@ impl AppView {
                                 row.club.as_deref().unwrap_or("—")
                             )),
                     )
+                    .when_some(row.role_fit, |line, fit| {
+                        line.child(div().text_sm().min_w(px(100.)).child(format!(
+                            "{} · {:.1}%",
+                            fit.score.map_or_else(|| "—".into(), |v| format!("{v}/100")),
+                            fit.coverage * 100.0
+                        )))
+                    })
                     .child(
-                        Button::new(("export-roster-detail", i))
+                        Button::new(format!("export-roster-detail-{}", row.id))
                             .small()
                             .label(self.t("Details", "Chi tiết"))
                             .disabled(self.busy)

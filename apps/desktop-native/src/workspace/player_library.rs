@@ -20,6 +20,7 @@ pub(crate) enum PlayerLibraryAction {
         id: String,
         query: String,
         offset: usize,
+        role: Option<String>,
     },
     Inspect {
         id: String,
@@ -65,6 +66,7 @@ pub(super) struct PlayerLibraryState {
     pending: Option<(Option<String>, PlayerArchive)>,
     query: String,
     offset: usize,
+    role: Option<String>,
     detail: Option<String>,
 }
 impl PlayerLibraryState {
@@ -72,6 +74,7 @@ impl PlayerLibraryState {
         self.opened = None;
         self.query.clear();
         self.offset = 0;
+        self.role = None;
         self.detail = None;
     }
 }
@@ -114,15 +117,24 @@ impl Workspace {
                     library::open_roster(&root, &id, &expected)?,
                 ));
             }
-            PlayerLibraryAction::Browse { id, query, offset } => {
+            PlayerLibraryAction::Browse {
+                id,
+                query,
+                offset,
+                role,
+            } => {
                 let (_, roster) = state
                     .opened
-                    .as_ref()
+                    .as_mut()
                     .filter(|(_, r)| r.summary.id == id)
                     .ok_or(SessionError::StaleSelection)?;
-                prepared_page = Some(roster.page(&query, offset)?);
+                prepared_page = Some(match role.as_deref() {
+                    Some(role) => roster.ranked_page(&query, offset, role)?,
+                    None => roster.page(&query, offset)?,
+                });
                 state.query = query;
                 state.offset = offset;
+                state.role = role;
                 state.detail = None;
             }
             PlayerLibraryAction::Inspect { id, player } => {
@@ -197,8 +209,11 @@ impl Workspace {
         } else {
             state
                 .opened
-                .as_ref()
-                .map(|(_, r)| r.page(&state.query, state.offset))
+                .as_mut()
+                .map(|(_, r)| match state.role.as_deref() {
+                    Some(role) => r.ranked_page(&state.query, state.offset, role),
+                    None => r.page(&state.query, state.offset),
+                })
                 .transpose()?
         };
         let detail = if prepared_detail.is_some() {
