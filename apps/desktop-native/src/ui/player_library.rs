@@ -15,6 +15,7 @@ use managerhub_save_session::{DraftEntity, player_library::PlayerDetail};
 
 mod planning;
 mod shortlist;
+mod slot_depth;
 
 pub(super) struct PlayerLibraryControls {
     pub(super) view: Option<Box<PlayerLibraryView>>,

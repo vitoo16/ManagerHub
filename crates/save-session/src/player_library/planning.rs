@@ -1,9 +1,14 @@
 //! Hypothetical planning on observed exports, not the decoded career.
 use super::{OpenRoster, Player, text, valid_id};
-use crate::SessionError;
+use crate::{
+    MAX_SHORTLIST, SessionError, SlotNeed,
+    recruitment::{SlotIdentity, evaluate_slot_candidate, rank_slot_candidates},
+};
 use managerhub_domain::{
-    recruitment::{ClubScenario, Contribution, club_scenario, contribution},
-    squad::{Formation, Optimizer, Plan, Solution, declared_positions},
+    recruitment::{
+        ClubScenario, Contribution, candidate_depth, club_scenario, contribution, slot_depth,
+    },
+    squad::{Formation, Optimizer, Plan, Solution, declared_positions, slots},
 };
 use serde::Serialize;
 
@@ -80,5 +85,99 @@ impl OpenRoster {
         Ok(RosterAnalysis::ClubTrial(club_scenario(
             count, candidate, status, None,
         )))
+    }
+}
+
+impl OpenRoster {
+    /// Source-scoped candidate and replacement sensitivity. The shortlist action
+    /// owns the validated selection and catalogue guard; no career data is involved.
+    pub(super) fn analyze_slot_need(
+        &self,
+        ids: &[String],
+        club: &str,
+        formation: Formation,
+        slot_id: &str,
+        trial_id: Option<&str>,
+    ) -> Result<SlotNeed<Option<String>>, SessionError> {
+        let slot = slots(formation)
+            .iter()
+            .find(|s| s.id == slot_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        if !text(club, 4096)
+            || ids.len() > MAX_SHORTLIST
+            || trial_id.is_some_and(|id| !ids.iter().any(|candidate| candidate == id))
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let players = &self.data.players;
+        let club_players = || players.iter().filter(|p| p.club.as_deref() == Some(club));
+        let count = club_players().count();
+        let baseline = (count != 0).then(|| solve(club_players(), formation, None));
+        let incumbent = baseline
+            .as_ref()
+            .filter(|s| s.complete)
+            .and_then(|s| s.lineup.iter().find(|a| a.slot.id == slot.id))
+            .cloned();
+        let mut candidates = Vec::with_capacity(ids.len());
+        for id in ids {
+            let p = players
+                .iter()
+                .find(|p| &p.id == id)
+                .ok_or(SessionError::InvalidQuery)?;
+            let membership = if count == 0 {
+                "club-not-found"
+            } else if p.club.is_none() {
+                "candidate-club-unknown"
+            } else if p.club.as_deref() == Some(club) {
+                "already-in-club"
+            } else {
+                "eligible"
+            };
+            candidates.push(evaluate_slot_candidate(
+                SlotIdentity {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    club: p.club.clone(),
+                    position: p.position.clone(),
+                },
+                membership,
+                |position| position.as_deref().unwrap_or_default(),
+                slot,
+                incumbent.as_ref(),
+                |key| p.attributes.get(key).copied(),
+            ));
+        }
+        rank_slot_candidates(&mut candidates);
+        let mut internal_depth = None;
+        let mut candidate_depth_trial = None;
+        if let Some((baseline, incumbent)) = baseline.as_ref().zip(incumbent.as_ref()) {
+            let without = solve(club_players(), formation, Some(&incumbent.player_id));
+            if let Some(id) = trial_id.filter(|id| {
+                candidates
+                    .iter()
+                    .any(|c| c.candidate_id == *id && c.status == "eligible")
+            }) {
+                let candidate = players
+                    .iter()
+                    .find(|p| p.id == id)
+                    .ok_or(SessionError::InvalidQuery)?;
+                let with = solve(
+                    club_players().chain(std::iter::once(candidate)),
+                    formation,
+                    Some(&incumbent.player_id),
+                );
+                candidate_depth_trial = Some(candidate_depth(&without, with, id.to_owned()));
+            }
+            internal_depth = Some(slot_depth(baseline, without, slot_id));
+        }
+        Ok(SlotNeed {
+            slot,
+            club_player_count: count,
+            baseline,
+            incumbent,
+            internal_depth,
+            candidate_depth_trial,
+            candidates,
+        })
     }
 }

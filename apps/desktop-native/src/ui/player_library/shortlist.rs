@@ -1,5 +1,6 @@
 //! Imported scouting controls; all roster membership and writes are checked by the worker.
 use super::{Action, AppView, PlayerLibraryView, property};
+use crate::ui::scout::choice;
 use crate::ui::{Request, file_dialog::FileDialog};
 use gpui_kit::{
     component::{
@@ -9,7 +10,7 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use managerhub_domain::roles::{ScoredRole, role_choices};
+use managerhub_domain::roles::{RoleEvidence, ScoredRole, role_choices};
 use managerhub_save_session::{
     ArtifactArchiveStatus, DraftEntity,
     player_library::{ImportedShortlistAction as A, ImportedShortlistView, PlayerDetail},
@@ -19,6 +20,7 @@ pub(super) struct Controls {
     pub(super) visible: bool,
     pub(super) result: Option<ImportedShortlistView>,
     pub(super) offset: usize,
+    pub(super) slot_depth: super::slot_depth::Controls,
     role: String,
     reference: Option<String>,
     choose_role: bool,
@@ -31,6 +33,7 @@ impl Default for Controls {
             visible: false,
             result: None,
             offset: 0,
+            slot_depth: Default::default(),
             role: "advanced-forward".into(),
             reference: None,
             choose_role: false,
@@ -51,8 +54,10 @@ impl AppView {
         let state = &mut self.player_library.shortlist;
         state.confirm_forget = false;
         state.explain = None;
+        state.slot_depth.clear_result();
         if let Some(result) = state.result.as_mut() {
             result.comparison = None;
+            result.slot_need = None;
             result.preview = None;
         }
     }
@@ -163,7 +168,11 @@ impl AppView {
         );
     }
 
-    fn shortlist_evidence(&self, fit: &ScoredRole<'_>) -> impl IntoElement {
+    pub(super) fn shortlist_evidence(
+        &self,
+        evidence: &[RoleEvidence<'_>],
+        missing: &[&str],
+    ) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -171,7 +180,7 @@ impl AppView {
             .child(div().text_sm().child(format!(
                     "{}: {}",
                     self.t("Observed × weight", "Quan sát × trọng số"),
-                    fit.evidence()
+                    evidence
                         .iter()
                         .map(|e| format!(
                             "{}: {} × {}",
@@ -188,7 +197,7 @@ impl AppView {
             .child(div().text_sm().child(format!(
                     "{}: {}",
                     self.t("Missing", "Thiếu"),
-                    fit.missing()
+                    missing
                         .iter()
                         .map(|key| self
                             .field_label(DraftEntity::Player, &format!("attributes.{key}")))
@@ -203,7 +212,45 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = &self.player_library.shortlist;
+        let depth_visible = state.slot_depth.visible;
+        let navigation = div().flex().gap_2().children(
+            [
+                (
+                    "imported-scout-list",
+                    false,
+                    self.t("Shortlist & roles", "Danh sách & vai trò"),
+                ),
+                (
+                    "imported-scout-depth",
+                    true,
+                    self.t("Slot & depth", "Vị trí & chiều sâu"),
+                ),
+            ]
+            .into_iter()
+            .map(|(id, visible, label)| {
+                choice(
+                    Button::new(id).small().label(label),
+                    depth_visible == visible,
+                )
+                .disabled(self.busy || depth_visible == visible)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.invalidate_shortlist_review();
+                    this.player_library.shortlist.offset = 0;
+                    this.player_library.shortlist.slot_depth.visible = visible;
+                    cx.notify();
+                }))
+            }),
+        );
+        if depth_visible {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(navigation)
+                .child(self.roster_slot_depth_panel(view, cx));
+        }
         let mut panel = div().flex().flex_col().gap_3()
+            .child(navigation)
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
                 "Observed export only · maximum 50 candidates · FM2013 reference attribute fit, not CA/PA, fees, wages or a signing recommendation.",
                 "Chỉ dữ liệu từ file xuất · tối đa 50 ứng viên · độ hợp thuộc tính tham chiếu FM2013, không phải CA/PA, phí, lương hay khuyến nghị chiêu mộ.")))
@@ -349,27 +396,31 @@ impl AppView {
                     })),
             );
             if let Some(reference) = &comparison.reference {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .p_2()
-                        .bg(cx.theme().muted)
-                        .rounded(cx.theme().radius)
-                        .child(property(
-                            self.t("Reference", "Mốc").into(),
-                            format!(
-                                "{} · {} · {} · {}",
-                                reference.player.name,
-                                reference.player.position.as_deref().unwrap_or("—"),
-                                reference.player.club.as_deref().unwrap_or("—"),
-                                fit_label(&reference.fit)
-                            ),
-                            cx,
-                        ))
-                        .child(self.shortlist_evidence(&reference.fit)),
-                );
+                panel =
+                    panel.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .p_2()
+                            .bg(cx.theme().muted)
+                            .rounded(cx.theme().radius)
+                            .child(property(
+                                self.t("Reference", "Mốc").into(),
+                                format!(
+                                    "{} · {} · {} · {}",
+                                    reference.player.name,
+                                    reference.player.position.as_deref().unwrap_or("—"),
+                                    reference.player.club.as_deref().unwrap_or("—"),
+                                    fit_label(&reference.fit)
+                                ),
+                                cx,
+                            ))
+                            .child(self.shortlist_evidence(
+                                reference.fit.evidence(),
+                                reference.fit.missing(),
+                            )),
+                    );
             }
             for row in comparison.rows.iter().skip(offset).take(10) {
                 let delta = row.fit.score.zip(baseline).map_or_else(
@@ -421,7 +472,9 @@ impl AppView {
                                         })),
                                 ),
                         )
-                        .when(explain, |p| p.child(self.shortlist_evidence(&row.fit))),
+                        .when(explain, |p| {
+                            p.child(self.shortlist_evidence(row.fit.evidence(), row.fit.missing()))
+                        }),
                 );
             }
         } else {

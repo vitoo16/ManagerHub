@@ -383,5 +383,57 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
         );
     }
     assert!(serde_json::to_vec(&result).unwrap().len() < 16 * 1024);
+    use managerhub_save_session::player_library::ImportedShortlistAction as A;
+    let artifacts = root.join("artifacts");
+    roster
+        .imported_shortlist(&store, &artifacts, &snapshot.token, A::Add(player.clone()))
+        .unwrap();
+    let slot = roster
+        .imported_shortlist(
+            &store,
+            &artifacts,
+            &snapshot.token,
+            A::SlotDepth {
+                club: "Home".into(),
+                formation: Formation::FourThreeThree,
+                slot_id: "lb".into(),
+                trial_id: Some(player.clone()),
+            },
+        )
+        .unwrap()
+        .slot_need
+        .unwrap();
+    assert_eq!(slot.club_player_count, 19_999);
+    assert_eq!(slot.candidates.len(), 1);
+    let incumbent = slot.incumbent.as_ref().unwrap();
+    let internal = &slot.internal_depth.as_ref().unwrap().without_incumbent;
+    let trial = &slot.candidate_depth_trial.as_ref().unwrap().with_candidate;
+    for solution in [slot.baseline.as_ref().unwrap(), internal, trial] {
+        assert!(solution.complete);
+        assert_eq!(
+            solution
+                .lineup
+                .iter()
+                .map(|row| &row.player_id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            11
+        );
+    }
+    assert!(
+        internal
+            .lineup
+            .iter()
+            .all(|p| p.player_id != incumbent.player_id)
+    );
+    assert!(
+        trial
+            .lineup
+            .iter()
+            .all(|p| p.player_id != incumbent.player_id)
+    );
+    assert!(serde_json::to_vec(&slot).unwrap().len() < 24 * 1024);
+    assert!(!artifacts.exists());
+
     assert_eq!(fs::read(&path).unwrap(), csv.as_bytes());
 }

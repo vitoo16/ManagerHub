@@ -37,7 +37,9 @@ mod recruitment;
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
 pub use managerhub_domain::tactical::Scenario as TacticalScenario;
-pub use recruitment::{MAX_SHORTLIST, ScoutRequest, ScoutResult, SessionScout};
+pub use recruitment::{
+    MAX_SHORTLIST, ScoutRequest, ScoutResult, SessionScout, SlotCandidate, SlotNeed,
+};
 pub use squad::{
     SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical, ValidatedSquadPlans,
 };
