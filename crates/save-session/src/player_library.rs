@@ -1,6 +1,8 @@
 //! Opt-in game-export rosters, not decoded career facts. Only the chosen roster crosses IPC.
 mod import;
+mod planning;
 pub use import::read_export_path;
+pub use planning::RosterAnalysis;
 
 use crate::{
     SessionError,

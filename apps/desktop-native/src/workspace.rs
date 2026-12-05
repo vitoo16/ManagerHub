@@ -3187,6 +3187,76 @@ mod tests {
     }
 
     #[test]
+    fn imported_planning_rejects_an_external_catalogue_change() {
+        use PlayerLibraryAction as Action;
+        use managerhub_domain::squad::Formation;
+        use managerhub_save_session::player_library::{self as library, Control};
+        let temp = tempfile::tempdir().unwrap();
+        let private = temp.path().join("private");
+        let root = private.join("player-library-v1");
+        let source = temp.path().join("roster.csv");
+        let bytes = b"Name,Position,Club,Passing\nCandidate,ST,Away,15";
+        std::fs::write(&source, bytes).unwrap();
+        let archive = library::read_export_path(&source, "2026-12-05T08:00:00.000Z").unwrap();
+        let id = archive.summary.id.clone();
+        let saved = archive.import(&root, None).unwrap();
+        let mut workspace = Workspace {
+            artifact_root: Some(private.join("artifacts-v1")),
+            ..Default::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let run = |w: &mut Workspace, action| -> Result<Box<PlayerLibraryView>, SessionError> {
+            let Response::PlayerLibrary(view) =
+                w.execute(Request::PlayerLibrary(action), &cancel)?
+            else {
+                panic!("expected player library");
+            };
+            Ok(view)
+        };
+        let opened = run(
+            &mut workspace,
+            Action::Open {
+                id: id.clone(),
+                expected: saved.token.clone(),
+            },
+        )
+        .unwrap();
+        let player = opened.page.unwrap().rows[0].id.clone();
+        run(
+            &mut workspace,
+            Action::Inspect {
+                id: id.clone(),
+                player: player.clone(),
+            },
+        )
+        .unwrap();
+        let request = || Action::Analyze {
+            id: id.clone(),
+            expected: saved.token.clone(),
+            player: player.clone(),
+            formation: Formation::FourTwoThreeOne,
+            club: None,
+        };
+        assert!(run(&mut workspace, request()).unwrap().analysis.is_some());
+        library::control(
+            &root,
+            Some(&saved.token),
+            Control::Remove { id: id.clone() },
+        )
+        .unwrap();
+        assert!(matches!(
+            run(&mut workspace, request()),
+            Err(SessionError::StorageConflict)
+        ));
+        let refreshed = run(&mut workspace, Action::Read).unwrap();
+        assert!(
+            refreshed.page.is_none() && refreshed.detail.is_none() && refreshed.analysis.is_none()
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        assert!(workspace.session.selected().is_none());
+    }
+
+    #[test]
     fn player_export_library_is_bounded_and_portable_without_career() {
         use PlayerLibraryAction as Action;
         use std::{fs, process::Command};
@@ -3356,6 +3426,58 @@ mod tests {
             inspection.page.unwrap().role.as_deref(),
             Some(role.as_str())
         );
+        let analyze = |candidate: String, expected: String, club: Option<String>| Action::Analyze {
+            id: id.clone(),
+            expected,
+            player: candidate,
+            formation: managerhub_domain::squad::Formation::FourThreeThree,
+            club,
+        };
+        let analysis = run(
+            &mut workspace,
+            analyze(selected.id.clone(), token.clone(), None),
+        )
+        .unwrap();
+        assert!(matches!(
+            analysis.analysis,
+            Some(managerhub_save_session::player_library::RosterAnalysis::Contribution(ref result))
+                if result.status == "insufficient-data" && result.role_fit_delta.is_none()
+        ));
+        assert_eq!(analysis.page.unwrap().role.as_deref(), Some(role.as_str()));
+        let same_club = run(
+            &mut workspace,
+            analyze(
+                selected.id.clone(),
+                token.clone(),
+                Some("Harbor City".into()),
+            ),
+        )
+        .unwrap();
+        assert!(matches!(
+            same_club.analysis,
+            Some(managerhub_save_session::player_library::RosterAnalysis::ClubTrial(ref result))
+                if result.status == "already-in-club"
+        ));
+        assert!(matches!(
+            run(
+                &mut workspace,
+                analyze(selected.id.clone(), "stale".into(), None)
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(
+                &mut workspace,
+                analyze(ranked.rows[1].id.clone(), token.clone(), None)
+            ),
+            Err(SessionError::StaleSelection)
+        ));
+        assert!(
+            run(&mut workspace, Action::Read)
+                .unwrap()
+                .analysis
+                .is_none()
+        );
         assert!(matches!(
             run(
                 &mut workspace,
@@ -3378,7 +3500,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(plain.detail.is_none());
+        assert!(plain.detail.is_none() && plain.analysis.is_none());
+        assert!(matches!(
+            run(
+                &mut workspace,
+                analyze(selected.id.clone(), token.clone(), None)
+            ),
+            Err(SessionError::StaleSelection)
+        ));
         let plain = plain.page.unwrap();
         assert_eq!(plain.total, 1);
         assert!(plain.role.is_none() && plain.rows[0].role_fit.is_none());
@@ -3406,6 +3535,13 @@ mod tests {
             Err(SessionError::StaleSelection)
         ));
         run(&mut workspace, Action::CloseRoster).unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                analyze(selected.id.clone(), token.clone(), None)
+            ),
+            Err(SessionError::StaleSelection)
+        ));
         assert!(
             run(
                 &mut workspace,

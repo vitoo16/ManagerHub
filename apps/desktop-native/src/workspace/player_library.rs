@@ -5,7 +5,7 @@ use managerhub_save_session::{
     file_export::{ExportSlot, MAX_EXPORT_CHUNK},
     player_library::{
         self as library, Control, OpenRoster, PlayerArchive, PlayerArchiveReview, PlayerDetail,
-        RosterPage, Snapshot,
+        RosterAnalysis, RosterPage, Snapshot,
     },
 };
 use std::path::PathBuf;
@@ -25,6 +25,13 @@ pub(crate) enum PlayerLibraryAction {
     Inspect {
         id: String,
         player: String,
+    },
+    Analyze {
+        id: String,
+        expected: String,
+        player: String,
+        formation: managerhub_domain::squad::Formation,
+        club: Option<String>,
     },
     CloseRoster,
     Remove {
@@ -56,6 +63,7 @@ pub(crate) struct PlayerLibraryView {
     pub(crate) snapshot: Option<Snapshot>,
     pub(crate) page: Option<RosterPage>,
     pub(crate) detail: Option<PlayerDetail>,
+    pub(crate) analysis: Option<RosterAnalysis>,
     pub(crate) review: Option<PlayerArchiveReview>,
     pub(crate) exported: bool,
 }
@@ -108,6 +116,7 @@ impl Workspace {
         let mut exported = false;
         let mut prepared_page = None;
         let mut prepared_detail = None;
+        let mut analysis = None;
         match action {
             PlayerLibraryAction::Read | PlayerLibraryAction::CancelImport => {}
             PlayerLibraryAction::Open { id, expected } => {
@@ -145,6 +154,34 @@ impl Workspace {
                     .ok_or(SessionError::StaleSelection)?;
                 prepared_detail = Some(roster.detail(&player)?);
                 state.detail = Some(player);
+            }
+            PlayerLibraryAction::Analyze {
+                id,
+                expected,
+                player,
+                formation,
+                club,
+            } => {
+                if token != Some(expected.as_str()) {
+                    return Err(SessionError::StorageConflict);
+                }
+                let (_, roster) = state
+                    .opened
+                    .as_ref()
+                    .filter(|(token, roster)| token == &expected && roster.summary.id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                if state.detail.as_deref() != Some(player.as_str()) {
+                    return Err(SessionError::StaleSelection);
+                }
+                analysis = Some(roster.analyze_planning(&player, formation, club.as_deref())?);
+                // The catalogue may have changed during the solve. Do not expose a
+                // result paired with an earlier observation token.
+                if library::read(&root)?.as_ref().map(|s| s.token.as_str())
+                    != Some(expected.as_str())
+                {
+                    state.close_roster();
+                    return Err(SessionError::StorageConflict);
+                }
             }
             PlayerLibraryAction::CloseRoster => state.close_roster(),
             PlayerLibraryAction::Remove { id, expected } => {
@@ -228,6 +265,7 @@ impl Workspace {
             snapshot,
             page,
             detail,
+            analysis,
             review,
             exported,
         })))

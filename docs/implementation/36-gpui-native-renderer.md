@@ -735,3 +735,56 @@ All 14 native adapter tests passed. Strict Linux four-crate and Windows
 MSVC native all-target Clippy, format and diff checks pass. No Windows execution, installed UI,
 app-private namespace ACL, real-save recovery or resource certification.
 No D4/D5 acceptance or production writer enablement.
+
+### D3 follow-up — GPUI same-export XI planning and recruitment trial (MH-11/12)
+
+Baseline `main@a7858f2c1ffa80d30f7ab3a248776a2a6defe48f`. Player
+Export Library now separates the Players and XI Planning sections. Inspect
+an imported player and explicitly compare the best XI of the entire
+selected export with and without that player (4-3-3 or 4-2-3-1). The
+operator can instead choose an exact observed Club group from an inspected
+record, select an outside candidate from that same export and explicitly
+reoptimize the club XI before/after adding them. This is observed-string
+grouping, not a native club identity, membership/transfer authorization
+or a verified complete roster. An unknown club, already-in-group player,
+incomplete XI, insufficient attributes and unsupported declared positions
+are handled without invented values.
+
+Both calculations use the existing Rust `squad::Optimizer`,
+`declared_positions`, shared formation/role catalogues and
+`recruitment::{contribution, club_scenario}`; no new formulas or duplicate
+scoring model. Each optimizer receives references to existing observations,
+keeps only transient scored rows and is dropped before the second solve.
+The response has at most 22 assignments, 22 slot coverage diagnostics and
+compact summaries. The VI/EN panel shows selected candidate, scenario,
+formation, status, comparative average role-fit points and changed slots
+only where the canonical comparison provides them. A complete solution
+uses each player at most once and at least 65% weighted role coverage.
+An incomplete solution shows scored/declared-position counts by slot,
+not an invented partial XI. No match prediction, CA/PA, fees, wages,
+fitness or registration claims; no source writes. The native worker
+checks roster ID, catalogue token and current explicitly inspected player,
+then rechecks the token after computation. Browsing, switching candidate,
+formation/club, closing, leaving the planning section or changing the
+source invalidates the result; no extra persistence or schema changes.
+
+Verification on Linux x86_64, Rust/Cargo 1.100.1, implementation/test
+tree `8688808124aa9c10ad0ede0e2554d58201faaae9`: 18 scenarios through
+real portable archives exactly match existing TypeScript recruitment and
+XI results (identity, assignment, coverage to 1e-12, nulls, reason, status,
+same-export grouping and both formations). Max 20,000-row fixture with
+48 attributes exercises both unique-XI solutions, bounded result
+(<16 KiB for fixture names), and unchanged source. Portable archives
+remain byte-identical. Adapter regression covers stale token, invalid or
+changed selection, closed roster and external catalogue modification. All 15 native adapter,
+111 save-session library and seven player-library integration tests passed;
+two existing opt-in resource probes remain ignored. Strict Linux four-crate/native all-target Windows MSVC Clippy, format and
+diff, web typecheck/lint/build/bundle budgets and 475 Vitest + 153 Node
+tests pass. A temporary Debug core-only probe on the max full fixture
+measured two sequential XI solves in 361 ms after opening the roster.
+Sampled Linux process RSS 128,216 KiB before and 128,228 KiB afterward
+(+12 KiB), not peak memory nor an installed app budget. Probe removed.
+Installed GPUI Windows UI/keyboard/DPI, real-career acceptance,
+shortlist storage/migration, per-slot external candidate/depth comparison
+and other imported-roster planning parity remain open. No D3/D5/D6
+acceptance promotion, no runtime writer, no paid hosted CI.

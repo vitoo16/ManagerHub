@@ -13,6 +13,8 @@ use gpui_kit::{
 use managerhub_domain::roles::role_choices;
 use managerhub_save_session::{DraftEntity, player_library::PlayerDetail};
 
+mod planning;
+
 pub(super) struct PlayerLibraryControls {
     pub(super) view: Option<Box<PlayerLibraryView>>,
     search: Entity<InputState>,
@@ -21,6 +23,7 @@ pub(super) struct PlayerLibraryControls {
     choose_role: bool,
     show_roles: bool,
     explained_role: Option<String>,
+    planning: planning::Controls,
     _subscription: Subscription,
 }
 impl PlayerLibraryControls {
@@ -39,6 +42,7 @@ impl PlayerLibraryControls {
             choose_role: false,
             show_roles: false,
             explained_role: None,
+            planning: Default::default(),
             _subscription: subscription,
         }
     }
@@ -52,6 +56,15 @@ impl AppView {
                     .into(),
             );
         }
+        let source = |v: &PlayerLibraryView| {
+            v.page
+                .as_ref()
+                .zip(v.snapshot.as_ref())
+                .map(|(page, snapshot)| (page.summary.id.clone(), snapshot.token.clone()))
+        };
+        if self.player_library.view.as_deref().and_then(source) != source(&view) {
+            self.player_library.planning = Default::default();
+        }
         let previous = self
             .player_library
             .view
@@ -64,6 +77,7 @@ impl AppView {
             self.player_library.explained_role = None;
         }
         if view.page.is_none() {
+            self.player_library.planning = Default::default();
             self.player_library.choose_role = false;
         }
         self.player_library.confirming = None;
@@ -71,6 +85,7 @@ impl AppView {
         self.player_library.view = Some(view);
     }
     fn player_library_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.invalidate_roster_analysis();
         self.start(Request::PlayerLibrary(action), cx);
     }
     fn browse_export_roster(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -676,6 +691,11 @@ impl AppView {
                             })),
                     ),
             )
+            .child(self.roster_section_controls(cx));
+        if self.player_library.planning.visible {
+            return panel.child(self.roster_planning_panel(view, cx));
+        }
+        panel = panel
             .child(
                 div()
                     .flex()
