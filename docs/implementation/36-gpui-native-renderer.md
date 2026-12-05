@@ -851,3 +851,76 @@ Windows UI/keyboard/DPI/resource acceptance, independent real-career
 certification, same-export slot/depth external-candidate comparison
 and broader imported-roster planning parity remain open; no D3/D5/D6
 or module acceptance promotion, and no runtime writer.
+
+### D3 follow-up — GPUI imported shortlist slot need and depth (MH-12)
+
+Baseline `main@9d26116e94ee345c9eb5acf86b52d497f37a42bb`.
+The existing imported roster Scouting Shortlist now has two compact
+subsections: Shortlist & Roles and Slot & Depth. Select an observed club
+from an inspected player in the same export, a supported formation
+(4-3-3 or 4-2-3-1), and one canonical formation slot. Compare current
+shortlist members (at most 50 unique IDs) against that slot's incumbent.
+The worker obtains membership from the exact observed Club string,
+checks declared-position eligibility and applies the shared FM2013
+baseline role weighting at ≥65% weighted attribute coverage. Unknown
+club/position, already-in-club, unsupported position, missing attributes
+and missing club are explicit states; missing fields are not imputed.
+Candidate evidence and missing fields are collapsible. Native score
+ties use the existing deterministic name/ID ordering, not JS host-locale
+collation (these may differ in display order only).
+
+The worker computes a best observed club XI, the best XI excluding
+the baseline slot incumbent, and (for one eligible shortlisted outside
+candidate only) the best XI with that candidate and the **same** incumbent
+excluded. Three solves run sequentially over borrowed player records;
+the existing Rust optimizer enforces one player per slot, unique
+assignments and declared eligibility. The scope-specific adapter shares
+slot eligibility, scoring and evidence projection with decoded-career
+scouting; both reuse the domain slot-depth, candidate-depth and
+comparison functions. Incomplete baseline: no incumbent, incumbent
+delta or depth trial. Incomplete internal XI: the candidate may complete
+the XI, but no numeric improvement or changed-slot count is claimed.
+Complete internal and trial XIs: differences use the same formation,
+average role-fit points and actual changed slots. A versatile candidate
+can be selected in a different slot after full-XI reoptimization.
+This is a hypothetical attribute-only model, not verified club needs,
+actual CA/PA, transfer eligibility, fees, wages, availability or a
+recommendation to sign.
+
+The VI/EN screen exposes the club group, formation, slot, baseline,
+incumbent, internal replacement, candidate assignment, all comparison
+statuses and metrics, optional XI/slot coverage details, and candidates
+paged ten at a time. A trial must reference a current shortlist ID;
+invalid slot, blank club, out-of-shortlist trial or stale catalogue
+token fails closed. Input changes, other roster actions, shortlist
+mutations, tab/source changes and close invalidate the result. There is
+no additional persistent data, no source duplication, no file mutation,
+no new dependency or career/Editor access.
+
+Verification on Linux x86_64, implementation/test tree
+`2f9c5a00d4dd0f552352804792f4bba70289ab4c`: 16 actual Rust imported
+slot/depth scenarios match the TypeScript oracle (identity, score,
+coverage to 1e-12, statuses, nulls, evidence, full assignments, diagnostics
+and point deltas). Covers 50-candidate cap, complete baseline in both
+formations, empty shortlist, missing club, incomplete XIs, wrong
+position, sparse attributes, ties, excluded incumbent and versatile
+candidate reassignment to another slot. Seven player-library and three
+shortlist integration tests, one slot-depth integration test, 111
+save-session library tests (two existing opt-in probes ignored),
+15 native adapter tests and two decoded scouting differential tests
+(830 synthetic decoded fixture outputs, not an independent real-career
+corpus) pass. Strict Linux four-crate and native Windows MSVC all-target
+Clippy, Rust format/diff, web lint/typecheck, 475 Vitest + 153 Node tests,
+build and bundle budgets pass. No paid hosted CI.
+
+The 20,000-player / 48-attribute fixture verifies three complete unique
+XIs (19,999 observed club members plus one outside candidate), incumbent
+excluded in both depth XIs and unchanged source. A temporary Debug
+core-only Linux probe measured 876.6 ms for the complete shortlist-depth
+action after opening the roster, with sampled process RSS 122,744 KiB
+before and after, and 12,191-byte serialized slot result. This is one
+fixture sample, not peak memory, installed-app startup or Windows
+resource acceptance. The temporary probe was removed. Installed Windows
+UI/keyboard/DPI/visual/resource acceptance, independent real-career
+certification and broader imported planning/27-module parity remain
+open. No D3/D5/D6 or full module acceptance promotion and no runtime writer.

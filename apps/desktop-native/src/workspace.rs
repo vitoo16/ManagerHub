@@ -3238,6 +3238,47 @@ mod tests {
             club: None,
         };
         assert!(run(&mut workspace, request()).unwrap().analysis.is_some());
+        use managerhub_save_session::player_library::ImportedShortlistAction as Scout;
+        let shortlist = |action| Action::Shortlist {
+            id: id.clone(),
+            expected: saved.token.clone(),
+            action,
+        };
+        let depth = || {
+            shortlist(Scout::SlotDepth {
+                club: "Away".into(),
+                formation: Formation::FourTwoThreeOne,
+                slot_id: "st".into(),
+                trial_id: Some(player.clone()),
+            })
+        };
+        run(&mut workspace, shortlist(Scout::Add(player.clone()))).unwrap();
+        let result = run(&mut workspace, depth())
+            .unwrap()
+            .shortlist
+            .unwrap()
+            .slot_need
+            .unwrap();
+        assert_eq!(result.club_player_count, 1);
+        assert_eq!(result.candidates[0].status, "already-in-club");
+        assert!(result.incumbent.is_none() && result.candidate_depth_trial.is_none());
+        assert!(
+            run(&mut workspace, shortlist(Scout::Read))
+                .unwrap()
+                .shortlist
+                .unwrap()
+                .slot_need
+                .is_none()
+        );
+        assert!(
+            run(&mut workspace, depth())
+                .unwrap()
+                .shortlist
+                .unwrap()
+                .slot_need
+                .is_some()
+        );
+
         library::control(
             &root,
             Some(&saved.token),
@@ -3246,6 +3287,10 @@ mod tests {
         .unwrap();
         assert!(matches!(
             run(&mut workspace, request()),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(&mut workspace, depth()),
             Err(SessionError::StorageConflict)
         ));
         let refreshed = run(&mut workspace, Action::Read).unwrap();

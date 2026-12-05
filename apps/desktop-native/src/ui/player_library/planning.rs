@@ -235,7 +235,7 @@ impl AppView {
         )))
     }
 
-    fn roster_lineup_comparison(
+    pub(super) fn roster_lineup_comparison(
         &self,
         a: &Solution,
         b: &Solution,

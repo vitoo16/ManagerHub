@@ -94,6 +94,12 @@ pub enum ImportedShortlistAction {
         role: String,
         reference: Option<String>,
     },
+    SlotDepth {
+        club: String,
+        formation: managerhub_domain::squad::Formation,
+        slot_id: String,
+        trial_id: Option<String>,
+    },
     Save {
         expected: Option<String>,
         saved_at: String,
@@ -149,6 +155,7 @@ pub struct ImportedShortlistView {
     pub can_persist: bool,
     pub storage_blocked: bool,
     pub comparison: Option<ImportedRoleComparison>,
+    pub slot_need: Option<Box<crate::SlotNeed<Option<String>>>>,
     pub preview: Option<BackupPreview>,
     pub exported: bool,
 }
@@ -328,6 +335,7 @@ impl OpenRoster {
             self.shortlist.pending = None;
         }
         let mut comparison = None;
+        let mut slot_need = None;
         let mut preview = None;
         let mut exported = false;
         match action {
@@ -350,6 +358,20 @@ impl OpenRoster {
             }
             A::Compare { role, reference } => {
                 comparison = Some(self.shortlist_comparison(&role, reference.as_deref())?);
+            }
+            A::SlotDepth {
+                club,
+                formation,
+                slot_id,
+                trial_id,
+            } => {
+                slot_need = Some(Box::new(self.analyze_slot_need(
+                    &self.shortlist.ids,
+                    &club,
+                    formation,
+                    &slot_id,
+                    trial_id.as_deref(),
+                )?));
             }
             A::Save { expected, saved_at } => {
                 let path = self.saved_path(artifact_root)?;
@@ -454,6 +476,7 @@ impl OpenRoster {
             can_persist: self.shortlist.digest.is_some(),
             storage_blocked,
             comparison,
+            slot_need,
             preview,
             exported,
         })
