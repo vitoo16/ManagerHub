@@ -35,24 +35,28 @@ impl AppView {
     }
 
     pub(super) fn roster_section_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let visible = self.player_library.planning.visible;
-        div().flex().gap_2().children(
+        let visible = if self.player_library.shortlist.visible {
+            2
+        } else if self.player_library.planning.visible {
+            1
+        } else {
+            0
+        };
+        div().flex().flex_wrap().gap_2().children(
             [
-                ("roster-players", false, self.t("Players", "Cầu thủ")),
-                (
-                    "roster-planning",
-                    true,
-                    self.t("XI planning", "Lập đội hình XI"),
-                ),
-            ]
-            .into_iter()
-            .map(|(id, value, label)| {
+                ("roster-players", 0, self.t("Players", "Cầu thủ")),
+                ("roster-planning", 1, self.t("XI planning", "Lập đội hình XI")),
+                ("roster-shortlist", 2, self.t("Scouting shortlist", "Danh sách theo dõi")),
+            ].into_iter().map(|(id, value, label)| {
                 choice(Button::new(id).small().label(label), visible == value)
                     .disabled(self.busy || visible == value)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.player_library.planning.visible = value;
-                        if !value {
-                            this.invalidate_roster_analysis();
+                        this.player_library.planning.visible = value == 1;
+                        this.player_library.shortlist.visible = value == 2;
+                        this.invalidate_roster_analysis();
+                        this.invalidate_shortlist_review();
+                        if value == 2 {
+                            this.request_imported_shortlist(managerhub_save_session::player_library::ImportedShortlistAction::Read, cx);
                         }
                         cx.notify();
                     }))

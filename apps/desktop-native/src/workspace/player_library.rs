@@ -4,8 +4,8 @@ use managerhub_save_session::{
     SessionError,
     file_export::{ExportSlot, MAX_EXPORT_CHUNK},
     player_library::{
-        self as library, Control, OpenRoster, PlayerArchive, PlayerArchiveReview, PlayerDetail,
-        RosterAnalysis, RosterPage, Snapshot,
+        self as library, Control, ImportedShortlistAction, ImportedShortlistView, OpenRoster,
+        PlayerArchive, PlayerArchiveReview, PlayerDetail, RosterAnalysis, RosterPage, Snapshot,
     },
 };
 use std::path::PathBuf;
@@ -32,6 +32,11 @@ pub(crate) enum PlayerLibraryAction {
         player: String,
         formation: managerhub_domain::squad::Formation,
         club: Option<String>,
+    },
+    Shortlist {
+        id: String,
+        expected: String,
+        action: ImportedShortlistAction,
     },
     CloseRoster,
     Remove {
@@ -63,6 +68,7 @@ pub(crate) struct PlayerLibraryView {
     pub(crate) snapshot: Option<Snapshot>,
     pub(crate) page: Option<RosterPage>,
     pub(crate) detail: Option<PlayerDetail>,
+    pub(crate) shortlist: Option<ImportedShortlistView>,
     pub(crate) analysis: Option<RosterAnalysis>,
     pub(crate) review: Option<PlayerArchiveReview>,
     pub(crate) exported: bool,
@@ -96,8 +102,8 @@ impl Workspace {
             self.player_library = Default::default();
             return Ok(Response::PlayerLibraryClosed);
         }
-        let private = self.artifact_root()?;
-        let private = private.parent().ok_or(SessionError::InvalidPath)?;
+        let artifact_root = self.artifact_root()?;
+        let private = artifact_root.parent().ok_or(SessionError::InvalidPath)?;
         let root = private.join("player-library-v1");
         let state = &mut self.player_library;
         let mut snapshot = library::read(&root)?;
@@ -112,6 +118,12 @@ impl Workspace {
         if !matches!(&action, PlayerLibraryAction::ConfirmImport { .. }) {
             state.pending = None;
         }
+        if !matches!(&action, PlayerLibraryAction::Shortlist { .. })
+            && let Some((_, roster)) = state.opened.as_mut()
+        {
+            roster.cancel_shortlist_review();
+        }
+        let mut shortlist = None;
         let mut review = None;
         let mut exported = false;
         let mut prepared_page = None;
@@ -182,6 +194,22 @@ impl Workspace {
                     state.close_roster();
                     return Err(SessionError::StorageConflict);
                 }
+            }
+            PlayerLibraryAction::Shortlist {
+                id,
+                expected,
+                action,
+            } => {
+                if token != Some(expected.as_str()) {
+                    return Err(SessionError::StorageConflict);
+                }
+                let (_, roster) = state
+                    .opened
+                    .as_mut()
+                    .filter(|(token, roster)| token == &expected && roster.summary.id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                shortlist =
+                    Some(roster.imported_shortlist(&root, &artifact_root, &expected, action)?);
             }
             PlayerLibraryAction::CloseRoster => state.close_roster(),
             PlayerLibraryAction::Remove { id, expected } => {
@@ -266,6 +294,7 @@ impl Workspace {
             page,
             detail,
             analysis,
+            shortlist,
             review,
             exported,
         })))

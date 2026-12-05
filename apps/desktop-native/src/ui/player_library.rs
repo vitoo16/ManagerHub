@@ -14,6 +14,7 @@ use managerhub_domain::roles::role_choices;
 use managerhub_save_session::{DraftEntity, player_library::PlayerDetail};
 
 mod planning;
+mod shortlist;
 
 pub(super) struct PlayerLibraryControls {
     pub(super) view: Option<Box<PlayerLibraryView>>,
@@ -24,6 +25,7 @@ pub(super) struct PlayerLibraryControls {
     show_roles: bool,
     explained_role: Option<String>,
     planning: planning::Controls,
+    shortlist: shortlist::Controls,
     _subscription: Subscription,
 }
 impl PlayerLibraryControls {
@@ -43,13 +45,14 @@ impl PlayerLibraryControls {
             show_roles: false,
             explained_role: None,
             planning: Default::default(),
+            shortlist: Default::default(),
             _subscription: subscription,
         }
     }
 }
 
 impl AppView {
-    pub(super) fn accept_player_library(&mut self, view: Box<PlayerLibraryView>) {
+    pub(super) fn accept_player_library(&mut self, mut view: Box<PlayerLibraryView>) {
         if view.exported {
             self.notice = Some(
                 self.t("Player archive saved.", "Đã lưu kho xuất cầu thủ.")
@@ -64,6 +67,17 @@ impl AppView {
         };
         if self.player_library.view.as_deref().and_then(source) != source(&view) {
             self.player_library.planning = Default::default();
+            self.player_library.shortlist = Default::default();
+        }
+        if let Some(result) = view.shortlist.take() {
+            if result.exported {
+                self.notice = Some(
+                    self.t("Shortlist file saved.", "Đã lưu file shortlist.")
+                        .into(),
+                );
+            }
+            self.player_library.shortlist.result = Some(result);
+            self.player_library.shortlist.offset = 0;
         }
         let previous = self
             .player_library
@@ -85,7 +99,11 @@ impl AppView {
         self.player_library.view = Some(view);
     }
     fn player_library_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         self.invalidate_roster_analysis();
+        self.invalidate_shortlist_review();
         self.start(Request::PlayerLibrary(action), cx);
     }
     fn browse_export_roster(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -692,6 +710,9 @@ impl AppView {
                     ),
             )
             .child(self.roster_section_controls(cx));
+        if self.player_library.shortlist.visible {
+            return panel.child(self.roster_shortlist_panel(view, cx));
+        }
         if self.player_library.planning.visible {
             return panel.child(self.roster_planning_panel(view, cx));
         }
@@ -809,6 +830,7 @@ impl AppView {
                                     })),
                             ),
                     )
+                    .child(self.shortlist_selected_button(detail, cx))
                     .when(self.player_library.show_roles, |panel| {
                         panel.child(self.export_role_detail(detail, cx))
                     })

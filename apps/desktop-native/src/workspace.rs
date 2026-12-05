@@ -3490,6 +3490,68 @@ mod tests {
             ),
             Err(SessionError::InvalidQuery)
         ));
+        assert!(!private.join("artifacts-v1").exists());
+        use managerhub_save_session::player_library::ImportedShortlistAction as Scout;
+        let scout = |action| Action::Shortlist {
+            id: id.clone(),
+            expected: token.clone(),
+            action,
+        };
+        let added = run(&mut workspace, scout(Scout::Add(selected.id.clone()))).unwrap();
+        assert_eq!(added.shortlist.unwrap().rows.len(), 1);
+        let saved = run(
+            &mut workspace,
+            scout(Scout::Save {
+                expected: None,
+                saved_at: "2026-12-05T08:00:00.000Z".into(),
+            }),
+        )
+        .unwrap()
+        .shortlist
+        .unwrap()
+        .saved
+        .unwrap();
+        let backup = dir.path().join("shortlist-backup.json");
+        run(
+            &mut workspace,
+            scout(Scout::ExportBackup {
+                path: backup.clone(),
+                expected: saved.raw.clone(),
+            }),
+        )
+        .unwrap();
+        run(
+            &mut workspace,
+            scout(Scout::Forget {
+                expected: saved.raw,
+            }),
+        )
+        .unwrap();
+        let preview = run(&mut workspace, scout(Scout::ReviewBackup { path: backup }))
+            .unwrap()
+            .shortlist
+            .unwrap()
+            .preview
+            .unwrap();
+        run(&mut workspace, Action::Read).unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                scout(Scout::ConfirmBackup {
+                    sha256: preview.sha256
+                })
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        assert_eq!(
+            run(&mut workspace, scout(Scout::Read))
+                .unwrap()
+                .shortlist
+                .unwrap()
+                .rows
+                .len(),
+            1
+        );
         let plain = run(
             &mut workspace,
             Action::Browse {
@@ -3535,6 +3597,11 @@ mod tests {
             Err(SessionError::StaleSelection)
         ));
         run(&mut workspace, Action::CloseRoster).unwrap();
+        assert!(matches!(
+            run(&mut workspace, scout(Scout::Read)),
+            Err(SessionError::StaleSelection)
+        ));
+
         assert!(matches!(
             run(
                 &mut workspace,
@@ -3590,7 +3657,13 @@ mod tests {
             Response::PlayerLibraryClosed
         ));
         assert!(workspace.session.selected().is_none());
-        assert!(!private.join("artifacts-v1").exists());
+        assert_eq!(
+            fs::read_dir(private.join("artifacts-v1"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>(),
+            ["imported-scout.lock"]
+        );
         // A prior host's pending migration may only be finished explicitly.
         let partial_root = dir.path().join("partial");
         let previous = partial_root.join("player-library-v1");

@@ -13,15 +13,15 @@ use tempfile::NamedTempFile;
 const MAX_RECORD_BYTES: usize = 12_000;
 const MAX_RECORDS: usize = 2048;
 const MAX_ARCHIVE_BYTES: usize = 30_000;
-const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
+pub(super) const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Archive {
-    schema: String,
-    kind: ArtifactKind,
-    raw: String,
-    sha256: String,
+pub(super) struct Archive {
+    pub(super) schema: String,
+    pub(super) kind: ArtifactKind,
+    pub(super) raw: String,
+    pub(super) sha256: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -128,6 +128,46 @@ pub struct SavedScoutShortlist {
     pub raw: String,
     pub player_ids: Vec<String>,
     pub saved_at: String,
+}
+pub(super) fn validated_scout_record(
+    raw: &str,
+    digest: &str,
+    validate_ids: impl FnOnce(&[String]) -> Result<(), SessionError>,
+) -> Result<SavedScoutShortlist, SessionError> {
+    if raw.is_empty() || raw.len() > ArtifactKind::ScoutShortlist.maximum() {
+        return Err(SessionError::InvalidQuery);
+    }
+    let record: ScoutRecord = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+    if record.schema != "managerhub.scout-shortlist.v1"
+        || record.roster_sha256 != digest
+        || !timestamp(&record.saved_at)
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    validate_ids(&record.player_ids)?;
+    let raw = serde_json::to_string(&record).map_err(|_| SessionError::InvalidQuery)?;
+    if raw.len() > ArtifactKind::ScoutShortlist.maximum() {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(SavedScoutShortlist {
+        raw,
+        player_ids: record.player_ids,
+        saved_at: record.saved_at,
+    })
+}
+
+pub(super) fn scout_record_json(
+    digest: &str,
+    player_ids: Vec<String>,
+    saved_at: String,
+) -> Result<String, SessionError> {
+    serde_json::to_string(&ScoutRecord {
+        schema: "managerhub.scout-shortlist.v1".into(),
+        roster_sha256: digest.into(),
+        saved_at,
+        player_ids,
+    })
+    .map_err(|_| SessionError::InvalidQuery)
 }
 // Keep the existing v1 JS binding byte-for-byte: property order is significant.
 #[derive(Serialize)]
@@ -353,15 +393,10 @@ impl SelectionSession {
                 serde_json::to_string(&record)
             }
             ArtifactKind::ScoutShortlist => {
-                let record: ScoutRecord = serde_json::from_str(raw).map_err(invalid)?;
-                if record.schema != "managerhub.scout-shortlist.v1"
-                    || record.roster_sha256 != digest
-                    || !timestamp(&record.saved_at)
-                {
-                    return Err(SessionError::InvalidQuery);
-                }
-                self.active(id)?.scout_ids(&record.player_ids)?;
-                serde_json::to_string(&record)
+                return Ok(validated_scout_record(raw, digest, |ids| {
+                    self.active(id)?.scout_ids(ids).map(|_| ())
+                })?
+                .raw);
             }
         }
         .map_err(invalid)?;
@@ -524,13 +559,7 @@ impl SelectionSession {
             return Err(SessionError::StorageConflict);
         }
         let (digest, _) = self.artifact_binding(id, ArtifactKind::ScoutShortlist, root)?;
-        let raw = serde_json::to_string(&ScoutRecord {
-            schema: "managerhub.scout-shortlist.v1".into(),
-            roster_sha256: digest,
-            saved_at,
-            player_ids,
-        })
-        .map_err(|_| SessionError::InvalidQuery)?;
+        let raw = scout_record_json(&digest, player_ids, saved_at)?;
         self.write_artifact(
             id,
             ArtifactKind::ScoutShortlist,
