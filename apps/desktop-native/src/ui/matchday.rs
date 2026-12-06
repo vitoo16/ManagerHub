@@ -13,6 +13,7 @@ use managerhub_domain::{
     squad::{Formation, ReserveDepth, Solution},
     tactical::Scenario,
 };
+use managerhub_fm_save::OpponentClub;
 use managerhub_save_session::{
     DraftEntity, ManualMatchReview, MatchdayData, MatchdayPlanKey, MatchdayRequest, SessionMatchday,
 };
@@ -48,7 +49,8 @@ pub(super) struct MatchdayView {
     search: Entity<InputState>,
     search_result: Option<Box<SessionMatchday>>,
     search_page: usize,
-    opponent: Option<i32>,
+    opponent: Option<OpponentClub>,
+    opposition_library_open: bool,
     formation: Formation,
     opposition_page: usize,
     matchup_lane: usize,
@@ -87,6 +89,7 @@ impl MatchdayView {
             search_result: None,
             search_page: 0,
             opponent: None,
+            opposition_library_open: false,
             formation: Formation::FourThreeThree,
             opposition_page: 0,
             matchup_lane: 0,
@@ -110,6 +113,9 @@ impl MatchdayView {
                 self.opponent = None;
             }
             MatchdayData::OpponentTrial(report) if self.tab == Tab::Opposition => {
+                self.opponent = Some(report.baseline.opposition.club.clone());
+                self.formation = report.baseline.opposition.solution.formation;
+                self.opposition_library_open = false;
                 self.opposition_page = 3;
                 self.matchup_lane = report
                     .baseline
@@ -207,6 +213,7 @@ impl AppView {
             return;
         };
         v.tab = tab;
+        v.opposition_library_open = false;
         v.result = None;
         v.reserve_trial = None;
         v.observations.preview = None;
@@ -250,11 +257,11 @@ impl AppView {
                 active: v.key(),
             },
             Tab::Opposition => {
-                let Some(uid) = v.opponent else {
+                let Some(opponent) = &v.opponent else {
                     return;
                 };
                 MatchdayRequest::OpponentMatchups {
-                    uid,
+                    uid: opponent.uid,
                     formation: v.formation,
                     plan,
                     active: v.key(),
@@ -361,6 +368,37 @@ impl AppView {
                         "Editor: giá trị công khai trong bản nháp có thể ảnh hưởng kế hoạch.",
                     )),
             );
+        }
+        if v.tab == Tab::Opposition {
+            panel = panel.child(
+                div().flex().gap_1().children(
+                    [
+                        (false, self.t("Analysis", "Phân tích")),
+                        (true, self.t("Saved trials", "XI thử đã lưu")),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (open, title))| {
+                        choice(
+                            Button::new(("opposition-library-tab", i))
+                                .small()
+                                .label(title)
+                                .disabled(self.busy || v.opposition_library_open == open)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(v) = this.matchday.as_mut() {
+                                        v.opposition_library_open = open;
+                                        v.confirm_remove = None;
+                                    }
+                                    cx.notify();
+                                })),
+                            v.opposition_library_open == open,
+                        )
+                    }),
+                ),
+            );
+            if v.opposition_library_open {
+                return panel.child(self.matchday_library_panel(v, cx));
+            }
         }
         let leadership = v.leadership.as_ref().and_then(|r| match r.data() {
             MatchdayData::Leadership(r) => r.as_ref(),
@@ -548,6 +586,18 @@ impl AppView {
                     .child(div().text_sm().child(self.t("Hypothetical opponent formation","Sơ đồ giả định của đối thủ")))
                     .child(div().flex().gap_1().children([Formation::FourThreeThree,Formation::FourTwoThreeOne].into_iter().enumerate().map(|(i,f)|choice(Button::new(("opponent-formation",i)).small().label(if i==0{"4-3-3"}else{"4-2-3-1"}).disabled(self.busy||v.formation==f)
                         .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.matchday.as_mut(){v.formation=f;v.result=None;}cx.notify();})),v.formation==f))));
+                if let Some(row) = &v.opponent {
+                    let name = if row.full_name.is_empty() {
+                        format!("UID {}", row.uid)
+                    } else {
+                        row.full_name.clone()
+                    };
+                    panel = panel.child(property(
+                        self.t("Selected opponent", "Đối thủ đã chọn").into(),
+                        name,
+                        cx,
+                    ));
+                }
                 if let Some(r) = v.search_result.as_ref()
                     && let MatchdayData::OpponentSearch(rows) = r.data()
                 {
@@ -557,15 +607,10 @@ impl AppView {
                         panel = panel
                             .child(self.t("No eligible opponents.", "Không có đối thủ hợp lệ."));
                     }
-                    if let Some(row) = rows.iter().find(|row| Some(row.uid) == v.opponent) {
-                        panel = panel.child(property(
-                            self.t("Selected opponent", "Đối thủ đã chọn").into(),
-                            row.full_name.clone(),
-                            cx,
-                        ));
-                    }
                     for (i, row) in rows[start..end].iter().enumerate() {
                         let uid = row.uid;
+                        let selected = v.opponent.as_ref().is_some_and(|p| p.uid == uid);
+                        let opponent = row.clone();
                         panel = panel.child(
                             div()
                                 .flex()
@@ -582,15 +627,15 @@ impl AppView {
                                     Button::new(("opponent-select", i))
                                         .small()
                                         .label(self.t("Select", "Chọn"))
-                                        .disabled(self.busy || v.opponent == Some(uid))
+                                        .disabled(self.busy || selected)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             if let Some(v) = this.matchday.as_mut() {
-                                                v.opponent = Some(uid);
+                                                v.opponent = Some(opponent.clone());
                                                 v.result = None;
                                             }
                                             cx.notify();
                                         })),
-                                    v.opponent == Some(uid),
+                                    selected,
                                 )),
                         );
                     }
@@ -651,7 +696,10 @@ impl AppView {
         if let Some(r) = v.result.as_ref() {
             panel = panel.child(self.matchday_result(v, r, cx));
         }
-        panel.child(self.matchday_library_panel(v, cx))
+        if v.tab != Tab::Opposition {
+            panel = panel.child(self.matchday_library_panel(v, cx));
+        }
+        panel
     }
     /// Reused in imported and decoded workbenches; only bounded top-three rows.
     pub(super) fn reserve_depth_panel(

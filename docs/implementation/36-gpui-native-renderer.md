@@ -1372,3 +1372,57 @@ bundle budgets) pass. Windows source compilation is not installed runtime
 or DPI/accessibility acceptance. Real-career independent validation,
 calibrated/data-backed opponent/workload analysis, verified fixtures and
 availability remain open; no full MH-11/16/17 acceptance promotion.
+
+### D3 follow-up — GPUI saved opponent priority trials (MH-11/16/17/27)
+
+The explicit v1 opponent-lane trial is now reusable through the shared
+source/club/Plan A/B-bound workbench library. Opposition has separate
+Analysis and Saved trials subtabs, with the selected trial summary, explicit
+read/save, current/prior revision indicators, restore and confirmed delete.
+The library can be read before selecting/searching for an opponent, provided
+the current managed XI is complete. After a successful restore, the
+opponent identity and formation are selected from the authoritative report
+and the view returns to the trial; the result and selected-club label do
+not depend on a prior search.
+
+A new native-only `opposition` workbench kind uses the existing
+`managerhub.football-workbench.v1` envelope, bounded 12-record catalogue,
+source/club/plan visible-revision hash, atomic record persistence, and
+expected storage token checks. Its value contains only the opponent UID and
+validated original public name, hypothetical formation, selected lane and
+public attribute, and the canonical priority model version. No derived
+score, selected player list, hidden attribute, observed match or source
+bytes are persisted. The native session validates the exact key set, model,
+lane attribute catalogue and source opponent membership. Each new save
+re-solves the current trial and refuses incomplete evidence. Existing
+library reads validate record structure and source identity without
+re-solving every historical record.
+
+Restore is a typed request by record ID, expected plan revision and
+reviewed library token. It reads the exact current scoped library and
+recomputes the trial through the same matchday engine; the cached renderer
+payload is not authoritative. Prior-revision records remain inspectable
+and removable but cannot be restored. Managed public draft changes make
+the old revision stale, while opponent-only staged public edits are
+ignored by the source-isolated model. Realism uses original public values.
+No new roster/store, dependency, plan mutation, file writer, automatic
+opponent weakness inference or match prediction. Use the original five
+Browser-compatible workbench kinds unchanged; the new native-only kind
+does not advertise Browser migration or portable archive import/export.
+
+Verification (implementation/test tree `01974c823c50011221967b2efce2a9b91cf60865`):
+fresh decoded fixture integration covers canonical input-only JSON,
+own/unknown/incomplete opponent, false name, invalid model/lane/hidden
+attribute/additional fields, exact scope and A/B/club separation, stale
+plan/selection/token, reopen and exact restored report, storage limit
+and explicit removal, corrupt on-disk record rejection, Editor pending
+preview, own/opponent draft isolation, Realism and discard, unchanged
+original source bytes. Existing desktop adapter exercises all six native
+kinds and the typed restore route. Legacy Browser v1 five-kind migration
+and manual review-summary differential tests remain unchanged. Linux and
+Windows MSVC strict Clippy, domain optimizer/opposition tests, existing
+Matchday and opposition decoded oracle, native adapter/unit and npm
+lint/check pass. Installed Windows rendering, DPI/accessibility/resource
+acceptance, actual fixtures/workload/availability, applying a trial into
+an A/B tactical plan, portable archive support for new kind and independent
+real-career validation remain open. No entire-module acceptance promotion.

@@ -13,7 +13,7 @@ use managerhub_save_session::{
 };
 
 impl AppView {
-    fn lane_label(&self, lane: Lane) -> &'static str {
+    pub(super) fn lane_label(&self, lane: Lane) -> &'static str {
         match lane {
             Lane::OwnLeftAttack => self.t("Our left attack", "Ta tấn công trái"),
             Lane::OwnRightAttack => self.t("Our right attack", "Ta tấn công phải"),

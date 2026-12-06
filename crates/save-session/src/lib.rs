@@ -6,8 +6,9 @@ mod workbench_legacy;
 #[cfg(test)]
 mod writer_candidate;
 pub use workbench::{
-    MAX_WORKBENCH_RECORDS, ManualMatchReview, SavedWorkbenchRecord, WorkbenchChange, WorkbenchKind,
-    WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
+    MAX_WORKBENCH_RECORDS, ManualMatchReview, OpponentTrialAssumption, SavedWorkbenchRecord,
+    WorkbenchChange, WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot,
+    WorkbenchValue,
 };
 pub mod file_export;
 mod reports;
