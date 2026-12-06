@@ -1222,3 +1222,48 @@ Windows MSVC all-target Clippy passes. npm lint, check (475 Vitest + 153 Node te
 verified real-career/registration/availability acceptance, broader workload
 and opponent planning, and full MH-11/17 acceptance remain open; no acceptance
 promotion or original-save writer activation.
+
+### D3 follow-up — GPUI hypothetical opposition lane comparisons (MH-11/16/17)
+
+B02, B03, B04 and B08: compare the selected managed-club A/B plan with an
+explicitly chosen 4-3-3 or 4-2-3-1 hypothesis for another observed club.
+Both XIs use the shared FM2013 role/position optimizer, unique canonical
+assignments and exact club identity. The opponent has no invented instructions
+or match selection: its lineup and attribute evidence always use the original
+public projection even if Editor drafts affect the managed XI.
+
+The bounded Rust comparison uses seven fixed spatial hypotheses:
+own LW versus opponent RB, own RW versus opponent LB, own ST versus two
+opponent CBs, central midfield (LCM/CM/RCM or LDM/RDM/AM), and the three mirrored
+opponent attacking lanes. The same five observed 1–20 attributes per lane
+are displayed for each player; the two group means and own-minus-opponent
+difference use only like-for-like attributes, with a mean absent if any
+member's value is missing/invalid. No composite matchup score, guessed
+opponent formation, actual marking assignment, match probability or
+workload/registration inference. The report is withheld if either XI is
+incomplete or identities/slots are invalid or duplicated.
+
+The VI/EN native panel keeps lane evidence, own XI and the existing opponent
+XI/slot coverage in separate compact subtabs. A/B and formation changes
+invalidate output; leadership is loaded only when the relevant Matchday tab
+needs it. Selection/club/revision guards remain shared; no full roster copy,
+new file record or writer. The original opponent request and browser wire
+shape remain unchanged for migration parity.
+
+Verification (implementation/test tree `79fa3660b3fe53a52f977e2c45af692524716dfe`):
+three Rust domain tests for all four formation pairs, mirrored lanes,
+missingness/invalid ratings, duplicate identities and malformed baselines;
+48 actual decoded synthetic reports match the independent TypeScript
+optimizer/slot-attribute reference (16 complete, 32 incomplete), including
+A/B constraints. Separate assertions isolate the opponent original values
+from both own and opponent applied drafts, verify preview/Realism/Undo/Discard,
+stale/no-club/foreign-constraint rejection, and unchanged original SHA.
+Two existing Matchday differential tests (4,294 legacy transport/oracle cases),
+16 desktop adapter tests, 111 save-session units (two opt-in ignored), seven
+player-library, three shortlist, one slot-depth, four reserve-depth, two
+reserve-trial, three rotation and optimizer parity tests pass. Strict Linux
+four-crate and Windows MSVC all-target Clippy; npm lint/check (475 Vitest,
+153 Node, web build and bundle budgets) pass. No hosted paid CI. Installed
+Windows UI/resource acceptance, independent real-career evidence, observed
+opponent tactics/fixtures/availability, and opponent-weighted XI optimization
+remain open. No MH-11/16/17 acceptance promotion.

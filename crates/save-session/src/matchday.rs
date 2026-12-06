@@ -5,6 +5,7 @@ use managerhub_domain::{
         Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
         contingency_report, leadership_report, reserve_trial_plan,
     },
+    opposition::{LaneMatchup, compare_lineups},
     squad::{
         Formation, Plan, ReserveDepth, ReserveDepthBuilder, Solution, candidate,
         declared_positions, slots,
@@ -59,6 +60,12 @@ pub enum MatchdayRequest {
         uid: i32,
         formation: Formation,
     },
+    OpponentMatchups {
+        uid: i32,
+        formation: Formation,
+        plan: Plan,
+        active: PlanKey,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -97,6 +104,15 @@ pub struct Opposition {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpponentMatchupReport {
+    pub active: PlanKey,
+    pub own: Solution,
+    pub opposition: Opposition,
+    pub lanes: Option<Vec<LaneMatchup>>,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum MatchdayData {
     Contingency(Option<Box<Contingency>>),
@@ -108,6 +124,7 @@ pub enum MatchdayData {
     Briefing(super::staff_briefing::StaffBriefing),
     OpponentSearch(Vec<OpponentClub>),
     Opponent(Box<Opposition>),
+    OpponentMatchups(Box<OpponentMatchupReport>),
 }
 
 #[derive(Debug, Serialize)]
@@ -137,6 +154,60 @@ impl ActiveSelection {
         let (_, _, mut solutions) =
             self.evaluate_plans(Some(club), std::slice::from_ref(plan), &[])?;
         solutions.pop().ok_or(SessionError::InvalidQuery)
+    }
+
+    fn matchday_opponent(
+        &self,
+        club: i32,
+        uid: i32,
+        formation: Formation,
+    ) -> Result<Opposition, SessionError> {
+        let opponent = self
+            .index
+            .opponent_club(uid)
+            .filter(|row| row.uid != club)
+            .ok_or(SessionError::InvalidQuery)?;
+        let plan = Plan {
+            formation,
+            locked_slots: Default::default(),
+            excluded_player_ids: vec![],
+        };
+        // Preserve the source-only selection even when the user is in Editor mode.
+        let (_, _, mut solutions) = self.evaluate_plans_projected(Some(uid), &[plan], &[], true)?;
+        Ok(Opposition {
+            club: opponent,
+            solution: solutions.pop().ok_or(SessionError::InvalidQuery)?,
+        })
+    }
+
+    fn matchday_opponent_matchups(
+        &self,
+        club: i32,
+        uid: i32,
+        formation: Formation,
+        plan: &Plan,
+        active: PlanKey,
+    ) -> Result<OpponentMatchupReport, SessionError> {
+        let own = self.matchday_baseline(club, plan)?;
+        let opposition = self.matchday_opponent(club, uid, formation)?;
+        let lanes = compare_lineups(
+            &own,
+            &opposition.solution,
+            |assignment, key| {
+                let uid = self.club_player_uid(club, &assignment.player_id)?;
+                self.football(uid)?.attribute(key)
+            },
+            |assignment, key| {
+                let uid = self.club_player_uid(opposition.club.uid, &assignment.player_id)?;
+                self.index.public_football(uid)?.attribute(key)
+            },
+        );
+        Ok(OpponentMatchupReport {
+            active,
+            own,
+            opposition,
+            lanes,
+        })
     }
 
     fn matchday_contingency(
@@ -394,24 +465,16 @@ impl SelectionSession {
                 ))
             }
             MatchdayRequest::Opponent { uid, formation } => {
-                let opponent = active
-                    .index
-                    .opponent_club(*uid)
-                    .filter(|row| row.uid != club)
-                    .ok_or(SessionError::InvalidQuery)?;
-                let plan = Plan {
-                    formation: *formation,
-                    locked_slots: Default::default(),
-                    excluded_player_ids: vec![],
-                };
-                // The browser dossier always uses the original Realism projection.
-                let (_, _, mut solutions) =
-                    active.evaluate_plans_projected(Some(*uid), &[plan], &[], true)?;
-                MatchdayData::Opponent(Box::new(Opposition {
-                    club: opponent,
-                    solution: solutions.pop().ok_or(SessionError::InvalidQuery)?,
-                }))
+                MatchdayData::Opponent(Box::new(active.matchday_opponent(club, *uid, *formation)?))
             }
+            MatchdayRequest::OpponentMatchups {
+                uid,
+                formation,
+                plan,
+                active: key,
+            } => MatchdayData::OpponentMatchups(Box::new(
+                active.matchday_opponent_matchups(club, *uid, *formation, plan, *key)?,
+            )),
         };
         Ok(SessionMatchday {
             id: id.to_owned(),

@@ -18,6 +18,7 @@ use managerhub_save_session::{
 };
 mod library;
 mod observations;
+mod opposition;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -49,6 +50,8 @@ pub(super) struct MatchdayView {
     search_page: usize,
     opponent: Option<i32>,
     formation: Formation,
+    opposition_page: usize,
+    matchup_lane: usize,
     observations: observations::ReviewForm,
     _subscription: Subscription,
 }
@@ -85,6 +88,8 @@ impl MatchdayView {
             search_page: 0,
             opponent: None,
             formation: Formation::FourThreeThree,
+            opposition_page: 0,
+            matchup_lane: 0,
             observations: observations::ReviewForm::new(window, cx),
             _subscription: subscription,
         }
@@ -106,6 +111,8 @@ impl MatchdayView {
             }
             _ => {
                 self.training_page = 0;
+                self.opposition_page = 0;
+                self.matchup_lane = 0;
                 self.result = Some(r);
             }
         }
@@ -178,6 +185,24 @@ impl AppView {
             );
         }
     }
+    fn select_matchday_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(v) = self.matchday.as_mut() else {
+            return;
+        };
+        v.tab = tab;
+        v.result = None;
+        v.reserve_trial = None;
+        v.observations.preview = None;
+        v.library = None;
+        v.confirm_remove = None;
+        if matches!(tab, Tab::Contingency | Tab::Leadership) && v.leadership.is_none() {
+            self.matchday_leadership(cx);
+        }
+        cx.notify();
+    }
     fn calculate_matchday(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -214,9 +239,11 @@ impl AppView {
                 let Some(uid) = v.opponent else {
                     return;
                 };
-                MatchdayRequest::Opponent {
+                MatchdayRequest::OpponentMatchups {
                     uid,
                     formation: v.formation,
+                    plan,
+                    active: v.key(),
                 }
             }
         };
@@ -280,43 +307,46 @@ impl AppView {
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Matchday & staff","Trận đấu & ban huấn luyện")))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Selected current plan and observed attributes only; no predicted fitness, injury, actual lineup or match events.","Chỉ kế hoạch hiện tại và thuộc tính quan sát; không dự báo thể lực, chấn thương, XI thực tế hay sự kiện trận đấu.")))
             .child(div().flex().flex_wrap().gap_2().children([(Tab::Contingency,self.t("Plan C","Phương án C")),(Tab::Reserves,self.t("Reserve depth","Chiều sâu dự bị")),(Tab::Opposition,self.t("Opposition","Đối thủ")),(Tab::Training,self.t("Training","Tập luyện")),(Tab::Leadership,self.t("Leadership","Lãnh đạo")),(Tab::Review,self.t("Post-match","Sau trận")),(Tab::Briefing,self.t("Staff briefing","Báo cáo ban huấn luyện"))].into_iter().enumerate().map(|(i,(tab,label))|choice(Button::new(("matchday-tab",i)).label(label).disabled(self.busy||v.tab==tab)
-                .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.matchday.as_mut(){v.tab=tab;v.result=None;v.reserve_trial=None;v.observations.preview=None;v.library=None;v.confirm_remove=None;}cx.notify();})),v.tab==tab))));
-        if v.tab != Tab::Opposition {
-            panel = panel.child(div().flex().flex_wrap().gap_2().children((0..2).map(|i| {
-                let formation = self.squad_controls.plans()[i].formation;
-                let label = format!(
-                    "Plan {} · {}",
-                    if i == 0 { "A" } else { "B" },
-                    if formation == Formation::FourThreeThree {
-                        "4-3-3"
-                    } else {
-                        "4-2-3-1"
-                    }
-                );
-                choice(
-                    Button::new(("matchday-plan", i))
-                        .label(label)
-                        .disabled(self.busy || v.plan_index == i)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(v) = this.matchday.as_mut() {
-                                v.reset_plan(i);
+                .on_click(cx.listener(move|this,_,_,cx|{this.select_matchday_tab(tab,cx);})),v.tab==tab))));
+        panel = panel.child(div().flex().flex_wrap().gap_2().children((0..2).map(|i| {
+            let formation = self.squad_controls.plans()[i].formation;
+            let label = format!(
+                "{} {} · {}",
+                self.t("Plan", "Phương án"),
+                if i == 0 { "A" } else { "B" },
+                if formation == Formation::FourThreeThree {
+                    "4-3-3"
+                } else {
+                    "4-2-3-1"
+                }
+            );
+            choice(
+                Button::new(("matchday-plan", i))
+                    .label(label)
+                    .disabled(self.busy || v.plan_index == i)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(v) = this.matchday.as_mut() {
+                            v.reset_plan(i);
+                            if !matches!(v.tab, Tab::Contingency | Tab::Leadership) {
+                                cx.notify();
+                                return;
                             }
-                            this.matchday_leadership(cx);
-                        })),
-                    v.plan_index == i,
-                )
-            })));
-            if self.editor() {
-                panel = panel.child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(self.t(
-                            "Editor mode: staged public values may affect your plan.",
-                            "Editor: giá trị công khai trong bản nháp có thể ảnh hưởng kế hoạch.",
-                        )),
-                );
-            }
+                        }
+                        this.matchday_leadership(cx);
+                    })),
+                v.plan_index == i,
+            )
+        })));
+        if self.editor() {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Editor mode: staged public values may affect your plan.",
+                        "Editor: giá trị công khai trong bản nháp có thể ảnh hưởng kế hoạch.",
+                    )),
+            );
         }
         let leadership = v.leadership.as_ref().and_then(|r| match r.data() {
             MatchdayData::Leadership(r) => r.as_ref(),
@@ -497,10 +527,11 @@ impl AppView {
                 true
             }
             Tab::Opposition => {
-                panel=panel.child(div().text_sm().child(self.t("Original Realism projection for other clubs, not opponent match tactics.","Dữ liệu Realism gốc của CLB khác, không phải chiến thuật thực tế của đối thủ.")))
+                panel=panel.child(div().text_sm().child(self.t("Choose your plan and a hypothetical opponent formation. Other clubs always use original Realism values, not observed match tactics.","Chọn phương án đội nhà và sơ đồ giả định của đối thủ. CLB khác luôn dùng giá trị Realism gốc, không phải chiến thuật quan sát trong trận.")))
                     .child(div().flex().gap_2().child(div().flex_1().child(Input::new(&v.search).disabled(self.busy))).child(Button::new("opponent-search").label(self.t("Find club","Tìm CLB"))
                         .disabled(self.busy||!(2..=128).contains(&v.search.read(cx).value().trim().chars().count())||v.search.read(cx).value().chars().count()>128)
                         .on_click(cx.listener(|this,_,_,cx|this.search_opponent(cx)))))
+                    .child(div().text_sm().child(self.t("Hypothetical opponent formation","Sơ đồ giả định của đối thủ")))
                     .child(div().flex().gap_1().children([Formation::FourThreeThree,Formation::FourTwoThreeOne].into_iter().enumerate().map(|(i,f)|choice(Button::new(("opponent-formation",i)).small().label(if i==0{"4-3-3"}else{"4-2-3-1"}).disabled(self.busy||v.formation==f)
                         .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.matchday.as_mut(){v.formation=f;v.result=None;}cx.notify();})),v.formation==f))));
                 if let Some(r) = v.search_result.as_ref()
@@ -1001,20 +1032,10 @@ impl AppView {
                     "Số cầu thủ quan sát",
                     report.club.player_count.to_string()
                 );
-                panel = panel
-                    .child(self.matchday_lineup(&report.solution, cx))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t("Observed slot coverage", "Độ phủ vị trí quan sát")),
-                    );
-                for d in &report.solution.diagnostics {
-                    panel = panel.child(property(
-                        d.slot().label().into(),
-                        format!("{} / {}", d.scored_candidates(), d.eligible_candidates()),
-                        cx,
-                    ));
-                }
+                panel = panel.child(self.opposition_lineup(&report.solution, cx));
+            }
+            MatchdayData::OpponentMatchups(report) => {
+                panel = panel.child(self.opposition_comparison(v, report, cx));
             }
             MatchdayData::Briefing(report) => {
                 if let MatchdayRequest::Briefing {
