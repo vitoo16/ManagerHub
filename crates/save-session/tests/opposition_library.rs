@@ -104,6 +104,66 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
             "model":PRIORITY_MODEL,
         })
     );
+    let other = Plan {
+        formation: Formation::FourTwoThreeOne,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![player(50020)],
+    };
+    let pair = [request.plan.clone(), other.clone()];
+    assert!(session.selected().is_some());
+    let adoption = || trial.opponent_trial_adoption().unwrap();
+    assert_eq!(adoption().plan_index(), 0);
+    let mut changed = pair.clone();
+    changed[0].locked_slots.clear();
+    assert!(matches!(
+        session.adopt_opponent_trial(adoption(), changed),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut invalid_other = pair.clone();
+    invalid_other[1].excluded_player_ids.push(player(50026));
+    assert!(matches!(
+        session.adopt_opponent_trial(adoption(), invalid_other),
+        Err(SessionError::InvalidQuery)
+    ));
+    let (adopted, solved) = session
+        .adopt_opponent_trial(adoption(), pair.clone())
+        .unwrap();
+    assert_eq!(adopted[1], other);
+    assert_eq!(adopted[0].formation, pair[0].formation);
+    assert_eq!(adopted[0].excluded_player_ids, pair[0].excluded_player_ids);
+    assert_eq!(adopted[0].locked_slots.len(), 11);
+    assert_eq!(adopted[0].locked_slots["gk"], player(50000));
+    let alternative = &report.trial.as_ref().unwrap().alternative;
+    let lineup = |s: &managerhub_domain::squad::Solution| {
+        s.lineup
+            .iter()
+            .map(|a| (a.slot.id.clone(), a.player_id.clone()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(lineup(alternative), adopted[0].locked_slots);
+    assert_eq!(lineup(&solved.solutions()[0]), adopted[0].locked_slots);
+    assert_eq!(
+        lineup(&solved.solutions()[1]),
+        lineup(&session.squad(&id, pair.clone()).unwrap().solutions()[1])
+    );
+    assert!(matches!(
+        session.adopt_opponent_trial(adoption(), adopted.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut pinned_request = opp_request.clone();
+    if let MatchdayRequest::OpponentTrial { plan, .. } = &mut pinned_request {
+        *plan = adopted[0].clone();
+    }
+    assert!(
+        session
+            .matchday(&id, pinned_request)
+            .unwrap()
+            .opponent_trial_adoption()
+            .is_none()
+    );
+    assert!(!root.exists());
+    assert!(!session.has_pending_drafts());
+    assert_eq!(fs::read(&path).unwrap(), original);
     let empty = session.read_workbench(&id, &request, &root).unwrap();
     assert!(empty.records().unwrap().is_empty());
     assert!(empty.token().is_none());
@@ -125,6 +185,7 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
             },
         )
         .unwrap();
+    assert!(incomplete.opponent_trial_adoption().is_none());
     let MatchdayData::OpponentTrial(incomplete) = incomplete.data() else {
         panic!("trial expected")
     };
@@ -210,6 +271,30 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
         restore(&session, &id, &request, &saved, "missing"),
         Err(SessionError::InvalidQuery)
     ));
+    let adopted_request = WorkbenchRequest {
+        plan: adopted[0].clone(),
+        ..request.clone()
+    };
+    let prior_adopted = session
+        .read_workbench(&id, &adopted_request, &root)
+        .unwrap();
+    assert!(!prior_adopted.records().unwrap()[0].current);
+    assert!(matches!(
+        restore(&session, &id, &adopted_request, &prior_adopted, "trial-one"),
+        Err(SessionError::InvalidQuery)
+    ));
+    let restored = restore(&session, &id, &request, &saved, "trial-one").unwrap();
+    let (from_saved, _) = session
+        .adopt_opponent_trial(restored.opponent_trial_adoption().unwrap(), pair.clone())
+        .unwrap();
+    assert_eq!(from_saved, adopted);
+    assert_eq!(
+        session
+            .read_workbench(&id, &request, &root)
+            .unwrap()
+            .token(),
+        saved.token()
+    );
     let mut b = request.clone();
     b.active = MatchdayPlanKey::B;
     assert!(
@@ -287,6 +372,11 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
         .unwrap()
         .id
         .clone();
+    assert!(matches!(
+        session.adopt_opponent_trial(adoption(), pair.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let editor_trial = session.matchday(&editor, opp_request.clone()).unwrap();
     let preview = session
         .preview_draft(
             &editor,
@@ -303,6 +393,13 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
         .unwrap()
         .id
         .clone();
+    assert!(matches!(
+        session.adopt_opponent_trial(
+            editor_trial.opponent_trial_adoption().unwrap(),
+            pair.clone()
+        ),
+        Err(SessionError::StaleSelection)
+    ));
     let current = session
         .read_workbench(&staged_other, &request, &root)
         .unwrap();

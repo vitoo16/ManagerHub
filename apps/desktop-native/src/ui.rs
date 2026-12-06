@@ -509,6 +509,25 @@ impl AppView {
         .detach();
     }
 
+    fn accept_squad(
+        &mut self,
+        plans: [managerhub_domain::squad::Plan; 2],
+        result: Box<SessionSquad>,
+    ) {
+        if self.id().as_deref() != Some(result.id()) {
+            return;
+        }
+        self.planning = None;
+        self.matchday = None;
+        self.scout.visible = false;
+        self.mass = None;
+        self.draft_page = None;
+        self.clear_inspection();
+        self.squad_controls.accept_plans(plans);
+        self.squad_controls.invalidate_tactical();
+        self.squad = Some(result);
+    }
+
     fn complete(&mut self, result: Result<Response, SessionError>, cx: &mut Context<Self>) {
         self.busy = false;
         self.cancel = None;
@@ -595,6 +614,7 @@ impl AppView {
                     self.squad_controls.reset();
                 } else {
                     self.squad_controls.clear_candidates();
+                    self.squad_controls.clear_adoption_undo();
                     self.squad_controls.clear_library();
                     self.squad_controls.invalidate_tactical();
                 }
@@ -645,17 +665,23 @@ impl AppView {
                     cx,
                 );
             }
-            Ok(Response::Squad { plans, result }) => {
-                self.planning = None;
-                self.matchday = None;
-                self.scout.visible = false;
+            Ok(Response::Squad { plans, result }) => self.accept_squad(*plans, result),
+            Ok(Response::OpponentTrialAdopted {
+                index,
+                previous,
+                plans,
+                result,
+            }) => {
                 if self.id().as_deref() == Some(result.id()) {
-                    self.mass = None;
-                    self.draft_page = None;
-                    self.clear_inspection();
-                    self.squad_controls.accept_plans(*plans);
-                    self.squad_controls.invalidate_tactical();
-                    self.squad = Some(result);
+                    self.accept_squad(*plans, result);
+                    self.squad_controls.record_adoption(index, *previous);
+                    self.notice = Some(
+                        self.t(
+                            "Trial XI pinned in the working plan. No save file changed.",
+                            "Đã khóa XI thử trong phương án làm việc. Không sửa tệp save.",
+                        )
+                        .into(),
+                    );
                 }
             }
             Ok(Response::SquadLibrary(library)) => {
