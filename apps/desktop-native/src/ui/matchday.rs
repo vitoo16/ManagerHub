@@ -9,7 +9,7 @@ use gpui_kit::{
     *,
 };
 use managerhub_domain::{
-    matchday::{MAX_ABSENCES, Strategy},
+    matchday::{Contingency, MAX_ABSENCES, Strategy},
     squad::{Formation, ReserveDepth, Solution},
     tactical::Scenario,
 };
@@ -36,6 +36,7 @@ pub(super) struct MatchdayView {
     plan_index: usize,
     leadership: Option<Box<SessionMatchday>>,
     result: Option<Box<SessionMatchday>>,
+    reserve_trial: Option<Box<SessionMatchday>>,
     absent: Vec<String>,
     strategy: Strategy,
     captain: Option<String>,
@@ -71,6 +72,7 @@ impl MatchdayView {
             plan_index: active,
             leadership: None,
             result: None,
+            reserve_trial: None,
             absent: vec![],
             strategy: Strategy::PreserveSlots,
             captain: None,
@@ -89,6 +91,11 @@ impl MatchdayView {
     }
     pub(super) fn receive(&mut self, r: Box<SessionMatchday>) {
         match r.data() {
+            MatchdayData::ReserveTrial(_) => {
+                if self.tab == Tab::Reserves {
+                    self.reserve_trial = Some(r);
+                }
+            }
             MatchdayData::Leadership(_) => {
                 self.leadership = Some(r);
             }
@@ -109,6 +116,7 @@ impl MatchdayView {
         self.confirm_remove = None;
         self.leadership = None;
         self.result = None;
+        self.reserve_trial = None;
         self.absent.clear();
         self.captain = None;
         self.vice = None;
@@ -213,10 +221,46 @@ impl AppView {
             }
         };
         v.result = None;
+        v.reserve_trial = None;
         v.player = None;
         v.observations.preview = None;
         self.request_matchday(request, cx);
     }
+    fn try_decoded_reserve(&mut self, slot_id: String, reserve_id: String, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(v) = self.matchday.as_mut().filter(|v| v.tab == Tab::Reserves) else {
+            return;
+        };
+        let Some(MatchdayData::Reserves(Some(depth))) = v.result.as_ref().map(|r| r.data()) else {
+            return;
+        };
+        if !depth.rows.iter().any(|row| {
+            row.starter.slot.id == slot_id
+                && row.candidates.iter().any(|p| p.player_id == reserve_id)
+        }) {
+            return;
+        }
+        let plan = self.squad_controls.plans()[v.plan_index].clone();
+        v.reserve_trial = None;
+        self.request_matchday(
+            MatchdayRequest::ReserveTrial {
+                plan,
+                slot_id,
+                reserve_id,
+            },
+            cx,
+        );
+    }
+
+    fn close_decoded_trial(&mut self, cx: &mut Context<Self>) {
+        if let Some(v) = self.matchday.as_mut() {
+            v.reserve_trial = None;
+        }
+        cx.notify();
+    }
+
     fn search_opponent(&mut self, cx: &mut Context<Self>) {
         let Some(v) = self.matchday.as_mut() else {
             return;
@@ -236,7 +280,7 @@ impl AppView {
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Matchday & staff","Trận đấu & ban huấn luyện")))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Selected current plan and observed attributes only; no predicted fitness, injury, actual lineup or match events.","Chỉ kế hoạch hiện tại và thuộc tính quan sát; không dự báo thể lực, chấn thương, XI thực tế hay sự kiện trận đấu.")))
             .child(div().flex().flex_wrap().gap_2().children([(Tab::Contingency,self.t("Plan C","Phương án C")),(Tab::Reserves,self.t("Reserve depth","Chiều sâu dự bị")),(Tab::Opposition,self.t("Opposition","Đối thủ")),(Tab::Training,self.t("Training","Tập luyện")),(Tab::Leadership,self.t("Leadership","Lãnh đạo")),(Tab::Review,self.t("Post-match","Sau trận")),(Tab::Briefing,self.t("Staff briefing","Báo cáo ban huấn luyện"))].into_iter().enumerate().map(|(i,(tab,label))|choice(Button::new(("matchday-tab",i)).label(label).disabled(self.busy||v.tab==tab)
-                .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.matchday.as_mut(){v.tab=tab;v.result=None;v.observations.preview=None;v.library=None;v.confirm_remove=None;}cx.notify();})),v.tab==tab))));
+                .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.matchday.as_mut(){v.tab=tab;v.result=None;v.reserve_trial=None;v.observations.preview=None;v.library=None;v.confirm_remove=None;}cx.notify();})),v.tab==tab))));
         if v.tab != Tab::Opposition {
             panel = panel.child(div().flex().flex_wrap().gap_2().children((0..2).map(|i| {
                 let formation = self.squad_controls.plans()[i].formation;
@@ -565,7 +609,12 @@ impl AppView {
         panel.child(self.matchday_library_panel(v, cx))
     }
     /// Reused in imported and decoded workbenches; only bounded top-three rows.
-    pub(super) fn reserve_depth_panel(&self, report: Option<&ReserveDepth>, cx: &App) -> Div {
+    pub(super) fn reserve_depth_panel(
+        &self,
+        report: Option<&ReserveDepth>,
+        try_reserve: fn(&mut Self, String, String, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
         let mut panel = div()
             .flex()
             .flex_col()
@@ -589,7 +638,7 @@ impl AppView {
                 "Top 3 per slot · role-fit score (0–100) and observed attribute coverage (%). The same versatile reserve may appear in several lists. Unique coverage uses distinct identities across all scored options, not just the displayed names. No fitness or registration is verified.",
                 "Tối đa 3 người mỗi vị trí · điểm vai trò (0–100) và độ phủ thuộc tính quan sát (%). Một cầu thủ đa năng có thể xuất hiện nhiều nơi. Độ phủ đồng thời dựa trên danh tính khác nhau của mọi phương án có điểm, không chỉ tên hiển thị. Chưa xác minh thể lực hoặc đăng ký thi đấu."
             )));
-        for row in &r.rows {
+        for (index, row) in r.rows.iter().enumerate() {
             let mut card = div()
                 .flex()
                 .flex_col()
@@ -615,18 +664,101 @@ impl AppView {
                         .child(self.t("No scored reserve", "Chưa có dự bị đủ dữ liệu")),
                 );
             } else {
-                for candidate in &row.candidates {
-                    card = card.child(div().text_sm().child(format!(
-                        "{} · {} · {:.0}%",
-                        candidate.name,
-                        candidate.score,
-                        candidate.coverage * 100.
-                    )));
+                for (option, candidate) in row.candidates.iter().enumerate() {
+                    let slot_id = row.starter.slot.id.clone();
+                    let reserve_id = candidate.player_id.clone();
+                    card = card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().text_sm().child(format!(
+                                "{} · {} · {:.0}%",
+                                candidate.name,
+                                candidate.score,
+                                candidate.coverage * 100.
+                            )))
+                            .child(
+                                Button::new(("reserve-trial-option", index * 3 + option))
+                                    .small()
+                                    .outline()
+                                    .label(self.t("Try replacement", "Thử thay người"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        try_reserve(this, slot_id.clone(), reserve_id.clone(), cx)
+                                    })),
+                            ),
+                    );
                 }
             }
             panel = panel.child(card);
         }
         panel
+    }
+
+    pub(super) fn reserve_trial_panel(
+        &self,
+        report: Option<&Contingency>,
+        go_back: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut panel = div().flex().flex_col().gap_2().p_3()
+            .border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Direct substitute trial", "Thử thay người trực tiếp")))
+            .child(Button::new("reserve-trial-back").small().outline()
+                .label(self.t("Back to reserve options", "Về danh sách dự bị"))
+                .disabled(self.busy)
+                .on_click(cx.listener(move |this,_,_,cx| go_back(this,cx))))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                "Temporary preview only. The other ten starters are retained; Plan A/B and the original save/export are unchanged. Role-fit difference is not a match outcome forecast.",
+                "Chỉ xem trước tạm thời. Giữ nguyên 10 người còn lại; không sửa phương án A/B hay save/file xuất. Chênh lệch điểm vai trò không phải dự báo kết quả trận đấu."
+            )));
+        let Some(r) = report else {
+            return panel.child(self.matchday_incomplete(cx));
+        };
+        if let Some(out) = r.absent.first() {
+            panel = panel.child(property(
+                self.t("Outgoing starter", "Cầu thủ rời XI").into(),
+                format!("{} · {} · {}", out.slot.label(), out.name, out.role_score),
+                cx,
+            ));
+        }
+        if let Some(incoming) = r.incoming.first() {
+            panel = panel.child(property(
+                self.t("Incoming reserve", "Cầu thủ dự bị vào XI").into(),
+                format!(
+                    "{} · {} · {}",
+                    incoming.slot.label(),
+                    incoming.name,
+                    incoming.role_score
+                ),
+                cx,
+            ));
+        }
+        panel = panel
+            .child(property(
+                self.t("Changed slots", "Vị trí thay đổi").into(),
+                value(r.comparison.changed_slots),
+                cx,
+            ))
+            .child(property(
+                self.t("Mean role-fit difference", "Chênh lệch điểm vai trò TB")
+                    .into(),
+                delta(r.comparison.role_fit_delta),
+                cx,
+            ));
+        if !r.released_pins.is_empty() {
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Outgoing starter pin is released only in this temporary trial.",
+                        "Khóa cầu thủ rời XI chỉ được bỏ trong bản thử tạm thời.",
+                    )),
+            );
+        }
+        panel.child(self.matchday_lineup(&r.solution, cx))
     }
 
     fn matchday_incomplete(&self, cx: &App) -> impl IntoElement {
@@ -679,7 +811,15 @@ impl AppView {
         }
         match r.data() {
             MatchdayData::Reserves(report) => {
-                panel = panel.child(self.reserve_depth_panel(report.as_ref(), cx));
+                panel = panel.child(
+                    if let Some(MatchdayData::ReserveTrial(trial)) =
+                        v.reserve_trial.as_ref().map(|r| r.data())
+                    {
+                        self.reserve_trial_panel(trial.as_deref(), Self::close_decoded_trial, cx)
+                    } else {
+                        self.reserve_depth_panel(report.as_ref(), Self::try_decoded_reserve, cx)
+                    },
+                );
             }
             MatchdayData::Contingency(Some(report)) => {
                 info!(

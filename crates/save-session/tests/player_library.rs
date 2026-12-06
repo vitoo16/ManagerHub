@@ -321,31 +321,61 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
     let reserve_cases: Vec<Value> =
         serde_json::from_slice(&fs::read(root.join("squad-cases.json")).unwrap()).unwrap();
     let mut reserve_results = Vec::new();
+    let mut trial_results = Vec::new();
     for case in reserve_cases {
         let roster =
             player_library::open_roster(&store, case["key"].as_str().unwrap(), &token).unwrap();
         let plans: [Plan; 2] = serde_json::from_value(case["plans"].clone()).unwrap();
         for (index, plan) in plans.iter().enumerate() {
-            reserve_results.push(
-                roster
-                    .imported_reserves(
-                        &store,
-                        &token,
-                        plan,
-                        case["club"].as_str(),
-                        if index == 0 {
-                            MatchdayPlanKey::A
-                        } else {
-                            MatchdayPlanKey::B
-                        },
-                    )
-                    .unwrap(),
-            );
+            let active = if index == 0 {
+                MatchdayPlanKey::A
+            } else {
+                MatchdayPlanKey::B
+            };
+            let club = case["club"].as_str();
+            let reserves = roster
+                .imported_reserves(&store, &token, plan, club, active)
+                .unwrap();
+            if let Some(depth) = &reserves.depth {
+                for row in &depth.rows {
+                    for candidate in &row.candidates {
+                        let slot_id = &row.starter.slot.id;
+                        let reserve_id = &candidate.player_id;
+                        let result = roster
+                            .imported_reserve_trial(
+                                &store,
+                                &token,
+                                player_library::ReserveTrialRequest {
+                                    plan,
+                                    club,
+                                    active,
+                                    slot_id,
+                                    reserve_id,
+                                },
+                            )
+                            .unwrap();
+                        let report = result.report.as_ref().unwrap();
+                        assert!(report.solution.complete);
+                        assert_eq!(report.comparison.changed_slots, Some(1));
+                        assert_eq!(report.incoming.len(), 1);
+                        assert_eq!(&report.incoming[0].player_id, reserve_id);
+                        assert_eq!(&report.incoming[0].slot.id, slot_id);
+                        trial_results.push(serde_json::json!({"caseIndex":reserve_results.len(),"slotId":slot_id,"reserveId":reserve_id,"result":result}));
+                    }
+                }
+            }
+            reserve_results.push(reserves);
         }
     }
+    assert!(!trial_results.is_empty());
     fs::write(
         root.join("reserve-actual.json"),
         serde_json::to_vec(&reserve_results).unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("reserve-trial-actual.json"),
+        serde_json::to_vec(&trial_results).unwrap(),
     )
     .unwrap();
     let candidate_cases: Vec<(String, String, String, String, Option<String>)> =
@@ -539,6 +569,54 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         .candidate
         .player_id
         .clone();
+    let try_reserve =
+        |plan: &Plan, club: Option<&str>, slot_id: &str, reserve_id: &str, expected: &str| {
+            roster.imported_reserve_trial(
+                &store,
+                expected,
+                player_library::ReserveTrialRequest {
+                    plan,
+                    club,
+                    active: MatchdayPlanKey::A,
+                    slot_id,
+                    reserve_id,
+                },
+            )
+        };
+    let depth = roster
+        .imported_reserves(&store, &token, &empty, None, MatchdayPlanKey::A)
+        .unwrap()
+        .depth
+        .unwrap();
+    let row = depth
+        .rows
+        .iter()
+        .find(|row| !row.candidates.is_empty())
+        .unwrap();
+    let reserve_id = &row.candidates[0].player_id;
+    let slot_id = &row.starter.slot.id;
+    for (club, slot, candidate) in [
+        (None, slot_id.as_str(), "not-present"),
+        (None, "bad-slot", reserve_id.as_str()),
+        (None, slot_id.as_str(), row.starter.player_id.as_str()),
+        (Some("Hải Phòng"), "st", outsider.as_str()),
+        (Some("hải phòng"), slot_id.as_str(), reserve_id.as_str()),
+    ] {
+        assert!(matches!(
+            try_reserve(&empty, club, slot, candidate, &token),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let mut excluded = empty.clone();
+    excluded.excluded_player_ids.push(reserve_id.clone());
+    assert!(matches!(
+        try_reserve(&excluded, None, slot_id, reserve_id, &token),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        try_reserve(&empty, None, slot_id, reserve_id, "stale"),
+        Err(SessionError::StorageConflict)
+    ));
     let mut foreign = empty.clone();
     foreign.locked_slots.insert("st".into(), outsider.clone());
     assert!(matches!(

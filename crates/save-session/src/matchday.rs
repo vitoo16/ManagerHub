@@ -3,9 +3,12 @@ use super::{ActiveSelection, ReadMode, SelectionSession, SessionError};
 use managerhub_domain::{
     matchday::{
         Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
-        contingency_report, leadership_report,
+        contingency_report, leadership_report, reserve_trial_plan,
     },
-    squad::{Formation, Plan, ReserveDepth, ReserveDepthBuilder, Solution},
+    squad::{
+        Formation, Plan, ReserveDepth, ReserveDepthBuilder, Solution, candidate,
+        declared_positions, slots,
+    },
     training::TrainingFocus,
 };
 use managerhub_fm_save::OpponentClub;
@@ -30,6 +33,11 @@ pub enum MatchdayRequest {
     },
     Reserves {
         plan: Plan,
+    },
+    ReserveTrial {
+        plan: Plan,
+        slot_id: String,
+        reserve_id: String,
     },
     Training {
         plan: Plan,
@@ -94,6 +102,7 @@ pub enum MatchdayData {
     Contingency(Option<Box<Contingency>>),
     Leadership(Option<Leadership>),
     Reserves(Option<ReserveDepth>),
+    ReserveTrial(Option<Box<Contingency>>),
     Training(Option<TrainingFocus>),
     Review(Option<ReviewContext>),
     Briefing(super::staff_briefing::StaffBriefing),
@@ -182,6 +191,48 @@ impl ActiveSelection {
             Ok(())
         })?;
         Ok(Some(depth.finish()))
+    }
+
+    fn matchday_reserve_trial(
+        &self,
+        club: i32,
+        plan: &Plan,
+        slot_id: &str,
+        reserve_id: &str,
+    ) -> Result<Option<Box<Contingency>>, SessionError> {
+        let slot = slots(plan.formation)
+            .iter()
+            .find(|s| s.id == slot_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        let uid = self
+            .club_player_uid(club, reserve_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        let baseline = self.matchday_baseline(club, plan)?;
+        if !baseline.complete {
+            return Ok(None);
+        }
+        let (alternate, starter) = reserve_trial_plan(plan, &baseline, slot_id, reserve_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        let football = self.football(uid).ok_or(SessionError::InvalidQuery)?;
+        if candidate(
+            slot,
+            reserve_id.to_owned(),
+            "",
+            &declared_positions(&football.position_summary()),
+            |key| football.attribute(key),
+        )
+        .is_none()
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let (_, _, mut solutions) = self.evaluate_plans(Some(club), &[alternate], &[])?;
+        let solution = solutions.pop().ok_or(SessionError::InvalidQuery)?;
+        Ok(Some(Box::new(contingency_report(
+            plan,
+            &baseline,
+            &[starter],
+            solution,
+        ))))
     }
 
     fn matchday_leadership(
@@ -315,6 +366,13 @@ impl SelectionSession {
             MatchdayRequest::Reserves { plan } => {
                 MatchdayData::Reserves(active.matchday_reserves(club, plan)?)
             }
+            MatchdayRequest::ReserveTrial {
+                plan,
+                slot_id,
+                reserve_id,
+            } => MatchdayData::ReserveTrial(
+                active.matchday_reserve_trial(club, plan, slot_id, reserve_id)?,
+            ),
             MatchdayRequest::Training { plan, benchmark } => {
                 MatchdayData::Training(active.matchday_training(club, plan, *benchmark)?)
             }

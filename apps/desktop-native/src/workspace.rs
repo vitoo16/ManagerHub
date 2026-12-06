@@ -2043,6 +2043,25 @@ mod tests {
                 .all(|row| !starters.contains(row.player_id.as_str()))
         );
 
+        let reserve_id = depth.rows[0].candidates[0].player_id.clone();
+        let trial = run(MatchdayRequest::ReserveTrial {
+            plan: plan.clone(),
+            slot_id: "gk".into(),
+            reserve_id: reserve_id.clone(),
+        })
+        .unwrap();
+        assert!(
+            matches!(trial.data(), MatchdayData::ReserveTrial(Some(report)) if report.solution.complete && report.comparison.changed_slots == Some(1) && report.incoming[0].player_id == reserve_id && report.released_pins == ["gk"])
+        );
+        assert!(matches!(
+            run(MatchdayRequest::ReserveTrial {
+                plan: plan.clone(),
+                slot_id: "gk".into(),
+                reserve_id: player.clone()
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
+
         let contingency = run(MatchdayRequest::Contingency {
             plan: plan.clone(),
             absent_ids: vec![player.clone()],
@@ -3305,6 +3324,37 @@ mod tests {
                 .is_none()
         );
 
+        let trial = |club: &str, expected: &str| Action::ReserveTrial {
+            id: id.clone(),
+            expected: expected.to_owned(),
+            club: Some(club.into()),
+            active: managerhub_save_session::MatchdayPlanKey::B,
+            plan: Box::new(default_squad_plans()[0].clone()),
+            slot_id: "st".into(),
+            reserve_id: player.clone(),
+        };
+        let attempt = run(&mut workspace, trial("Away", &saved.token))
+            .unwrap()
+            .reserve_trial
+            .unwrap();
+        assert!(attempt.report.is_none());
+        assert_eq!(attempt.club.as_deref(), Some("Away"));
+        assert_eq!(attempt.active, managerhub_save_session::MatchdayPlanKey::B);
+        assert!(matches!(
+            run(&mut workspace, trial("away", &saved.token)),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(matches!(
+            run(&mut workspace, trial("Away", "stale")),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            run(&mut workspace, Action::Read)
+                .unwrap()
+                .reserve_trial
+                .is_none()
+        );
+
         let scoped = |club: &str| match squad() {
             Action::Squad {
                 id,
@@ -3533,6 +3583,10 @@ mod tests {
         ));
         assert!(matches!(
             run(&mut workspace, reserves("Away", &saved.token)),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(&mut workspace, trial("Away", &saved.token)),
             Err(SessionError::StorageConflict)
         ));
         assert!(matches!(

@@ -5,7 +5,8 @@ mod shortlist;
 mod squad_record;
 pub use import::read_export_path;
 pub use planning::{
-    ImportedReserves, ImportedSlotCandidate, ImportedSquad, ImportedSquadCandidates, RosterAnalysis,
+    ImportedReserveTrial, ImportedReserves, ImportedSlotCandidate, ImportedSquad,
+    ImportedSquadCandidates, ReserveTrialRequest, RosterAnalysis,
 };
 pub use shortlist::{
     ImportedRoleComparison, ImportedShortlistAction, ImportedShortlistRow, ImportedShortlistView,

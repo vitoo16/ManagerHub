@@ -9,6 +9,7 @@ use crate::{
     squad::retain_top_candidate,
 };
 use managerhub_domain::{
+    matchday::{Contingency, contingency_report, reserve_trial_plan},
     recruitment::{
         ClubScenario, Contribution, candidate_depth, club_scenario, contribution, slot_depth,
     },
@@ -69,6 +70,24 @@ pub struct ImportedReserves {
     pub active: crate::MatchdayPlanKey,
     pub formation: Formation,
     pub depth: Option<ReserveDepth>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedReserveTrial {
+    pub club: Option<String>,
+    pub active: crate::MatchdayPlanKey,
+    pub formation: Formation,
+    pub report: Option<Box<Contingency>>,
+}
+
+/// One requested trial bound to a single plan, scope and requested candidate.
+pub struct ReserveTrialRequest<'a> {
+    pub plan: &'a Plan,
+    pub club: Option<&'a str>,
+    pub active: crate::MatchdayPlanKey,
+    pub slot_id: &'a str,
+    pub reserve_id: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -200,6 +219,67 @@ impl OpenRoster {
             active,
             formation: plan.formation,
             depth,
+        })
+    }
+
+    pub fn imported_reserve_trial(
+        &self,
+        root: &Path,
+        expected: &str,
+        request: ReserveTrialRequest<'_>,
+    ) -> Result<ImportedReserveTrial, SessionError> {
+        let _catalogue = self.guard_planning(root, expected)?;
+        let ReserveTrialRequest {
+            plan,
+            club,
+            active,
+            slot_id,
+            reserve_id,
+        } = request;
+        self.validate_club_scope(club)?;
+        self.validate_scoped_plans(std::slice::from_ref(plan), false, club)?;
+        if !valid_id(reserve_id) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let slot = slots(plan.formation)
+            .iter()
+            .find(|s| s.id == slot_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        let reserve = self
+            .scoped_players(club)
+            .find(|p| p.id == reserve_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        let baseline = solve_plan(self.scoped_players(club), plan);
+        let report = if baseline.complete {
+            let (alternate, starter) = reserve_trial_plan(plan, &baseline, slot_id, reserve_id)
+                .ok_or(SessionError::InvalidQuery)?;
+            let positions = declared_positions(reserve.position.as_deref().unwrap_or_default());
+            if candidate(
+                slot,
+                reserve_id.to_owned(),
+                &reserve.name,
+                &positions,
+                |key| reserve.attributes.get(key).copied(),
+            )
+            .is_none()
+            {
+                return Err(SessionError::InvalidQuery);
+            }
+            let solution = solve_plan(self.scoped_players(club), &alternate);
+            Some(Box::new(contingency_report(
+                plan,
+                &baseline,
+                &[starter],
+                solution,
+            )))
+        } else {
+            None
+        };
+        Ok(ImportedReserveTrial {
+            club: club.map(str::to_owned),
+            active,
+            formation: plan.formation,
+            report,
         })
     }
 

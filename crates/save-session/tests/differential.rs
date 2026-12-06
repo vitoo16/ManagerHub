@@ -3419,6 +3419,23 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
             .iter()
             .any(|r| r["playerId"] == id(50011))
     );
+    let trial: MatchdayRequest = serde_json::from_value(
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":id(50011)}),
+    )
+    .unwrap();
+    let baseline_trial = json!(session.matchday(&realism, trial.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline_trial["solution"]["complete"], true);
+    assert_eq!(baseline_trial["comparison"]["changedSlots"], 1);
+    assert_eq!(baseline_trial["incoming"][0]["playerId"], id(50011));
+    assert_eq!(baseline_trial["absent"][0]["playerId"], id(50000));
+    assert_eq!(baseline_trial["releasedPins"], json!(["gk"]));
+    assert_eq!(
+        baseline_trial["solution"]["lineup"]
+            .as_array()
+            .unwrap()
+            .len(),
+        11
+    );
     let baseline_training =
         json!(session.matchday(&realism, training.clone()).unwrap())["data"].clone();
     let baseline_review =
@@ -3458,6 +3475,11 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!({"kind":"opponent","uid":i32::MAX,"formation":"4-3-3"}),
         json!({"kind":"leadership","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(50022)]}}),
         json!({"kind":"leadership","plan":{"formation":"4-3-3","lockedSlots":{"forged":id(50000)},"excludedPlayerIds":[]}}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":id(50000)}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":id(50022)}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":"forged"}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"forged","reserveId":id(50011)}),
+        json!({"kind":"reserve_trial","plan":{"formation":"4-3-3","lockedSlots":{"gk":id(50000)},"excludedPlayerIds":[id(50011)]},"slotId":"gk","reserveId":id(50011)}),
         json!({"kind":"contingency","plan":plan,"absentIds":[],"strategy":"preserve-slots"}),
         json!({"kind":"contingency","plan":plan,"absentIds":[id(50000),id(50000)],"strategy":"reorganize"}),
         json!({"kind":"contingency","plan":plan,"absentIds":[id(50011)],"strategy":"reorganize"}),
@@ -3530,6 +3552,10 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!(session.matchday(&editor, reserves.clone()).unwrap())["data"],
         baseline_reserves
     );
+    assert_eq!(
+        json!(session.matchday(&editor, trial.clone()).unwrap())["data"],
+        baseline_trial
+    );
     let applied = session
         .apply_draft(&editor, &preview.token)
         .unwrap()
@@ -3547,6 +3573,14 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
     );
     assert!(matches!(
         session.matchday(&editor, reserves.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    assert!(matches!(
+        session.matchday(&applied, trial.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.matchday(&editor, trial.clone()),
         Err(SessionError::StaleSelection)
     ));
     let staged_training =
@@ -3599,6 +3633,10 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!(session.matchday(&realism, reserves.clone()).unwrap())["data"],
         baseline_reserves
     );
+    assert_eq!(
+        json!(session.matchday(&realism, trial.clone()).unwrap())["data"],
+        baseline_trial
+    );
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9030))
         .unwrap()
@@ -3624,6 +3662,10 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
     assert_eq!(
         json!(session.matchday(&undone, reserves).unwrap())["data"],
         baseline_reserves
+    );
+    assert_eq!(
+        json!(session.matchday(&undone, trial).unwrap())["data"],
+        baseline_trial
     );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }

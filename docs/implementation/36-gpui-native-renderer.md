@@ -1183,3 +1183,42 @@ Installed Windows UI/accessibility/resource and real-career acceptance remain
 open; manager-selected substitute preview, verified fatigue/registration,
 opposition-aware scheduling and certified original-save writer remain pending.
 No module or migration acceptance is promoted.
+
+### D3 follow-up — GPUI direct reserve substitution trial (MH-11/17)
+
+From a scored reserve option in the native Matchday Reserve Depth or imported
+Squad A/B focused view, a VI/EN "Try replacement" action obtains a fresh
+source-bound baseline, temporarily excludes the outgoing starter, pins the
+chosen reserve to that exact slot and retains the other ten assignments.
+The shared Rust optimizer re-evaluates the XI, then the existing contingency
+comparison supplies the outgoing/incoming identities, changed-slot count,
+mean role-fit difference, any temporarily released pin, and complete XI.
+Back returns to the same depth report. Plan A/B drafts and saved records remain
+unchanged; the action is a read-only trial, not a confirmed substitution.
+
+The decoded session uses the current revision, managed-club identity and
+Realism/Editor projection. Imported planning validates catalogue token,
+exact dataset, active plan and observed club scope. Both reject unknown or
+foreign identities, starters, explicit exclusions, unscored or position-
+ineligible candidates, invalid slots, and impossible temporary constraints.
+An incomplete baseline yields no trial, not a fabricated lineup; source or
+plan transitions discard stale results. No additional roster store, file
+format, writer, dependencies, actual registration/fitness evidence, match
+events, or outcome predictions are introduced.
+
+Verification (implementation/test tree `08aa59faf97636376672561d2ea82fafef24cf3e`): two new domain tests
+cover both formations, exactly one slot, original-plan preservation, malformed
+or incompatible baselines and exclusion overflow. All 236 direct reserve
+trials for the 32 imported depth cases match independently reconstructed
+TypeScript optimized plans, complete reports and exact identities; invalid
+scope, candidate, stale catalogue and incomplete adapter paths are tested.
+Decoded Matchday tests cover revision rejection, draft preview/apply,
+Realism restoration, Undo, released pins and original SHA preservation;
+the existing 4,294-result TypeScript Matchday differential still passes.
+Seven player-library, 111 save-session unit (two opt-in ignored), three
+shortlist, one slot-depth, 16 desktop adapter tests, four reserve-depth,
+three rotation and one squad optimizer parity test pass. Strict Linux and
+Windows MSVC all-target Clippy passes. npm lint, check (475 Vitest + 153 Node tests, web build and bundle budgets) pass. Installed Windows UI/resource checks,
+verified real-career/registration/availability acceptance, broader workload
+and opponent planning, and full MH-11/17 acceptance remain open; no acceptance
+promotion or original-save writer activation.

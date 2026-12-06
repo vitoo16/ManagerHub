@@ -202,6 +202,38 @@ if (action === 'generate') {
     assert.deepEqual(normalized(actualReserves[i]), normalized(expectedReserves[i]), 'Reserve case ' + i);
   }
   console.log(actualReserves.length + ' native reserve-depth reports match browser role scoring and independent exact coverage.');
+  const actualTrials = JSON.parse(await readFile(join(root, 'reserve-trial-actual.json'), 'utf8'));
+  const expectedTrials = [];
+  for (const [caseIndex, reserveReport] of expectedReserves.entries()) {
+    const {key, plans, club} = squadCases[Math.floor(caseIndex / 2)];
+    const plan = plans[caseIndex % 2];
+    let {players} = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    if (club) players = players.filter(p => p.club === club);
+    const baseline = optimizeSquad(players, plan.formation, plan);
+    for (const row of reserveReport.depth?.rows ?? []) {
+      for (const candidate of row.candidates) {
+        const slotId = row.starter.slot.id;
+        const reserveId = candidate.playerId;
+        const alternate = {
+          formation: plan.formation,
+          lockedSlots: Object.fromEntries(baseline.lineup.map(a => [a.slot.id, a.slot.id === slotId ? reserveId : a.playerId])),
+          excludedPlayerIds: [...new Set([...plan.excludedPlayerIds, row.starter.playerId])].sort(),
+        };
+        const solution = optimizeSquad(players, plan.formation, alternate);
+        assert.equal(solution.complete, true);
+        const comparison = compareSquadScenarios(baseline, solution);
+        assert.equal(comparison.changedSlots, 1);
+        const report = {solution, comparison, absent: [row.starter],
+          incoming: solution.lineup.filter(a => a.playerId === reserveId),
+          releasedPins: Object.keys(plan.lockedSlots).filter(slot => plan.lockedSlots[slot] === row.starter.playerId).sort()};
+        expectedTrials.push({caseIndex, slotId, reserveId, result: {club: club ?? null, active: reserveReport.active, formation: plan.formation, report}});
+      }
+    }
+  }
+  assert.ok(expectedTrials.length > 0);
+  assert.deepEqual(normalized(actualTrials), normalized(expectedTrials));
+  console.log(actualTrials.length + ' native direct reserve trials match independently reconstructed browser optimizer plans.');
+
   const casesForSlot = JSON.parse(await readFile(join(root, 'candidate-cases.json'), 'utf8'));
   const candidateActual = JSON.parse(await readFile(join(root, 'candidate-actual.json'), 'utf8'));
   assert.equal(candidateActual.length, casesForSlot.length);

@@ -1,5 +1,5 @@
 //! Manual pre-match contingency and observed leadership, never match forecasts.
-use crate::squad::{Assignment, Comparison, Plan, Solution, compare};
+use crate::squad::{Assignment, Comparison, MAX_EXCLUSIONS, Plan, Solution, compare, slots};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -51,6 +51,70 @@ pub fn contingency_plan(
         locked_slots,
         excluded_player_ids: excluded.into_iter().collect(),
     })
+}
+
+/// Build a single direct-substitution trial, retaining the other ten starters.
+/// The caller must verify candidate identity, position and score coverage
+/// against the current source before evaluating this temporary plan.
+pub fn reserve_trial_plan(
+    plan: &Plan,
+    baseline: &Solution,
+    slot_id: &str,
+    reserve_id: &str,
+) -> Option<(Plan, String)> {
+    if !baseline.complete
+        || baseline.formation != plan.formation
+        || baseline.lineup.len() != 11
+        || baseline
+            .lineup
+            .iter()
+            .map(|r| &r.player_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != 11
+        || baseline
+            .lineup
+            .iter()
+            .map(|r| &r.slot.id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != 11
+        || slots(plan.formation).iter().any(|slot| {
+            !baseline.lineup.iter().any(|row| {
+                row.slot.id == slot.id
+                    && !plan.excluded_player_ids.contains(&row.player_id)
+                    && plan
+                        .locked_slots
+                        .get(&slot.id)
+                        .is_none_or(|id| id == &row.player_id)
+            })
+        })
+        || reserve_id.is_empty()
+        || baseline.lineup.iter().any(|r| r.player_id == reserve_id)
+        || plan.excluded_player_ids.iter().any(|id| id == reserve_id)
+        || plan.locked_slots.values().any(|id| id == reserve_id)
+    {
+        return None;
+    }
+    let starter = baseline
+        .lineup
+        .iter()
+        .find(|r| r.slot.id == slot_id)?
+        .player_id
+        .clone();
+    let mut alternate = contingency_plan(
+        plan,
+        baseline,
+        std::slice::from_ref(&starter),
+        Strategy::PreserveSlots,
+    )?;
+    if alternate.excluded_player_ids.len() > MAX_EXCLUSIONS {
+        return None;
+    }
+    alternate
+        .locked_slots
+        .insert(slot_id.to_owned(), reserve_id.to_owned());
+    Some((alternate, starter))
 }
 
 #[derive(Debug, Serialize)]
