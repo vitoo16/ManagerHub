@@ -207,6 +207,28 @@ impl ActiveSelection {
         plans: &[Plan],
         additions: &[Option<i32>],
         source_only: bool,
+        observe: impl FnMut(
+            i32,
+            &WorkingFootball<'_>,
+            &BTreeSet<&'static str>,
+        ) -> Result<(), SessionError>,
+    ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
+        self.evaluate_optimizers(
+            club_uid,
+            plans.iter().map(Optimizer::new).collect(),
+            additions,
+            source_only,
+            observe,
+        )
+    }
+
+    /// All solver variants consume the same indexed football projection.
+    pub(super) fn evaluate_optimizers(
+        &self,
+        club_uid: Option<i32>,
+        mut solvers: Vec<Optimizer<'_>>,
+        additions: &[Option<i32>],
+        source_only: bool,
         mut observe: impl FnMut(
             i32,
             &WorkingFootball<'_>,
@@ -225,7 +247,6 @@ impl ActiveSelection {
                 self.football(uid)
             }
         };
-        let mut solvers: Vec<_> = plans.iter().map(Optimizer::new).collect();
         for uid in self
             .index
             .edit_candidates(EntityKind::Player, String::new(), club_uid, None)

@@ -26,8 +26,8 @@ pub use artifacts::{
 mod matchday;
 mod staff_briefing;
 pub use matchday::{
-    MatchdayData, MatchdayRequest, OpponentMatchupReport, PlanKey as MatchdayPlanKey,
-    ReviewContext, SessionMatchday,
+    MatchdayData, MatchdayRequest, OpponentMatchupReport, OpponentTrialReport,
+    PlanKey as MatchdayPlanKey, ReviewContext, SessionMatchday,
 };
 mod club_planning;
 mod club_strategy;

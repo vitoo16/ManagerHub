@@ -109,6 +109,20 @@ impl MatchdayView {
                 self.search_page = 0;
                 self.opponent = None;
             }
+            MatchdayData::OpponentTrial(report) if self.tab == Tab::Opposition => {
+                self.opposition_page = 3;
+                self.matchup_lane = report
+                    .baseline
+                    .lanes
+                    .as_ref()
+                    .and_then(|lanes| {
+                        lanes
+                            .iter()
+                            .position(|lane| lane.lane == report.priority.lane)
+                    })
+                    .unwrap_or(0);
+                self.result = Some(r);
+            }
             _ => {
                 self.training_page = 0;
                 self.opposition_page = 0;
@@ -1036,6 +1050,13 @@ impl AppView {
             }
             MatchdayData::OpponentMatchups(report) => {
                 panel = panel.child(self.opposition_comparison(v, report, cx));
+            }
+            MatchdayData::OpponentTrial(report) => {
+                if v.opposition_page == 3 {
+                    panel = panel.child(self.opposition_trial(report, cx));
+                } else {
+                    panel = panel.child(self.opposition_comparison(v, &report.baseline, cx));
+                }
             }
             MatchdayData::Briefing(report) => {
                 if let MatchdayRequest::Briefing {

@@ -1315,3 +1315,60 @@ MSVC all-target Clippy and npm lint/check (475 Vitest, 153 Node, web build and
 budgets) pass. Installed Windows UI/resource acceptance, verified schedules,
 actual workload/availability and independent real-career evidence remain open;
 no full MH-11/15/17 acceptance promotion.
+
+### D3 follow-up — GPUI explicit opponent lane priority trial (MH-11/16/17)
+
+B03/B04, S07 and MH-11/16/17: choose a hypothetical opposition XI and
+managed Plan A/B, examine the seven fixed lane comparisons, explicitly
+choose one of that lane's five public attributes, and preview an alternative
+complete XI. Both initial XIs and all selected-attribute observations from
+both sides must be complete before a trial is shown. Missing data is never
+read as zero. The opponent stays the original public source projection even
+in Editor; only the managed club uses the current authorized working view.
+This is FM2013 catalogue-based planning, not a measured opponent weakness or
+a learned model of match tactics.
+
+The opt-in `hypothetical-lane-priority-v1` heuristic maximizes the sum of
+the ordinary role scores (0–100) across 11 slots plus
+`20 × (attribute − 1) / 19` for each slot in the selected own lane. This
+fixed maximum 20-point bonus is a provisional, explainable implementation
+choice, not a measured or calibrated weight. Integer-scaled costs use the
+same deterministic rectangular Hungarian solver; the ordinary optimizer
+and its score/coverage values remain unchanged. Unique players, declared
+position eligibility, >=65% role-attribute coverage, existing pins and
+exclusions remain hard constraints; target slots also require the selected
+attribute in 1–20. The attribute is validated against the canonical lane
+catalogue (no arbitrary or hidden-field objective). Non-target slots
+receive no bonus. The baseline and trial use one shared indexed club scan,
+with transient score rows and no second retained roster. The opponent
+lineup is not reoptimized for a hypothetical reaction.
+
+The VI/EN interface offers the action only for fully observed comparisons,
+then shows baseline/trial attribute means and the unchanged opponent mean,
+mean difference, ordinary role fit before/after, player/slot changes and the
+full alternative XI with scores and coverage. Return to comparison and view
+last trial reuse the current bounded report; no extra scan for navigation.
+Changing plan/opponent/formation or revision invalidates results.
+No automatic identification of a weak lane, actual medical/registration/
+schedule data, match outcome prediction, A/B edit, new saved record or save
+mutation. The trial is read-only, not a new permanent squad plan.
+
+Verification (implementation/test tree `d54ef1131560f4117d837f521b1d80ec20777114`):
+two new native domain tests covering 168 exhaustive assignment scenarios
+(7 lanes × 2 formations × 12 seeds), including multi-position tradeoffs,
+pinned/excluded/ineligible candidates, missing priority evidence, rejection
+of invalid/hidden keys and insertion-order determinism. Independent browser
+decode + TypeScript role scorer + exhaustive unique assignment oracle:
+336 trial requests (112 complete optimal, 224 unavailable), all four
+formation pairs, A/B constraints and seven lanes, alongside the previous 48
+baseline matchup oracle cases. Source-mode and revision checks include
+pending preview, applied own pace vs original opponent pace/position,
+Realism, Undo/Discard, stale/no-club requests and unchanged original SHA.
+Existing 4,294 Matchday differential results, scenario/source isolation,
+squad parity, rotation and reserve tests, 111 save-session unit tests
+(two opt-in ignored), 17 desktop adapter/model tests, strict Linux and
+Windows MSVC Clippy and npm lint/check (475 Vitest, 153 Node, web build and
+bundle budgets) pass. Windows source compilation is not installed runtime
+or DPI/accessibility acceptance. Real-career independent validation,
+calibrated/data-backed opponent/workload analysis, verified fixtures and
+availability remain open; no full MH-11/16/17 acceptance promotion.

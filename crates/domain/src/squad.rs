@@ -1,5 +1,8 @@
 //! Whole-XI constrained assignment using the same edition-specific role catalogue.
-use crate::roles::{RoleFit, baseline_role_fit};
+use crate::{
+    opposition::{PRIORITY_BONUS_MAX, Priority, ValidatedPriority, validate_priority},
+    roles::{RoleFit, baseline_role_fit},
+};
 mod depth;
 pub use depth::{ReserveDepth, ReserveDepthBuilder};
 use serde::{Deserialize, Serialize};
@@ -290,6 +293,7 @@ struct Row {
     name: String,
     scores: [u8; XI],
     coverage: [f64; XI],
+    priority_value: Option<u8>,
 }
 
 const UNKNOWN: u8 = u8::MAX;
@@ -298,6 +302,7 @@ const UNKNOWN: u8 = u8::MAX;
 /// Retain all scored columns to preserve the existing rectangular Hungarian tie behavior.
 pub struct Optimizer<'a> {
     plan: &'a Plan,
+    priority: Option<ValidatedPriority>,
     excluded: BTreeSet<&'a str>,
     rows: Vec<Row>,
     pins_present: BTreeMap<String, String>,
@@ -310,6 +315,7 @@ impl<'a> Optimizer<'a> {
     pub fn new(plan: &'a Plan) -> Self {
         Self {
             plan,
+            priority: None,
             excluded: plan
                 .excluded_player_ids
                 .iter()
@@ -330,6 +336,16 @@ impl<'a> Optimizer<'a> {
         }
     }
 
+    /// Opt-in lane objective: sum ordinary role fit plus up to 20 bonus points
+    /// per targeted slot, proportional to the selected known 1–20 attribute.
+    /// The published role score remains unmodified. Missing priority evidence
+    /// makes that edge unavailable, not a zero bonus.
+    pub fn with_priority(plan: &'a Plan, priority: &Priority) -> Option<Self> {
+        let mut optimizer = Self::new(plan);
+        optimizer.priority = Some(validate_priority(plan.formation, priority)?);
+        Some(optimizer)
+    }
+
     /// The authoritative index supplies each unique source identity exactly once.
     pub fn add(
         &mut self,
@@ -347,12 +363,23 @@ impl<'a> Optimizer<'a> {
             self.pins_present.insert(id.clone(), name.to_owned());
         }
         let formation = slots(self.plan.formation);
+        let priority_value = self
+            .priority
+            .and_then(|p| value(p.key))
+            .filter(|v| (1..=20).contains(v));
         let mut fits: [Option<RoleFit>; XI] = [None; XI];
         for (i, slot) in formation.iter().enumerate() {
             if !positions.contains(slot.position.as_str()) {
                 continue;
             }
             self.diagnostics[i].eligible_candidates += 1;
+            if self
+                .priority
+                .is_some_and(|p| p.slots.contains(&slot.id.as_str()))
+                && priority_value.is_none()
+            {
+                continue;
+            }
             let prior = (0..i).find_map(|j| {
                 (formation[j].role_id == slot.role_id)
                     .then_some(fits[j])
@@ -371,6 +398,7 @@ impl<'a> Optimizer<'a> {
                 name: name.to_owned(),
                 scores: fits.map(|fit| fit.and_then(|f| f.score).unwrap_or(UNKNOWN)),
                 coverage: fits.map(|fit| fit.map_or(0.0, |f| f.coverage)),
+                priority_value,
             });
         }
     }
@@ -441,6 +469,17 @@ impl<'a> Optimizer<'a> {
                 .ok()
                 .is_none_or(|j| self.rows[j].scores[index] == UNKNOWN)
             {
+                if self
+                    .priority
+                    .is_some_and(|p| p.slots.contains(&slot.as_str()))
+                {
+                    return failed(
+                        base,
+                        format!(
+                            "Pinned player {name} lacks position, role or selected priority attribute evidence for {slot}."
+                        ),
+                    );
+                }
                 return failed(
                     base,
                     format!(
@@ -467,6 +506,19 @@ impl<'a> Optimizer<'a> {
             }
             if row.scores[i] == UNKNOWN {
                 BLOCKED
+            } else if let Some(priority) = self.priority {
+                // Exact integer scale (19) preserves the baseline role sum.
+                // Bonus max 20 on target slots only, never part of role_score.
+                let bonus_max = i32::from(PRIORITY_BONUS_MAX);
+                let bonus = if priority.slots.contains(&slot.id.as_str()) {
+                    let Some(value) = row.priority_value else {
+                        return BLOCKED;
+                    };
+                    bonus_max * (i32::from(value) - 1)
+                } else {
+                    0
+                };
+                (100 + bonus_max) * 19 - 19 * i32::from(row.scores[i]) - bonus
             } else {
                 100 - i32::from(row.scores[i])
             }

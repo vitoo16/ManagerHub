@@ -3487,6 +3487,7 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
         .unwrap()
         .clone();
     let mut wire = Vec::new();
+    let mut trials = Vec::new();
     for case in fixture["opponentMatchupCases"].as_array().unwrap() {
         let uid = case["clubUid"].as_i64().unwrap() as i32;
         selection = session
@@ -3500,6 +3501,26 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
                 serde_json::from_value(request.clone()).unwrap(),
             )
             .unwrap();
+        for (lane, attribute) in [
+            ("own-left-attack", "pace"),
+            ("own-right-attack", "dribbling"),
+            ("own-central-attack", "heading"),
+            ("midfield", "passing"),
+            ("opponent-left-attack", "tackling"),
+            ("opponent-right-attack", "acceleration"),
+            ("opponent-central-attack", "strength"),
+        ] {
+            let mut trial_request = request.clone();
+            trial_request["kind"] = json!("opponent_trial");
+            trial_request["priority"] = json!({"lane":lane, "attribute":attribute});
+            let trial = session
+                .matchday(
+                    &selection.id,
+                    serde_json::from_value(trial_request.clone()).unwrap(),
+                )
+                .unwrap();
+            trials.push(json!({"selection":selection,"request":trial_request,"response":trial,"expected":case["expected"]}));
+        }
         wire.push(json!({"selection":selection,"request":request,"response":response,"expected":case["expected"]}));
     }
     let wire_path = fixtures
@@ -3516,6 +3537,21 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
             .unwrap()
             .success()
     );
+    let trial_path = fixtures
+        .directory
+        .path()
+        .join("opposition-trials-wire.json");
+    fs::write(&trial_path, serde_json::to_vec(&trials).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-opposition-priority.mjs")
+            .arg(&trial_path)
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
     let realism = session
         .set_context(&selection.id, ReadMode::Realism, Some(9030))
         .unwrap()
@@ -3527,6 +3563,28 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
         json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"B"}),
     )
     .unwrap();
+    let mut trial_json = json!(request);
+    trial_json["kind"] = json!("opponent_trial");
+    trial_json["priority"] = json!({"lane":"own-left-attack","attribute":"pace"});
+    let trial_request: MatchdayRequest = serde_json::from_value(trial_json.clone()).unwrap();
+    let trial_baseline =
+        json!(session.matchday(&realism, trial_request.clone()).unwrap())["data"].clone();
+    assert!(
+        trial_baseline["trial"]["alternative"]["complete"]
+            .as_bool()
+            .unwrap()
+    );
+    for key in ["currentAbility", "passing"] {
+        let mut invalid = trial_json.clone();
+        invalid["priority"]["attribute"] = json!(key);
+        assert!(matches!(
+            session.matchday(&realism, serde_json::from_value(invalid).unwrap()),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let mut invalid = trial_json.clone();
+    invalid["priority"]["lane"] = json!("unknown");
+    assert!(serde_json::from_value::<MatchdayRequest>(invalid).is_err());
     let baseline = json!(session.matchday(&realism, request.clone()).unwrap())["data"].clone();
     assert_eq!(baseline["active"], "B");
     let lane = |result: &Value| {
@@ -3608,11 +3666,41 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
         json!(session.matchday(&editor, request.clone()).unwrap())["data"],
         baseline
     );
+    assert_eq!(
+        json!(session.matchday(&editor, trial_request.clone()).unwrap())["data"],
+        trial_baseline
+    );
     let applied = session
         .apply_draft(&editor, &preview.token)
         .unwrap()
         .id
         .clone();
+    assert!(matches!(
+        session.matchday(&editor, trial_request.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let trial_staged =
+        json!(session.matchday(&applied, trial_request.clone()).unwrap())["data"].clone();
+    assert_eq!(
+        trial_staged["baseline"]["opposition"],
+        trial_baseline["baseline"]["opposition"]
+    );
+    let selected = trial_staged["trial"]["lane"]["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["key"] == "pace")
+        .unwrap();
+    assert_eq!(selected["own"], json!([1]));
+    assert_eq!(
+        selected["opponent"],
+        trial_baseline["trial"]["lane"]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == "pace")
+            .unwrap()["opponent"]
+    );
     let staged = json!(session.matchday(&applied, request.clone()).unwrap())["data"].clone();
     assert_eq!(staged["opposition"], baseline["opposition"]);
     let pace = lane(&staged);
@@ -3634,6 +3722,10 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
     assert_eq!(
         json!(session.matchday(&realism, request.clone()).unwrap())["data"],
         baseline
+    );
+    assert_eq!(
+        json!(session.matchday(&realism, trial_request.clone()).unwrap())["data"],
+        trial_baseline
     );
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9030))
@@ -3660,6 +3752,10 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
         json!(session.matchday(&cleared, request.clone()).unwrap())["data"],
         baseline
     );
+    assert_eq!(
+        json!(session.matchday(&cleared, trial_request.clone()).unwrap())["data"],
+        trial_baseline
+    );
     let all = session
         .set_context(&cleared, ReadMode::Realism, None)
         .unwrap()
@@ -3667,6 +3763,10 @@ fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projectio
         .clone();
     assert!(matches!(
         session.matchday(&all, request),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.matchday(&all, trial_request),
         Err(SessionError::InvalidQuery)
     ));
     assert!(!session.has_pending_drafts());
