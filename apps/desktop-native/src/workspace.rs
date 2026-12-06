@@ -2121,6 +2121,21 @@ mod tests {
         assert!(
             matches!(matchups.data(),MatchdayData::OpponentMatchups(result) if result.active==MatchdayPlanKey::B && result.own.complete && result.opposition.solution.complete && result.lanes.as_ref().is_some_and(|lanes| lanes.len()==7))
         );
+        let trial = run(MatchdayRequest::OpponentTrial {
+            uid: 9029,
+            formation: plan.formation,
+            plan: plan.clone(),
+            active: MatchdayPlanKey::B,
+            priority: managerhub_domain::opposition::Priority {
+                lane: managerhub_domain::opposition::Lane::OwnLeftAttack,
+                attribute: "pace".into(),
+            },
+        })
+        .unwrap();
+        assert!(matches!(trial.data(), MatchdayData::OpponentTrial(result)
+            if result.baseline.active == MatchdayPlanKey::B
+            && result.trial.as_ref().is_some_and(|t| t.alternative.complete
+                && t.alternative.lineup.iter().any(|a| a.slot.id == "gk" && a.player_id == player))));
         let incomplete = run(MatchdayRequest::OpponentMatchups {
             uid: 9028,
             formation: plan.formation,

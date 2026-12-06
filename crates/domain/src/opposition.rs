@@ -1,9 +1,9 @@
 //! Hypothetical opposing-XI lane comparisons of observed public attributes.
 //! No marking assignments, match events, outcome scores or inferred tactics.
 use crate::squad::{Assignment, Formation, Solution, complete_unique_xi};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Lane {
     OwnLeftAttack,
@@ -64,6 +64,50 @@ const fn midfield(formation: Formation) -> &'static [&'static str] {
         Formation::FourThreeThree => &["lcm", "cm", "rcm"],
         Formation::FourTwoThreeOne => &["ldm", "rdm", "am"],
     }
+}
+
+type Groups = (
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+);
+
+fn groups(lane: Lane, own: Formation, opponent: Formation) -> Groups {
+    match lane {
+        Lane::OwnLeftAttack => (&["lw"], &["rb"], FLANK),
+        Lane::OwnRightAttack => (&["rw"], &["lb"], FLANK),
+        Lane::OwnCentralAttack => (&["st"], &["lcb", "rcb"], CENTRAL),
+        Lane::Midfield => (midfield(own), midfield(opponent), MIDDLE),
+        Lane::OpponentLeftAttack => (&["rb"], &["lw"], FLANK),
+        Lane::OpponentRightAttack => (&["lb"], &["rw"], FLANK),
+        Lane::OpponentCentralAttack => (&["lcb", "rcb"], &["st"], CENTRAL),
+    }
+}
+
+/// A manager-selected public attribute in one fixed hypothetical lane.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Priority {
+    pub lane: Lane,
+    pub attribute: String,
+}
+
+pub const PRIORITY_BONUS_MAX: u8 = 20;
+
+/// Private validated objective, constructed only against the canonical lane catalogue.
+#[derive(Clone, Copy)]
+pub(crate) struct ValidatedPriority {
+    pub(crate) slots: &'static [&'static str],
+    pub(crate) key: &'static str,
+}
+
+pub(crate) fn validate_priority(
+    formation: Formation,
+    priority: &Priority,
+) -> Option<ValidatedPriority> {
+    let (slots, _, keys) = groups(priority.lane, formation, formation);
+    let key = keys.iter().copied().find(|k| *k == priority.attribute)?;
+    Some(ValidatedPriority { slots, key })
 }
 
 fn observed_mean(values: &[Option<u8>]) -> Option<f64> {
@@ -142,34 +186,19 @@ pub fn compare_lineups(
     {
         return None;
     }
-    type Hypothesis = (
-        Lane,
-        &'static [&'static str],
-        &'static [&'static str],
-        &'static [&'static str],
-    );
-    let hypotheses: [Hypothesis; 7] = [
-        (Lane::OwnLeftAttack, &["lw"], &["rb"], FLANK),
-        (Lane::OwnRightAttack, &["rw"], &["lb"], FLANK),
-        (Lane::OwnCentralAttack, &["st"], &["lcb", "rcb"], CENTRAL),
-        (
-            Lane::Midfield,
-            midfield(own.formation),
-            midfield(opponent.formation),
-            MIDDLE,
-        ),
-        (Lane::OpponentLeftAttack, &["rb"], &["lw"], FLANK),
-        (Lane::OpponentRightAttack, &["lb"], &["rw"], FLANK),
-        (
-            Lane::OpponentCentralAttack,
-            &["lcb", "rcb"],
-            &["st"],
-            CENTRAL,
-        ),
+    const LANES: [Lane; 7] = [
+        Lane::OwnLeftAttack,
+        Lane::OwnRightAttack,
+        Lane::OwnCentralAttack,
+        Lane::Midfield,
+        Lane::OpponentLeftAttack,
+        Lane::OpponentRightAttack,
+        Lane::OpponentCentralAttack,
     ];
-    hypotheses
+    LANES
         .into_iter()
-        .map(|(lane, a, b, keys)| {
+        .map(|lane| {
+            let (a, b, keys) = groups(lane, own.formation, opponent.formation);
             compare_lane(
                 lane,
                 (own, opponent),

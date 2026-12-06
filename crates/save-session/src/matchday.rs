@@ -5,10 +5,10 @@ use managerhub_domain::{
         Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
         contingency_report, leadership_report, reserve_trial_plan,
     },
-    opposition::{LaneMatchup, compare_lineups},
+    opposition::{LaneMatchup, PRIORITY_BONUS_MAX, Priority, compare_lineups},
     squad::{
-        Formation, Plan, ReserveDepth, ReserveDepthBuilder, Solution, candidate,
-        declared_positions, slots,
+        Comparison, Formation, Optimizer, Plan, ReserveDepth, ReserveDepthBuilder, Solution,
+        candidate, compare, declared_positions, slots,
     },
     training::TrainingFocus,
 };
@@ -66,6 +66,13 @@ pub enum MatchdayRequest {
         plan: Plan,
         active: PlanKey,
     },
+    OpponentTrial {
+        uid: i32,
+        formation: Formation,
+        plan: Plan,
+        active: PlanKey,
+        priority: Priority,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -113,6 +120,26 @@ pub struct OpponentMatchupReport {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpponentTrialResult {
+    pub alternative: Solution,
+    pub comparison: Comparison,
+    pub lane: LaneMatchup,
+}
+
+/// An explicit, temporary optimization with no changes to either saved plan.
+/// If either hypothetical XI or the selected evidence is incomplete, no trial is published.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpponentTrialReport {
+    pub baseline: OpponentMatchupReport,
+    pub priority: Priority,
+    pub max_bonus: u8,
+    pub model: &'static str,
+    pub trial: Option<OpponentTrialResult>,
+}
+
+#[derive(Debug, Serialize)]
 #[serde(untagged)]
 pub enum MatchdayData {
     Contingency(Option<Box<Contingency>>),
@@ -125,6 +152,7 @@ pub enum MatchdayData {
     OpponentSearch(Vec<OpponentClub>),
     Opponent(Box<Opposition>),
     OpponentMatchups(Box<OpponentMatchupReport>),
+    OpponentTrial(Box<OpponentTrialReport>),
 }
 
 #[derive(Debug, Serialize)]
@@ -190,8 +218,23 @@ impl ActiveSelection {
     ) -> Result<OpponentMatchupReport, SessionError> {
         let own = self.matchday_baseline(club, plan)?;
         let opposition = self.matchday_opponent(club, uid, formation)?;
-        let lanes = compare_lineups(
-            &own,
+        let lanes = self.matchday_lanes(club, &own, &opposition);
+        Ok(OpponentMatchupReport {
+            active,
+            own,
+            opposition,
+            lanes,
+        })
+    }
+
+    fn matchday_lanes(
+        &self,
+        club: i32,
+        own: &Solution,
+        opposition: &Opposition,
+    ) -> Option<Vec<LaneMatchup>> {
+        compare_lineups(
+            own,
             &opposition.solution,
             |assignment, key| {
                 let uid = self.club_player_uid(club, &assignment.player_id)?;
@@ -201,12 +244,74 @@ impl ActiveSelection {
                 let uid = self.club_player_uid(opposition.club.uid, &assignment.player_id)?;
                 self.index.public_football(uid)?.attribute(key)
             },
-        );
-        Ok(OpponentMatchupReport {
-            active,
-            own,
-            opposition,
-            lanes,
+        )
+    }
+
+    fn matchday_opponent_trial(
+        &self,
+        club: i32,
+        uid: i32,
+        formation: Formation,
+        plan: &Plan,
+        active: PlanKey,
+        priority: &Priority,
+    ) -> Result<OpponentTrialReport, SessionError> {
+        self.validate_club_plan(club, plan)?;
+        let weighted =
+            Optimizer::with_priority(plan, priority).ok_or(SessionError::InvalidQuery)?;
+        let opposition = self.matchday_opponent(club, uid, formation)?;
+        // Both objectives share the same managed-club scan and visible revision.
+        let (_, _, mut solutions) = self.evaluate_optimizers(
+            Some(club),
+            vec![Optimizer::new(plan), weighted],
+            &[],
+            false,
+            |_, _, _| Ok(()),
+        )?;
+        let alternative = solutions.pop().ok_or(SessionError::InvalidQuery)?;
+        let own = solutions.pop().ok_or(SessionError::InvalidQuery)?;
+        let lanes = self.matchday_lanes(club, &own, &opposition);
+        // Never infer weakness or make a trial against missing comparison evidence.
+        let observed = lanes.as_ref().is_some_and(|lanes| {
+            lanes.iter().any(|lane| {
+                lane.lane == priority.lane
+                    && lane
+                        .attributes
+                        .iter()
+                        .any(|a| a.key == priority.attribute && a.difference.is_some())
+            })
+        });
+        let trial = if observed {
+            // The original XI is a feasible weighted assignment because all
+            // selected values are known. Revalidate the completed alternative.
+            let lane = self
+                .matchday_lanes(club, &alternative, &opposition)
+                .and_then(|lanes| lanes.into_iter().find(|row| row.lane == priority.lane))
+                .filter(|row| {
+                    row.attributes
+                        .iter()
+                        .any(|a| a.key == priority.attribute && a.difference.is_some())
+                })
+                .ok_or(SessionError::InvalidQuery)?;
+            Some(OpponentTrialResult {
+                comparison: compare(&own, &alternative),
+                alternative,
+                lane,
+            })
+        } else {
+            None
+        };
+        Ok(OpponentTrialReport {
+            baseline: OpponentMatchupReport {
+                active,
+                own,
+                opposition,
+                lanes,
+            },
+            priority: priority.clone(),
+            max_bonus: PRIORITY_BONUS_MAX,
+            model: "hypothetical-lane-priority-v1",
+            trial,
         })
     }
 
@@ -474,6 +579,15 @@ impl SelectionSession {
                 active: key,
             } => MatchdayData::OpponentMatchups(Box::new(
                 active.matchday_opponent_matchups(club, *uid, *formation, plan, *key)?,
+            )),
+            MatchdayRequest::OpponentTrial {
+                uid,
+                formation,
+                plan,
+                active: key,
+                priority,
+            } => MatchdayData::OpponentTrial(Box::new(
+                active.matchday_opponent_trial(club, *uid, *formation, plan, *key, priority)?,
             )),
         };
         Ok(SessionMatchday {
