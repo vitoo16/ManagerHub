@@ -77,6 +77,14 @@ pub(super) struct State {
     pending: Option<Archive>,
 }
 impl State {
+    pub(super) fn digest(&self) -> Option<&str> {
+        self.digest.as_deref()
+    }
+
+    pub(super) fn token(&self) -> &str {
+        &self.token
+    }
+
     pub(super) fn new(digest: Option<String>, token: String) -> Self {
         Self {
             digest,

@@ -8,6 +8,10 @@ const { portablePlayerRecordFromValue, encodePlayerArchive } = await import('../
 const { assessSquadContribution } = await import('../../packages/domain/src/recruitment-preview.ts');
 const { assessScoutClubScenario } = await import('../../packages/domain/src/scout-club-scenario.ts');
 
+const { optimizeSquad } = await import('../../packages/domain/src/squad-optimizer.ts');
+const { makeSavedSquadPlans, restoreSavedSquadPlans } = await import('../../packages/domain/src/squad-plan-library.ts');
+const { compareSquadScenarios } = await import('../../packages/domain/src/squad-scenarios.ts');
+
 const [action, root] = process.argv.slice(2);
 const time = '2026-12-05T08:00:00.000Z';
 const positions = ['GK', 'D (L)', 'D (C)', 'D (C)', 'D (R)', 'CM/DM', 'CM/DM', 'M (C)', 'AM (L)', 'AM (R)', 'ST (C)', 'AM (C)'];
@@ -66,6 +70,24 @@ if (action === 'generate') {
     cases.push({ key, id, formation, club });
   }
   await writeFile(join(root, 'planning-cases.json'), JSON.stringify(cases));
+  const squadCases = [];
+  for (const key of ['mixed', 'limited', 'sparse']) {
+    const { players } = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    const id = name => players.find(player => player.name === name).id;
+    const plan = (formation = '4-3-3', lockedSlots = {}, excludedPlayerIds = []) =>
+      ({ formation, lockedSlots, excludedPlayerIds });
+    const pairs = [[plan(), plan()], [plan(), plan('4-2-3-1')]];
+    if (key === 'mixed') pairs.push(
+      [plan(), plan('4-3-3', { st: id('weak') }, [id('strong')])],
+      [plan('4-3-3', { st: id('strong') }), plan('4-3-3', { st: id('unknown') })],
+      [plan('4-2-3-1', { st: id('strong') }), plan('4-2-3-1', { st: id('weak') })],
+      [plan(), plan('4-3-3', { st: id('sparse') })],
+      [plan(), plan('4-3-3', { st: id('unsupported') })],
+    );
+    if (key === 'limited') pairs.push([plan(), plan('4-3-3', {}, [id('only0')])]);
+    for (const plans of pairs) squadCases.push({ key, plans });
+  }
+  await writeFile(join(root, 'squad-cases.json'), JSON.stringify(squadCases));
 } else if (action === 'verify') {
   const cases = JSON.parse(await readFile(join(root, 'planning-cases.json'), 'utf8'));
   const actual = JSON.parse(await readFile(join(root, 'planning-actual.json'), 'utf8'));
@@ -85,5 +107,24 @@ if (action === 'generate') {
       assert.equal(new Set(solution.lineup.map(row => row.playerId)).size, solution.lineup.length);
     }
   }
+  const squadCases = JSON.parse(await readFile(join(root, 'squad-cases.json'), 'utf8'));
+  const actualSquads = JSON.parse(await readFile(join(root, 'squad-actual.json'), 'utf8'));
+  assert.equal(actualSquads.length, squadCases.length);
+  for (const [i, { key, plans }] of squadCases.entries()) {
+    const { players } = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    const solutions = plans.map(plan => optimizeSquad(players, plan.formation, plan));
+    const comparison = compareSquadScenarios(...solutions);
+    assert.deepEqual(normalized(actualSquads[i]), normalized({playerCount: players.length, solutions, comparison}), JSON.stringify(squadCases[i]));
+  }
+  console.log(squadCases.length + ' constrained same-export A/B scenarios match TypeScript exactly (coverage tolerance only).');
   console.log(cases.length + ' actual Rust same-export XI and club scenarios match TypeScript, including sparse, missing and incomplete cases.');
+} else if (action === 'verify-storage') {
+  const dataset = JSON.parse(await readFile(join(root, 'mixed.dataset.json'), 'utf8'));
+  const saved = JSON.parse(await readFile(join(root, 'squad-saved.json'), 'utf8'));
+  const expected = await makeSavedSquadPlans(dataset, saved.plans, 'B', time);
+  assert.deepEqual(saved, expected);
+  assert.deepEqual(await restoreSavedSquadPlans(saved, dataset), expected);
+  const other = JSON.parse(await readFile(join(root, 'limited.dataset.json'), 'utf8'));
+  await assert.rejects(() => restoreSavedSquadPlans(saved, other), /different_player_export/);
+  console.log('Native imported A/B saved record restores with the canonical browser codec and rejects a different dataset.');
 } else throw new Error('Unknown player-planning oracle action');

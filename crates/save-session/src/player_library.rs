@@ -2,11 +2,13 @@
 mod import;
 mod planning;
 mod shortlist;
+mod squad_record;
 pub use import::read_export_path;
-pub use planning::RosterAnalysis;
+pub use planning::{ImportedSquad, RosterAnalysis};
 pub use shortlist::{
     ImportedRoleComparison, ImportedShortlistAction, ImportedShortlistRow, ImportedShortlistView,
 };
+pub use squad_record::{ImportedSquadStorage, ImportedSquadStorageAction};
 
 use crate::{
     SessionError,

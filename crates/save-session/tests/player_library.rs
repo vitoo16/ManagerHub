@@ -297,8 +297,59 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         serde_json::to_vec(&actual).unwrap(),
     )
     .unwrap();
+    use managerhub_domain::squad::Plan;
+    use managerhub_save_session::SessionError;
+    let cases: Vec<Value> =
+        serde_json::from_slice(&fs::read(root.join("squad-cases.json")).unwrap()).unwrap();
+    let mut actual = Vec::new();
+    for case in cases {
+        let roster =
+            player_library::open_roster(&store, case["key"].as_str().unwrap(), &token).unwrap();
+        let plans: [Plan; 2] = serde_json::from_value(case["plans"].clone()).unwrap();
+        actual.push(
+            roster
+                .evaluate_imported_squad(&store, &token, &plans)
+                .unwrap(),
+        );
+    }
+    fs::write(
+        root.join("squad-actual.json"),
+        serde_json::to_vec(&actual).unwrap(),
+    )
+    .unwrap();
     run("verify");
     let roster = player_library::open_roster(&store, "mixed", &token).unwrap();
+    let empty = Plan {
+        formation: Formation::FourThreeThree,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![],
+    };
+    let evaluate = |plan| roster.evaluate_imported_squad(&store, &token, &[empty.clone(), plan]);
+    let baseline = evaluate(empty.clone()).unwrap();
+    let id = baseline.solutions[0].lineup[0].player_id.clone();
+    let mut invalid = empty.clone();
+    invalid
+        .locked_slots
+        .insert("invalid-slot".into(), id.clone());
+    assert!(matches!(evaluate(invalid), Err(SessionError::InvalidQuery)));
+    let mut invalid = empty.clone();
+    invalid.excluded_player_ids = vec![id.clone(), id.clone()];
+    assert!(matches!(evaluate(invalid), Err(SessionError::InvalidQuery)));
+    let mut invalid = empty.clone();
+    invalid.excluded_player_ids = vec!["not-present".into()];
+    assert!(matches!(evaluate(invalid), Err(SessionError::InvalidQuery)));
+    let mut invalid = empty.clone();
+    invalid.locked_slots.insert("gk".into(), id.clone());
+    invalid.locked_slots.insert("st".into(), id.clone());
+    assert!(matches!(evaluate(invalid), Err(SessionError::InvalidQuery)));
+    let mut invalid = empty.clone();
+    invalid.locked_slots.insert("gk".into(), id.clone());
+    invalid.excluded_player_ids.push(id);
+    assert!(matches!(evaluate(invalid), Err(SessionError::InvalidQuery)));
+    assert!(matches!(
+        roster.evaluate_imported_squad(&store, "stale", &[empty.clone(), empty]),
+        Err(SessionError::StorageConflict)
+    ));
     assert!(
         roster
             .analyze_planning("", Formation::FourThreeThree, None)
@@ -313,6 +364,147 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
             )
             .is_err()
     );
+    use managerhub_save_session::{
+        MatchdayPlanKey, SquadPlanInput, player_library::ImportedSquadStorageAction as A,
+    };
+    let artifacts = root.join("artifacts");
+    let storage = |action| roster.imported_squad_storage(&store, &artifacts, &token, action);
+    let first = storage(A::Read).unwrap();
+    assert!(first.can_persist && !first.storage_blocked && first.saved.is_none());
+    let base = Plan {
+        formation: Formation::FourThreeThree,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![],
+    };
+    let mut constrained = base.clone();
+    let a = &baseline.solutions[0].lineup[0];
+    constrained
+        .locked_slots
+        .insert(a.slot.id.clone(), a.player_id.clone());
+    constrained
+        .excluded_player_ids
+        .push(baseline.solutions[0].lineup[1].player_id.clone());
+    let plans = [base.clone(), constrained.clone()];
+    let input = |plans| {
+        Box::new(SquadPlanInput {
+            plans,
+            active: MatchdayPlanKey::B,
+            saved_at: "2026-12-05T08:00:00.000Z".into(),
+        })
+    };
+    let mut invalid = base.clone();
+    invalid
+        .locked_slots
+        .insert("st".into(), a.player_id.clone());
+    assert!(matches!(
+        storage(A::Save {
+            input: input([base.clone(), invalid]),
+            expected: None
+        }),
+        Err(SessionError::InvalidQuery)
+    ));
+    let saved = storage(A::Save {
+        input: input(plans.clone()),
+        expected: None,
+    })
+    .unwrap()
+    .saved
+    .unwrap();
+    assert_eq!(saved.plans, plans);
+    assert_eq!(saved.active, MatchdayPlanKey::B);
+    fs::write(root.join("squad-saved.json"), &saved.raw).unwrap();
+    run("verify-storage");
+    let raw = saved.raw.clone();
+    let fresh = player_library::open_roster(&store, "mixed", &token).unwrap();
+    let read = fresh
+        .imported_squad_storage(&store, &artifacts, &token, A::Read)
+        .unwrap();
+    assert_eq!(read.saved.unwrap().raw, raw);
+    assert!(read.restored_names.is_none());
+    let restored = fresh
+        .imported_squad_storage(
+            &store,
+            &artifacts,
+            &token,
+            A::Restore {
+                expected: raw.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(restored.saved.unwrap().plans, plans);
+    assert_eq!(
+        restored.restored_names.unwrap().get(&a.player_id),
+        Some(&a.name)
+    );
+    let other = player_library::open_roster(&store, "limited", &token).unwrap();
+    assert!(
+        other
+            .imported_squad_storage(&store, &artifacts, &token, A::Read)
+            .unwrap()
+            .saved
+            .is_none()
+    );
+    assert!(matches!(
+        storage(A::Save {
+            input: input(plans.clone()),
+            expected: None
+        }),
+        Err(SessionError::StorageConflict)
+    ));
+    let updated = storage(A::Save {
+        input: input([base.clone(), base]),
+        expected: Some(raw.clone()),
+    })
+    .unwrap()
+    .saved
+    .unwrap();
+    assert_ne!(updated.raw, raw);
+    assert!(matches!(
+        storage(A::Restore {
+            expected: raw.clone()
+        }),
+        Err(SessionError::StorageConflict)
+    ));
+    assert!(matches!(
+        storage(A::Forget { expected: raw }),
+        Err(SessionError::StorageConflict)
+    ));
+    let saved_path = fs::read_dir(&artifacts)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("squad-export-")
+        })
+        .unwrap();
+    fs::write(&saved_path, "corrupt").unwrap();
+    assert!(storage(A::Read).unwrap().storage_blocked);
+    assert!(
+        storage(A::Forget {
+            expected: updated.raw.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        storage(A::Save {
+            input: input(plans),
+            expected: Some(updated.raw.clone())
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(&saved_path).unwrap(), "corrupt");
+    fs::write(&saved_path, &updated.raw).unwrap();
+    assert!(
+        storage(A::Forget {
+            expected: updated.raw
+        })
+        .unwrap()
+        .saved
+        .is_none()
+    );
+    assert!(!saved_path.exists());
     for key in ["mixed", "limited", "sparse"] {
         assert_eq!(
             player_library::export_archive(&store, key, &token).unwrap(),
@@ -383,6 +575,62 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
         );
     }
     assert!(serde_json::to_vec(&result).unwrap().len() < 16 * 1024);
+    use managerhub_domain::squad::Plan;
+    let empty = Plan {
+        formation: Formation::FourThreeThree,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![],
+    };
+    let mut constrained = empty.clone();
+    constrained.excluded_player_ids.push(player.clone());
+    let a = result.before.as_ref().unwrap().lineup.first().unwrap();
+    constrained
+        .locked_slots
+        .insert(a.slot.id.clone(), a.player_id.clone());
+    let squad = roster
+        .evaluate_imported_squad(&store, &snapshot.token, &[empty, constrained])
+        .unwrap();
+    assert_eq!(squad.player_count, 20_000);
+    assert!(
+        squad
+            .solutions
+            .iter()
+            .all(|s| s.complete && s.lineup.len() == 11)
+    );
+    assert_eq!(squad.solutions[1].lineup[0].player_id, a.player_id);
+    assert!(
+        squad.solutions[1]
+            .lineup
+            .iter()
+            .all(|a| a.player_id != *player)
+    );
+    assert!(serde_json::to_vec(&squad).unwrap().len() < 16 * 1024);
+    let mut huge = Plan {
+        formation: Formation::FourThreeThree,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![],
+    };
+    for offset in (0..20_000).step_by(50) {
+        huge.excluded_player_ids.extend(
+            roster
+                .page("", offset)
+                .unwrap()
+                .rows
+                .into_iter()
+                .map(|p| p.id),
+        );
+    }
+    let all_excluded = roster
+        .evaluate_imported_squad(&store, &snapshot.token, &[huge.clone(), huge])
+        .unwrap();
+    assert!(
+        all_excluded
+            .solutions
+            .iter()
+            .all(|s| !s.complete && s.lineup.is_empty())
+    );
+    assert!(serde_json::to_vec(&all_excluded).unwrap().len() < 16 * 1024);
+
     use managerhub_save_session::player_library::ImportedShortlistAction as A;
     let artifacts = root.join("artifacts");
     roster

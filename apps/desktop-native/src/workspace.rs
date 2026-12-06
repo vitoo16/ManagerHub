@@ -3238,6 +3238,36 @@ mod tests {
             club: None,
         };
         assert!(run(&mut workspace, request()).unwrap().analysis.is_some());
+        let squad = || Action::Squad {
+            id: id.clone(),
+            expected: saved.token.clone(),
+            plans: Box::new(std::array::from_fn(|_| managerhub_domain::squad::Plan {
+                formation: Formation::FourThreeThree,
+                locked_slots: Default::default(),
+                excluded_player_ids: vec![],
+            })),
+        };
+        let result = run(&mut workspace, squad()).unwrap().squad.unwrap();
+        assert_eq!(result.player_count, 1);
+        assert!(
+            result
+                .solutions
+                .iter()
+                .all(|s| !s.complete && s.lineup.is_empty())
+        );
+        assert!(run(&mut workspace, Action::Read).unwrap().squad.is_none());
+        use managerhub_save_session::player_library::ImportedSquadStorageAction as Store;
+        let squad_store = || Action::SquadStorage {
+            id: id.clone(),
+            expected: saved.token.clone(),
+            action: Store::Read,
+        };
+        let storage = run(&mut workspace, squad_store())
+            .unwrap()
+            .squad_storage
+            .unwrap();
+        assert!(storage.can_persist && storage.saved.is_none() && !storage.storage_blocked);
+
         use managerhub_save_session::player_library::ImportedShortlistAction as Scout;
         let shortlist = |action| Action::Shortlist {
             id: id.clone(),
@@ -3287,6 +3317,14 @@ mod tests {
         .unwrap();
         assert!(matches!(
             run(&mut workspace, request()),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(&mut workspace, squad()),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(&mut workspace, squad_store()),
             Err(SessionError::StorageConflict)
         ));
         assert!(matches!(
