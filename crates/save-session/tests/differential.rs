@@ -3407,6 +3407,18 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         serde_json::from_value(json!({"kind":"training","plan":plan,"benchmark":20})).unwrap();
     let review: MatchdayRequest =
         serde_json::from_value(json!({"kind":"review","plan":plan,"active":"B"})).unwrap();
+    let reserves: MatchdayRequest =
+        serde_json::from_value(json!({"kind":"reserves","plan":plan})).unwrap();
+    let baseline_reserves =
+        json!(session.matchday(&realism, reserves.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline_reserves["rows"].as_array().unwrap().len(), 11);
+    assert!(
+        baseline_reserves["rows"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["playerId"] == id(50011))
+    );
     let baseline_training =
         json!(session.matchday(&realism, training.clone()).unwrap())["data"].clone();
     let baseline_review =
@@ -3457,6 +3469,7 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
             Err(SessionError::InvalidQuery)
         ));
     }
+    assert!(matches!(session.matchday(&realism, serde_json::from_value(json!({"kind":"reserves","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(50022)]}})).unwrap()), Err(SessionError::InvalidQuery)));
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9030))
         .unwrap()
@@ -3476,6 +3489,18 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
                     kind: DraftEntity::Player,
                     uid: 50000,
                     field: "attributes.leadership".into(),
+                    value: DraftValue::Number(20),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50011,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50011,
+                    field: "positions.DL".into(),
                     value: DraftValue::Number(20),
                 },
                 DraftInput {
@@ -3501,11 +3526,29 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!(session.matchday(&editor, training.clone()).unwrap())["data"],
         baseline_training
     );
+    assert_eq!(
+        json!(session.matchday(&editor, reserves.clone()).unwrap())["data"],
+        baseline_reserves
+    );
     let applied = session
         .apply_draft(&editor, &preview.token)
         .unwrap()
         .id
         .clone();
+    let staged_reserves =
+        json!(session.matchday(&applied, reserves.clone()).unwrap())["data"].clone();
+    assert_ne!(staged_reserves, baseline_reserves);
+    assert!(
+        !staged_reserves["rows"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["playerId"] == id(50011))
+    );
+    assert!(matches!(
+        session.matchday(&editor, reserves.clone()),
+        Err(SessionError::StaleSelection)
+    ));
     let staged_training =
         json!(session.matchday(&applied, training.clone()).unwrap())["data"].clone();
     assert_ne!(staged_training, baseline_training);
@@ -3552,6 +3595,10 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!(session.matchday(&realism, training.clone()).unwrap())["data"],
         baseline_training
     );
+    assert_eq!(
+        json!(session.matchday(&realism, reserves.clone()).unwrap())["data"],
+        baseline_reserves
+    );
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9030))
         .unwrap()
@@ -3573,6 +3620,10 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
     assert_eq!(
         json!(session.matchday(&undone, review).unwrap())["data"],
         baseline_review
+    );
+    assert_eq!(
+        json!(session.matchday(&undone, reserves).unwrap())["data"],
+        baseline_reserves
     );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }
