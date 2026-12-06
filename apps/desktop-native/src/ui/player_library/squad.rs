@@ -15,8 +15,8 @@ use managerhub_domain::squad::{
 use managerhub_save_session::{
     MatchdayPlanKey,
     player_library::{
-        ImportedReserves, ImportedSquad, ImportedSquadCandidates, ImportedSquadStorage,
-        ImportedSquadStorageAction as StorageAction,
+        ImportedReserveTrial, ImportedReserves, ImportedSquad, ImportedSquadCandidates,
+        ImportedSquadStorage, ImportedSquadStorageAction as StorageAction,
     },
 };
 use std::collections::HashSet;
@@ -32,6 +32,7 @@ pub(super) struct Controls {
     pub(super) visible: bool,
     pub(super) result: Option<ImportedSquad>,
     reserves: Option<ImportedReserves>,
+    reserve_trial: Option<ImportedReserveTrial>,
     pub(super) confirm_forget: bool,
     storage: Option<ImportedSquadStorage>,
     candidates: Option<ImportedSquadCandidates>,
@@ -53,6 +54,7 @@ impl Controls {
         self.clear_candidates();
         self.result = None;
         self.reserves = None;
+        self.reserve_trial = None;
         self.invalidate_review();
     }
     pub(super) fn accept_reserves(&mut self, result: ImportedReserves) {
@@ -61,6 +63,16 @@ impl Controls {
             && result.formation == self.scopes.drafts.plans[self.scopes.drafts.active].formation
         {
             self.reserves = Some(result);
+            self.reserve_trial = None;
+        }
+    }
+    pub(super) fn accept_reserve_trial(&mut self, result: ImportedReserveTrial) {
+        if self.reserves.is_some()
+            && result.club == self.scopes.club
+            && result.active == self.active_key()
+            && result.formation == self.scopes.drafts.plans[self.scopes.drafts.active].formation
+        {
+            self.reserve_trial = Some(result);
         }
     }
     pub(super) fn accept_result(&mut self, result: ImportedSquad) {
@@ -116,6 +128,7 @@ impl Controls {
             self.offset = 0;
             self.result = None;
             self.reserves = None;
+            self.reserve_trial = None;
         }
         self.storage = Some(storage);
         self.confirm_forget = false;
@@ -134,6 +147,7 @@ impl Controls {
             .min(plan.excluded_player_ids.len().saturating_sub(1) / PAGE * PAGE);
         self.result = None;
         self.reserves = None;
+        self.reserve_trial = None;
         self.invalidate_review();
     }
 
@@ -231,8 +245,57 @@ impl AppView {
             plan: Box::new(state.scopes.drafts.plans[state.scopes.drafts.active].clone()),
         };
         self.player_library.squad.reserves = None;
+        self.player_library.squad.reserve_trial = None;
         self.player_library.squad.invalidate_review();
         self.player_library_action(action, cx);
+    }
+
+    fn try_imported_reserve(
+        &mut self,
+        slot_id: String,
+        reserve_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some((page, snapshot)) = self
+            .player_library
+            .view
+            .as_ref()
+            .and_then(|v| v.page.as_ref().zip(v.snapshot.as_ref()))
+        else {
+            return;
+        };
+        let state = &self.player_library.squad;
+        if !state
+            .reserves
+            .as_ref()
+            .and_then(|r| r.depth.as_ref())
+            .is_some_and(|depth| {
+                depth.rows.iter().any(|row| {
+                    row.starter.slot.id == slot_id
+                        && row.candidates.iter().any(|p| p.player_id == reserve_id)
+                })
+            })
+        {
+            return;
+        }
+        let action = Action::ReserveTrial {
+            id: page.summary.id.clone(),
+            expected: snapshot.token.clone(),
+            club: state.scopes.club.clone(),
+            active: state.active_key(),
+            plan: Box::new(state.scopes.drafts.plans[state.scopes.drafts.active].clone()),
+            slot_id,
+            reserve_id,
+        };
+        self.player_library.squad.reserve_trial = None;
+        self.player_library_action(action, cx);
+    }
+    fn close_imported_trial(&mut self, cx: &mut Context<Self>) {
+        self.player_library.squad.reserve_trial = None;
+        cx.notify();
     }
 
     fn rotate_imported_squad(&mut self, cx: &mut Context<Self>) {
@@ -306,6 +369,7 @@ impl AppView {
                                 .disabled(self.busy)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.player_library.squad.reserves = None;
+                                    this.player_library.squad.reserve_trial = None;
                                     cx.notify();
                                 })),
                         )
@@ -320,7 +384,19 @@ impl AppView {
                                 )),
                         ),
                 )
-                .child(self.reserve_depth_panel(reserves.depth.as_ref(), cx));
+                .child(if let Some(trial) = &state.reserve_trial {
+                    self.reserve_trial_panel(
+                        trial.report.as_deref(),
+                        Self::close_imported_trial,
+                        cx,
+                    )
+                } else {
+                    self.reserve_depth_panel(
+                        reserves.depth.as_ref(),
+                        Self::try_imported_reserve,
+                        cx,
+                    )
+                });
         }
         let plan = &state.scopes.drafts.plans[state.scopes.drafts.active];
         let detail = view.detail.as_ref();
@@ -390,6 +466,7 @@ impl AppView {
                             let state = &mut this.player_library.squad;
                             state.scopes.drafts.active = index;
                             state.reserves = None;
+                            state.reserve_trial = None;
                             state.slot = None;
                             state.clear_candidates();
                             state.show_candidates = false;
