@@ -1267,3 +1267,51 @@ four-crate and Windows MSVC all-target Clippy; npm lint/check (475 Vitest,
 Windows UI/resource acceptance, independent real-career evidence, observed
 opponent tactics/fixtures/availability, and opponent-weighted XI optimization
 remain open. No MH-11/16/17 acceptance promotion.
+
+### D3 follow-up — GPUI selective rest and two-plan start overlap (MH-11/15/17)
+
+B04/B07/B08: choose a group of one to eleven actual starters in the current
+source-bound XI A, add only those not already excluded to B, and re-evaluate
+through the existing full-XI optimizer. B's formation, unrelated exclusions
+and compatible pins remain unchanged; a selected pinned player is blocked
+until explicitly unpinned. Empty, duplicate, forged and non-starter
+selections, malformed/incomplete XI A and exclusion overflow fail closed.
+The previous full-XI rest action delegates to this same rule. Canonical
+complete unique-XI validation is shared with direct reserve trials and
+opposition comparisons.
+
+A separate identity-overlap report for two complete A/B XIs, including two
+different formations, counts starters in both, A only, B only, and all distinct
+selected players. This describes two hypothetical planned starts, never
+actual appearances, minutes, fixture congestion, medical/fitness/registration
+availability or a forecast. When either XI is incomplete, the overlap report
+is absent. Role-fit comparisons retain their existing same-formation
+restriction. No schedule, condition or workload is imputed.
+
+The shared VI/EN GPUI rotation panel provides a compact overlap summary and
+a collapsible bounded 11-player selection list. It marks B starters, pinned
+and previously excluded identities; manual rest of a group and full-XI rest
+both use the same constraint action. Decoded sessions use current selection
+revision, and imported plans use exact current dataset/catalogue/club scope.
+Selection-only UI state is discarded when results are replaced, and closing
+the list clears selections. No roster copy, plan-record format change,
+external dependency, paid CI or save-file mutation.
+
+Verification (implementation/test tree `7f158d8420c6318962f6bea443c62cf290c37f75`):
+six rotation tests (three new: selective rest, pin/exclusion preservation
+and rejection, identity overlap across formations including incomplete cases),
+one new platform-neutral desktop selection-state test, actual synthetic decoded
+selective rest on two formations, displayed source pin and original SHA
+preservation, stale revision and cross-club validation. Existing raw optimizer
+semantics retain an incomplete XI for impossible foreign pins; saved-plan
+membership validation rejects foreign references. Actual imported whole-export
+and exact-club tests cover selective and full-XI rest, including insufficient
+depth and unchanged A. Existing reserve trial/depth/squad parity/opposition
+tests, 48 opposition oracle cases, three decoded squad/library membership
+differential tests, 4,294 existing Matchday wire/oracle results, 17 desktop
+adapter/model tests, 111 save-session units (two opt-in ignored), seven player
+library, three shortlist and one slot-depth tests, strict Linux and Windows
+MSVC all-target Clippy and npm lint/check (475 Vitest, 153 Node, web build and
+budgets) pass. Installed Windows UI/resource acceptance, verified schedules,
+actual workload/availability and independent real-career evidence remain open;
+no full MH-11/15/17 acceptance promotion.

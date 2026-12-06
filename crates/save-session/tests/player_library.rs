@@ -485,7 +485,9 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
     let baseline = evaluate(empty.clone()).unwrap();
     // Generate the explicit rotation from the actual source-bound plan result;
     // all subsequent evaluation still goes through the canonical native solver.
-    use managerhub_domain::squad::rotation_exclusions;
+    use managerhub_domain::squad::{
+        rotation_exclusions, rotation_selected_exclusions, rotation_usage,
+    };
     let mut rotation = empty.clone();
     rotation.excluded_player_ids.extend(
         rotation_exclusions(&baseline.solutions[0], &rotation)
@@ -505,6 +507,62 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
             Some("Hải Phòng"),
         )
         .unwrap();
+    // Selective rest uses the exact same source/club as the displayed XI.
+    let chosen: Vec<_> = baseline.solutions[0].lineup[..3]
+        .iter()
+        .map(|a| a.player_id.clone())
+        .collect();
+    let mut selective = empty.clone();
+    let pin = &baseline.solutions[0].lineup[3];
+    selective
+        .locked_slots
+        .insert(pin.slot.id.clone(), pin.player_id.clone());
+    selective.excluded_player_ids.push(chosen[0].clone());
+    selective.excluded_player_ids.extend(
+        rotation_selected_exclusions(&baseline.solutions[0], &selective, &chosen)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.player_id.clone()),
+    );
+    let selected = evaluate(selective.clone()).unwrap();
+    assert!(selected.solutions[0].complete && selected.solutions[1].complete);
+    assert!(
+        selected.solutions[1]
+            .lineup
+            .iter()
+            .all(|a| !chosen.contains(&a.player_id))
+    );
+    assert!(
+        selected.solutions[1]
+            .lineup
+            .iter()
+            .any(|a| a.slot.id == pin.slot.id && a.player_id == pin.player_id)
+    );
+    assert!(
+        rotation_usage(&selected.solutions[0], &selected.solutions[1])
+            .unwrap()
+            .two_starts
+            .len()
+            <= 8
+    );
+    let mut selected_group = empty.clone();
+    let rest = vec![group.solutions[0].lineup[0].player_id.clone()];
+    selected_group.excluded_player_ids.extend(
+        rotation_selected_exclusions(&group.solutions[0], &selected_group, &rest)
+            .unwrap()
+            .into_iter()
+            .map(|a| a.player_id.clone()),
+    );
+    let group_trial = roster
+        .evaluate_imported_squad(
+            &store,
+            &token,
+            &[empty.clone(), selected_group],
+            Some("Hải Phòng"),
+        )
+        .unwrap();
+    assert!(group_trial.solutions[0].complete && !group_trial.solutions[1].complete);
+    assert!(rotation_usage(&group_trial.solutions[0], &group_trial.solutions[1]).is_none());
     let mut club_rotation = empty.clone();
     club_rotation.excluded_player_ids.extend(
         rotation_exclusions(&group.solutions[0], &club_rotation)

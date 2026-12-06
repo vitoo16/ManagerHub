@@ -1,8 +1,7 @@
 //! Hypothetical opposing-XI lane comparisons of observed public attributes.
 //! No marking assignments, match events, outcome scores or inferred tactics.
-use crate::squad::{Assignment, Formation, Solution, slots};
+use crate::squad::{Assignment, Formation, Solution, complete_unique_xi};
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -65,22 +64,6 @@ const fn midfield(formation: Formation) -> &'static [&'static str] {
         Formation::FourThreeThree => &["lcm", "cm", "rcm"],
         Formation::FourTwoThreeOne => &["ldm", "rdm", "am"],
     }
-}
-
-fn complete(solution: &Solution) -> bool {
-    solution.complete
-        && solution.lineup.len() == 11
-        && solution
-            .lineup
-            .iter()
-            .map(|a| &a.player_id)
-            .collect::<BTreeSet<_>>()
-            .len()
-            == 11
-        && solution.lineup.iter().all(|a| !a.player_id.is_empty())
-        && slots(solution.formation)
-            .iter()
-            .all(|s| solution.lineup.iter().any(|row| std::ptr::eq(row.slot, s)))
 }
 
 fn observed_mean(values: &[Option<u8>]) -> Option<f64> {
@@ -150,8 +133,8 @@ pub fn compare_lineups(
     mut observe_own: impl FnMut(&Assignment, &str) -> Option<u8>,
     mut observe_opponent: impl FnMut(&Assignment, &str) -> Option<u8>,
 ) -> Option<Vec<LaneMatchup>> {
-    if !complete(own)
-        || !complete(opponent)
+    if !complete_unique_xi(own)
+        || !complete_unique_xi(opponent)
         || own
             .lineup
             .iter()
