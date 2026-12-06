@@ -10,7 +10,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use managerhub_domain::squad::{Formation, Plan, Solution, slots};
+use managerhub_domain::squad::{
+    Formation, Plan, RotationBlocked, Solution, rotation_exclusions, slots,
+};
 use managerhub_save_session::{
     MatchdayPlanKey, SavedSquadPlans, SessionSquad, SessionSquadCandidates,
 };
@@ -203,6 +205,81 @@ impl AppView {
             cx,
         );
     }
+    fn rotation_hint(&self, source: &Solution, target: &Plan) -> (bool, String) {
+        match rotation_exclusions(source, target) {
+            Ok(added) if added.is_empty() => (false, self.t(
+                "All eleven A starters are already excluded in B.",
+                "Cả 11 cầu thủ đá chính A đã được loại khỏi B."
+            ).into()),
+            Ok(added) => (true, format!("{}: {} · {}", self.t("Additional B exclusions", "Loại thêm ở B"), added.len(), self.t(
+                "Keeps B's formation and pins. A complete alternative XI is not guaranteed. This is a hypothetical rest scenario, not fitness advice.",
+                "Giữ sơ đồ và các khóa của B. Không bảo đảm đủ XI thay thế. Đây là kịch bản nghỉ giả định, không phải đánh giá thể lực."
+            ))),
+            Err(RotationBlocked::IncompleteSource) => (false, self.t(
+                "Optimize a complete, unique XI A first.",
+                "Cần tối ưu XI A đủ 11 cầu thủ khác nhau trước."
+            ).into()),
+            Err(RotationBlocked::ConflictingPins) => (false, self.t(
+                "B pins at least one A starter. Unpin the conflicting players manually first.",
+                "B đang khóa ít nhất một cầu thủ đá chính A. Hãy mở khóa xung đột trước."
+            ).into()),
+            Err(RotationBlocked::ExclusionLimit) => (false, self.t(
+                "B would exceed the supported exclusion limit.",
+                "B sẽ vượt giới hạn loại trừ cho phép."
+            ).into()),
+        }
+    }
+    pub(super) fn rotation_panel(
+        &self,
+        id: &'static str,
+        source: &Solution,
+        target: &Plan,
+        action: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (enabled, hint) = self.rotation_hint(source, target);
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(cx.theme().radius)
+            .child(
+                Button::new(id)
+                    .outline()
+                    .small()
+                    .label(self.t("Rest all XI A starters in B", "Cho toàn bộ XI A nghỉ ở B"))
+                    .disabled(self.busy || !enabled)
+                    .on_click(cx.listener(move |this, _, _, cx| action(this, cx))),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(hint),
+            )
+    }
+    fn rotate_decoded_squad(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(squad) = self.squad.as_ref() else {
+            return;
+        };
+        let mut plans = self.squad_controls.plans.clone();
+        let Ok(added) = rotation_exclusions(&squad.solutions()[0], &plans[1]) else {
+            return;
+        };
+        if added.is_empty() {
+            return;
+        }
+        let ids: Vec<_> = added.iter().map(|a| a.player_id.clone()).collect();
+        plans[1].excluded_player_ids.extend(ids);
+        self.submit_squad(plans, cx);
+    }
+
     pub(super) fn squad_planner(
         &self,
         squad: &SessionSquad,
@@ -248,6 +325,13 @@ impl AppView {
             div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Role-fit averages are only comparable with two complete XIs in the same formation.","Chỉ so sánh điểm vai trò trung bình khi cả hai đủ XI và cùng sơ đồ."))
         });
         panel = panel
+            .child(self.rotation_panel(
+                "squad-rotate-a-to-b",
+                &squad.solutions()[0],
+                &controls.plans[1],
+                Self::rotate_decoded_squad,
+                cx,
+            ))
             .child(self.squad_library_panel(cx))
             .child(self.squad_candidates_panel(cx))
             .child(self.squad_exclusions_panel(cx));

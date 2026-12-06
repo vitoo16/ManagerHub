@@ -9,7 +9,9 @@ use gpui_kit::{
     prelude::FluentBuilder,
     *,
 };
-use managerhub_domain::squad::{Formation, Plan, Solution, declared_positions, slots};
+use managerhub_domain::squad::{
+    Formation, Plan, Solution, declared_positions, rotation_exclusions, slots,
+};
 use managerhub_save_session::{
     MatchdayPlanKey,
     player_library::{
@@ -194,6 +196,41 @@ impl AppView {
             },
             cx,
         );
+    }
+
+    fn rotate_imported_squad(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let state = &mut self.player_library.squad;
+        let Some(result) = state.result.as_ref() else {
+            return;
+        };
+        if result.club != state.scopes.club {
+            return;
+        }
+        let Ok(added) = rotation_exclusions(&result.solutions[0], &state.scopes.drafts.plans[1])
+        else {
+            return;
+        };
+        if added.is_empty() {
+            return;
+        }
+        let records: Vec<_> = added
+            .iter()
+            .map(|a| (a.player_id.clone(), a.name.clone()))
+            .collect();
+        state.scopes.drafts.active = 1;
+        state.scopes.drafts.names[1].extend(records.iter().cloned());
+        state.edit(|plan| {
+            plan.excluded_player_ids
+                .extend(records.into_iter().map(|(id, _)| id))
+        });
+        state.slot = None;
+        state.offset = 0;
+        state.show_candidates = false;
+        state.clear_candidates();
+        self.evaluate_roster_squad(cx);
     }
 
     pub(super) fn roster_squad_panel(
@@ -509,7 +546,15 @@ impl AppView {
                 ),
         );
         if let Some(result) = &state.result {
-            panel = panel.child(self.roster_squad_result(result, cx));
+            panel = panel
+                .child(self.roster_squad_result(result, cx))
+                .child(self.rotation_panel(
+                    "export-plan-rotate-a-to-b",
+                    &result.solutions[0],
+                    &state.scopes.drafts.plans[1],
+                    Self::rotate_imported_squad,
+                    cx,
+                ));
         } else {
             panel = panel.child(
                 div()

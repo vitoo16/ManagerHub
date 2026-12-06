@@ -1104,3 +1104,33 @@ Clippy, formatting/diff, web lint/typecheck, 475 Vitest and 153 Node tests, buil
 and bundle budgets pass. No hosted CI. Rotation/match constraints, installed
 Windows UI/runtime/DPI/performance and independent real-career/writer
 certification remain open. No full module or migration gate is promoted.
+
+## D3 follow-up — GPUI explicit whole-XI rest scenario (MH-11)
+
+Both native decoded-career and imported Squad Planner surfaces share a localized
+"Rest all XI A starters in B" action. It accepts only a complete unique source XI,
+shows the number of additional B exclusions, adds only missing IDs from A, keeps
+A unchanged and preserves B's formation, existing exclusions and compatible pins.
+If any A starter is pinned in B, if the source XI is incomplete/non-unique, or if
+the union exceeds the existing exclusion limit, the action is disabled with a
+specific explanation. Neither constraints nor incomplete results are relaxed.
+An already excluded XI is a no-op. The existing canonical Rust plan validation
+and optimizer re-evaluate both scenarios on the same source; imported club scope
+is preserved. No new storage or IPC format, roster copy, save mutation or inference
+of fitness, medical status, workload, registration or opponent availability.
+This is an explicit full-turnover hypothetical, not scheduled rotation minutes
+or a prediction of match performance.
+
+Verification on implementation/test tree
+`da26ca970b13d40b920b440b7649c2ce6d9369bf`: three new Rust domain scenarios
+cover disjoint complete XIs with 22 players, insufficient depth, retained locks
+and prior exclusions, repeat/no-op, conflicting pins, incomplete/duplicate source,
+exact capacity boundary and retained target formation. Actual imported roster
+tests exercise full-export disjoint alternatives and an incomplete exact-club
+alternative; 16 A/B, 15 candidate and 18 contribution/trial oracles remain
+unchanged, plus 20,000-player fixture. Existing full optimizer TypeScript parity,
+16 native adapter/model tests, seven player-library tests, three decoded squad
+differential tests, Linux and Windows MSVC
+all-target Clippy, formatting/diff pass. No hosted CI; final Windows interaction,
+match-specific availability/registration, opponent/scheduled rotation constraints,
+and independent real-career certification remain pending; no acceptance promotion.

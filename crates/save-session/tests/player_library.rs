@@ -422,6 +422,47 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
     let evaluate =
         |plan| roster.evaluate_imported_squad(&store, &token, &[empty.clone(), plan], None);
     let baseline = evaluate(empty.clone()).unwrap();
+    // Generate the explicit rotation from the actual source-bound plan result;
+    // all subsequent evaluation still goes through the canonical native solver.
+    use managerhub_domain::squad::rotation_exclusions;
+    let mut rotation = empty.clone();
+    rotation.excluded_player_ids.extend(
+        rotation_exclusions(&baseline.solutions[0], &rotation)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.player_id.clone()),
+    );
+    let rotated = evaluate(rotation.clone()).unwrap();
+    assert!(rotated.solutions[0].complete);
+    assert!(rotated.solutions[1].complete);
+    assert_eq!(rotated.comparison.changed_players, Some(11));
+    let group = roster
+        .evaluate_imported_squad(
+            &store,
+            &token,
+            &[empty.clone(), empty.clone()],
+            Some("Hải Phòng"),
+        )
+        .unwrap();
+    let mut club_rotation = empty.clone();
+    club_rotation.excluded_player_ids.extend(
+        rotation_exclusions(&group.solutions[0], &club_rotation)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.player_id.clone()),
+    );
+    let rotated_group = roster
+        .evaluate_imported_squad(
+            &store,
+            &token,
+            &[empty.clone(), club_rotation],
+            Some("Hải Phòng"),
+        )
+        .unwrap();
+    assert!(rotated_group.solutions[0].complete);
+    assert!(!rotated_group.solutions[1].complete);
+    assert!(rotated_group.solutions[1].lineup.is_empty());
+    assert!(rotated_group.comparison.role_fit_delta.is_none());
     let id = baseline.solutions[0].lineup[0].player_id.clone();
     let scope = |plan, club| {
         roster.evaluate_imported_squad(&store, &token, &[empty.clone(), plan], Some(club))
