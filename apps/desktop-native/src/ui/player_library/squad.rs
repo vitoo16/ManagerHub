@@ -6,6 +6,7 @@ use gpui_kit::{
         ActiveTheme, Disableable, Sizable,
         button::{Button, ButtonVariants},
     },
+    prelude::FluentBuilder,
     *,
 };
 use managerhub_domain::squad::{Formation, Plan, Solution, declared_positions, slots};
@@ -16,21 +17,15 @@ use managerhub_save_session::{
         ImportedSquadStorageAction as StorageAction,
     },
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-fn empty_plan(formation: Formation) -> Plan {
-    Plan {
-        formation,
-        locked_slots: BTreeMap::new(),
-        excluded_player_ids: Vec::new(),
-    }
-}
-
+use crate::imported_squad_drafts::ScopeDrafts;
 const PAGE: usize = 20;
 mod candidates;
 mod files;
 use files::FileOperation;
 
+#[derive(Default)]
 pub(super) struct Controls {
     pub(super) visible: bool,
     pub(super) result: Option<ImportedSquad>,
@@ -39,36 +34,28 @@ pub(super) struct Controls {
     candidates: Option<ImportedSquadCandidates>,
     candidate_offset: usize,
     show_candidates: bool,
-    plans: [Plan; 2],
-    names: [BTreeMap<String, String>; 2],
-    active: usize,
+    scopes: ScopeDrafts,
     slot: Option<String>,
     offset: usize,
 }
 
-impl Default for Controls {
-    fn default() -> Self {
-        Self {
-            visible: false,
-            result: None,
-            confirm_forget: false,
-            storage: None,
-            candidates: None,
-            candidate_offset: 0,
-            show_candidates: false,
-            plans: [
-                empty_plan(Formation::FourThreeThree),
-                empty_plan(Formation::FourThreeThree),
-            ],
-            names: Default::default(),
-            active: 0,
-            slot: None,
-            offset: 0,
+impl Controls {
+    fn select_scope(&mut self, club: Option<String>) {
+        if !self.scopes.select_scope(club) {
+            return;
+        }
+        self.slot = None;
+        self.offset = 0;
+        self.show_candidates = false;
+        self.clear_candidates();
+        self.result = None;
+        self.invalidate_review();
+    }
+    pub(super) fn accept_result(&mut self, result: ImportedSquad) {
+        if self.scopes.club == result.club {
+            self.result = Some(result);
         }
     }
-}
-
-impl Controls {
     pub(super) fn invalidate_review(&mut self) {
         self.confirm_forget = false;
         if let Some(storage) = self.storage.as_mut() {
@@ -80,7 +67,8 @@ impl Controls {
         self.candidate_offset = 0;
     }
     pub(super) fn accept_candidates(&mut self, result: ImportedSquadCandidates) {
-        if self.plans[self.active].formation == result.formation
+        if self.scopes.club == result.club
+            && self.scopes.drafts.plans[self.scopes.drafts.active].formation == result.formation
             && self.slot.as_deref() == Some(&result.slot_id)
         {
             self.candidates = Some(result);
@@ -89,22 +77,24 @@ impl Controls {
     }
 
     fn active_key(&self) -> MatchdayPlanKey {
-        if self.active == 0 {
+        if self.scopes.drafts.active == 0 {
             MatchdayPlanKey::A
         } else {
             MatchdayPlanKey::B
         }
     }
     pub(super) fn accept_storage(&mut self, mut storage: ImportedSquadStorage) {
-        if let (Some(names), Some(saved)) = (storage.restored_names.take(), storage.saved.as_ref())
+        if self.scopes.club.is_none()
+            && let (Some(names), Some(saved)) =
+                (storage.restored_names.take(), storage.saved.as_ref())
         {
-            self.plans = saved.plans.clone();
-            self.active = usize::from(saved.active == MatchdayPlanKey::B);
-            self.names = std::array::from_fn(|i| {
-                self.plans[i]
+            self.scopes.drafts.plans = saved.plans.clone();
+            self.scopes.drafts.active = usize::from(saved.active == MatchdayPlanKey::B);
+            self.scopes.drafts.names = std::array::from_fn(|i| {
+                self.scopes.drafts.plans[i]
                     .locked_slots
                     .values()
-                    .chain(&self.plans[i].excluded_player_ids)
+                    .chain(&self.scopes.drafts.plans[i].excluded_player_ids)
                     .filter_map(|id| names.get(id).map(|name| (id.clone(), name.clone())))
                     .collect()
             });
@@ -118,14 +108,14 @@ impl Controls {
         self.confirm_forget = false;
     }
     fn edit(&mut self, update: impl FnOnce(&mut Plan)) {
-        update(&mut self.plans[self.active]);
-        let plan = &self.plans[self.active];
+        update(&mut self.scopes.drafts.plans[self.scopes.drafts.active]);
+        let plan = &self.scopes.drafts.plans[self.scopes.drafts.active];
         let used: HashSet<_> = plan
             .locked_slots
             .values()
             .chain(&plan.excluded_player_ids)
             .collect();
-        self.names[self.active].retain(|id, _| used.contains(id));
+        self.scopes.drafts.names[self.scopes.drafts.active].retain(|id, _| used.contains(id));
         self.offset = self
             .offset
             .min(plan.excluded_player_ids.len().saturating_sub(1) / PAGE * PAGE);
@@ -134,14 +124,14 @@ impl Controls {
     }
 
     fn name(&self, id: &str) -> String {
-        self.names[self.active]
+        self.scopes.drafts.names[self.scopes.drafts.active]
             .get(id)
             .cloned()
             .unwrap_or_else(|| id.to_owned())
     }
 
     fn pin(&mut self, slot: String, id: String, name: String) {
-        self.names[self.active].insert(id.clone(), name);
+        self.scopes.drafts.names[self.scopes.drafts.active].insert(id.clone(), name);
         self.edit(|plan| {
             plan.excluded_player_ids.retain(|p| p != &id);
             plan.locked_slots.retain(|_, p| p != &id);
@@ -150,7 +140,7 @@ impl Controls {
     }
 
     fn exclude(&mut self, id: String, name: String) {
-        self.names[self.active].insert(id.clone(), name);
+        self.scopes.drafts.names[self.scopes.drafts.active].insert(id.clone(), name);
         self.edit(|plan| {
             plan.locked_slots.retain(|_, p| p != &id);
             if !plan.excluded_player_ids.contains(&id) {
@@ -166,6 +156,10 @@ impl AppView {
         action: StorageAction,
         cx: &mut Context<Self>,
     ) {
+        if self.player_library.squad.scopes.club.is_some() && !matches!(action, StorageAction::Read)
+        {
+            return;
+        }
         let Some((page, snapshot)) = self
             .player_library
             .view
@@ -195,7 +189,8 @@ impl AppView {
             Action::Squad {
                 id: page.summary.id.clone(),
                 expected: snapshot.token.clone(),
-                plans: Box::new(self.player_library.squad.plans.clone()),
+                plans: Box::new(self.player_library.squad.scopes.drafts.plans.clone()),
+                club: self.player_library.squad.scopes.club.clone(),
             },
             cx,
         );
@@ -207,17 +202,37 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = &self.player_library.squad;
-        let plan = &state.plans[state.active];
+        let plan = &state.scopes.drafts.plans[state.scopes.drafts.active];
         let detail = view.detail.as_ref();
-        let selected = detail.map(|d| (d.row.id.clone(), d.row.name.clone()));
+        let selected_club = detail.and_then(|d| d.row.club.clone());
+        let in_scope = detail.is_some_and(|d| {
+            state
+                .scopes
+                .club
+                .as_ref()
+                .is_none_or(|club| d.row.club.as_ref() == Some(club))
+        });
+        let selected = detail
+            .filter(|_| in_scope)
+            .map(|d| (d.row.id.clone(), d.row.name.clone()));
+        let club_changes = selected_club.as_ref().is_some_and(|new| {
+            state
+                .scopes
+                .club
+                .as_ref()
+                .or(state.scopes.parked_club.as_ref().map(|(old, _)| old))
+                .is_some_and(|old| old != new)
+        });
+
         let selected_slot = state
             .slot
             .as_ref()
             .and_then(|slot| slots(plan.formation).iter().find(|s| &s.id == slot));
-        let eligible = detail.zip(selected_slot).is_some_and(|(d, s)| {
-            declared_positions(d.row.position.as_deref().unwrap_or_default())
-                .contains(s.position.as_str())
-        });
+        let eligible = in_scope
+            && detail.zip(selected_slot).is_some_and(|(d, s)| {
+                declared_positions(d.row.position.as_deref().unwrap_or_default())
+                    .contains(s.position.as_str())
+            });
         let can_pin = eligible
             && state
                 .slot
@@ -229,16 +244,31 @@ impl AppView {
             .is_some_and(|(id, _)| !plan.excluded_player_ids.contains(id));
         let mut panel = div().flex().flex_col().gap_3()
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
-                "Two independent hypothetical XIs · entire observed export (not a verified club squad). No source edits. Find candidates here, or inspect a player in Players to pin or exclude them.",
-                "Hai XI giả định độc lập · toàn bộ file xuất quan sát (không phải đội CLB đã xác minh). Không sửa nguồn. Tìm ứng viên tại đây hoặc chọn cầu thủ ở tab Cầu thủ để khóa hoặc loại."
+                "Two independent hypothetical XIs · observed player exports only. No source edits. Find candidates here, or inspect a player in Players to pin or exclude them.",
+                "Hai XI giả định độc lập · chỉ dữ liệu cầu thủ quan sát từ file xuất. Không sửa nguồn. Tìm ứng viên tại đây hoặc chọn cầu thủ ở tab Cầu thủ để khóa hoặc loại."
             )))
+            .child(div().flex().flex_col().gap_1().p_2().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
+                .child(property(self.t("Evaluation scope", "Phạm vi đội hình").into(), state.scopes.club.as_ref().map_or_else(|| self.t("Entire export", "Toàn bộ file xuất").into(), |club| format!("{}: {club}", self.t("Observed club", "CLB quan sát"))), cx))
+                .child(div().flex().flex_wrap().gap_2()
+                    .child(Button::new("export-plan-entire-scope").small().outline().label(self.t("Entire export", "Toàn bộ file xuất")).disabled(self.busy || state.scopes.club.is_none())
+                        .on_click(cx.listener(|this, _, _, cx| { this.player_library.squad.select_scope(None); cx.notify(); })))
+                    .child(Button::new("export-plan-observed-club-scope").small().outline()
+                        .label(if club_changes { self.t("Start new club drafts", "Tạo bản nháp CLB mới") } else { self.t("Use selected player's club", "Dùng CLB của cầu thủ đã chọn") })
+                        .disabled(self.busy || selected_club.is_none() || selected_club == state.scopes.club)
+                        .on_click(cx.listener({ let club = selected_club.clone(); move |this, _, _, cx| { if club.is_some() { this.player_library.squad.select_scope(club.clone()); cx.notify(); } } })))
+                    .when_some(state.scopes.parked_club.as_ref().map(|(club, _)| club.clone()).filter(|_| state.scopes.club.is_none()), |row, club| row.child(
+                        Button::new("export-plan-last-club").small().outline().label(format!("{}: {club}", self.t("Resume club", "Quay lại CLB"))).disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| { this.player_library.squad.select_scope(Some(club.clone())); cx.notify(); })))))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Groups match the exact observed Club field, not verified membership. Whole-export drafts are preserved; changing to a different club replaces the previous temporary club draft pair.",
+                    "Nhóm CLB khớp chính xác trường Club quan sát, không xác minh thành viên. Giữ nguyên bản nháp toàn bộ file; đổi sang CLB khác sẽ thay cặp bản nháp CLB tạm thời trước đó."))))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .children(["A", "B"].into_iter().enumerate().map(|(index, name)| {
-                    choice(Button::new(("export-plan", index)).small().label(name), index == state.active)
-                        .disabled(self.busy || index == state.active)
+                    choice(Button::new(("export-plan", index)).small().label(name), index == state.scopes.drafts.active)
+                        .disabled(self.busy || index == state.scopes.drafts.active)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let state = &mut this.player_library.squad;
-                            state.active = index;
+                            state.scopes.drafts.active = index;
                             state.slot = None;
                             state.clear_candidates();
                             state.show_candidates = false;
@@ -267,6 +297,10 @@ impl AppView {
                     }))))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t("Changing formation clears pins in this plan only; exclusions remain. Pinning a player moves their existing pin and removes their exclusion; excluding removes their pin.", "Đổi sơ đồ chỉ xóa khóa của phương án này; giữ danh sách loại. Khóa cầu thủ sẽ chuyển khóa cũ và bỏ loại; loại cầu thủ sẽ bỏ khóa.")))
             .child(property(self.t("Selected player", "Cầu thủ đã chọn").into(), detail.map_or_else(|| "—".into(), |d| format!("{} · {} · {}", d.row.name, d.row.position.as_deref().unwrap_or("—"), d.row.club.as_deref().unwrap_or("—"))), cx))
+            .when(detail.is_some() && !in_scope && selected_slot.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "Selected player is outside this observed club group.",
+                "Cầu thủ đã chọn không thuộc nhóm CLB quan sát này."
+            ))))
             .child(div().flex().flex_wrap().gap_2()
                 .children(slots(plan.formation).iter().enumerate().map(|(index, slot)| {
                     let id = slot.id.clone();
@@ -301,7 +335,13 @@ impl AppView {
                         }
                     }))));
         if let Some((d, slot)) = detail.zip(selected_slot) {
-            let text = if !eligible {
+            let text = if !in_scope {
+                self.t(
+                    "Selected player is outside this observed club group.",
+                    "Cầu thủ đã chọn nằm ngoài nhóm CLB quan sát.",
+                )
+                .to_owned()
+            } else if !eligible {
                 self.t(
                     "Not eligible: this slot is not among the player's declared positions.",
                     "Không hợp lệ: vị trí này không có trong khai báo của cầu thủ.",
@@ -458,9 +498,10 @@ impl AppView {
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.squad_file(
-                                FileOperation::Csv(Box::new(
-                                    this.player_library.squad.plans.clone(),
-                                )),
+                                FileOperation::Csv(
+                                    Box::new(this.player_library.squad.scopes.drafts.plans.clone()),
+                                    this.player_library.squad.scopes.club.clone(),
+                                ),
                                 w,
                                 cx,
                             )
@@ -498,7 +539,7 @@ impl AppView {
             .border_color(cx.theme().border)
             .rounded(cx.theme().radius)
             .child(property(
-                self.t("Observed export players", "Cầu thủ trong file xuất")
+                self.t("Players in selected scope", "Cầu thủ trong phạm vi")
                     .into(),
                 result.player_count.to_string(),
                 cx,

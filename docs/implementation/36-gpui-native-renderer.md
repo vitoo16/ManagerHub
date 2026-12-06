@@ -1063,3 +1063,44 @@ and 153 Node tests, build and bundle budgets pass. No paid hosted CI.
 Observed-club A/B scope, rotation/match constraints, installed Windows
 interaction/DPI/performance acceptance and independent real-career
 verification remain open. No D3/D5/D6 or full-module acceptance promotion.
+
+## D3 follow-up — GPUI imported Squad A/B observed club scope (MH-11)
+
+The imported A/B workspace can use the entire export or the inspected player's
+exact observed Club field. The same two formations, independent A/B constraints,
+role-fit scoring and in-slot candidate search operate over that scope. A filtered
+iterator reuses the opened Rust roster; no secondary player store, cloned dataset,
+or club membership/transfer inference. Invalid/unknown club labels and pins or
+exclusions outside the current group are rejected before either XI is solved.
+Sparse and incomplete XIs still carry no fabricated lineup or comparable score.
+The worker's source/catalogue token and UI's result/candidate scope guards remain
+in effect.
+
+A small, independently tested draft model parks the whole-export pair and restores
+it when returning from a club. The most recent club pair is temporary and can be
+resumed; switching to a different club explicitly replaces that temporary pair,
+with a visible VI/EN warning. Scope changes clear old results, selections and
+backup review. The existing v1 browser-compatible saved preference/backup remains
+whole-export only, with no format change and no implicit save from a club.
+Club A/B CSV uses the shared report exporter with the exact scope and provisional
+observed-membership disclaimer. The file picker rechecks both the plans and scope;
+the original file is never edited and existing output files are never overwritten.
+
+Verification: implementation/test tree
+`bfc6a12183a8d1201965446442f219a961480c35`. Sixteen A/B and fifteen slot-candidate
+TypeScript differential cases (including four scoped A/B and five scoped search
+cases), club CSV byte parity apart from the explicit scope/disclaimer, unchanged
+whole-export CSV/portable v1 record, and validation of foreign pins/exclusions,
+case-sensitive/absent/blank scope. The full-attribute 20,000-player fixture
+also verifies the exact 19,999-player Home group, outsider exclusion rejection,
+a valid constrained unique XI and bounded candidate projection. The headless
+draft-model test and scoped workspace adapter checks run on Linux.
+Seven player-library, three shortlist, one slot-depth, 111 save-session library
+tests (two opt-in probes ignored), 16 desktop adapter/model tests, three decoded
+squad and one artifact differential test pass. An initial concurrent all-34
+differential run was stopped by the host (SIGKILL); the relevant four cases were
+rerun sequentially and passed instead. Strict Linux and Windows MSVC all-target
+Clippy, formatting/diff, web lint/typecheck, 475 Vitest and 153 Node tests, build
+and bundle budgets pass. No hosted CI. Rotation/match constraints, installed
+Windows UI/runtime/DPI/performance and independent real-career/writer
+certification remain open. No full module or migration gate is promoted.

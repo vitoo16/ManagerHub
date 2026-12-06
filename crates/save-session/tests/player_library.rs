@@ -308,7 +308,7 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         let plans: [Plan; 2] = serde_json::from_value(case["plans"].clone()).unwrap();
         actual.push(
             roster
-                .evaluate_imported_squad(&store, &token, &plans)
+                .evaluate_imported_squad(&store, &token, &plans, case["club"].as_str())
                 .unwrap(),
         );
     }
@@ -317,15 +317,22 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         serde_json::to_vec(&actual).unwrap(),
     )
     .unwrap();
-    let candidate_cases: Vec<[String; 4]> =
+    let candidate_cases: Vec<(String, String, String, String, Option<String>)> =
         serde_json::from_slice(&fs::read(root.join("candidate-cases.json")).unwrap()).unwrap();
     let mut results = Vec::new();
-    for [key, formation, slot, query] in candidate_cases {
+    for (key, formation, slot, query, club) in candidate_cases {
         let roster = player_library::open_roster(&store, &key, &token).unwrap();
         let formation: Formation = serde_json::from_value(Value::String(formation)).unwrap();
         results.push(
             roster
-                .imported_squad_candidates(&store, &token, formation, &slot, &query)
+                .imported_squad_candidates(
+                    &store,
+                    &token,
+                    formation,
+                    &slot,
+                    &query,
+                    club.as_deref(),
+                )
                 .unwrap(),
         );
     }
@@ -348,6 +355,7 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
                 &artifact_root,
                 &token,
                 Storage::ExportCsv {
+                    club: None,
                     plans: Box::new(csv_plans.clone()),
                     path: csv.clone()
                 }
@@ -364,6 +372,7 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
                 &artifact_root,
                 &token,
                 Storage::ExportCsv {
+                    club: None,
                     plans: Box::new(csv_plans.clone()),
                     path: csv.clone()
                 }
@@ -378,13 +387,31 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
                 &artifact_root,
                 &token,
                 Storage::ExportCsv {
-                    plans: Box::new(csv_plans),
+                    club: None,
+                    plans: Box::new(csv_plans.clone()),
                     path: root.join("blocked.csv")
                 }
             )
             .is_err()
     );
     assert!(!root.join("blocked.csv").exists());
+    let club_csv = output.path().join("club.csv");
+    assert!(
+        formula
+            .imported_squad_storage(
+                &store,
+                &artifact_root,
+                &token,
+                Storage::ExportCsv {
+                    plans: Box::new(csv_plans),
+                    club: Some("Home".into()),
+                    path: club_csv.clone()
+                }
+            )
+            .unwrap()
+            .exported
+    );
+    fs::copy(&club_csv, root.join("club-squad-report.csv")).unwrap();
     run("verify");
     let mut roster = player_library::open_roster(&store, "mixed", &token).unwrap();
     let empty = Plan {
@@ -392,9 +419,56 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         locked_slots: Default::default(),
         excluded_player_ids: vec![],
     };
-    let evaluate = |plan| roster.evaluate_imported_squad(&store, &token, &[empty.clone(), plan]);
+    let evaluate =
+        |plan| roster.evaluate_imported_squad(&store, &token, &[empty.clone(), plan], None);
     let baseline = evaluate(empty.clone()).unwrap();
     let id = baseline.solutions[0].lineup[0].player_id.clone();
+    let scope = |plan, club| {
+        roster.evaluate_imported_squad(&store, &token, &[empty.clone(), plan], Some(club))
+    };
+    for club in ["", "hải phòng", "nonexistent"] {
+        assert!(matches!(
+            scope(empty.clone(), club),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(matches!(
+            roster.imported_squad_candidates(
+                &store,
+                &token,
+                Formation::FourThreeThree,
+                "st",
+                "",
+                Some(club)
+            ),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let outsider = roster
+        .imported_squad_candidates(
+            &store,
+            &token,
+            Formation::FourThreeThree,
+            "st",
+            "strong",
+            None,
+        )
+        .unwrap()
+        .records[0]
+        .candidate
+        .player_id
+        .clone();
+    let mut foreign = empty.clone();
+    foreign.locked_slots.insert("st".into(), outsider.clone());
+    assert!(matches!(
+        scope(foreign, "Hải Phòng"),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut foreign = empty.clone();
+    foreign.excluded_player_ids.push(outsider);
+    assert!(matches!(
+        scope(foreign, "Hải Phòng"),
+        Err(SessionError::InvalidQuery)
+    ));
     let mut invalid = empty.clone();
     invalid
         .locked_slots
@@ -415,7 +489,7 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
     invalid.excluded_player_ids.push(id);
     assert!(matches!(evaluate(invalid), Err(SessionError::InvalidQuery)));
     assert!(matches!(
-        roster.evaluate_imported_squad(&store, "stale", &[empty.clone(), empty]),
+        roster.evaluate_imported_squad(&store, "stale", &[empty.clone(), empty], None),
         Err(SessionError::StorageConflict)
     ));
     assert!(
@@ -787,11 +861,65 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
         .locked_slots
         .insert(a.slot.id.clone(), a.player_id.clone());
     let squad = roster
-        .evaluate_imported_squad(&store, &snapshot.token, &[empty, constrained])
+        .evaluate_imported_squad(
+            &store,
+            &snapshot.token,
+            &[empty.clone(), constrained.clone()],
+            None,
+        )
         .unwrap();
     assert_eq!(squad.player_count, 20_000);
+    assert!(matches!(
+        roster.evaluate_imported_squad(
+            &store,
+            &snapshot.token,
+            &[empty.clone(), constrained.clone()],
+            Some("Home")
+        ),
+        Err(managerhub_save_session::SessionError::InvalidQuery)
+    ));
+    constrained.excluded_player_ids.clear();
+    let home = page
+        .rows
+        .iter()
+        .find(|p| p.club.as_deref() == Some("Home") && p.id != a.player_id)
+        .unwrap();
+    constrained.excluded_player_ids.push(home.id.clone());
+    let club = roster
+        .evaluate_imported_squad(&store, &snapshot.token, &[empty, constrained], Some("Home"))
+        .unwrap();
+    assert_eq!(club.player_count, 19_999);
+    assert_eq!(club.club.as_deref(), Some("Home"));
+    assert!(
+        club.solutions
+            .iter()
+            .all(|s| s.complete && s.lineup.len() == 11)
+    );
+    let club_choices = roster
+        .imported_squad_candidates(
+            &store,
+            &snapshot.token,
+            Formation::FourThreeThree,
+            "st",
+            "",
+            Some("Home"),
+        )
+        .unwrap();
+    assert!(
+        club_choices
+            .records
+            .iter()
+            .all(|r| r.club.as_deref() == Some("Home"))
+    );
     let candidates = roster
-        .imported_squad_candidates(&store, &snapshot.token, Formation::FourThreeThree, "st", "")
+        .imported_squad_candidates(
+            &store,
+            &snapshot.token,
+            Formation::FourThreeThree,
+            "st",
+            "",
+            None,
+        )
         .unwrap();
     assert!(candidates.total > 60);
     assert_eq!(candidates.records.len(), 60);
@@ -810,13 +938,14 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
                 &snapshot.token,
                 Formation::FourThreeThree,
                 "bad-slot",
-                ""
+                "",
+                None
             )
             .is_err()
     );
     assert!(
         roster
-            .imported_squad_candidates(&store, "stale", Formation::FourThreeThree, "st", "")
+            .imported_squad_candidates(&store, "stale", Formation::FourThreeThree, "st", "", None)
             .is_err()
     );
     assert!(
@@ -826,7 +955,8 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
                 &snapshot.token,
                 Formation::FourThreeThree,
                 "st",
-                &"x".repeat(121)
+                &"x".repeat(121),
+                None
             )
             .is_err()
     );
@@ -861,7 +991,7 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
         );
     }
     let all_excluded = roster
-        .evaluate_imported_squad(&store, &snapshot.token, &[huge.clone(), huge])
+        .evaluate_imported_squad(&store, &snapshot.token, &[huge.clone(), huge], None)
         .unwrap();
     assert!(
         all_excluded

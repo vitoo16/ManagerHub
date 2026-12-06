@@ -37,11 +37,13 @@ pub(crate) enum PlayerLibraryAction {
     Squad {
         id: String,
         expected: String,
+        club: Option<String>,
         plans: Box<[managerhub_domain::squad::Plan; 2]>,
     },
     SquadCandidates {
         id: String,
         expected: String,
+        club: Option<String>,
         formation: managerhub_domain::squad::Formation,
         slot_id: String,
         query: String,
@@ -228,6 +230,7 @@ impl Workspace {
                 id,
                 expected,
                 plans,
+                club,
             } => {
                 if token != Some(expected.as_str()) {
                     return Err(SessionError::StorageConflict);
@@ -237,7 +240,12 @@ impl Workspace {
                     .as_ref()
                     .filter(|(token, roster)| token == &expected && roster.summary.id == id)
                     .ok_or(SessionError::StaleSelection)?;
-                squad = Some(roster.evaluate_imported_squad(&root, &expected, &plans)?);
+                squad = Some(roster.evaluate_imported_squad(
+                    &root,
+                    &expected,
+                    &plans,
+                    club.as_deref(),
+                )?);
             }
             PlayerLibraryAction::SquadCandidates {
                 id,
@@ -245,6 +253,7 @@ impl Workspace {
                 formation,
                 slot_id,
                 query,
+                club,
             } => {
                 if token != Some(expected.as_str()) {
                     return Err(SessionError::StorageConflict);
@@ -254,10 +263,14 @@ impl Workspace {
                     .as_ref()
                     .filter(|(token, roster)| token == &expected && roster.summary.id == id)
                     .ok_or(SessionError::StaleSelection)?;
-                squad_candidates = Some(
-                    roster
-                        .imported_squad_candidates(&root, &expected, formation, &slot_id, &query)?,
-                );
+                squad_candidates = Some(roster.imported_squad_candidates(
+                    &root,
+                    &expected,
+                    formation,
+                    &slot_id,
+                    &query,
+                    club.as_deref(),
+                )?);
             }
             PlayerLibraryAction::SquadStorage {
                 id,

@@ -94,7 +94,7 @@ impl AppView {
             self.player_library.squad.accept_candidates(candidates);
         }
         if let Some(result) = view.squad.take() {
-            self.player_library.squad.result = Some(result);
+            self.player_library.squad.accept_result(result);
         }
         if let Some(result) = view.shortlist.take() {
             if result.exported {
