@@ -29,13 +29,15 @@ impl AppView {
         let Some(slot_id) = state.slot.clone() else {
             return;
         };
-        let formation = state.plans[state.active].formation;
+        let formation = state.scopes.drafts.plans[state.scopes.drafts.active].formation;
+        let club = state.scopes.club.clone();
         state.clear_candidates();
         self.player_library_action(
             Action::SquadCandidates {
                 id: page.summary.id.clone(),
                 expected: snapshot.token.clone(),
                 formation,
+                club,
                 slot_id,
                 query: self
                     .player_library
@@ -50,7 +52,7 @@ impl AppView {
 
     pub(super) fn roster_squad_candidates_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = &self.player_library.squad;
-        let plan = &state.plans[state.active];
+        let plan = &state.scopes.drafts.plans[state.scopes.drafts.active];
         let selected_slot = state
             .slot
             .as_ref()
@@ -108,11 +110,9 @@ impl AppView {
                     .child(self.t("Select a slot above first.", "Chọn vị trí phía trên trước.")),
             );
         };
-        let Some(result) = state
-            .candidates
-            .as_ref()
-            .filter(|r| r.formation == plan.formation && r.slot_id == slot.id)
-        else {
+        let Some(result) = state.candidates.as_ref().filter(|r| {
+            r.club == state.scopes.club && r.formation == plan.formation && r.slot_id == slot.id
+        }) else {
             return panel;
         };
         panel = panel.child(div().text_sm().child(format!(

@@ -11,7 +11,7 @@ use gpui_kit::{
 use managerhub_save_session::{ArtifactArchiveStatus, SquadPlanInput};
 
 pub(super) enum FileOperation {
-    Csv(Box<[Plan; 2]>),
+    Csv(Box<[Plan; 2]>, Option<String>),
     Backup(String),
     Review,
 }
@@ -34,7 +34,7 @@ impl AppView {
         let id = page.summary.id.clone();
         let expected = snapshot.token.clone();
         let dialog = match &op {
-            FileOperation::Csv(_) => FileDialog::Save("ManagerHub-imported-plans.csv".into()),
+            FileOperation::Csv(..) => FileDialog::Save("ManagerHub-imported-plans.csv".into()),
             FileOperation::Backup(_) => FileDialog::Save("ManagerHub-squad-plans-v1.json".into()),
             FileOperation::Review => FileDialog::Open(self.t(
                 "Choose squad plans backup (.json)",
@@ -54,8 +54,9 @@ impl AppView {
                 if !source.is_some_and(|(p, s)| p.summary.id == id && s.token == expected) {
                     return Err(stale);
                 }
-                if let FileOperation::Csv(plans) = &op
-                    && plans.as_ref() != &this.player_library.squad.plans
+                if let FileOperation::Csv(plans, club) = &op
+                    && (plans.as_ref() != &this.player_library.squad.scopes.drafts.plans
+                        || club != &this.player_library.squad.scopes.club)
                 {
                     return Err(stale);
                 }
@@ -63,7 +64,9 @@ impl AppView {
                     id,
                     expected,
                     action: match op {
-                        FileOperation::Csv(plans) => StorageAction::ExportCsv { plans, path },
+                        FileOperation::Csv(plans, club) => {
+                            StorageAction::ExportCsv { plans, club, path }
+                        }
                         FileOperation::Backup(expected) => {
                             StorageAction::ExportBackup { expected, path }
                         }
@@ -78,6 +81,12 @@ impl AppView {
 
     pub(super) fn roster_squad_storage_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = &self.player_library.squad;
+        if state.scopes.club.is_some() {
+            return div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                "Club drafts are temporary. Export club A/B CSV, or return to the entire export to save or restore portable plans. Your full-export drafts are preserved.",
+                "Bản nháp CLB dùng tạm thời. Xuất CSV A/B của CLB hoặc quay về toàn bộ file để lưu/khôi phục portable. Bản nháp toàn bộ file được giữ nguyên."
+            ));
+        }
         let mut panel = div().flex().flex_col().gap_2().p_3().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Saved plans", "Phương án đã lưu")))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t("Explicit local save · only formation and player IDs, bound to this exact export. Restore replaces the current two drafts. Maximum saved record: 12 KB.", "Lưu cục bộ rõ ràng · chỉ sơ đồ và ID cầu thủ, gắn với đúng file xuất này. Khôi phục thay thế hai bản nháp hiện tại. Bản lưu tối đa 12 KB.")))
@@ -99,8 +108,9 @@ impl AppView {
             }));
         }
         let saved = storage.saved.as_ref();
-        let changed = saved
-            .is_none_or(|saved| saved.plans != state.plans || saved.active != state.active_key());
+        let changed = saved.is_none_or(|saved| {
+            saved.plans != state.scopes.drafts.plans || saved.active != state.active_key()
+        });
         let raw = saved.map(|s| s.raw.clone());
         let expected = raw.clone();
         panel = panel
@@ -127,7 +137,7 @@ impl AppView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let state = &this.player_library.squad;
                                 let input = Box::new(SquadPlanInput {
-                                    plans: state.plans.clone(),
+                                    plans: state.scopes.drafts.plans.clone(),
                                     active: state.active_key(),
                                     saved_at: chrono::Utc::now()
                                         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),

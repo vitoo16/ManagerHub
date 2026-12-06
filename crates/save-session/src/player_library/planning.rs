@@ -56,6 +56,8 @@ fn solve_plan<'a>(players: impl Iterator<Item = &'a Player>, plan: &Plan) -> Sol
 #[serde(rename_all = "camelCase")]
 pub struct ImportedSquad {
     pub player_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub club: Option<String>,
     pub solutions: [Solution; 2],
     pub comparison: Comparison,
 }
@@ -73,6 +75,8 @@ pub struct ImportedSlotCandidate {
 #[serde(rename_all = "camelCase")]
 pub struct ImportedSquadCandidates {
     pub formation: Formation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub club: Option<String>,
     pub slot_id: String,
     pub query: String,
     pub total: usize,
@@ -81,6 +85,24 @@ pub struct ImportedSquadCandidates {
 }
 
 impl OpenRoster {
+    fn scoped_players<'a>(
+        &'a self,
+        club: Option<&'a str>,
+    ) -> impl Iterator<Item = &'a Player> + 'a {
+        self.data
+            .players
+            .iter()
+            .filter(move |p| club.is_none_or(|club| p.club.as_deref() == Some(club)))
+    }
+    fn validate_club_scope(&self, club: Option<&str>) -> Result<(), SessionError> {
+        if let Some(club) = club
+            && (!text(club, 4096) || self.scoped_players(Some(club)).next().is_none())
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(())
+    }
+
     /// The same slot model as the optimizer. Include only players with enough
     /// observed role attributes; count declared-position matches separately.
     pub fn imported_squad_candidates(
@@ -90,8 +112,10 @@ impl OpenRoster {
         formation: Formation,
         slot_id: &str,
         query: &str,
+        club: Option<&str>,
     ) -> Result<ImportedSquadCandidates, SessionError> {
         let _catalogue = self.guard_planning(root, expected)?;
+        self.validate_club_scope(club)?;
         let term = roster_query(query, 0)?;
         let slot = slots(formation)
             .iter()
@@ -99,13 +123,14 @@ impl OpenRoster {
             .ok_or(SessionError::InvalidQuery)?;
         let mut result = ImportedSquadCandidates {
             formation,
+            club: club.map(str::to_owned),
             slot_id: slot.id.clone(),
             query: query.to_owned(),
             total: 0,
             declared: 0,
             records: Vec::new(),
         };
-        for p in &self.data.players {
+        for p in self.scoped_players(club) {
             if !matches_query(p, &term)
                 && !p
                     .position
@@ -145,23 +170,27 @@ impl OpenRoster {
         roster_root: &Path,
         expected: &str,
         plans: &[Plan; 2],
+        club: Option<&str>,
     ) -> Result<ImportedSquad, SessionError> {
         let _catalogue = self.guard_planning(roster_root, expected)?;
-        self.solve_imported_squad(plans)
+        self.solve_imported_squad(plans, club)
     }
 
     pub(super) fn solve_imported_squad(
         &self,
         plans: &[Plan; 2],
+        club: Option<&str>,
     ) -> Result<ImportedSquad, SessionError> {
-        self.validate_imported_plans(plans, false)?;
+        self.validate_club_scope(club)?;
+        let player_count = self.validate_scoped_plans(plans, false, club)?;
         let solutions = [
-            solve_plan(self.data.players.iter(), &plans[0]),
-            solve_plan(self.data.players.iter(), &plans[1]),
+            solve_plan(self.scoped_players(club), &plans[0]),
+            solve_plan(self.scoped_players(club), &plans[1]),
         ];
         let comparison = squad::compare(&solutions[0], &solutions[1]);
         Ok(ImportedSquad {
-            player_count: self.data.players.len(),
+            player_count,
+            club: club.map(str::to_owned),
             solutions,
             comparison,
         })
@@ -193,6 +222,16 @@ impl OpenRoster {
         plans: &[Plan; 2],
         require_position: bool,
     ) -> Result<(), SessionError> {
+        self.validate_scoped_plans(plans, require_position, None)
+            .map(|_| ())
+    }
+
+    fn validate_scoped_plans(
+        &self,
+        plans: &[Plan; 2],
+        require_position: bool,
+        club: Option<&str>,
+    ) -> Result<usize, SessionError> {
         // Validate both scenarios before solving either. Only requested IDs
         // are indexed; never clone or maintain another decoded player store.
         let mut requested = HashSet::new();
@@ -215,8 +254,10 @@ impl OpenRoster {
                 requested.insert(id.as_str());
             }
         }
-        for player in &self.data.players {
+        let mut player_count = 0;
+        for player in self.scoped_players(club) {
             requested.remove(player.id.as_str());
+            player_count += 1;
         }
         if !requested.is_empty() {
             return Err(SessionError::InvalidQuery);
@@ -231,9 +272,7 @@ impl OpenRoster {
                         .find(|s| &s.id == slot_id)
                         .ok_or(SessionError::InvalidQuery)?;
                     let player = self
-                        .data
-                        .players
-                        .iter()
+                        .scoped_players(club)
                         .find(|p| &p.id == id)
                         .ok_or(SessionError::InvalidQuery)?;
                     if !declared_positions(player.position.as_deref().unwrap_or_default())
@@ -244,7 +283,7 @@ impl OpenRoster {
                 }
             }
         }
-        Ok(())
+        Ok(player_count)
     }
 }
 

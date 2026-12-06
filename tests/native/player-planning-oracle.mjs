@@ -90,6 +90,14 @@ if (action === 'generate') {
     );
     if (key === 'limited') pairs.push([plan(), plan('4-3-3', {}, [id('only0')])]);
     for (const plans of pairs) squadCases.push({ key, plans });
+    if (key === 'mixed') {
+      squadCases.push(
+        { key, club: 'Hải Phòng', plans: [plan(), plan('4-3-3', {st: id('home10')}, [id('home0')])] },
+        { key, club: 'Hải Phòng', plans: [plan(), plan('4-2-3-1')] },
+        { key, club: 'Gap', plans: [plan(), plan('4-2-3-1')] },
+        { key, club: 'Away', plans: [plan(), plan('4-3-3', {st: id('strong')})] },
+      );
+    }
   }
   await writeFile(join(root, 'squad-cases.json'), JSON.stringify(squadCases));
   const candidates = [
@@ -103,7 +111,14 @@ if (action === 'generate') {
     ['limited', '4-3-3', 'gk', ''],
     ['sparse', '4-2-3-1', 'st', ''],
     ['formula', '4-3-3', 'st', '=2+2'],
-  ];
+  ].map(row => [...row, null]);
+  candidates.push(
+    ['mixed', '4-3-3', 'st', '', 'Hải Phòng'],
+    ['mixed', '4-3-3', 'st', 'away', 'Hải Phòng'],
+    ['mixed', '4-3-3', 'st', '', 'Away'],
+    ['mixed', '4-2-3-1', 'gk', '', 'Gap'],
+    ['mixed', '4-3-3', 'st', '', 'Gap'],
+  );
   await writeFile(join(root, 'candidate-cases.json'), JSON.stringify(candidates));
   const {players} = JSON.parse(await readFile(join(root, 'formula.dataset.json'), 'utf8'));
   const gk = players.find(p => p.name === 'safe0').id;
@@ -134,17 +149,19 @@ if (action === 'generate') {
   const squadCases = JSON.parse(await readFile(join(root, 'squad-cases.json'), 'utf8'));
   const actualSquads = JSON.parse(await readFile(join(root, 'squad-actual.json'), 'utf8'));
   assert.equal(actualSquads.length, squadCases.length);
-  for (const [i, { key, plans }] of squadCases.entries()) {
-    const { players } = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+  for (const [i, { key, plans, club }] of squadCases.entries()) {
+    let { players } = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    if (club) players = players.filter(p => p.club === club);
     const solutions = plans.map(plan => optimizeSquad(players, plan.formation, plan));
     const comparison = compareSquadScenarios(...solutions);
-    assert.deepEqual(normalized(actualSquads[i]), normalized({playerCount: players.length, solutions, comparison}), JSON.stringify(squadCases[i]));
+    assert.deepEqual(normalized(actualSquads[i]), normalized({playerCount: players.length, ...(club ? {club} : {}), solutions, comparison}), JSON.stringify(squadCases[i]));
   }
   const casesForSlot = JSON.parse(await readFile(join(root, 'candidate-cases.json'), 'utf8'));
   const candidateActual = JSON.parse(await readFile(join(root, 'candidate-actual.json'), 'utf8'));
   assert.equal(candidateActual.length, casesForSlot.length);
-  for (const [i, [key, formation, slotId, query]] of casesForSlot.entries()) {
-    const {players} = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+  for (const [i, [key, formation, slotId, query, club]] of casesForSlot.entries()) {
+    let {players} = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    if (club) players = players.filter(p => p.club === club);
     const slot = FORMATIONS[formation].find(slot => slot.id === slotId);
     const term = query.toLocaleLowerCase().trim();
     const matches = players.filter(p => [p.name, p.club, p.position].some(v => (v ?? '').toLocaleLowerCase().includes(term)) && declaredPositions(p.position).has(slot.position));
@@ -153,7 +170,7 @@ if (action === 'generate') {
       const p = players.find(p => p.id === c.playerId);
       return {...c, club:p.club ?? null, position:p.position ?? null};
     });
-    assert.deepEqual(normalized(candidateActual[i]), normalized({formation, slotId, query, total: records.length, declared: matches.length, records}), JSON.stringify(casesForSlot[i]));
+    assert.deepEqual(normalized(candidateActual[i]), normalized({formation, ...(club ? {club} : {}), slotId, query, total: records.length, declared: matches.length, records}), JSON.stringify(casesForSlot[i]));
   }
   console.log(casesForSlot.length + ' imported slot candidate searches match the TypeScript optimizer.');
   const formula = JSON.parse(await readFile(join(root, 'formula.dataset.json'), 'utf8'));
@@ -164,6 +181,14 @@ if (action === 'generate') {
   const csv = await readFile(join(root, 'squad-report.csv'), 'utf8');
   assert.equal(csv, createSquadPlansCsv(formula, {A,B}));
   assert.ok(csv.includes(String.fromCharCode(34, 39) + '=2+2"'));
+  const clubPlayers = formula.players.filter(p => p.club === 'Home');
+  const [clubA,clubB] = plans.map(plan => optimizeSquad(clubPlayers, plan.formation, plan));
+  const clubCsv = await readFile(join(root, 'club-squad-report.csv'), 'utf8');
+  assert.equal(clubCsv, createSquadPlansCsv({...formula, players: clubPlayers}, {A:clubA,B:clubB})
+    .replaceAll('game_export (provisional)', 'game_export (provisional; observed club: Home)')
+    .replaceAll('User-exported provisional attributes; role-fit heuristic only.', 'User-exported provisional attributes; exact observed club group, not verified membership. Role-fit heuristic only.'));
+  assert.ok(!clubCsv.includes('=2+2'));
+  console.log('Club CSV uses only exact observed club members and identifies the scope.');
   console.log('Native complete / incomplete A/B CSV equals browser output and neutralizes a formula-like player name.');
   console.log(squadCases.length + ' constrained same-export A/B scenarios match TypeScript exactly (coverage tolerance only).');
   console.log(cases.length + ' actual Rust same-export XI and club scenarios match TypeScript, including sparse, missing and incomplete cases.');

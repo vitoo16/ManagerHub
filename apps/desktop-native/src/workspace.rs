@@ -3239,6 +3239,7 @@ mod tests {
         };
         assert!(run(&mut workspace, request()).unwrap().analysis.is_some());
         let squad = || Action::Squad {
+            club: None,
             id: id.clone(),
             expected: saved.token.clone(),
             plans: Box::new(std::array::from_fn(|_| managerhub_domain::squad::Plan {
@@ -3256,6 +3257,27 @@ mod tests {
                 .all(|s| !s.complete && s.lineup.is_empty())
         );
         assert!(run(&mut workspace, Action::Read).unwrap().squad.is_none());
+        let scoped = |club: &str| match squad() {
+            Action::Squad {
+                id,
+                expected,
+                plans,
+                ..
+            } => Action::Squad {
+                id,
+                expected,
+                plans,
+                club: Some(club.to_owned()),
+            },
+            _ => unreachable!(),
+        };
+        let group = run(&mut workspace, scoped("Away")).unwrap().squad.unwrap();
+        assert_eq!(group.club.as_deref(), Some("Away"));
+        assert_eq!(group.player_count, 1);
+        assert!(matches!(
+            run(&mut workspace, scoped("away")),
+            Err(SessionError::InvalidQuery)
+        ));
         use managerhub_save_session::player_library::ImportedSquadStorageAction as Store;
         let squad_store = || Action::SquadStorage {
             id: id.clone(),
@@ -3268,6 +3290,7 @@ mod tests {
             .unwrap();
         assert!(storage.can_persist && storage.saved.is_none() && !storage.storage_blocked);
         let candidates = || Action::SquadCandidates {
+            club: None,
             id: id.clone(),
             expected: saved.token.clone(),
             formation: Formation::FourThreeThree,
@@ -3281,6 +3304,34 @@ mod tests {
         assert_eq!(choices.declared, 1);
         assert_eq!(choices.total, 0); // Sparse attributes are not fabricated.
         assert!(choices.records.is_empty());
+        let scoped_candidates = |club: &str| match candidates() {
+            Action::SquadCandidates {
+                id,
+                expected,
+                formation,
+                slot_id,
+                query,
+                ..
+            } => Action::SquadCandidates {
+                id,
+                expected,
+                formation,
+                slot_id,
+                query,
+                club: Some(club.to_owned()),
+            },
+            _ => unreachable!(),
+        };
+        let group = run(&mut workspace, scoped_candidates("Away"))
+            .unwrap()
+            .squad_candidates
+            .unwrap();
+        assert_eq!(group.club.as_deref(), Some("Away"));
+        assert_eq!(group.declared, 1);
+        assert!(matches!(
+            run(&mut workspace, scoped_candidates("away")),
+            Err(SessionError::InvalidQuery)
+        ));
         assert!(
             run(&mut workspace, Action::Read)
                 .unwrap()

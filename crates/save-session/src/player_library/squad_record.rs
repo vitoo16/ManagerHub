@@ -29,6 +29,7 @@ pub enum ImportedSquadStorageAction {
     },
     ExportCsv {
         plans: Box<[managerhub_domain::squad::Plan; 2]>,
+        club: Option<String>,
         path: PathBuf,
     },
     ExportBackup {
@@ -190,13 +191,18 @@ impl OpenRoster {
                 #[cfg(unix)]
                 fs::File::open(artifact_root)?.sync_all()?;
             }
-            A::ExportCsv { plans, path } => {
-                let squad = self.solve_imported_squad(&plans)?;
-                let report = squad_csv(
-                    &squad.solutions,
-                    "game_export (provisional)",
-                    "User-exported provisional attributes; role-fit heuristic only. Not CA/PA or predicted match performance.",
-                )?;
+            A::ExportCsv { plans, club, path } => {
+                let squad = self.solve_imported_squad(&plans, club.as_deref())?;
+                let label = club.as_ref().map_or_else(
+                    || "game_export (provisional)".to_owned(),
+                    |club| format!("game_export (provisional; observed club: {club})"),
+                );
+                let interpretation = if club.is_some() {
+                    "User-exported provisional attributes; exact observed club group, not verified membership. Role-fit heuristic only. Not CA/PA or predicted match performance."
+                } else {
+                    "User-exported provisional attributes; role-fit heuristic only. Not CA/PA or predicted match performance."
+                };
+                let report = squad_csv(&squad.solutions, &label, interpretation)?;
                 export_imported_file(artifact_root, &path, "csv", &report.csv)?;
                 exported = true;
             }

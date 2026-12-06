@@ -2,6 +2,8 @@
 
 #[cfg(any(windows, test))]
 mod draft_ui;
+#[cfg(any(windows, test))]
+mod imported_squad_drafts;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]
