@@ -2,7 +2,7 @@
 use super::*;
 use crate::workspace::{WorkbenchAction, WorkbenchView};
 use managerhub_save_session::{
-    MAX_WORKBENCH_RECORDS, WorkbenchKind, WorkbenchRequest, WorkbenchValue,
+    MAX_WORKBENCH_RECORDS, OpponentTrialAssumption, WorkbenchKind, WorkbenchRequest, WorkbenchValue,
 };
 
 impl MatchdayView {
@@ -12,6 +12,7 @@ impl MatchdayView {
             Tab::Leadership => WorkbenchKind::Leadership,
             Tab::Training => WorkbenchKind::Training,
             Tab::Review => WorkbenchKind::Review,
+            Tab::Opposition => WorkbenchKind::Opposition,
             _ => return None,
         })
     }
@@ -49,6 +50,12 @@ impl MatchdayView {
                 WorkbenchValue::Training(self.benchmark)
             }
             Tab::Review => WorkbenchValue::Review(self.observations.preview.clone()?),
+            Tab::Opposition => {
+                let MatchdayData::OpponentTrial(report) = self.result.as_ref()?.data() else {
+                    return None;
+                };
+                WorkbenchValue::Opposition(OpponentTrialAssumption::from_report(report)?)
+            }
             _ => return None,
         })
     }
@@ -129,6 +136,28 @@ impl AppView {
                 // Rebuild the current intended XI. The user must preview again before saving.
                 recalculate = true;
             }
+            WorkbenchValue::Opposition(_) => {
+                let Some(lib) = v.library.as_ref() else {
+                    return;
+                };
+                let Some(expected) = lib.snapshot.token().map(str::to_owned) else {
+                    return;
+                };
+                let request = Request::RestoreOpponentTrial {
+                    id: lib.snapshot.id().into(),
+                    request: WorkbenchRequest {
+                        kind: WorkbenchKind::Opposition,
+                        active: v.key(),
+                        plan: self.squad_controls.plans()[v.plan_index].clone(),
+                    },
+                    revision: lib.snapshot.revision().into(),
+                    expected,
+                    record_id: record_id.into(),
+                };
+                v.confirm_remove = None;
+                self.start(request, cx);
+                return;
+            }
             WorkbenchValue::Continuity(_) => return,
         }
         v.confirm_remove = None;
@@ -137,6 +166,23 @@ impl AppView {
         }
         cx.notify();
     }
+    fn opposition_assumption_label(&self, scenario: &OpponentTrialAssumption) -> String {
+        let name = if scenario.opponent_name.is_empty() {
+            format!("UID {}", scenario.opponent_uid)
+        } else {
+            scenario.opponent_name.clone()
+        };
+        let formation = crate::ui::scout::formation_label(scenario.formation);
+        let attr = self.field_label(
+            managerhub_save_session::DraftEntity::Player,
+            &format!("attributes.{}", scenario.priority.attribute),
+        );
+        format!(
+            "{name} · {formation} · {} · {attr}",
+            self.lane_label(scenario.priority.lane)
+        )
+    }
+
     pub(super) fn matchday_library_panel(
         &self,
         v: &MatchdayView,
@@ -146,15 +192,28 @@ impl AppView {
         if v.kind().is_none() {
             return panel;
         }
-        let complete = v
-            .leadership
-            .as_ref()
-            .is_some_and(|r| matches!(r.data(), MatchdayData::Leadership(Some(_))));
+        let complete = v.tab == Tab::Opposition
+            || v.leadership
+                .as_ref()
+                .is_some_and(|r| matches!(r.data(), MatchdayData::Leadership(Some(_))));
         panel=panel.p_3().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
             .child(div().flex().items_center().gap_2().child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(self.t("Saved assumptions","Giả định đã lưu")))
                 .child(Button::new("matchday-library-read").small().outline().label(self.t("Read library","Đọc thư viện")).disabled(self.busy||!complete)
                     .on_click(cx.listener(|this,_,_,cx|this.matchday_library_request(WorkbenchAction::Read,cx)))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Current source/club/plan revision only. Prior revisions stay visible but cannot be restored.","Chỉ revision nguồn/CLB/kế hoạch hiện tại. Revision cũ vẫn hiển thị nhưng không thể khôi phục.")));
+        if v.tab == Tab::Opposition {
+            panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                "Requires a complete managed XI. Only trial inputs are saved. Restore re-solves the current plan; no changes to A/B or the source save.",
+                "Cần XI đội nhà đầy đủ. Chỉ lưu đầu vào thử nghiệm. Khôi phục sẽ giải lại phương án hiện tại, không đổi A/B hay save gốc."
+            ))).child(match v.saved_value() {
+                Some(WorkbenchValue::Opposition(scenario)) => div().child(property(
+                    self.t("Ready to save", "Sẵn sàng lưu").into(), self.opposition_assumption_label(&scenario), cx)),
+                _ => div().text_sm().child(self.t(
+                    "Run a complete priority trial first to save a new snapshot.",
+                    "Chạy một XI thử ưu tiên đầy đủ trước khi lưu bản chụp mới."
+                )),
+            });
+        }
         let Some(lib) = v.library.as_ref() else {
             return panel;
         };
@@ -244,6 +303,7 @@ impl AppView {
                 WorkbenchValue::Continuity(criteria) => {
                     format!("{}: {}", self.t("Years", "Năm"), criteria.years)
                 }
+                WorkbenchValue::Opposition(scenario) => self.opposition_assumption_label(scenario),
             };
             panel = panel.child(
                 div()

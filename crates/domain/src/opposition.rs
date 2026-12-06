@@ -93,6 +93,14 @@ pub struct Priority {
 }
 
 pub const PRIORITY_BONUS_MAX: u8 = 20;
+pub const PRIORITY_MODEL: &str = "hypothetical-lane-priority-v1";
+
+impl Priority {
+    /// The public attribute catalogue is the same for both supported formations.
+    pub fn valid_for(&self, formation: Formation) -> bool {
+        validate_priority(formation, self).is_some()
+    }
+}
 
 /// Private validated objective, constructed only against the canonical lane catalogue.
 #[derive(Clone, Copy)]

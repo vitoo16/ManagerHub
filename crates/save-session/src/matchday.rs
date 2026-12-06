@@ -5,7 +5,7 @@ use managerhub_domain::{
         Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
         contingency_report, leadership_report, reserve_trial_plan,
     },
-    opposition::{LaneMatchup, PRIORITY_BONUS_MAX, Priority, compare_lineups},
+    opposition::{LaneMatchup, PRIORITY_BONUS_MAX, PRIORITY_MODEL, Priority, compare_lineups},
     squad::{
         Comparison, Formation, Optimizer, Plan, ReserveDepth, ReserveDepthBuilder, Solution,
         candidate, compare, declared_positions, slots,
@@ -310,7 +310,7 @@ impl ActiveSelection {
             },
             priority: priority.clone(),
             max_bonus: PRIORITY_BONUS_MAX,
-            model: "hypothetical-lane-priority-v1",
+            model: PRIORITY_MODEL,
             trial,
         })
     }

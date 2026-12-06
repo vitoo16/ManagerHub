@@ -104,6 +104,13 @@ pub(crate) enum Request {
         request: managerhub_save_session::WorkbenchRequest,
         action: WorkbenchAction,
     },
+    RestoreOpponentTrial {
+        id: String,
+        request: managerhub_save_session::WorkbenchRequest,
+        revision: String,
+        expected: String,
+        record_id: String,
+    },
     ExportReport {
         id: String,
         request: Box<managerhub_save_session::ReportRequest>,
@@ -471,6 +478,22 @@ impl Workspace {
                 action,
                 &self.artifact_root()?,
             )?))),
+            Request::RestoreOpponentTrial {
+                id,
+                request,
+                revision,
+                expected,
+                record_id,
+            } => Ok(Response::Matchday(Box::new(
+                self.session.restore_opponent_trial(
+                    &id,
+                    &request,
+                    &self.artifact_root()?,
+                    &revision,
+                    &expected,
+                    &record_id,
+                )?,
+            ))),
             Request::ExportReport { id, request, path } => {
                 let report = self.session.report(&id, *request)?;
                 let artifacts = self.artifact_root()?;
@@ -2207,7 +2230,13 @@ mod tests {
         let review = review.normalize().unwrap();
         assert_eq!(review.opponent, "Harbor City");
         assert_eq!(review.observation, "đánh giá");
+        let MatchdayData::OpponentTrial(report) = trial.data() else {
+            panic!("trial expected")
+        };
+        let opposition =
+            managerhub_save_session::OpponentTrialAssumption::from_report(report).unwrap();
         let values = [
+            WorkbenchValue::Opposition(opposition),
             WorkbenchValue::Contingency {
                 absent_ids: vec![player],
                 strategy: Strategy::PreserveSlots,
@@ -2308,6 +2337,23 @@ mod tests {
             };
             assert!(library(&request, removal).unwrap().records.is_empty());
         }
+        let opposition_request = WorkbenchRequest {
+            kind: WorkbenchKind::Opposition,
+            active: MatchdayPlanKey::B,
+            plan: plan.clone(),
+        };
+        let empty = library(&opposition_request, WorkbenchAction::Read).unwrap();
+        let saved = library(
+            &opposition_request,
+            WorkbenchAction::Save {
+                revision: empty.snapshot.revision().into(),
+                expected: None,
+                value: WorkbenchValue::Opposition(
+                    managerhub_save_session::OpponentTrialAssumption::from_report(report).unwrap(),
+                ),
+            },
+        )
+        .unwrap();
         let request = WorkbenchRequest {
             kind: WorkbenchKind::Training,
             active: MatchdayPlanKey::B,
@@ -2328,6 +2374,21 @@ mod tests {
             ),
             Err(SessionError::InvalidQuery)
         ));
+        let restore_request = Request::RestoreOpponentTrial {
+            id: id.clone(),
+            request: opposition_request,
+            revision: saved.snapshot.revision().into(),
+            expected: saved.snapshot.token().unwrap().into(),
+            record_id: saved.records[0].id.clone(),
+        };
+        let Response::Matchday(restored) = workspace.execute(restore_request, &cancel).unwrap()
+        else {
+            panic!("restored trial expected")
+        };
+        assert_eq!(
+            serde_json::to_value(restored.data()).unwrap(),
+            serde_json::to_value(trial.data()).unwrap()
+        );
         assert!(!workspace.session.has_pending_drafts());
         assert_eq!(fs::read(&path).unwrap(), original);
     }

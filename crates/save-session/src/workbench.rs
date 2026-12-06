@@ -1,13 +1,15 @@
 //! Source/plan/revision-bound local manager assumptions, never decoded match facts.
 use super::{
-    DraftEntity, MatchdayPlanKey, ReadMode, SelectionSession, SessionError,
+    DraftEntity, MatchdayData, MatchdayPlanKey, MatchdayRequest, OpponentTrialReport, ReadMode,
+    SelectionSession, SessionError, SessionMatchday,
     artifacts::{lock_catalogue, persist_record, read_record, timestamp},
 };
 use managerhub_domain::{
     calendar::calendar_day,
     club_strategy::ContinuityCriteria,
     matchday::{MAX_ABSENCES, Strategy},
-    squad::Plan,
+    opposition::{PRIORITY_MODEL, Priority},
+    squad::{Formation, Plan},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -32,6 +34,7 @@ pub enum WorkbenchKind {
     Training,
     Continuity,
     Review,
+    Opposition,
 }
 impl WorkbenchKind {
     fn name(self) -> &'static str {
@@ -41,6 +44,7 @@ impl WorkbenchKind {
             Self::Training => "training",
             Self::Continuity => "continuity",
             Self::Review => "review",
+            Self::Opposition => "opposition",
         }
     }
 }
@@ -190,6 +194,54 @@ pub(crate) fn js_whitespace(c: char) -> bool {
 fn js_trim(s: &str) -> &str {
     s.trim_matches(js_whitespace)
 }
+/// Native-only, user-selected inputs to a complete hypothetical opponent trial.
+/// No derived XI, attributes or result are persisted; restore re-evaluates the
+/// original model against the exact current source and plan revision.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpponentTrialAssumption {
+    pub opponent_uid: i32,
+    pub opponent_name: String,
+    pub formation: Formation,
+    pub priority: Priority,
+    pub model: String,
+}
+impl OpponentTrialAssumption {
+    pub fn from_report(report: &OpponentTrialReport) -> Option<Self> {
+        report.trial.as_ref()?;
+        Some(Self {
+            opponent_uid: report.baseline.opposition.club.uid,
+            opponent_name: report.baseline.opposition.club.full_name.clone(),
+            formation: report.baseline.opposition.solution.formation,
+            priority: report.priority.clone(),
+            model: report.model.into(),
+        })
+    }
+    fn parse(value: &Value) -> Option<Self> {
+        let scenario = exact::<Self>(
+            value,
+            &[
+                "opponentUid",
+                "opponentName",
+                "formation",
+                "priority",
+                "model",
+            ],
+        )?;
+        (scenario.model == PRIORITY_MODEL && scenario.priority.valid_for(scenario.formation))
+            .then_some(scenario)
+    }
+    fn request(&self, context: &WorkbenchRequest) -> MatchdayRequest {
+        MatchdayRequest::OpponentTrial {
+            uid: self.opponent_uid,
+            formation: self.formation,
+            plan: context.plan.clone(),
+            active: context.active,
+            priority: self.priority.clone(),
+        }
+    }
+}
+
 /// Typed native presentation of a validated v1 record, including prior revisions.
 #[derive(Debug, Clone)]
 pub enum WorkbenchValue {
@@ -204,6 +256,7 @@ pub enum WorkbenchValue {
     Training(u8),
     Continuity(ContinuityCriteria),
     Review(ManualMatchReview),
+    Opposition(OpponentTrialAssumption),
 }
 impl WorkbenchValue {
     pub fn kind(&self) -> WorkbenchKind {
@@ -213,6 +266,7 @@ impl WorkbenchValue {
             Self::Training(_) => WorkbenchKind::Training,
             Self::Continuity(_) => WorkbenchKind::Continuity,
             Self::Review(_) => WorkbenchKind::Review,
+            Self::Opposition(_) => WorkbenchKind::Opposition,
         }
     }
     pub fn into_json(self) -> Result<Value, SessionError> {
@@ -230,6 +284,9 @@ impl WorkbenchValue {
                 serde_json::to_value(value).map_err(|_| SessionError::InvalidQuery)
             }
             Self::Review(value) => {
+                serde_json::to_value(value).map_err(|_| SessionError::InvalidQuery)
+            }
+            Self::Opposition(value) => {
                 serde_json::to_value(value).map_err(|_| SessionError::InvalidQuery)
             }
         }
@@ -258,6 +315,9 @@ impl WorkbenchValue {
                 serde_json::from_value(value).map_err(invalid)?,
             )),
             WorkbenchKind::Review => Ok(Self::Review(
+                serde_json::from_value(value).map_err(invalid)?,
+            )),
+            WorkbenchKind::Opposition => Ok(Self::Opposition(
                 serde_json::from_value(value).map_err(invalid)?,
             )),
         }
@@ -509,6 +569,15 @@ impl SelectionSession {
                 )
                 .is_some_and(ContinuityCriteria::valid),
                 WorkbenchKind::Review => valid_review(&r.value),
+                WorkbenchKind::Opposition => {
+                    OpponentTrialAssumption::parse(&r.value).is_some_and(|p| {
+                        p.opponent_uid != binding.club
+                            && active
+                                .index
+                                .opponent_club(p.opponent_uid)
+                                .is_some_and(|club| club.full_name == p.opponent_name)
+                    })
+                }
             };
             if !valid {
                 return Err(SessionError::InvalidQuery);
@@ -555,6 +624,9 @@ impl SelectionSession {
         request: &WorkbenchRequest,
         root: &Path,
     ) -> Result<WorkbenchLegacyBinding, SessionError> {
+        if request.kind == WorkbenchKind::Opposition {
+            return Err(SessionError::InvalidQuery);
+        }
         let binding = self.workbench_binding(id, request, root)?;
         let (legacy_scope, legacy_revision) =
             self.active(id)?
@@ -566,6 +638,52 @@ impl SelectionSession {
             legacy_scope,
             legacy_revision,
         })
+    }
+
+    fn evaluate_saved_opposition(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        scenario: &OpponentTrialAssumption,
+    ) -> Result<SessionMatchday, SessionError> {
+        let report = self.matchday(id, scenario.request(request))?;
+        if !matches!(report.data(), MatchdayData::OpponentTrial(result)
+            if result.trial.is_some()
+            && result.baseline.opposition.club.full_name == scenario.opponent_name
+            && result.model == scenario.model)
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(report)
+    }
+
+    /// Restore by record identity from the exact reviewed library token and
+    /// current plan revision, not a renderer-provided scenario or cached XI.
+    pub fn restore_opponent_trial(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        expected_revision: &str,
+        expected_token: &str,
+        saved_id: &str,
+    ) -> Result<SessionMatchday, SessionError> {
+        if request.kind != WorkbenchKind::Opposition || !record_id(saved_id) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let snapshot = self.read_workbench(id, request, root)?;
+        if snapshot.revision() != expected_revision || snapshot.token() != Some(expected_token) {
+            return Err(SessionError::StorageConflict);
+        }
+        let record = snapshot
+            .records()?
+            .into_iter()
+            .find(|r| r.id == saved_id && r.current)
+            .ok_or(SessionError::InvalidQuery)?;
+        let WorkbenchValue::Opposition(scenario) = record.value else {
+            return Err(SessionError::InvalidQuery);
+        };
+        self.evaluate_saved_opposition(id, request, &scenario)
     }
 
     pub fn change_workbench(
@@ -595,6 +713,11 @@ impl SelectionSession {
                 if library.records.len() >= MAX_WORKBENCH_RECORDS {
                     return Err(SessionError::StorageLimit);
                 }
+                if request.kind == WorkbenchKind::Opposition {
+                    let scenario =
+                        OpponentTrialAssumption::parse(&value).ok_or(SessionError::InvalidQuery)?;
+                    self.evaluate_saved_opposition(id, request, &scenario)?;
+                }
                 library.records.insert(
                     0,
                     Record {
@@ -614,6 +737,9 @@ impl SelectionSession {
                 library.records.remove(i);
             }
             WorkbenchChange::Import { archive } => {
+                if request.kind == WorkbenchKind::Opposition {
+                    return Err(SessionError::InvalidQuery);
+                }
                 let incoming = decode_archive(&archive, "native", request.kind)?;
                 self.validate_workbench(id, request.kind, &binding, &incoming)?;
                 if merge_records(&mut library, incoming.records)? == 0 {
@@ -624,6 +750,9 @@ impl SelectionSession {
                 archive,
                 expected_legacy_revision,
             } => {
+                if request.kind == WorkbenchKind::Opposition {
+                    return Err(SessionError::InvalidQuery);
+                }
                 let (scope, revision) = self.active(id)?.legacy_workbench_revision(
                     binding.club,
                     request,
