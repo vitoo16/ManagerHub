@@ -1134,3 +1134,52 @@ differential tests, Linux and Windows MSVC
 all-target Clippy, formatting/diff pass. No hosted CI; final Windows interaction,
 match-specific availability/registration, opponent/scheduled rotation constraints,
 and independent real-career certification remain pending; no acceptance promotion.
+
+## D3 follow-up — GPUI reserve depth and distinct simultaneous cover (MH-11/17)
+
+A new read-only Reserve Depth view is available for the selected Matchday A/B
+plan of the managed decoded club and for imported whole-export/exact-observed-
+club A/B drafts. The imported report opens as a focused subview, not another
+long section below the two XIs. Both reuse one localized GPUI panel and the
+same Rust computation. A fresh complete XI from the canonical optimizer is
+required. Exclude all its starters and explicit plan exclusions before scoring;
+slot eligibility and the existing FM2013 role-fit/coverage rule are unchanged.
+Each of eleven rows displays the starter, declared-position count, scored
+reserve count, and up to three ranked reserve IDs/names with score and observed
+attribute coverage. If the XI is incomplete, report no depth rather than a
+fabricated baseline. Editor uses applied visible values; Realism uses source.
+
+Independent slot rankings are not a simultaneous bench selection: one
+versatile player may appear in several rows. The report distinguishes
+distinct eligible/scored reserve identities, slots with any scored option,
+and exact maximum simultaneous coverage with no duplicated player. A streaming
+builder retains at most eleven ranked edges per slot for maximum-cardinality
+matching, then returns only three options per row. This truncation is exact for
+cardinality: with at most eleven slots, a discarded edge in any feasible
+matching can be replaced by a retained player not occupying the other ten
+slots. Tie ordering is score descending then name/ID. The actual roster is
+borrowed, not cloned; the builder uses at most 121 scored candidates plus the
+eleven starters and existing exclusion references. No persistent bench/team,
+record format, data writer, external dependency, fitness/healthy/registration
+claim, or substitution outcome forecast is introduced. Formation/plan/scope
+changes and stale catalogue/session revisions invalidate reports.
+
+Verification (implementation/test tree
+`dfb724bed56f6d7a68bafc5b36610ee451194dc7`):
+four new domain tests (including 64 independent exhaustive-mask oracle graphs,
+20,000 versatile candidates, distinct maximum coverage, sparse/missing fields,
+incomplete/stale baseline and reallocation), 32 actual Rust imported A/B
+reserve reports matching browser role fit and independent exact-mask reference,
+20,000-player observed club fixture and <16 KiB serialized report on that fixture.
+Existing 16 A/B, 15 slot-candidate, 18 contribution/trial, imported portfolio and
+portable codecs pass. Seven imported library, three shortlist, one slot-depth,
+111 save-session unit tests (two opt-in ignored), 16 desktop adapters, optimizer
+parity and three rotation tests pass. Both decoded Matchday differential cases
+pass (4,294 existing oracle outputs, plus staged reserve position reallocation,
+stale revision rejection, undo, Realism isolation, and exact original bytes).
+Linux and Windows MSVC all-target Clippy, format/diff checks, 475 Vitest +
+153 Node, web lint/typecheck/build/bundle budgets pass. No paid hosted CI.
+Installed Windows UI/accessibility/resource and real-career acceptance remain
+open; manager-selected substitute preview, verified fatigue/registration,
+opposition-aware scheduling and certified original-save writer remain pending.
+No module or migration acceptance is promoted.

@@ -1,4 +1,4 @@
-//! Six bounded native views of the shared matchday service. All reports stay read-only.
+//! Bounded native views of the shared matchday service. All reports stay read-only.
 use super::{AppView, Request, property};
 use gpui_kit::{
     component::{
@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use managerhub_domain::{
     matchday::{MAX_ABSENCES, Strategy},
-    squad::{Formation, Solution},
+    squad::{Formation, ReserveDepth, Solution},
     tactical::Scenario,
 };
 use managerhub_save_session::{
@@ -22,6 +22,7 @@ mod observations;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Contingency,
+    Reserves,
     Opposition,
     Training,
     Leadership,
@@ -183,6 +184,7 @@ impl AppView {
                 absent_ids: v.absent.clone(),
                 strategy: v.strategy,
             },
+            Tab::Reserves => MatchdayRequest::Reserves { plan },
             Tab::Training => MatchdayRequest::Training {
                 plan,
                 benchmark: v.benchmark,
@@ -233,7 +235,7 @@ impl AppView {
         let mut panel=div().id("matchday-scroll").flex_1().min_w_0().min_h_0().overflow_y_scroll().p_4().flex().flex_col().gap_3()
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Matchday & staff","Trận đấu & ban huấn luyện")))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Selected current plan and observed attributes only; no predicted fitness, injury, actual lineup or match events.","Chỉ kế hoạch hiện tại và thuộc tính quan sát; không dự báo thể lực, chấn thương, XI thực tế hay sự kiện trận đấu.")))
-            .child(div().flex().flex_wrap().gap_2().children([(Tab::Contingency,self.t("Plan C","Phương án C")),(Tab::Opposition,self.t("Opposition","Đối thủ")),(Tab::Training,self.t("Training","Tập luyện")),(Tab::Leadership,self.t("Leadership","Lãnh đạo")),(Tab::Review,self.t("Post-match","Sau trận")),(Tab::Briefing,self.t("Staff briefing","Báo cáo ban huấn luyện"))].into_iter().enumerate().map(|(i,(tab,label))|choice(Button::new(("matchday-tab",i)).label(label).disabled(self.busy||v.tab==tab)
+            .child(div().flex().flex_wrap().gap_2().children([(Tab::Contingency,self.t("Plan C","Phương án C")),(Tab::Reserves,self.t("Reserve depth","Chiều sâu dự bị")),(Tab::Opposition,self.t("Opposition","Đối thủ")),(Tab::Training,self.t("Training","Tập luyện")),(Tab::Leadership,self.t("Leadership","Lãnh đạo")),(Tab::Review,self.t("Post-match","Sau trận")),(Tab::Briefing,self.t("Staff briefing","Báo cáo ban huấn luyện"))].into_iter().enumerate().map(|(i,(tab,label))|choice(Button::new(("matchday-tab",i)).label(label).disabled(self.busy||v.tab==tab)
                 .on_click(cx.listener(move|this,_,_,cx|{if let Some(v)=this.matchday.as_mut(){v.tab=tab;v.result=None;v.observations.preview=None;v.library=None;v.confirm_remove=None;}cx.notify();})),v.tab==tab))));
         if v.tab != Tab::Opposition {
             panel = panel.child(div().flex().flex_wrap().gap_2().children((0..2).map(|i| {
@@ -314,6 +316,13 @@ impl AppView {
                     panel = panel.child(self.matchday_incomplete(cx));
                 }
                 leadership.is_some() && !v.absent.is_empty()
+            }
+            Tab::Reserves => {
+                panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Compare observed non-starters for the current Plan A/B, excluding your unavailable choices. This is not a registered match bench.",
+                    "So sánh cầu thủ ngoài XI của phương án A/B hiện tại, bỏ những người đã loại khỏi phương án. Đây không phải danh sách dự bị đăng ký thi đấu."
+                )));
+                leadership.is_some()
             }
             Tab::Leadership => {
                 if let Some(r) = leadership {
@@ -555,6 +564,71 @@ impl AppView {
         }
         panel.child(self.matchday_library_panel(v, cx))
     }
+    /// Reused in imported and decoded workbenches; only bounded top-three rows.
+    pub(super) fn reserve_depth_panel(&self, report: Option<&ReserveDepth>, cx: &App) -> Div {
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .border_1()
+            .border_color(cx.theme().border)
+            .rounded(cx.theme().radius)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                "Reserve depth · role-fit evidence",
+                "Chiều sâu dự bị · bằng chứng độ phù hợp vai trò",
+            )));
+        let Some(r) = report else {
+            return panel.child(self.matchday_incomplete(cx));
+        };
+        panel = panel
+            .child(property(self.t("Distinct scored / eligible reserves", "Dự bị khác nhau có điểm / đúng vị trí").into(), format!("{} / {}", r.distinct_scored, r.distinct_eligible), cx))
+            .child(property(self.t("Slots with a scored alternative", "Vị trí có phương án có điểm").into(), format!("{} / 11", r.covered_slots), cx))
+            .child(property(self.t("Simultaneous unique coverage", "Vị trí có thể thay đồng thời, không trùng người").into(), format!("{} / 11", r.simultaneous_slots), cx))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "Top 3 per slot · role-fit score (0–100) and observed attribute coverage (%). The same versatile reserve may appear in several lists. Unique coverage uses distinct identities across all scored options, not just the displayed names. No fitness or registration is verified.",
+                "Tối đa 3 người mỗi vị trí · điểm vai trò (0–100) và độ phủ thuộc tính quan sát (%). Một cầu thủ đa năng có thể xuất hiện nhiều nơi. Độ phủ đồng thời dựa trên danh tính khác nhau của mọi phương án có điểm, không chỉ tên hiển thị. Chưa xác minh thể lực hoặc đăng ký thi đấu."
+            )));
+        for row in &r.rows {
+            let mut card = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .pb_2()
+                .child(property(
+                    format!("{} · {}", row.starter.slot.label(), row.starter.name),
+                    format!(
+                        "{}: {} / {}",
+                        self.t("Scored / eligible", "Có điểm / đúng vị trí"),
+                        row.scored,
+                        row.eligible
+                    ),
+                    cx,
+                ));
+            if row.candidates.is_empty() {
+                card = card.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(self.t("No scored reserve", "Chưa có dự bị đủ dữ liệu")),
+                );
+            } else {
+                for candidate in &row.candidates {
+                    card = card.child(div().text_sm().child(format!(
+                        "{} · {} · {:.0}%",
+                        candidate.name,
+                        candidate.score,
+                        candidate.coverage * 100.
+                    )));
+                }
+            }
+            panel = panel.child(card);
+        }
+        panel
+    }
+
     fn matchday_incomplete(&self, cx: &App) -> impl IntoElement {
         div()
             .text_sm()
@@ -604,6 +678,9 @@ impl AppView {
             };
         }
         match r.data() {
+            MatchdayData::Reserves(report) => {
+                panel = panel.child(self.reserve_depth_panel(report.as_ref(), cx));
+            }
             MatchdayData::Contingency(Some(report)) => {
                 info!(
                     "Unavailable starters",

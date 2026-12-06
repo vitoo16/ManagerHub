@@ -156,6 +156,52 @@ if (action === 'generate') {
     const comparison = compareSquadScenarios(...solutions);
     assert.deepEqual(normalized(actualSquads[i]), normalized({playerCount: players.length, ...(club ? {club} : {}), solutions, comparison}), JSON.stringify(squadCases[i]));
   }
+  // Independent reference: filter out the complete XI and explicit exclusions,
+  // then rank with the browser's canonical per-slot role scorer. Exact maximum
+  // simultaneous coverage uses a player-by-player reachable-slot bitmask DP.
+  const actualReserves = JSON.parse(await readFile(join(root, 'reserve-actual.json'), 'utf8'));
+  const expectedReserves = [];
+  for (const {key, plans, club} of squadCases) {
+    let {players} = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    if (club) players = players.filter(p => p.club === club);
+    for (const [n, plan] of plans.entries()) {
+      const baseline = optimizeSquad(players, plan.formation, plan);
+      const result = {club: club ?? null, active: n === 0 ? 'A' : 'B', formation: plan.formation, depth: null};
+      if (baseline.complete) {
+        const unavailable = new Set([...plan.excludedPlayerIds, ...baseline.lineup.map(a => a.playerId)]);
+        const reserves = players.filter(p => !unavailable.has(p.id));
+        const distinctEligible = new Set();
+        const edges = new Map();
+        const rows = baseline.lineup.map((starter, i) => {
+          const slot = starter.slot;
+          const eligible = reserves.filter(p => declaredPositions(p.position).has(slot.position));
+          for (const p of eligible) distinctEligible.add(p.id);
+          const scored = eligibleSlotCandidates(reserves, slot, '', 200);
+          assert.ok(reserves.length < 200);
+          for (const p of scored) edges.set(p.playerId, (edges.get(p.playerId) ?? 0) | 1 << i);
+          return {starter, eligible: eligible.length, scored: scored.length, candidates: scored.slice(0,3)};
+        });
+        let masks = new Set([0]);
+        for (const edge of edges.values()) {
+          const next = new Set(masks);
+          for (const mask of masks) for (let i = 0; i < 11; i++) {
+            const bit = 1 << i;
+            if ((edge & bit) && !(mask & bit)) next.add(mask | bit);
+          }
+          masks = next;
+        }
+        result.depth = {rows, distinctEligible: distinctEligible.size, distinctScored: edges.size,
+          coveredSlots: rows.filter(r => r.scored > 0).length,
+          simultaneousSlots: Math.max(...[...masks].map(m => m.toString(2).replaceAll('0','').length))};
+      }
+      expectedReserves.push(result);
+    }
+  }
+  assert.equal(actualReserves.length, expectedReserves.length);
+  for (let i = 0; i < expectedReserves.length; i++) {
+    assert.deepEqual(normalized(actualReserves[i]), normalized(expectedReserves[i]), 'Reserve case ' + i);
+  }
+  console.log(actualReserves.length + ' native reserve-depth reports match browser role scoring and independent exact coverage.');
   const casesForSlot = JSON.parse(await readFile(join(root, 'candidate-cases.json'), 'utf8'));
   const candidateActual = JSON.parse(await readFile(join(root, 'candidate-actual.json'), 'utf8'));
   assert.equal(candidateActual.length, casesForSlot.length);

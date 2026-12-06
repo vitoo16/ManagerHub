@@ -13,8 +13,8 @@ use managerhub_domain::{
         ClubScenario, Contribution, candidate_depth, club_scenario, contribution, slot_depth,
     },
     squad::{
-        self, Candidate, Comparison, Formation, MAX_EXCLUSIONS, Optimizer, Plan, Solution,
-        candidate, declared_positions, slots,
+        self, Candidate, Comparison, Formation, MAX_EXCLUSIONS, Optimizer, Plan, ReserveDepth,
+        ReserveDepthBuilder, Solution, candidate, declared_positions, slots,
     },
 };
 use serde::Serialize;
@@ -60,6 +60,15 @@ pub struct ImportedSquad {
     pub club: Option<String>,
     pub solutions: [Solution; 2],
     pub comparison: Comparison,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedReserves {
+    pub club: Option<String>,
+    pub active: crate::MatchdayPlanKey,
+    pub formation: Formation,
+    pub depth: Option<ReserveDepth>,
 }
 
 #[derive(Debug, Serialize)]
@@ -165,6 +174,35 @@ impl OpenRoster {
         Ok(result)
     }
 
+    pub fn imported_reserves(
+        &self,
+        root: &Path,
+        expected: &str,
+        plan: &Plan,
+        club: Option<&str>,
+        active: crate::MatchdayPlanKey,
+    ) -> Result<ImportedReserves, SessionError> {
+        let _catalogue = self.guard_planning(root, expected)?;
+        self.validate_club_scope(club)?;
+        self.validate_scoped_plans(std::slice::from_ref(plan), false, club)?;
+        let baseline = solve_plan(self.scoped_players(club), plan);
+        let depth = ReserveDepthBuilder::new(plan, &baseline).map(|mut depth| {
+            for p in self.scoped_players(club) {
+                let positions = declared_positions(p.position.as_deref().unwrap_or_default());
+                depth.add(&p.id, &p.name, &positions, |key| {
+                    p.attributes.get(key).copied()
+                });
+            }
+            depth.finish()
+        });
+        Ok(ImportedReserves {
+            club: club.map(str::to_owned),
+            active,
+            formation: plan.formation,
+            depth,
+        })
+    }
+
     pub fn evaluate_imported_squad(
         &self,
         roster_root: &Path,
@@ -228,7 +266,7 @@ impl OpenRoster {
 
     fn validate_scoped_plans(
         &self,
-        plans: &[Plan; 2],
+        plans: &[Plan],
         require_position: bool,
         club: Option<&str>,
     ) -> Result<usize, SessionError> {

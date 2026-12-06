@@ -4,9 +4,10 @@ use managerhub_save_session::{
     SessionError,
     file_export::{ExportSlot, MAX_EXPORT_CHUNK},
     player_library::{
-        self as library, Control, ImportedShortlistAction, ImportedShortlistView, ImportedSquad,
-        ImportedSquadCandidates, ImportedSquadStorage, ImportedSquadStorageAction, OpenRoster,
-        PlayerArchive, PlayerArchiveReview, PlayerDetail, RosterAnalysis, RosterPage, Snapshot,
+        self as library, Control, ImportedReserves, ImportedShortlistAction, ImportedShortlistView,
+        ImportedSquad, ImportedSquadCandidates, ImportedSquadStorage, ImportedSquadStorageAction,
+        OpenRoster, PlayerArchive, PlayerArchiveReview, PlayerDetail, RosterAnalysis, RosterPage,
+        Snapshot,
     },
 };
 use std::path::PathBuf;
@@ -39,6 +40,13 @@ pub(crate) enum PlayerLibraryAction {
         expected: String,
         club: Option<String>,
         plans: Box<[managerhub_domain::squad::Plan; 2]>,
+    },
+    Reserves {
+        id: String,
+        expected: String,
+        club: Option<String>,
+        active: managerhub_save_session::MatchdayPlanKey,
+        plan: Box<managerhub_domain::squad::Plan>,
     },
     SquadCandidates {
         id: String,
@@ -91,6 +99,7 @@ pub(crate) struct PlayerLibraryView {
     pub(crate) shortlist: Option<ImportedShortlistView>,
     pub(crate) analysis: Option<RosterAnalysis>,
     pub(crate) squad: Option<ImportedSquad>,
+    pub(crate) reserves: Option<ImportedReserves>,
     pub(crate) squad_storage: Option<ImportedSquadStorage>,
     pub(crate) squad_candidates: Option<ImportedSquadCandidates>,
     pub(crate) review: Option<PlayerArchiveReview>,
@@ -153,6 +162,7 @@ impl Workspace {
         let mut prepared_detail = None;
         let mut analysis = None;
         let mut squad = None;
+        let mut reserves = None;
         if !matches!(&action, PlayerLibraryAction::SquadStorage { .. })
             && let Some((_, roster)) = state.opened.as_mut()
         {
@@ -245,6 +255,29 @@ impl Workspace {
                     &expected,
                     &plans,
                     club.as_deref(),
+                )?);
+            }
+            PlayerLibraryAction::Reserves {
+                id,
+                expected,
+                club,
+                active,
+                plan,
+            } => {
+                if token != Some(expected.as_str()) {
+                    return Err(SessionError::StorageConflict);
+                }
+                let (_, roster) = state
+                    .opened
+                    .as_ref()
+                    .filter(|(token, roster)| token == &expected && roster.summary.id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                reserves = Some(roster.imported_reserves(
+                    &root,
+                    &expected,
+                    &plan,
+                    club.as_deref(),
+                    active,
                 )?);
             }
             PlayerLibraryAction::SquadCandidates {
@@ -392,6 +425,7 @@ impl Workspace {
             detail,
             analysis,
             squad,
+            reserves,
             squad_storage,
             squad_candidates,
             shortlist,

@@ -5,7 +5,7 @@ use managerhub_domain::{
         Contingency, Leadership, LeadershipRow, MAX_ABSENCES, Strategy, contingency_plan,
         contingency_report, leadership_report,
     },
-    squad::{Formation, Plan, Solution},
+    squad::{Formation, Plan, ReserveDepth, ReserveDepthBuilder, Solution},
     training::TrainingFocus,
 };
 use managerhub_fm_save::OpponentClub;
@@ -26,6 +26,9 @@ pub enum MatchdayRequest {
         strategy: Strategy,
     },
     Leadership {
+        plan: Plan,
+    },
+    Reserves {
         plan: Plan,
     },
     Training {
@@ -90,6 +93,7 @@ pub struct Opposition {
 pub enum MatchdayData {
     Contingency(Option<Box<Contingency>>),
     Leadership(Option<Leadership>),
+    Reserves(Option<ReserveDepth>),
     Training(Option<TrainingFocus>),
     Review(Option<ReviewContext>),
     Briefing(super::staff_briefing::StaffBriefing),
@@ -153,6 +157,31 @@ impl ActiveSelection {
         Ok(Some(Box::new(contingency_report(
             plan, &baseline, absent_ids, solution,
         ))))
+    }
+
+    fn matchday_reserves(
+        &self,
+        club: i32,
+        plan: &Plan,
+    ) -> Result<Option<ReserveDepth>, SessionError> {
+        let baseline = self.matchday_baseline(club, plan)?;
+        let Some(mut depth) = ReserveDepthBuilder::new(plan, &baseline) else {
+            return Ok(None);
+        };
+        // Borrow the same mode-scoped index projection, without a second player store.
+        self.evaluate_plans_observed(Some(club), &[], &[], false, |uid, football, positions| {
+            let id = self.player_id(uid);
+            let name = football
+                .source
+                .identity
+                .name
+                .as_deref()
+                .filter(|n| !n.is_empty())
+                .unwrap_or(&id);
+            depth.add(&id, name, positions, |key| football.attribute(key));
+            Ok(())
+        })?;
+        Ok(Some(depth.finish()))
     }
 
     fn matchday_leadership(
@@ -282,6 +311,9 @@ impl SelectionSession {
             ),
             MatchdayRequest::Leadership { plan } => {
                 MatchdayData::Leadership(active.matchday_leadership(club, plan)?)
+            }
+            MatchdayRequest::Reserves { plan } => {
+                MatchdayData::Reserves(active.matchday_reserves(club, plan)?)
             }
             MatchdayRequest::Training { plan, benchmark } => {
                 MatchdayData::Training(active.matchday_training(club, plan, *benchmark)?)

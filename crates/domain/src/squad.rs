@@ -1,5 +1,7 @@
 //! Whole-XI constrained assignment using the same edition-specific role catalogue.
 use crate::roles::{RoleFit, baseline_role_fit};
+mod depth;
+pub use depth::{ReserveDepth, ReserveDepthBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

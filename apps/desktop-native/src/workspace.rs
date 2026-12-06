@@ -2024,6 +2024,25 @@ mod tests {
         };
         assert_eq!(leadership.rows.len(), 11);
         let captain = leadership.candidates.first().unwrap().id.clone();
+        let reserves = run(MatchdayRequest::Reserves { plan: plan.clone() }).unwrap();
+        let MatchdayData::Reserves(Some(depth)) = reserves.data() else {
+            panic!("complete XI expected");
+        };
+        assert_eq!(depth.rows.len(), 11);
+        assert!(
+            depth.simultaneous_slots <= depth.covered_slots
+                && depth.simultaneous_slots <= depth.distinct_scored
+        );
+        let starters: std::collections::BTreeSet<_> =
+            leadership.rows.iter().map(|row| row.id.as_str()).collect();
+        assert!(
+            depth
+                .rows
+                .iter()
+                .flat_map(|row| &row.candidates)
+                .all(|row| !starters.contains(row.player_id.as_str()))
+        );
+
         let contingency = run(MatchdayRequest::Contingency {
             plan: plan.clone(),
             absent_ids: vec![player.clone()],
@@ -3257,6 +3276,35 @@ mod tests {
                 .all(|s| !s.complete && s.lineup.is_empty())
         );
         assert!(run(&mut workspace, Action::Read).unwrap().squad.is_none());
+        let reserves = |club: &str, expected: &str| Action::Reserves {
+            id: id.clone(),
+            expected: expected.to_owned(),
+            club: Some(club.into()),
+            active: managerhub_save_session::MatchdayPlanKey::B,
+            plan: Box::new(default_squad_plans()[0].clone()),
+        };
+        let depth = run(&mut workspace, reserves("Away", &saved.token))
+            .unwrap()
+            .reserves
+            .unwrap();
+        assert!(depth.depth.is_none()); // Sparse export never fabricates a baseline.
+        assert_eq!(depth.active, managerhub_save_session::MatchdayPlanKey::B);
+        assert_eq!(depth.club.as_deref(), Some("Away"));
+        assert!(matches!(
+            run(&mut workspace, reserves("away", &saved.token)),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(matches!(
+            run(&mut workspace, reserves("Away", "stale")),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            run(&mut workspace, Action::Read)
+                .unwrap()
+                .reserves
+                .is_none()
+        );
+
         let scoped = |club: &str| match squad() {
             Action::Squad {
                 id,
@@ -3481,6 +3529,10 @@ mod tests {
         ));
         assert!(matches!(
             run(&mut workspace, squad()),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            run(&mut workspace, reserves("Away", &saved.token)),
             Err(SessionError::StorageConflict)
         ));
         assert!(matches!(

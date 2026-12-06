@@ -317,6 +317,37 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         serde_json::to_vec(&actual).unwrap(),
     )
     .unwrap();
+    // Every existing A/B scenario gets a separate, source-bound reserve report.
+    let reserve_cases: Vec<Value> =
+        serde_json::from_slice(&fs::read(root.join("squad-cases.json")).unwrap()).unwrap();
+    let mut reserve_results = Vec::new();
+    for case in reserve_cases {
+        let roster =
+            player_library::open_roster(&store, case["key"].as_str().unwrap(), &token).unwrap();
+        let plans: [Plan; 2] = serde_json::from_value(case["plans"].clone()).unwrap();
+        for (index, plan) in plans.iter().enumerate() {
+            reserve_results.push(
+                roster
+                    .imported_reserves(
+                        &store,
+                        &token,
+                        plan,
+                        case["club"].as_str(),
+                        if index == 0 {
+                            MatchdayPlanKey::A
+                        } else {
+                            MatchdayPlanKey::B
+                        },
+                    )
+                    .unwrap(),
+            );
+        }
+    }
+    fs::write(
+        root.join("reserve-actual.json"),
+        serde_json::to_vec(&reserve_results).unwrap(),
+    )
+    .unwrap();
     let candidate_cases: Vec<(String, String, String, String, Option<String>)> =
         serde_json::from_slice(&fs::read(root.join("candidate-cases.json")).unwrap()).unwrap();
     let mut results = Vec::new();
@@ -484,6 +515,16 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
             Err(SessionError::InvalidQuery)
         ));
     }
+    for club in ["", "hải phòng", "nonexistent"] {
+        assert!(matches!(
+            roster.imported_reserves(&store, &token, &empty, Some(club), MatchdayPlanKey::A),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    assert!(matches!(
+        roster.imported_reserves(&store, "stale-token", &empty, None, MatchdayPlanKey::A),
+        Err(SessionError::StorageConflict)
+    ));
     let outsider = roster
         .imported_squad_candidates(
             &store,
@@ -926,6 +967,26 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
         .find(|p| p.club.as_deref() == Some("Home") && p.id != a.player_id)
         .unwrap();
     constrained.excluded_player_ids.push(home.id.clone());
+    let report = roster
+        .imported_reserves(
+            &store,
+            &snapshot.token,
+            &empty,
+            Some("Home"),
+            managerhub_save_session::MatchdayPlanKey::A,
+        )
+        .unwrap();
+    let depth = report.depth.unwrap();
+    assert_eq!(report.club.as_deref(), Some("Home"));
+    // The 4-3-3 has no AM(C) slot; do not count those players as role-eligible.
+    let applicable = (0..19_999)
+        .filter(|n| positions[n % positions.len()] != "AM (C)")
+        .count();
+    assert_eq!(depth.distinct_eligible, applicable - 11);
+    assert_eq!(depth.distinct_scored, applicable - 11);
+    assert_eq!(depth.simultaneous_slots, 11);
+    assert!(depth.rows.iter().all(|r| r.candidates.len() == 3));
+    assert!(serde_json::to_vec(&depth).unwrap().len() < 16 * 1024);
     let club = roster
         .evaluate_imported_squad(&store, &snapshot.token, &[empty, constrained], Some("Home"))
         .unwrap();

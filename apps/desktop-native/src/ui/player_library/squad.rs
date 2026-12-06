@@ -15,7 +15,7 @@ use managerhub_domain::squad::{
 use managerhub_save_session::{
     MatchdayPlanKey,
     player_library::{
-        ImportedSquad, ImportedSquadCandidates, ImportedSquadStorage,
+        ImportedReserves, ImportedSquad, ImportedSquadCandidates, ImportedSquadStorage,
         ImportedSquadStorageAction as StorageAction,
     },
 };
@@ -31,6 +31,7 @@ use files::FileOperation;
 pub(super) struct Controls {
     pub(super) visible: bool,
     pub(super) result: Option<ImportedSquad>,
+    reserves: Option<ImportedReserves>,
     pub(super) confirm_forget: bool,
     storage: Option<ImportedSquadStorage>,
     candidates: Option<ImportedSquadCandidates>,
@@ -51,7 +52,16 @@ impl Controls {
         self.show_candidates = false;
         self.clear_candidates();
         self.result = None;
+        self.reserves = None;
         self.invalidate_review();
+    }
+    pub(super) fn accept_reserves(&mut self, result: ImportedReserves) {
+        if result.club == self.scopes.club
+            && result.active == self.active_key()
+            && result.formation == self.scopes.drafts.plans[self.scopes.drafts.active].formation
+        {
+            self.reserves = Some(result);
+        }
     }
     pub(super) fn accept_result(&mut self, result: ImportedSquad) {
         if self.scopes.club == result.club {
@@ -105,6 +115,7 @@ impl Controls {
             self.show_candidates = false;
             self.offset = 0;
             self.result = None;
+            self.reserves = None;
         }
         self.storage = Some(storage);
         self.confirm_forget = false;
@@ -122,6 +133,7 @@ impl Controls {
             .offset
             .min(plan.excluded_player_ids.len().saturating_sub(1) / PAGE * PAGE);
         self.result = None;
+        self.reserves = None;
         self.invalidate_review();
     }
 
@@ -198,6 +210,31 @@ impl AppView {
         );
     }
 
+    fn request_roster_reserves(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some((page, snapshot)) = self
+            .player_library
+            .view
+            .as_ref()
+            .and_then(|v| v.page.as_ref().zip(v.snapshot.as_ref()))
+        else {
+            return;
+        };
+        let state = &self.player_library.squad;
+        let action = Action::Reserves {
+            id: page.summary.id.clone(),
+            expected: snapshot.token.clone(),
+            club: state.scopes.club.clone(),
+            active: state.active_key(),
+            plan: Box::new(state.scopes.drafts.plans[state.scopes.drafts.active].clone()),
+        };
+        self.player_library.squad.reserves = None;
+        self.player_library.squad.invalidate_review();
+        self.player_library_action(action, cx);
+    }
+
     fn rotate_imported_squad(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -239,6 +276,52 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = &self.player_library.squad;
+        let plan_label = if state.active_key() == MatchdayPlanKey::A {
+            "A"
+        } else {
+            "B"
+        };
+        // Show the optional report as a focused subview rather than appending
+        // eleven more slot rows beneath both XIs and all the control panels.
+        if let Some(reserves) = &state.reserves {
+            let scope = reserves
+                .club
+                .as_deref()
+                .unwrap_or(self.t("Whole export", "Toàn bộ file xuất"));
+            return div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Button::new("export-plan-back-reserves")
+                                .small()
+                                .outline()
+                                .label(self.t("Back to squad plans", "Về phương án đội hình"))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.player_library.squad.reserves = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{scope} · {} {plan_label} · {}",
+                                    self.t("Plan", "Phương án"),
+                                    formation_label(reserves.formation)
+                                )),
+                        ),
+                )
+                .child(self.reserve_depth_panel(reserves.depth.as_ref(), cx));
+        }
         let plan = &state.scopes.drafts.plans[state.scopes.drafts.active];
         let detail = view.detail.as_ref();
         let selected_club = detail.and_then(|d| d.row.club.clone());
@@ -306,6 +389,7 @@ impl AppView {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let state = &mut this.player_library.squad;
                             state.scopes.drafts.active = index;
+                            state.reserves = None;
                             state.slot = None;
                             state.clear_candidates();
                             state.show_candidates = false;
@@ -526,6 +610,17 @@ impl AppView {
                         .label(self.t("Optimize both XIs", "Tối ưu cả hai XI"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.evaluate_roster_squad(cx))),
+                )
+                .child(
+                    Button::new("export-plan-reserves")
+                        .small()
+                        .outline()
+                        .label(format!(
+                            "{} · {plan_label}",
+                            self.t("Reserve depth", "Chiều sâu dự bị")
+                        ))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.request_roster_reserves(cx))),
                 )
                 .child(
                     Button::new("export-plan-csv")

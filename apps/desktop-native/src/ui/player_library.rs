@@ -93,6 +93,9 @@ impl AppView {
         if let Some(candidates) = view.squad_candidates.take() {
             self.player_library.squad.accept_candidates(candidates);
         }
+        if let Some(result) = view.reserves.take() {
+            self.player_library.squad.accept_reserves(result);
+        }
         if let Some(result) = view.squad.take() {
             self.player_library.squad.accept_result(result);
         }
