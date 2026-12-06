@@ -94,6 +94,55 @@ pub struct Solution {
     model: &'static str,
 }
 
+/// Validated, explicit full-XI rest scenario. Existing target pins are never
+/// removed and no fitness, injury, or match-availability assumptions are made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationBlocked {
+    IncompleteSource,
+    ConflictingPins,
+    ExclusionLimit,
+}
+
+/// Only the newly excluded players; the caller retains all other constraints.
+/// No lineup is copied into a plan and there is no automatic relaxation.
+pub fn rotation_exclusions<'a>(
+    source: &'a Solution,
+    target: &Plan,
+) -> Result<Vec<&'a Assignment>, RotationBlocked> {
+    if !source.complete
+        || source.lineup.len() != XI
+        || source
+            .lineup
+            .iter()
+            .map(|a| &a.player_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != XI
+        || source
+            .lineup
+            .iter()
+            .map(|a| &a.slot.id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != XI
+    {
+        return Err(RotationBlocked::IncompleteSource);
+    }
+    let mut added = Vec::with_capacity(XI);
+    for a in &source.lineup {
+        if target.locked_slots.values().any(|id| id == &a.player_id) {
+            return Err(RotationBlocked::ConflictingPins);
+        }
+        if !target.excluded_player_ids.contains(&a.player_id) {
+            added.push(a);
+        }
+    }
+    if target.excluded_player_ids.len().saturating_add(added.len()) > MAX_EXCLUSIONS {
+        return Err(RotationBlocked::ExclusionLimit);
+    }
+    Ok(added)
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
