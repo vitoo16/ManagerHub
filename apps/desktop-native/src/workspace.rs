@@ -2111,6 +2111,35 @@ mod tests {
         };
         assert!(report.solution.complete);
         let query = report.club.full_name.clone();
+        let matchups = run(MatchdayRequest::OpponentMatchups {
+            uid: 9029,
+            formation: plan.formation,
+            plan: plan.clone(),
+            active: MatchdayPlanKey::B,
+        })
+        .unwrap();
+        assert!(
+            matches!(matchups.data(),MatchdayData::OpponentMatchups(result) if result.active==MatchdayPlanKey::B && result.own.complete && result.opposition.solution.complete && result.lanes.as_ref().is_some_and(|lanes| lanes.len()==7))
+        );
+        let incomplete = run(MatchdayRequest::OpponentMatchups {
+            uid: 9028,
+            formation: plan.formation,
+            plan: plan.clone(),
+            active: MatchdayPlanKey::A,
+        })
+        .unwrap();
+        assert!(
+            matches!(incomplete.data(),MatchdayData::OpponentMatchups(result) if result.own.complete && !result.opposition.solution.complete && result.lanes.is_none())
+        );
+        assert!(matches!(
+            run(MatchdayRequest::OpponentMatchups {
+                uid: 9030,
+                formation: plan.formation,
+                plan: plan.clone(),
+                active: MatchdayPlanKey::A,
+            }),
+            Err(SessionError::InvalidQuery)
+        ));
         assert!(
             matches!(run(MatchdayRequest::OpponentSearch{query}).unwrap().data(),MatchdayData::OpponentSearch(rows) if rows.iter().any(|r|r.uid==9029) && rows.iter().all(|r|r.uid!=9030))
         );

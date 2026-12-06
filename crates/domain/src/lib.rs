@@ -16,4 +16,5 @@ pub mod club_planning;
 pub mod calendar;
 pub mod club_strategy;
 pub mod matchday;
+pub mod opposition;
 pub mod training;

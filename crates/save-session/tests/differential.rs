@@ -3379,6 +3379,211 @@ fn native_matchday_matches_decoded_browser_oracle_and_bounds() {
 }
 
 #[test]
+fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projections() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, MatchdayRequest};
+    let fixtures = fixtures();
+    let fixture = fixtures.manifest["fixtures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["file"] == "matchday-boundaries.fm")
+        .unwrap();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let mut selection = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .clone();
+    let mut wire = Vec::new();
+    for case in fixture["opponentMatchupCases"].as_array().unwrap() {
+        let uid = case["clubUid"].as_i64().unwrap() as i32;
+        selection = session
+            .set_context(&selection.id, ReadMode::Realism, Some(uid))
+            .unwrap()
+            .clone();
+        let request = case["request"].clone();
+        let response = session
+            .matchday(
+                &selection.id,
+                serde_json::from_value(request.clone()).unwrap(),
+            )
+            .unwrap();
+        wire.push(json!({"selection":selection,"request":request,"response":response,"expected":case["expected"]}));
+    }
+    let wire_path = fixtures
+        .directory
+        .path()
+        .join("opposition-matchups-wire.json");
+    fs::write(&wire_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-opposition-matchups.mjs")
+            .arg(wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let realism = session
+        .set_context(&selection.id, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let id = |uid| format!("{}:{uid}", &original[..12]);
+    let plan = json!({"formation":"4-3-3","lockedSlots":{"lw":id(50008)},"excludedPlayerIds":[]});
+    let request: MatchdayRequest = serde_json::from_value(
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"B"}),
+    )
+    .unwrap();
+    let baseline = json!(session.matchday(&realism, request.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline["active"], "B");
+    let lane = |result: &Value| {
+        result["lanes"][0]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == "pace")
+            .unwrap()
+            .clone()
+    };
+    let original_pace = lane(&baseline);
+    assert_eq!(baseline["lanes"][0]["ownSlots"], json!(["lw"]));
+    assert_eq!(baseline["lanes"][0]["opponentSlots"], json!(["rb"]));
+    assert_ne!(original_pace["own"][0], 1);
+    assert_ne!(original_pace["opponent"][0], 1);
+    let other_rb = baseline["opposition"]["solution"]["lineup"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["slot"]["id"] == "rb")
+        .unwrap()["playerId"]
+        .as_str()
+        .unwrap()
+        .split_once(':')
+        .unwrap()
+        .1
+        .parse::<i32>()
+        .unwrap();
+    assert!(other_rb == 50026 || other_rb == 50037);
+    for invalid in [
+        json!({"kind":"opponent_matchups","uid":9030,"formation":"4-3-3","plan":plan,"active":"A"}),
+        json!({"kind":"opponent_matchups","uid":i32::MAX,"formation":"4-3-3","plan":plan,"active":"A"}),
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":{"formation":"4-3-3","lockedSlots":{"rb":id(other_rb)},"excludedPlayerIds":[]},"active":"A"}),
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(other_rb)]},"active":"A"}),
+    ] {
+        assert!(matches!(
+            session.matchday(&realism, serde_json::from_value(invalid).unwrap()),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    for invalid in [
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"C"}),
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"A","hidden":true}),
+    ] {
+        assert!(serde_json::from_value::<MatchdayRequest>(invalid).is_err());
+    }
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50008,
+                    field: "attributes.pace".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: other_rb,
+                    field: "attributes.pace".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: other_rb,
+                    field: "positions.DR".into(),
+                    value: DraftValue::Number(1),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(session.matchday(&editor, request.clone()).unwrap())["data"],
+        baseline
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let staged = json!(session.matchday(&applied, request.clone()).unwrap())["data"].clone();
+    assert_eq!(staged["opposition"], baseline["opposition"]);
+    let pace = lane(&staged);
+    assert_eq!(pace["own"], json!([1]));
+    assert_eq!(pace["opponent"], original_pace["opponent"]);
+    assert_eq!(
+        pace["difference"].as_f64().unwrap(),
+        1.0 - original_pace["opponentMean"].as_f64().unwrap()
+    );
+    assert!(matches!(
+        session.matchday(&editor, request.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&realism, request.clone()).unwrap())["data"],
+        baseline
+    );
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let undone = session
+        .draft_action(&editor, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&undone, request.clone()).unwrap())["data"],
+        baseline
+    );
+    // Undo deliberately retains redo history; only explicit discard clears it.
+    assert!(session.has_pending_drafts());
+    let cleared = session
+        .draft_action(&undone, DraftAction::Discard)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&cleared, request.clone()).unwrap())["data"],
+        baseline
+    );
+    let all = session
+        .set_context(&cleared, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.matchday(&all, request),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(!session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
 fn native_matchday_hypotheses_and_editor_source_isolation() {
     use managerhub_domain::drafts::DraftValue;
     use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, MatchdayRequest};
