@@ -3267,6 +3267,115 @@ mod tests {
             .squad_storage
             .unwrap();
         assert!(storage.can_persist && storage.saved.is_none() && !storage.storage_blocked);
+        let candidates = || Action::SquadCandidates {
+            id: id.clone(),
+            expected: saved.token.clone(),
+            formation: Formation::FourThreeThree,
+            slot_id: "st".into(),
+            query: "Candidate".into(),
+        };
+        let choices = run(&mut workspace, candidates())
+            .unwrap()
+            .squad_candidates
+            .unwrap();
+        assert_eq!(choices.declared, 1);
+        assert_eq!(choices.total, 0); // Sparse attributes are not fabricated.
+        assert!(choices.records.is_empty());
+        assert!(
+            run(&mut workspace, Action::Read)
+                .unwrap()
+                .squad_candidates
+                .is_none()
+        );
+        let squad_action = |action| Action::SquadStorage {
+            id: id.clone(),
+            expected: saved.token.clone(),
+            action,
+        };
+        let record = run(
+            &mut workspace,
+            squad_action(Store::Save {
+                input: Box::new(managerhub_save_session::SquadPlanInput {
+                    plans: std::array::from_fn(|_| managerhub_domain::squad::Plan {
+                        formation: Formation::FourThreeThree,
+                        locked_slots: Default::default(),
+                        excluded_player_ids: vec![],
+                    }),
+                    active: managerhub_save_session::MatchdayPlanKey::A,
+                    saved_at: "2026-12-05T08:00:00.000Z".into(),
+                }),
+                expected: None,
+            }),
+        )
+        .unwrap()
+        .squad_storage
+        .unwrap()
+        .saved
+        .unwrap();
+        let backup = temp.path().join("squad-backup.json");
+        assert!(
+            run(
+                &mut workspace,
+                squad_action(Store::ExportBackup {
+                    path: backup.clone(),
+                    expected: record.raw.clone()
+                })
+            )
+            .unwrap()
+            .squad_storage
+            .unwrap()
+            .exported
+        );
+        run(
+            &mut workspace,
+            squad_action(Store::Forget {
+                expected: record.raw.clone(),
+            }),
+        )
+        .unwrap();
+        let review = || {
+            squad_action(Store::ReviewBackup {
+                path: backup.clone(),
+            })
+        };
+        let first = run(&mut workspace, review())
+            .unwrap()
+            .squad_storage
+            .unwrap()
+            .preview
+            .unwrap();
+        assert_eq!(
+            first.status,
+            managerhub_save_session::ArtifactArchiveStatus::Available
+        );
+        // The unrelated candidate request must cancel the exact pending review.
+        run(&mut workspace, candidates()).unwrap();
+        assert!(matches!(
+            run(
+                &mut workspace,
+                squad_action(Store::ConfirmBackup {
+                    sha256: first.sha256
+                })
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        let second = run(&mut workspace, review())
+            .unwrap()
+            .squad_storage
+            .unwrap()
+            .preview
+            .unwrap();
+        let restored = run(
+            &mut workspace,
+            squad_action(Store::ConfirmBackup {
+                sha256: second.sha256,
+            }),
+        )
+        .unwrap()
+        .squad_storage
+        .unwrap();
+        assert_eq!(restored.saved.unwrap().raw, record.raw);
+        assert!(restored.restored_names.is_none());
 
         use managerhub_save_session::player_library::ImportedShortlistAction as Scout;
         let shortlist = |action| Action::Shortlist {
@@ -3327,6 +3436,11 @@ mod tests {
             run(&mut workspace, squad_store()),
             Err(SessionError::StorageConflict)
         ));
+        assert!(matches!(
+            run(&mut workspace, candidates()),
+            Err(SessionError::StorageConflict)
+        ));
+
         assert!(matches!(
             run(&mut workspace, depth()),
             Err(SessionError::StorageConflict)

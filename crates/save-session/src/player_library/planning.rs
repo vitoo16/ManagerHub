@@ -1,17 +1,20 @@
 //! Hypothetical planning on observed exports, not the decoded career.
-use super::{LOCK, OpenRoster, Player, compare, lock_catalogue, text, valid_id};
+use super::{
+    LOCK, OpenRoster, Player, compare, lock_catalogue, matches_query, roster_query, text, valid_id,
+};
 use crate::{
     MAX_SHORTLIST, SessionError, SlotNeed,
     artifacts::CatalogueLock,
     recruitment::{SlotIdentity, evaluate_slot_candidate, rank_slot_candidates},
+    squad::retain_top_candidate,
 };
 use managerhub_domain::{
     recruitment::{
         ClubScenario, Contribution, candidate_depth, club_scenario, contribution, slot_depth,
     },
     squad::{
-        self, Comparison, Formation, MAX_EXCLUSIONS, Optimizer, Plan, Solution, declared_positions,
-        slots,
+        self, Candidate, Comparison, Formation, MAX_EXCLUSIONS, Optimizer, Plan, Solution,
+        candidate, declared_positions, slots,
     },
 };
 use serde::Serialize;
@@ -57,7 +60,86 @@ pub struct ImportedSquad {
     pub comparison: Comparison,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedSlotCandidate {
+    #[serde(flatten)]
+    pub candidate: Candidate,
+    pub club: Option<String>,
+    pub position: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedSquadCandidates {
+    pub formation: Formation,
+    pub slot_id: String,
+    pub query: String,
+    pub total: usize,
+    pub declared: usize,
+    pub records: Vec<ImportedSlotCandidate>,
+}
+
 impl OpenRoster {
+    /// The same slot model as the optimizer. Include only players with enough
+    /// observed role attributes; count declared-position matches separately.
+    pub fn imported_squad_candidates(
+        &self,
+        root: &Path,
+        expected: &str,
+        formation: Formation,
+        slot_id: &str,
+        query: &str,
+    ) -> Result<ImportedSquadCandidates, SessionError> {
+        let _catalogue = self.guard_planning(root, expected)?;
+        let term = roster_query(query, 0)?;
+        let slot = slots(formation)
+            .iter()
+            .find(|s| s.id == slot_id)
+            .ok_or(SessionError::InvalidQuery)?;
+        let mut result = ImportedSquadCandidates {
+            formation,
+            slot_id: slot.id.clone(),
+            query: query.to_owned(),
+            total: 0,
+            declared: 0,
+            records: Vec::new(),
+        };
+        for p in &self.data.players {
+            if !matches_query(p, &term)
+                && !p
+                    .position
+                    .as_ref()
+                    .is_some_and(|s| s.to_lowercase().contains(&term))
+            {
+                continue;
+            }
+            let positions = declared_positions(p.position.as_deref().unwrap_or_default());
+            if !positions.contains(slot.position.as_str()) {
+                continue;
+            }
+            result.declared += 1;
+            let Some(c) = candidate(slot, p.id.clone(), &p.name, &positions, |key| {
+                p.attributes.get(key).copied()
+            }) else {
+                continue;
+            };
+            result.total += 1;
+            let choice = ImportedSlotCandidate {
+                candidate: c,
+                club: p.club.clone(),
+                position: p.position.clone(),
+            };
+            retain_top_candidate(&mut result.records, choice, |r, choice| {
+                let a = &r.candidate;
+                let b = &choice.candidate;
+                a.score > b.score
+                    || (a.score == b.score && (&a.name, &a.player_id) <= (&b.name, &b.player_id))
+            });
+        }
+        Ok(result)
+    }
+
     pub fn evaluate_imported_squad(
         &self,
         roster_root: &Path,
@@ -65,6 +147,13 @@ impl OpenRoster {
         plans: &[Plan; 2],
     ) -> Result<ImportedSquad, SessionError> {
         let _catalogue = self.guard_planning(roster_root, expected)?;
+        self.solve_imported_squad(plans)
+    }
+
+    pub(super) fn solve_imported_squad(
+        &self,
+        plans: &[Plan; 2],
+    ) -> Result<ImportedSquad, SessionError> {
         self.validate_imported_plans(plans, false)?;
         let solutions = [
             solve_plan(self.data.players.iter(), &plans[0]),

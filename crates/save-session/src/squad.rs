@@ -57,6 +57,21 @@ pub struct RosterChoice {
     pub coverage: Option<f64>,
 }
 
+/// Keep only the first 60 ordered candidates, without materializing the roster.
+pub(super) fn retain_top_candidate<T>(
+    records: &mut Vec<T>,
+    choice: T,
+    precedes: impl Fn(&T, &T) -> bool,
+) {
+    let at = records.partition_point(|r| precedes(r, &choice));
+    if at < 60 {
+        records.insert(at, choice);
+        if records.len() > 60 {
+            records.pop();
+        }
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSquadCandidates {
@@ -485,18 +500,12 @@ impl SelectionSession {
                 coverage: scored.map(|r| r.coverage),
             };
             // Stable bounded sorted list. Never retain the full search result.
-            let at = records.partition_point(|r| {
+            retain_top_candidate(&mut records, choice, |r, choice| {
                 r.score > choice.score
                     || (r.score == choice.score
                         && (r.name.as_str(), r.player_id.as_str())
                             <= (choice.name.as_str(), choice.player_id.as_str()))
             });
-            if at < 60 {
-                records.insert(at, choice);
-                if records.len() > 60 {
-                    records.pop();
-                }
-            }
         }
         Ok(SessionSquadCandidates {
             id: id.to_owned(),

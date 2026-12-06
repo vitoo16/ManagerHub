@@ -13,7 +13,7 @@ use tempfile::NamedTempFile;
 pub(super) const MAX_RECORD_BYTES: usize = 12_000;
 const MAX_RECORDS: usize = 2048;
 const MAX_ARCHIVE_BYTES: usize = 30_000;
-pub(super) const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
+const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,6 +22,37 @@ pub(super) struct Archive {
     pub(super) kind: ArtifactKind,
     pub(super) raw: String,
     pub(super) sha256: String,
+}
+
+pub(super) fn encode_archive(kind: ArtifactKind, raw: String) -> Result<String, SessionError> {
+    if raw.is_empty() || raw.len() > kind.maximum() {
+        return Err(SessionError::InvalidQuery);
+    }
+    let archive = Archive {
+        schema: ARCHIVE_SCHEMA.into(),
+        kind,
+        sha256: format!("{:x}", Sha256::digest(raw.as_bytes())),
+        raw,
+    };
+    let text = serde_json::to_string(&archive).map_err(|_| SessionError::InvalidQuery)?;
+    if text.len() > kind.maximum() * 2 + 512 {
+        return Err(SessionError::StorageLimit);
+    }
+    Ok(text)
+}
+
+pub(super) fn decode_archive(kind: ArtifactKind, text: &str) -> Result<Archive, SessionError> {
+    if text.is_empty() || text.len() > MAX_ARCHIVE_BYTES {
+        return Err(SessionError::InvalidQuery);
+    }
+    let archive: Archive = serde_json::from_str(text).map_err(|_| SessionError::InvalidQuery)?;
+    if archive.schema != ARCHIVE_SCHEMA
+        || archive.kind != kind
+        || archive.sha256 != format!("{:x}", Sha256::digest(archive.raw.as_bytes()))
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(archive)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -611,17 +642,9 @@ impl SelectionSession {
         archive: &str,
         expected_sha256: Option<&str>,
     ) -> Result<ArtifactArchiveReview, SessionError> {
-        if archive.is_empty() || archive.len() > MAX_ARCHIVE_BYTES {
-            return Err(SessionError::InvalidQuery);
-        }
-        let archive: Archive =
-            serde_json::from_str(archive).map_err(|_| SessionError::InvalidQuery)?;
-        let sha256 = format!("{:x}", Sha256::digest(archive.raw.as_bytes()));
-        if archive.schema != ARCHIVE_SCHEMA
-            || archive.kind != kind
-            || archive.sha256 != sha256
-            || expected_sha256.is_some_and(|expected| expected != sha256)
-        {
+        let archive = decode_archive(kind, archive)?;
+        let sha256 = archive.sha256;
+        if expected_sha256.is_some_and(|expected| expected != sha256) {
             return Err(SessionError::InvalidQuery);
         }
         let (digest, path) = self.artifact_binding(id, kind, root)?;

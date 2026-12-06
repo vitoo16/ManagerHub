@@ -4,11 +4,11 @@ mod planning;
 mod shortlist;
 mod squad_record;
 pub use import::read_export_path;
-pub use planning::{ImportedSquad, RosterAnalysis};
+pub use planning::{ImportedSlotCandidate, ImportedSquad, ImportedSquadCandidates, RosterAnalysis};
 pub use shortlist::{
     ImportedRoleComparison, ImportedShortlistAction, ImportedShortlistRow, ImportedShortlistView,
 };
-pub use squad_record::{ImportedSquadStorage, ImportedSquadStorageAction};
+pub use squad_record::{ImportedSquadStorage, ImportedSquadStorageAction, SquadBackupPreview};
 
 use crate::{
     SessionError,
@@ -577,6 +577,7 @@ pub struct OpenRoster {
     data: Dataset,
     ranked: Option<RankedRoster>,
     shortlist: shortlist::State,
+    pending_squad_backup: Option<crate::artifacts::Archive>,
 }
 
 pub fn open_roster(root: &Path, id: &str, expected: &str) -> Result<OpenRoster, SessionError> {
@@ -587,7 +588,26 @@ pub fn open_roster(root: &Path, id: &str, expected: &str) -> Result<OpenRoster, 
         data: record.dataset,
         ranked: None,
         shortlist,
+        pending_squad_backup: None,
     })
+}
+
+// Export only user-chosen new files, never inside the app-private store.
+fn export_imported_file(
+    root: &Path,
+    path: &Path,
+    extension: &str,
+    raw: &str,
+) -> Result<(), SessionError> {
+    use crate::file_export::{ExportSlot, MAX_EXPORT_CHUNK};
+    let private = root.parent().ok_or(SessionError::InvalidPath)?;
+    let mut slot = ExportSlot::default();
+    let receipt = slot.begin(path, extension, raw.len(), private)?;
+    for chunk in raw.as_bytes().chunks(MAX_EXPORT_CHUNK) {
+        slot.append(&receipt, chunk)?;
+    }
+    slot.finish(&receipt)?;
+    Ok(())
 }
 
 fn roster_query(query: &str, offset: usize) -> Result<String, SessionError> {

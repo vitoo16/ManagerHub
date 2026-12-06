@@ -10,9 +10,10 @@ use gpui_kit::{
 };
 use managerhub_domain::squad::{Formation, Plan, Solution, declared_positions, slots};
 use managerhub_save_session::{
-    MatchdayPlanKey, SquadPlanInput,
+    MatchdayPlanKey,
     player_library::{
-        ImportedSquad, ImportedSquadStorage, ImportedSquadStorageAction as StorageAction,
+        ImportedSquad, ImportedSquadCandidates, ImportedSquadStorage,
+        ImportedSquadStorageAction as StorageAction,
     },
 };
 use std::collections::{BTreeMap, HashSet};
@@ -26,12 +27,18 @@ fn empty_plan(formation: Formation) -> Plan {
 }
 
 const PAGE: usize = 20;
+mod candidates;
+mod files;
+use files::FileOperation;
 
 pub(super) struct Controls {
     pub(super) visible: bool,
     pub(super) result: Option<ImportedSquad>,
     pub(super) confirm_forget: bool,
     storage: Option<ImportedSquadStorage>,
+    candidates: Option<ImportedSquadCandidates>,
+    candidate_offset: usize,
+    show_candidates: bool,
     plans: [Plan; 2],
     names: [BTreeMap<String, String>; 2],
     active: usize,
@@ -46,6 +53,9 @@ impl Default for Controls {
             result: None,
             confirm_forget: false,
             storage: None,
+            candidates: None,
+            candidate_offset: 0,
+            show_candidates: false,
             plans: [
                 empty_plan(Formation::FourThreeThree),
                 empty_plan(Formation::FourThreeThree),
@@ -59,6 +69,25 @@ impl Default for Controls {
 }
 
 impl Controls {
+    pub(super) fn invalidate_review(&mut self) {
+        self.confirm_forget = false;
+        if let Some(storage) = self.storage.as_mut() {
+            storage.preview = None;
+        }
+    }
+    fn clear_candidates(&mut self) {
+        self.candidates = None;
+        self.candidate_offset = 0;
+    }
+    pub(super) fn accept_candidates(&mut self, result: ImportedSquadCandidates) {
+        if self.plans[self.active].formation == result.formation
+            && self.slot.as_deref() == Some(&result.slot_id)
+        {
+            self.candidates = Some(result);
+            self.candidate_offset = 0;
+        }
+    }
+
     fn active_key(&self) -> MatchdayPlanKey {
         if self.active == 0 {
             MatchdayPlanKey::A
@@ -80,6 +109,8 @@ impl Controls {
                     .collect()
             });
             self.slot = None;
+            self.clear_candidates();
+            self.show_candidates = false;
             self.offset = 0;
             self.result = None;
         }
@@ -99,7 +130,7 @@ impl Controls {
             .offset
             .min(plan.excluded_player_ids.len().saturating_sub(1) / PAGE * PAGE);
         self.result = None;
-        self.confirm_forget = false;
+        self.invalidate_review();
     }
 
     fn name(&self, id: &str) -> String {
@@ -153,151 +184,6 @@ impl AppView {
         );
     }
 
-    fn roster_squad_storage_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = &self.player_library.squad;
-        let mut panel = div().flex().flex_col().gap_2().p_3().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Saved plans", "Phương án đã lưu")))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t("Explicit local save · only formation and player IDs, bound to this exact export. Restore replaces the current two drafts. Maximum saved record: 12 KB.", "Lưu cục bộ rõ ràng · chỉ sơ đồ và ID cầu thủ, gắn với đúng file xuất này. Khôi phục thay thế hai bản nháp hiện tại. Bản lưu tối đa 12 KB.")))
-            .child(Button::new("export-plan-refresh-storage").small().outline().label(self.t("Refresh saved status", "Làm mới trạng thái lưu")).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.request_roster_squad_storage(StorageAction::Read, cx))));
-        let Some(storage) = &state.storage else {
-            return panel;
-        };
-        if !storage.can_persist || storage.storage_blocked {
-            return panel.child(div().text_sm().child(if storage.storage_blocked {
-                self.t(
-                    "Saved record cannot be read or validated. It will not be overwritten.",
-                    "Không thể đọc hoặc xác minh bản lưu. Không ghi đè.",
-                )
-            } else {
-                self.t(
-                    "This export exceeds the supported fingerprint limit. Plans remain temporary.",
-                    "File xuất vượt giới hạn tạo dấu vân tay. Phương án chỉ dùng tạm thời.",
-                )
-            }));
-        }
-        let saved = storage.saved.as_ref();
-        let changed = saved
-            .is_none_or(|saved| saved.plans != state.plans || saved.active != state.active_key());
-        let raw = saved.map(|s| s.raw.clone());
-        let expected = raw.clone();
-        panel = panel
-            .child(property(
-                self.t("Last saved", "Lưu lần cuối").into(),
-                saved.map_or_else(|| self.t("None", "Chưa có").into(), |s| s.saved_at.clone()),
-                cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Button::new("export-plan-save")
-                            .small()
-                            .primary()
-                            .label(if saved.is_some() {
-                                self.t("Update saved plans", "Cập nhật phương án đã lưu")
-                            } else {
-                                self.t("Save both plans", "Lưu cả hai phương án")
-                            })
-                            .disabled(self.busy || !changed)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let state = &this.player_library.squad;
-                                let input = Box::new(SquadPlanInput {
-                                    plans: state.plans.clone(),
-                                    active: state.active_key(),
-                                    saved_at: chrono::Utc::now()
-                                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                                });
-                                this.request_roster_squad_storage(
-                                    StorageAction::Save {
-                                        input,
-                                        expected: expected.clone(),
-                                    },
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        Button::new("export-plan-restore")
-                            .small()
-                            .outline()
-                            .label(self.t("Restore both plans", "Khôi phục cả hai phương án"))
-                            .disabled(self.busy || raw.is_none() || !changed)
-                            .on_click(cx.listener({
-                                let raw = raw.clone();
-                                move |this, _, _, cx| {
-                                    if let Some(expected) = raw.clone() {
-                                        this.request_roster_squad_storage(
-                                            StorageAction::Restore { expected },
-                                            cx,
-                                        );
-                                    }
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("export-plan-forget")
-                            .small()
-                            .outline()
-                            .label(self.t("Forget saved", "Xóa bản đã lưu"))
-                            .disabled(self.busy || raw.is_none() || state.confirm_forget)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.player_library.squad.confirm_forget = true;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        if changed {
-            panel = panel.child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t(
-                    "Current drafts are not saved. Closing this roster discards unsaved changes.",
-                    "Các bản nháp hiện tại chưa được lưu. Đóng roster sẽ bỏ thay đổi chưa lưu.",
-                )),
-            );
-        }
-        if state.confirm_forget {
-            panel = panel.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(self.t(
-                        "Forget only the saved plans? Current drafts stay.",
-                        "Chỉ xóa bản đã lưu? Các bản nháp hiện tại vẫn giữ.",
-                    ))
-                    .child(
-                        Button::new("export-plan-confirm-forget")
-                            .small()
-                            .danger()
-                            .label(self.t("Confirm forget", "Xác nhận xóa"))
-                            .disabled(self.busy || raw.is_none())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(expected) = raw.clone() {
-                                    this.request_roster_squad_storage(
-                                        StorageAction::Forget { expected },
-                                        cx,
-                                    );
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("export-plan-keep")
-                            .small()
-                            .label(self.t("Keep", "Giữ"))
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.player_library.squad.confirm_forget = false;
-                                cx.notify();
-                            })),
-                    ),
-            );
-        }
-        panel
-    }
     fn evaluate_roster_squad(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.player_library.view.as_ref() else {
             return;
@@ -343,8 +229,8 @@ impl AppView {
             .is_some_and(|(id, _)| !plan.excluded_player_ids.contains(id));
         let mut panel = div().flex().flex_col().gap_3()
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
-                "Two independent hypothetical XIs · entire observed export (not a verified club squad). No source edits. Select a player in Players, then return here to pin or exclude them.",
-                "Hai XI giả định độc lập · toàn bộ file xuất quan sát (không phải đội CLB đã xác minh). Không sửa nguồn. Chọn cầu thủ ở tab Cầu thủ rồi quay lại đây để khóa hoặc loại."
+                "Two independent hypothetical XIs · entire observed export (not a verified club squad). No source edits. Find candidates here, or inspect a player in Players to pin or exclude them.",
+                "Hai XI giả định độc lập · toàn bộ file xuất quan sát (không phải đội CLB đã xác minh). Không sửa nguồn. Tìm ứng viên tại đây hoặc chọn cầu thủ ở tab Cầu thủ để khóa hoặc loại."
             )))
             .child(div().flex().flex_wrap().items_center().gap_2()
                 .children(["A", "B"].into_iter().enumerate().map(|(index, name)| {
@@ -354,8 +240,10 @@ impl AppView {
                             let state = &mut this.player_library.squad;
                             state.active = index;
                             state.slot = None;
+                            state.clear_candidates();
+                            state.show_candidates = false;
                             state.offset = 0;
-                            state.confirm_forget = false;
+                            state.invalidate_review();
                             cx.notify();
                         }))
                 }))
@@ -366,6 +254,8 @@ impl AppView {
                             let state = &mut this.player_library.squad;
                             state.edit(|plan| { plan.formation = formation; plan.locked_slots.clear(); });
                             state.slot = None;
+                            state.clear_candidates();
+                            state.show_candidates = false;
                             cx.notify();
                         }))
                 }))
@@ -383,7 +273,10 @@ impl AppView {
                     choice(Button::new(("export-plan-slot", index)).small().label(format!("{}{}", slot.label(), if plan.locked_slots.contains_key(&id) { " •" } else { "" })), state.slot.as_deref() == Some(id.as_str()))
                         .disabled(self.busy)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.player_library.squad.slot = Some(id.clone());
+                            let state = &mut this.player_library.squad;
+                            state.slot = Some(id.clone());
+                            state.clear_candidates();
+                            state.invalidate_review();
                             cx.notify();
                         }))
                 })))
@@ -438,6 +331,7 @@ impl AppView {
                     .child(text),
             );
         }
+        panel = panel.child(self.roster_squad_candidates_panel(cx));
         panel = panel.child(div().font_weight(FontWeight::MEDIUM).child(format!(
             "{} ({})",
             self.t("Pins", "Khóa vị trí"),
@@ -544,12 +438,34 @@ impl AppView {
             );
         }
         panel = panel.child(
-            Button::new("export-plan-solve")
-                .small()
-                .primary()
-                .label(self.t("Optimize both XIs", "Tối ưu cả hai XI"))
-                .disabled(self.busy)
-                .on_click(cx.listener(|this, _, _, cx| this.evaluate_roster_squad(cx))),
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    Button::new("export-plan-solve")
+                        .small()
+                        .primary()
+                        .label(self.t("Optimize both XIs", "Tối ưu cả hai XI"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.evaluate_roster_squad(cx))),
+                )
+                .child(
+                    Button::new("export-plan-csv")
+                        .small()
+                        .outline()
+                        .label(self.t("Export A/B CSV", "Xuất CSV A/B"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.squad_file(
+                                FileOperation::Csv(Box::new(
+                                    this.player_library.squad.plans.clone(),
+                                )),
+                                w,
+                                cx,
+                            )
+                        })),
+                ),
         );
         if let Some(result) = &state.result {
             panel = panel.child(self.roster_squad_result(result, cx));

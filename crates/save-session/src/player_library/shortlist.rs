@@ -1,9 +1,8 @@
 //! Source-bound imported scouting. No data duplication or decoded-career access.
-use super::{LOCK, OpenRoster, Player, PlayerRow, compare, digest, lock_catalogue};
+use super::{LOCK, OpenRoster, Player, PlayerRow, compare, export_imported_file, lock_catalogue};
 use crate::{
     MAX_SHORTLIST, SavedScoutShortlist, SessionError,
     artifacts::{self, Archive, ArtifactArchiveStatus, ArtifactKind},
-    file_export::{ExportSlot, MAX_EXPORT_CHUNK},
     reports::Csv,
 };
 use managerhub_domain::roles::{ScoredRole, analyze_roles, score_baseline};
@@ -300,23 +299,6 @@ impl OpenRoster {
         }
         Ok(csv.finish()?.csv)
     }
-    fn export_shortlist_file(
-        &self,
-        root: &Path,
-        path: &Path,
-        extension: &str,
-        raw: &str,
-    ) -> Result<(), SessionError> {
-        let private = root.parent().ok_or(SessionError::InvalidPath)?;
-        let mut slot = ExportSlot::default();
-        let receipt = slot.begin(path, extension, raw.len(), private)?;
-        for chunk in raw.as_bytes().chunks(MAX_EXPORT_CHUNK) {
-            slot.append(&receipt, chunk)?;
-        }
-        slot.finish(&receipt)?;
-        Ok(())
-    }
-
     /// The catalogue lock is acquired before the artifact lock so a stale
     /// roster cannot publish a user record. Both use existing bounded IO.
     pub fn imported_shortlist(
@@ -416,34 +398,20 @@ impl OpenRoster {
                 if self.shortlist.ids.is_empty() {
                     return Err(SessionError::InvalidQuery);
                 }
-                self.export_shortlist_file(artifact_root, &path, "csv", &self.shortlist_csv()?)?;
+                export_imported_file(artifact_root, &path, "csv", &self.shortlist_csv()?)?;
                 exported = true;
             }
             A::ExportBackup { path, expected } => {
                 let saved = self
                     .expected_shortlist(artifact_root, Some(&expected))?
                     .ok_or(SessionError::StorageConflict)?;
-                let archive = Archive {
-                    schema: artifacts::ARCHIVE_SCHEMA.into(),
-                    kind: ArtifactKind::ScoutShortlist,
-                    sha256: digest(&saved.raw),
-                    raw: saved.raw,
-                };
-                let raw =
-                    serde_json::to_string(&archive).map_err(|_| SessionError::InvalidQuery)?;
-                self.export_shortlist_file(artifact_root, &path, "json", &raw)?;
+                let raw = artifacts::encode_archive(ArtifactKind::ScoutShortlist, saved.raw)?;
+                export_imported_file(artifact_root, &path, "json", &raw)?;
                 exported = true;
             }
             A::ReviewBackup { path } => {
                 let raw = crate::read_bounded_json_path(&path, MAX_BACKUP_BYTES)?;
-                let archive: Archive =
-                    serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
-                if archive.schema != artifacts::ARCHIVE_SCHEMA
-                    || archive.kind != ArtifactKind::ScoutShortlist
-                    || archive.sha256 != digest(&archive.raw)
-                {
-                    return Err(SessionError::InvalidQuery);
-                }
+                let archive = artifacts::decode_archive(ArtifactKind::ScoutShortlist, &raw)?;
                 let record = self.decode_shortlist(&archive.raw)?;
                 let status = match self.read_shortlist(artifact_root)? {
                     Some(old) if old.raw == record.raw => ArtifactArchiveStatus::Identical,

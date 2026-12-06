@@ -59,7 +59,7 @@ impl AppView {
                         this.player_library.squad.visible = value == 3;
                         this.invalidate_roster_analysis();
                         this.invalidate_shortlist_review();
-                        this.player_library.squad.confirm_forget = false;
+                        this.player_library.squad.invalidate_review();
                         if value == 2 {
                             this.request_imported_shortlist(managerhub_save_session::player_library::ImportedShortlistAction::Read, cx);
                         } else if value == 3 {

@@ -993,3 +993,73 @@ independent real-career certification. Portable imported-plan backup/CSV,
 in-slot candidate discovery, observed-club A/B scope, rotation/match
 constraints and remaining 27-module parity are open. No D3/D5/D6 or
 full-module acceptance promotion.
+
+### D3 follow-up — GPUI imported Squad A/B portable files and slot candidates (MH-11)
+
+Baseline `main@e6d126411ea57b6c2eba00e1dddf598f89cb9ab5`.
+The same-export A/B workbench now exposes direct slot-candidate discovery
+without changing the shared dataset or requiring a trip to Players.
+Select a canonical formation slot, expand the compact candidate section,
+and search the observed name, club, position or source-row ID. Candidates
+require declared position eligibility and at least 65% weighted role
+attribute coverage under the existing FM2013 role model. The worker uses
+the original catalogue guard and the same domain candidate scorer as
+decoded squads; it scans the borrowed roster and maintains at most 60
+ordered candidates (score descending, deterministic name/ID tie order;
+host-locale JS display ties may differ). Report declared-position and
+scored-match totals separately. UI pages ten rows, labels coverage and
+current constraints, and pins/moves/includes via the existing plan
+mutation; inactive formation/slot/source results are invalidated.
+An unscored player is not assigned a fabricated score. No candidate
+lookup narrows the optimizer's entire-export player pool.
+
+The explicit Export A/B CSV dialog captures both current plans and
+rechecks the roster ID/token and constraints, then solves both XIs under
+the catalogue guard. Both imported and decoded reports share the exact
+22-row CSV formatter and formula neutralization (BOM, CRLF, escaped
+cells). Incomplete XIs have slots but no fabricated player/score/coverage.
+Source is labelled game_export (provisional); only observed attributes,
+not CA/PA, hidden fields, or predicted match outcomes. Export remains
+available when the dataset cannot produce a portable fingerprint. The
+existing add-only file writer denies app-private destinations and
+existing targets.
+
+Explicit export of the saved A/B preferences creates the canonical
+`managerhub.user-artifact-archive.v1` squad_plans envelope with SHA-256
+over the exact reviewed v1 record. This shares the envelope codec and
+file writer with imported scouting and review codec with decoded
+artifacts. Backups contain only the saved preference record and are
+bounded to 24,512 bytes. Review validates envelope kind/hash, dataset
+fingerprint, constraints and timestamp, and shows active draft, saved
+time, pin/exclusion counts and available/identical/conflict status.
+Only available reviews can be confirmed; confirmation consumes the
+exact reviewed bytes, acquires catalogue then private artifact lock,
+and creates a missing record atomically (never overwrites). All other
+worker actions cancel the pending review; edits and tab changes hide it.
+Import does not replace unsaved A/B drafts: Restore both plans remains
+explicit. Malformed, foreign, cancelled, stale and blocked records
+fail closed. No career reader/writer, duplicated optimization model or
+new dependency.
+
+Verification on Linux x86_64, implementation/test tree
+`0045509f250a5c3c3ddae5101ff957e6559ff9fb`: ten actual Rust slot candidate
+search outputs match the TypeScript oracle (coverage tolerance 1e-12),
+including both formations, observed club and position matching, sparse
+and unsupported positions, no results and formula-like name. A complete/
+incomplete A/B report matches the browser CSV byte-for-byte and neutralizes
+a formula-like player name. Native backup accepted by the browser
+envelope and exact-dataset codec, browser archive reviewed and imported
+in Rust, including identical/conflict, stale SHA, corrupt hash, foreign
+scope, cancellation, create-between-review-and-confirm, add-only file
+export, and ignored unrelated-action review. The existing full-attribute
+20,000-player fixture verifies a bounded top-60 projection with explicit
+total and <32 KiB serialized candidate response on that fixture.
+Seven player-library integration tests, three imported-shortlist, one
+imported slot-depth, 111 save-session library tests (two existing opt-in
+probes ignored), three decoded squad differential and one native artifact
+differential test, 15 adapter tests, strict four-crate Linux and Windows
+MSVC all-target Clippy, Rust format/diff, web lint/typecheck, 475 Vitest
+and 153 Node tests, build and bundle budgets pass. No paid hosted CI.
+Observed-club A/B scope, rotation/match constraints, installed Windows
+interaction/DPI/performance acceptance and independent real-career
+verification remain open. No D3/D5/D6 or full-module acceptance promotion.
