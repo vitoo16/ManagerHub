@@ -16,6 +16,7 @@ use managerhub_save_session::{DraftEntity, player_library::PlayerDetail};
 mod planning;
 mod shortlist;
 mod slot_depth;
+mod squad;
 
 pub(super) struct PlayerLibraryControls {
     pub(super) view: Option<Box<PlayerLibraryView>>,
@@ -27,6 +28,7 @@ pub(super) struct PlayerLibraryControls {
     explained_role: Option<String>,
     planning: planning::Controls,
     shortlist: shortlist::Controls,
+    squad: squad::Controls,
     _subscription: Subscription,
 }
 impl PlayerLibraryControls {
@@ -47,6 +49,7 @@ impl PlayerLibraryControls {
             explained_role: None,
             planning: Default::default(),
             shortlist: Default::default(),
+            squad: Default::default(),
             _subscription: subscription,
         }
     }
@@ -69,6 +72,13 @@ impl AppView {
         if self.player_library.view.as_deref().and_then(source) != source(&view) {
             self.player_library.planning = Default::default();
             self.player_library.shortlist = Default::default();
+            self.player_library.squad = Default::default();
+        }
+        if let Some(storage) = view.squad_storage.take() {
+            self.player_library.squad.accept_storage(storage);
+        }
+        if let Some(result) = view.squad.take() {
+            self.player_library.squad.result = Some(result);
         }
         if let Some(result) = view.shortlist.take() {
             if result.exported {
@@ -105,6 +115,7 @@ impl AppView {
         }
         self.invalidate_roster_analysis();
         self.invalidate_shortlist_review();
+        self.player_library.squad.confirm_forget = false;
         self.start(Request::PlayerLibrary(action), cx);
     }
     fn browse_export_roster(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -711,6 +722,9 @@ impl AppView {
                     ),
             )
             .child(self.roster_section_controls(cx));
+        if self.player_library.squad.visible {
+            return panel.child(self.roster_squad_panel(view, cx));
+        }
         if self.player_library.shortlist.visible {
             return panel.child(self.roster_shortlist_panel(view, cx));
         }

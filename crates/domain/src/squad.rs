@@ -472,7 +472,7 @@ fn match_slots(m: usize, cost: impl Fn(usize, usize) -> i32) -> Option<[usize; X
 pub struct Comparison {
     comparable: bool,
     pub changed_slots: Option<usize>,
-    changed_players: Option<usize>,
+    pub changed_players: Option<usize>,
     pub role_fit_delta: Option<f64>,
     explanation: &'static str,
 }

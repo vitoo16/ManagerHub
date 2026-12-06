@@ -10,7 +10,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const MAX_RECORD_BYTES: usize = 12_000;
+pub(super) const MAX_RECORD_BYTES: usize = 12_000;
 const MAX_RECORDS: usize = 2048;
 const MAX_ARCHIVE_BYTES: usize = 30_000;
 pub(super) const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
@@ -99,6 +99,50 @@ pub struct SquadPlanInput {
     pub active: super::MatchdayPlanKey,
     pub saved_at: String,
 }
+pub(super) fn validated_squad_record(
+    raw: &str,
+    digest: &str,
+    validate: impl FnOnce(&[Plan; 2]) -> Result<(), SessionError>,
+) -> Result<SavedSquadPlans, SessionError> {
+    if raw.is_empty() || raw.len() > MAX_RECORD_BYTES {
+        return Err(SessionError::InvalidQuery);
+    }
+    let record: SquadRecord = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+    if record.schema != "managerhub.squad-plans.v1"
+        || record.dataset_sha256 != digest
+        || !timestamp(&record.saved_at)
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    let raw = serde_json::to_string(&record).map_err(|_| SessionError::InvalidQuery)?;
+    let plans = [record.plans.a, record.plans.b];
+    validate(&plans)?;
+    if raw.len() > MAX_RECORD_BYTES {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(SavedSquadPlans {
+        raw,
+        plans,
+        active: record.active,
+        saved_at: record.saved_at,
+    })
+}
+
+pub(super) fn squad_record_json(
+    digest: &str,
+    input: SquadPlanInput,
+) -> Result<String, SessionError> {
+    let [a, b] = input.plans;
+    serde_json::to_string(&SquadRecord {
+        schema: "managerhub.squad-plans.v1".into(),
+        dataset_sha256: digest.into(),
+        saved_at: input.saved_at,
+        active: input.active,
+        plans: Pair { a, b },
+    })
+    .map_err(|_| SessionError::InvalidQuery)
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct TacticalRecord {
@@ -370,15 +414,10 @@ impl SelectionSession {
         let invalid = |_| SessionError::InvalidQuery;
         let record = match kind {
             ArtifactKind::SquadPlans => {
-                let record: SquadRecord = serde_json::from_str(raw).map_err(invalid)?;
-                if record.schema != "managerhub.squad-plans.v1"
-                    || record.dataset_sha256 != digest
-                    || !timestamp(&record.saved_at)
-                {
-                    return Err(SessionError::InvalidQuery);
-                }
-                self.validate_squad_plans(id, [record.plans.a.clone(), record.plans.b.clone()])?;
-                serde_json::to_string(&record)
+                return Ok(validated_squad_record(raw, digest, |plans| {
+                    self.validate_squad_plans(id, plans.clone()).map(|_| ())
+                })?
+                .raw);
             }
             ArtifactKind::TacticalScenarios => {
                 let record: TacticalRecord = serde_json::from_str(raw).map_err(invalid)?;
@@ -467,15 +506,7 @@ impl SelectionSession {
             return Err(SessionError::StorageConflict);
         }
         let (digest, _) = self.artifact_binding(id, ArtifactKind::SquadPlans, root)?;
-        let [a, b] = input.plans;
-        let raw = serde_json::to_string(&SquadRecord {
-            schema: "managerhub.squad-plans.v1".into(),
-            dataset_sha256: digest,
-            saved_at: input.saved_at,
-            active: input.active,
-            plans: Pair { a, b },
-        })
-        .map_err(|_| SessionError::InvalidQuery)?;
+        let raw = squad_record_json(&digest, input)?;
         self.write_artifact(id, ArtifactKind::SquadPlans, root, &raw, expected.is_none())?;
         self.read_saved_squad_plans(id, root)?
             .ok_or(SessionError::Io)

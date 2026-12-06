@@ -924,3 +924,72 @@ resource acceptance. The temporary probe was removed. Installed Windows
 UI/keyboard/DPI/visual/resource acceptance, independent real-career
 certification and broader imported planning/27-module parity remain
 open. No D3/D5/D6 or full module acceptance promotion and no runtime writer.
+
+### D3 follow-up — GPUI imported constrained Squad A/B and saved plans (MH-11)
+
+Baseline `main@4c39d6096ae984fd6e34e76b54d369afd8b933d8`.
+The imported Player Library now has a separate VI/EN Squad A/B section.
+Both independent drafts use the entire observed export, not inferred
+current-club membership or decoded career data. Choose 4-3-3 or 4-2-3-1
+per draft; inspect a player in Players (search/paged ranking) and select
+a canonical formation slot to pin them. Declared-position mismatch
+disables the pin and explains why; the selected slot's role score and
+coverage expose missingness. Moving a pin removes that player's earlier
+pin/exclusion; excluding removes a pin. Unpin, include again, clear
+active constraints and switch plans independently. Changing formation
+clears only that draft's pins; exclusions remain. Exclusion rows are
+paged 20 at a time. Editing either plan invalidates the current result.
+The worker validates both plans' bounded IDs, membership, unique pins,
+exclusion conflicts and canonical slots under the original catalogue
+token/lock, then invokes the existing domain optimizer twice sequentially
+over the same borrowed roster. Results contain up to 11 unique
+assignments per XI, coverage and scored/eligible counts; incomplete
+solutions contain diagnostics but no fabricated partial XI. Same complete
+formation only: B−A role fit, changed slots and incoming players; across
+formations display separate selection/coverage without like-for-like deltas.
+No CA/PA, transfer value, fitness or expected-match-performance claim.
+
+Explicit save/update, restore and confirmed forget now use the existing
+`managerhub.squad-plans.v1` record and exact browser imported-dataset
+SHA-256 (reuse the opened roster's existing fingerprint; no reserialization
+or second decoded roster). Private `squad-export-{digest}.json` separates
+imported plans from native career artifacts. Record stores only formation,
+IDs, active draft and timestamp; no copied players, attributes or save
+bytes. Read status does not auto-restore; restore replaces both drafts
+and projects names only for constrained IDs, then requires reoptimization.
+Forget leaves current drafts untouched. Saved records use the existing
+12,000-byte bound, strict scope/position/ID/timestamp validation and atomic
+app-private replacement with compare-and-swap against the reviewed raw
+record. A corrupt, stale or foreign record cannot be overwritten or
+restored; the save is unavailable when the source exceeds the existing
+24,000,000-byte digest limit. Infeasible but structurally valid (e.g.
+sparse-attribute) drafts remain saveable. UI describes unsaved draft
+loss on close and shows blocked storage states. No runtime save writer,
+new dependency, alternate optimizer or paid hosted CI.
+
+Verification on Linux x86_64, implementation/test tree
+`91e521a1e142e8de5752000c184d334650e49559`: twelve actual Rust constrained
+A/B cases match the canonical TypeScript optimizer/comparison (coverage
+tolerance 1e-12 only), including both formations, same/different
+formations, pins, exclusion, sparse or undeclared position, and
+incomplete XIs. Invalid/duplicate/foreign IDs, stale slots, pin/exclusion
+conflicts, stale catalogue, and 20,000 exclusions are rejected or
+handled explicitly as appropriate. The real native v1 saved A/B record
+is accepted by the browser codec and rejected on a different dataset.
+Tests cover explicit restore, active draft, name projection, stale
+compare-and-swap, a corrupt record left unchanged, and confirmed forget.
+The existing 20,000-player / 48-attribute fixture additionally verifies
+two complete unique XIs with the requested pin/exclusion, both fully
+excluded XIs incomplete, bounded serialized results (<16 KiB), and
+unchanged source/archive. Seven player-library integration tests, 111
+save-session library tests (two pre-existing opt-in probes ignored),
+three imported-shortlist and one slot-depth integrations, three decoded
+squad differential tests and one native artifact differential test,
+15 native adapter tests, strict four-crate Linux and Windows MSVC
+all-target Clippy, Rust format/diff, web lint/typecheck, 475 Vitest and
+153 Node tests, build and bundle budgets pass. The source checks are not
+a live installed Windows UI/DPI/keyboard/resource measurement or
+independent real-career certification. Portable imported-plan backup/CSV,
+in-slot candidate discovery, observed-club A/B scope, rotation/match
+constraints and remaining 27-module parity are open. No D3/D5/D6 or
+full-module acceptance promotion.

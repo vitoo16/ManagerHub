@@ -1,16 +1,21 @@
 //! Hypothetical planning on observed exports, not the decoded career.
-use super::{OpenRoster, Player, text, valid_id};
+use super::{LOCK, OpenRoster, Player, compare, lock_catalogue, text, valid_id};
 use crate::{
     MAX_SHORTLIST, SessionError, SlotNeed,
+    artifacts::CatalogueLock,
     recruitment::{SlotIdentity, evaluate_slot_candidate, rank_slot_candidates},
 };
 use managerhub_domain::{
     recruitment::{
         ClubScenario, Contribution, candidate_depth, club_scenario, contribution, slot_depth,
     },
-    squad::{Formation, Optimizer, Plan, Solution, declared_positions, slots},
+    squad::{
+        self, Comparison, Formation, MAX_EXCLUSIONS, Optimizer, Plan, Solution, declared_positions,
+        slots,
+    },
 };
 use serde::Serialize;
+use std::{collections::HashSet, path::Path};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "result", rename_all = "camelCase")]
@@ -29,7 +34,11 @@ fn solve<'a>(
         locked_slots: Default::default(),
         excluded_player_ids: excluded.into_iter().map(str::to_owned).collect(),
     };
-    let mut optimizer = Optimizer::new(&plan);
+    solve_plan(players, &plan)
+}
+
+fn solve_plan<'a>(players: impl Iterator<Item = &'a Player>, plan: &Plan) -> Solution {
+    let mut optimizer = Optimizer::new(plan);
     for player in players {
         let positions = declared_positions(player.position.as_deref().unwrap_or_default());
         optimizer.add(player.id.clone(), &player.name, &positions, |key| {
@@ -37,6 +46,117 @@ fn solve<'a>(
         });
     }
     optimizer.finish()
+}
+
+/// Both scenarios use the same observed export. No career or source-file writes.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedSquad {
+    pub player_count: usize,
+    pub solutions: [Solution; 2],
+    pub comparison: Comparison,
+}
+
+impl OpenRoster {
+    pub fn evaluate_imported_squad(
+        &self,
+        roster_root: &Path,
+        expected: &str,
+        plans: &[Plan; 2],
+    ) -> Result<ImportedSquad, SessionError> {
+        let _catalogue = self.guard_planning(roster_root, expected)?;
+        self.validate_imported_plans(plans, false)?;
+        let solutions = [
+            solve_plan(self.data.players.iter(), &plans[0]),
+            solve_plan(self.data.players.iter(), &plans[1]),
+        ];
+        let comparison = squad::compare(&solutions[0], &solutions[1]);
+        Ok(ImportedSquad {
+            player_count: self.data.players.len(),
+            solutions,
+            comparison,
+        })
+    }
+
+    pub(super) fn guard_planning(
+        &self,
+        roster_root: &Path,
+        expected: &str,
+    ) -> Result<CatalogueLock, SessionError> {
+        if expected != self.shortlist.token() {
+            return Err(SessionError::StorageConflict);
+        }
+        let catalogue_lock = lock_catalogue(roster_root, LOCK)?;
+        let catalogue = compare(roster_root, Some(expected))?;
+        if !catalogue.pending.is_empty()
+            || !catalogue
+                .entries
+                .iter()
+                .any(|entry| entry.summary == self.summary)
+        {
+            return Err(SessionError::StaleSelection);
+        }
+        Ok(catalogue_lock)
+    }
+
+    pub(super) fn validate_imported_plans(
+        &self,
+        plans: &[Plan; 2],
+        require_position: bool,
+    ) -> Result<(), SessionError> {
+        // Validate both scenarios before solving either. Only requested IDs
+        // are indexed; never clone or maintain another decoded player store.
+        let mut requested = HashSet::new();
+        for plan in plans {
+            let allowed = slots(plan.formation);
+            if plan.locked_slots.len() > allowed.len()
+                || plan.excluded_player_ids.len() > MAX_EXCLUSIONS
+                || plan
+                    .locked_slots
+                    .keys()
+                    .any(|id| !allowed.iter().any(|s| s.id == *id))
+            {
+                return Err(SessionError::InvalidQuery);
+            }
+            let mut used = HashSet::new();
+            for id in plan.locked_slots.values().chain(&plan.excluded_player_ids) {
+                if !valid_id(id) || !used.insert(id.as_str()) {
+                    return Err(SessionError::InvalidQuery);
+                }
+                requested.insert(id.as_str());
+            }
+        }
+        for player in &self.data.players {
+            requested.remove(player.id.as_str());
+        }
+        if !requested.is_empty() {
+            return Err(SessionError::InvalidQuery);
+        }
+        if require_position {
+            // Match the browser record codec: a pin must reference an observed
+            // position, although insufficient attribute coverage is still saveable.
+            for plan in plans {
+                for (slot_id, id) in &plan.locked_slots {
+                    let slot = slots(plan.formation)
+                        .iter()
+                        .find(|s| &s.id == slot_id)
+                        .ok_or(SessionError::InvalidQuery)?;
+                    let player = self
+                        .data
+                        .players
+                        .iter()
+                        .find(|p| &p.id == id)
+                        .ok_or(SessionError::InvalidQuery)?;
+                    if !declared_positions(player.position.as_deref().unwrap_or_default())
+                        .contains(slot.position.as_str())
+                    {
+                        return Err(SessionError::InvalidQuery);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl OpenRoster {
