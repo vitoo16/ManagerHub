@@ -2401,6 +2401,96 @@ fn native_squads_match_decoded_browser_career_and_club_projections() {
 }
 
 #[test]
+fn native_selected_rotation_reuses_exact_club_plans_and_guards() {
+    use managerhub_domain::squad::{Formation, rotation_selected_exclusions, rotation_usage};
+    let fixtures = fixtures();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let mut plans = default_squad_plans();
+    plans[1] = plans[0].clone();
+    let baseline = session.squad(&id, plans.clone()).unwrap();
+    assert!(baseline.solutions()[0].complete && baseline.solutions()[1].complete);
+    assert_eq!(
+        rotation_usage(&baseline.solutions()[0], &baseline.solutions()[1])
+            .unwrap()
+            .two_starts
+            .len(),
+        11
+    );
+    let a = &baseline.solutions()[0];
+    let chosen: Vec<_> = a.lineup[..3]
+        .iter()
+        .map(|row| row.player_id.clone())
+        .collect();
+    let pin = &a.lineup[4];
+    plans[1]
+        .locked_slots
+        .insert(pin.slot.id.clone(), pin.player_id.clone());
+    plans[1].excluded_player_ids.push(chosen[0].clone());
+    let additional = rotation_selected_exclusions(a, &plans[1], &chosen).unwrap();
+    assert_eq!(additional.len(), 2);
+    plans[1]
+        .excluded_player_ids
+        .extend(additional.into_iter().map(|row| row.player_id.clone()));
+    let result = session.squad(&id, plans.clone()).unwrap();
+    let [after_a, after_b] = result.solutions();
+    assert_eq!(json!(after_a), json!(a));
+    assert!(
+        after_b.complete
+            && after_b
+                .lineup
+                .iter()
+                .all(|a| !chosen.contains(&a.player_id))
+    );
+    assert!(
+        after_b
+            .lineup
+            .iter()
+            .any(|a| a.player_id == pin.player_id && a.slot.id == pin.slot.id)
+    );
+    let usage = rotation_usage(after_a, after_b).unwrap();
+    assert!(usage.two_starts.len() <= 8);
+    assert_eq!(usage.only_a + usage.only_b + 2 * usage.two_starts.len(), 22);
+    plans[1].formation = Formation::FourTwoThreeOne;
+    let mixed = session.squad(&id, plans.clone()).unwrap();
+    let [a, b] = mixed.solutions();
+    assert!(a.complete && b.complete);
+    assert!(b.lineup.iter().all(|a| !chosen.contains(&a.player_id)));
+    assert!(rotation_usage(a, b).is_some());
+    assert!(mixed.comparison().role_fit_delta.is_none());
+    let foreign = session
+        .set_context(&id, ReadMode::Realism, Some(9029))
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.squad(&id, plans.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    // Saved/restore instructions reject foreign references; the existing raw
+    // optimizer API represents an impossible foreign pin as an incomplete XI.
+    assert!(matches!(
+        session.validate_squad_plans(&foreign, plans.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let out_of_scope = session.squad(&foreign, plans).unwrap();
+    assert!(!out_of_scope.solutions()[1].complete && out_of_scope.solutions()[1].lineup.is_empty());
+    assert!(!session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
 fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
     use managerhub_domain::drafts::DraftValue;
     use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, Formation};

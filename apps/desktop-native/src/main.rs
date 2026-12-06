@@ -4,6 +4,8 @@
 mod draft_ui;
 #[cfg(any(windows, test))]
 mod imported_squad_drafts;
+#[cfg(any(windows, test))]
+mod squad_rotation;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]

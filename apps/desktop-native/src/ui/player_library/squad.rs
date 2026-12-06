@@ -10,7 +10,7 @@ use gpui_kit::{
     *,
 };
 use managerhub_domain::squad::{
-    Formation, Plan, Solution, declared_positions, rotation_exclusions, slots,
+    Formation, Plan, Solution, declared_positions, rotation_selected_exclusions, slots,
 };
 use managerhub_save_session::{
     MatchdayPlanKey,
@@ -21,7 +21,11 @@ use managerhub_save_session::{
 };
 use std::collections::HashSet;
 
-use crate::imported_squad_drafts::ScopeDrafts;
+use crate::{
+    imported_squad_drafts::ScopeDrafts,
+    squad_rotation::{RotationControls, RotationEdit},
+    ui::squad::rotation::RotationActions,
+};
 const PAGE: usize = 20;
 mod candidates;
 mod files;
@@ -41,6 +45,7 @@ pub(super) struct Controls {
     scopes: ScopeDrafts,
     slot: Option<String>,
     offset: usize,
+    rotation: RotationControls,
 }
 
 impl Controls {
@@ -78,6 +83,7 @@ impl Controls {
     pub(super) fn accept_result(&mut self, result: ImportedSquad) {
         if self.scopes.club == result.club {
             self.result = Some(result);
+            self.rotation = Default::default();
         }
     }
     pub(super) fn invalidate_review(&mut self) {
@@ -298,7 +304,13 @@ impl AppView {
         cx.notify();
     }
 
-    fn rotate_imported_squad(&mut self, cx: &mut Context<Self>) {
+    fn edit_imported_rotation(&mut self, edit: RotationEdit, cx: &mut Context<Self>) {
+        if !self.busy && self.player_library.squad.result.is_some() {
+            self.player_library.squad.rotation.edit(edit);
+            cx.notify();
+        }
+    }
+    fn rotate_imported_squad(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -309,8 +321,11 @@ impl AppView {
         if result.club != state.scopes.club {
             return;
         }
-        let Ok(added) = rotation_exclusions(&result.solutions[0], &state.scopes.drafts.plans[1])
-        else {
+        let Ok(added) = rotation_selected_exclusions(
+            &result.solutions[0],
+            &state.scopes.drafts.plans[1],
+            &selected,
+        ) else {
             return;
         };
         if added.is_empty() {
@@ -721,10 +736,13 @@ impl AppView {
             panel = panel
                 .child(self.roster_squad_result(result, cx))
                 .child(self.rotation_panel(
-                    "export-plan-rotate-a-to-b",
-                    &result.solutions[0],
+                    &result.solutions,
                     &state.scopes.drafts.plans[1],
-                    Self::rotate_imported_squad,
+                    &state.rotation,
+                    RotationActions {
+                        edit: Self::edit_imported_rotation,
+                        apply: Self::rotate_imported_squad,
+                    },
                     cx,
                 ));
         } else {

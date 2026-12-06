@@ -1,5 +1,7 @@
 //! Manual pre-match contingency and observed leadership, never match forecasts.
-use crate::squad::{Assignment, Comparison, MAX_EXCLUSIONS, Plan, Solution, compare, slots};
+use crate::squad::{
+    Assignment, Comparison, MAX_EXCLUSIONS, Plan, Solution, compare, complete_unique_xi, slots,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -62,23 +64,8 @@ pub fn reserve_trial_plan(
     slot_id: &str,
     reserve_id: &str,
 ) -> Option<(Plan, String)> {
-    if !baseline.complete
+    if !complete_unique_xi(baseline)
         || baseline.formation != plan.formation
-        || baseline.lineup.len() != 11
-        || baseline
-            .lineup
-            .iter()
-            .map(|r| &r.player_id)
-            .collect::<BTreeSet<_>>()
-            .len()
-            != 11
-        || baseline
-            .lineup
-            .iter()
-            .map(|r| &r.slot.id)
-            .collect::<BTreeSet<_>>()
-            .len()
-            != 11
         || slots(plan.formation).iter().any(|slot| {
             !baseline.lineup.iter().any(|row| {
                 row.slot.id == slot.id

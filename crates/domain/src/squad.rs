@@ -96,42 +96,62 @@ pub struct Solution {
     model: &'static str,
 }
 
-/// Validated, explicit full-XI rest scenario. Existing target pins are never
-/// removed and no fitness, injury, or match-availability assumptions are made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RotationBlocked {
-    IncompleteSource,
-    ConflictingPins,
-    ExclusionLimit,
-}
-
-/// Only the newly excluded players; the caller retains all other constraints.
-/// No lineup is copied into a plan and there is no automatic relaxation.
-pub fn rotation_exclusions<'a>(
-    source: &'a Solution,
-    target: &Plan,
-) -> Result<Vec<&'a Assignment>, RotationBlocked> {
-    if !source.complete
-        || source.lineup.len() != XI
-        || source
+/// Complete XI from the canonical formation, with no duplicate identity or slot.
+pub(crate) fn complete_unique_xi(solution: &Solution) -> bool {
+    solution.complete
+        && solution.lineup.len() == XI
+        && solution
             .lineup
             .iter()
             .map(|a| &a.player_id)
             .collect::<BTreeSet<_>>()
             .len()
-            != XI
-        || source
-            .lineup
-            .iter()
-            .map(|a| &a.slot.id)
-            .collect::<BTreeSet<_>>()
-            .len()
-            != XI
-    {
+            == XI
+        && solution.lineup.iter().all(|a| !a.player_id.is_empty())
+        && slots(solution.formation).iter().all(|slot| {
+            solution
+                .lineup
+                .iter()
+                .any(|row| std::ptr::eq(row.slot, slot))
+        })
+}
+
+/// Validated explicit rest scenario. Existing target pins are never removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationBlocked {
+    IncompleteSource,
+    InvalidSelection,
+    ConflictingPins,
+    ExclusionLimit,
+}
+
+/// Only the newly selected exclusions; target formation and constraints stay
+/// unchanged. A rest choice is an instruction, not measured player readiness.
+pub fn rotation_selected_exclusions<'a>(
+    source: &'a Solution,
+    target: &Plan,
+    selected_ids: &[String],
+) -> Result<Vec<&'a Assignment>, RotationBlocked> {
+    if !complete_unique_xi(source) {
         return Err(RotationBlocked::IncompleteSource);
     }
-    let mut added = Vec::with_capacity(XI);
-    for a in &source.lineup {
+    if selected_ids.is_empty() || selected_ids.len() > XI {
+        return Err(RotationBlocked::InvalidSelection);
+    }
+    let selected: BTreeSet<_> = selected_ids.iter().map(String::as_str).collect();
+    if selected.len() != selected_ids.len()
+        || selected
+            .iter()
+            .any(|id| !source.lineup.iter().any(|row| row.player_id == *id))
+    {
+        return Err(RotationBlocked::InvalidSelection);
+    }
+    let mut added = Vec::with_capacity(selected.len());
+    for a in source
+        .lineup
+        .iter()
+        .filter(|a| selected.contains(a.player_id.as_str()))
+    {
         if target.locked_slots.values().any(|id| id == &a.player_id) {
             return Err(RotationBlocked::ConflictingPins);
         }
@@ -143,6 +163,52 @@ pub fn rotation_exclusions<'a>(
         return Err(RotationBlocked::ExclusionLimit);
     }
     Ok(added)
+}
+
+/// Full-XI rest remains a convenience action using the same selected-rest rule.
+pub fn rotation_exclusions<'a>(
+    source: &'a Solution,
+    target: &Plan,
+) -> Result<Vec<&'a Assignment>, RotationBlocked> {
+    let ids: Vec<_> = source
+        .lineup
+        .iter()
+        .take(XI)
+        .map(|row| row.player_id.clone())
+        .collect();
+    rotation_selected_exclusions(source, target, &ids)
+}
+
+#[derive(Debug)]
+pub struct RotationUsage<'a> {
+    pub two_starts: Vec<&'a Assignment>,
+    pub only_a: usize,
+    pub only_b: usize,
+    pub distinct: usize,
+}
+
+/// Identity overlap of two hypothetical XIs, even with different formations.
+/// These are planned starts, not actual appearances, minutes or fitness.
+pub fn rotation_usage<'a>(a: &'a Solution, b: &Solution) -> Option<RotationUsage<'a>> {
+    if !complete_unique_xi(a) || !complete_unique_xi(b) {
+        return None;
+    }
+    let two_starts: Vec<_> = a
+        .lineup
+        .iter()
+        .filter(|row| {
+            b.lineup
+                .iter()
+                .any(|other| other.player_id == row.player_id)
+        })
+        .collect();
+    let only_a = XI - two_starts.len();
+    Some(RotationUsage {
+        two_starts,
+        only_a,
+        only_b: only_a,
+        distinct: XI + only_a,
+    })
 }
 
 #[derive(Debug, Serialize)]
