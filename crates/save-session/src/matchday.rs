@@ -14,7 +14,7 @@ use managerhub_domain::{
 };
 use managerhub_fm_save::OpponentClub;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(
@@ -165,6 +165,31 @@ pub struct SessionMatchday {
     data: MatchdayData,
 }
 
+/// Short-lived native-only capability from a complete, reviewed trial.
+/// Not deserializable or persistable; the renderer cannot supply an arbitrary XI.
+#[derive(Debug)]
+pub struct OpponentTrialAdoption {
+    id: String,
+    club_uid: i32,
+    mode: ReadMode,
+    active: PlanKey,
+    previous: Plan,
+    lineup: BTreeMap<String, String>,
+}
+
+impl OpponentTrialAdoption {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn plan_index(&self) -> usize {
+        match self.active {
+            PlanKey::A => 0,
+            PlanKey::B => 1,
+        }
+    }
+}
+
 impl SessionMatchday {
     pub fn id(&self) -> &str {
         &self.id
@@ -174,6 +199,46 @@ impl SessionMatchday {
     }
     pub fn data(&self) -> &MatchdayData {
         &self.data
+    }
+
+    fn opponent_adoption_parts(&self) -> Option<(&Plan, PlanKey, &Solution)> {
+        let MatchdayRequest::OpponentTrial { plan, active, .. } = &self.request else {
+            return None;
+        };
+        let MatchdayData::OpponentTrial(report) = &self.data else {
+            return None;
+        };
+        let solution = &report.trial.as_ref()?.alternative;
+        if !solution.complete
+            || solution.lineup.len() != 11
+            || solution.formation != plan.formation
+            || report.baseline.active != *active
+            || plan.locked_slots.len() == 11
+        {
+            return None;
+        }
+        Some((plan, *active, solution))
+    }
+
+    pub fn can_adopt_opponent_trial(&self) -> bool {
+        self.opponent_adoption_parts().is_some()
+    }
+
+    pub fn opponent_trial_adoption(&self) -> Option<OpponentTrialAdoption> {
+        let (plan, active, solution) = self.opponent_adoption_parts()?;
+        let lineup = solution
+            .lineup
+            .iter()
+            .map(|row| (row.slot.id.clone(), row.player_id.clone()))
+            .collect();
+        Some(OpponentTrialAdoption {
+            id: self.id.clone(),
+            club_uid: self.club_uid,
+            mode: self.mode,
+            active,
+            previous: plan.clone(),
+            lineup,
+        })
     }
 }
 impl ActiveSelection {
@@ -515,6 +580,50 @@ impl ActiveSelection {
 }
 
 impl SelectionSession {
+    /// Adopt the precise reviewed XI as explicit pins, not a new optimizer objective.
+    /// Validate on the shared selection and re-solve both plans before returning any changes.
+    /// No library, tactical instructions, draft or save file is changed.
+    pub fn adopt_opponent_trial(
+        &self,
+        preview: OpponentTrialAdoption,
+        mut plans: [Plan; 2],
+    ) -> Result<([Plan; 2], super::SessionSquad), SessionError> {
+        let active = self.active(&preview.id)?;
+        let target = preview.plan_index();
+        if active.selection.context.mode != preview.mode
+            || active
+                .selection
+                .context
+                .managed_club
+                .as_ref()
+                .map(|club| club.uid)
+                != Some(preview.club_uid)
+            || plans[target] != preview.previous
+            || preview.lineup.len() != 11
+            || preview
+                .previous
+                .locked_slots
+                .iter()
+                .any(|(slot, player)| preview.lineup.get(slot) != Some(player))
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        plans[target].locked_slots = preview.lineup;
+        self.validate_squad_plans(&preview.id, plans.clone())?;
+        let result = self.squad(&preview.id, plans.clone())?;
+        let solution = &result.solutions()[target];
+        if !solution.complete
+            || solution.lineup.len() != 11
+            || solution
+                .lineup
+                .iter()
+                .any(|row| plans[target].locked_slots.get(&row.slot.id) != Some(&row.player_id))
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok((plans, result))
+    }
+
     pub fn matchday(
         &self,
         id: &str,

@@ -1,7 +1,10 @@
 //! Compact, source-bound lane evidence and separate XI tabs.
-use super::{AppView, MatchdayRequest, MatchdayView, Tab, choice, delta, property, value};
+use super::{AppView, MatchdayRequest, MatchdayView, Request, Tab, choice, delta, property, value};
 use gpui_kit::{
-    component::{ActiveTheme, Disableable, Sizable, button::Button},
+    component::{
+        ActiveTheme, Disableable, Sizable,
+        button::{Button, ButtonVariants},
+    },
     *,
 };
 use managerhub_domain::{
@@ -104,6 +107,7 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(v) = this.matchday.as_mut() {
                                         v.opposition_page = index;
+                                        v.confirm_adopt = false;
                                     }
                                     cx.notify();
                                 })),
@@ -124,6 +128,7 @@ impl AppView {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(v) = this.matchday.as_mut() {
                             v.opposition_page = 3;
+                            v.confirm_adopt = false;
                         }
                         cx.notify();
                     })),
@@ -324,6 +329,108 @@ impl AppView {
         self.request_matchday(request, cx);
     }
 
+    fn adopt_opponent_trial(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(view) = self.matchday.as_mut() else {
+            return;
+        };
+        if view.tab != Tab::Opposition
+            || view.opposition_page != 3
+            || view.opposition_library_open
+            || !view.confirm_adopt
+        {
+            return;
+        }
+        let Some(preview) = view
+            .result
+            .as_ref()
+            .and_then(|r| r.opponent_trial_adoption())
+        else {
+            return;
+        };
+        if preview.plan_index() != view.plan_index {
+            return;
+        }
+        view.confirm_adopt = false;
+        self.start(
+            Request::AdoptOpponentTrial {
+                preview: Box::new(preview),
+                plans: Box::new(self.squad_controls.plans().clone()),
+            },
+            cx,
+        );
+    }
+
+    fn opposition_adoption_panel(&self, cx: &mut Context<Self>) -> Div {
+        let Some(view) = self.matchday.as_ref() else {
+            return div();
+        };
+        let available = view
+            .result
+            .as_ref()
+            .is_some_and(|r| r.can_adopt_opponent_trial());
+        let target = if view.plan_index == 0 { "A" } else { "B" };
+        let mut panel = div().flex().flex_col().gap_2().p_3().border_1().border_color(cx.theme().border).rounded(cx.theme().radius)
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} {target}", self.t("Adopt into plan", "Áp dụng vào phương án"))))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                "Pins all 11 trial starters. Other plan, formation, exclusions and tactical instructions are preserved. This is a working-plan edit, not a save-file change or automatic persistence.",
+                "Khóa cả 11 cầu thủ thử nghiệm. Giữ nguyên phương án còn lại, sơ đồ, loại trừ và chỉ dẫn chiến thuật. Chỉ sửa phương án làm việc, không ghi hay tự lưu tệp."
+            )));
+        if !available {
+            return panel.child(
+                div()
+                    .text_sm()
+                    .child(self.t("No new pins to adopt.", "Không có khóa mới để áp dụng.")),
+            );
+        }
+        if view.confirm_adopt {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("confirm-opponent-adoption")
+                            .primary()
+                            .label(format!(
+                                "{} {target}",
+                                self.t("Confirm pin XI in", "Xác nhận khóa XI vào")
+                            ))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.adopt_opponent_trial(cx))),
+                    )
+                    .child(
+                        Button::new("cancel-opponent-adoption")
+                            .outline()
+                            .label(self.t("Cancel", "Hủy"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some(v) = this.matchday.as_mut() {
+                                    v.confirm_adopt = false;
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            );
+        } else {
+            panel = panel.child(
+                Button::new("review-opponent-adoption")
+                    .outline()
+                    .label(self.t("Adopt trial XI…", "Áp dụng XI thử…"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(v) = this.matchday.as_mut() {
+                            v.confirm_adopt = true;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        panel
+    }
+
     pub(super) fn opposition_trial(
         &self,
         report: &OpponentTrialReport,
@@ -338,7 +445,7 @@ impl AppView {
             .flex_col()
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                "Read-only opponent priority trial", "Thử nghiệm đội hình đối đầu (chỉ đọc)"
+                "Opponent priority trial · Preview", "Thử nghiệm đội hình đối đầu · Xem trước"
             )))
             .child(property(
                 self.t("Opponent", "Đối thủ").into(),
@@ -353,7 +460,7 @@ impl AppView {
                 self.t("Objective: original role-score sum plus, for each targeted slot,", "Mục tiêu: tổng điểm vai trò gốc cộng, ở mỗi vị trí ưu tiên,"),
                 report.max_bonus,
                 self.t("attribute", "thuộc tính"),
-                self.t("All pins, exclusions and position rules remain. Hypothetical only; no match prediction or change to A/B.", "Giữ nguyên khóa, loại trừ và quy tắc vị trí. Chỉ là giả định; không dự báo trận đấu hay thay đổi A/B.")
+                self.t("All pins, exclusions and position rules remain. Hypothetical only; no match prediction or automatic change to A/B.", "Giữ nguyên khóa, loại trừ và quy tắc vị trí. Chỉ là giả định; không dự báo trận đấu hay tự đổi A/B.")
             )))
             .child(Button::new("opposition-priority-back")
                 .small()
@@ -362,6 +469,7 @@ impl AppView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(v) = this.matchday.as_mut() {
                         v.opposition_page = 0;
+                        v.confirm_adopt = false;
                     }
                     cx.notify();
                 })));
@@ -479,5 +587,6 @@ impl AppView {
                 )),
             )
             .child(self.opposition_lineup(&trial.alternative, cx))
+            .child(self.opposition_adoption_panel(cx))
     }
 }

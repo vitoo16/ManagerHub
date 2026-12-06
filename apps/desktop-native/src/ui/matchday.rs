@@ -35,6 +35,7 @@ pub(super) struct MatchdayView {
     tab: Tab,
     library: Option<Box<crate::workspace::WorkbenchView>>,
     confirm_remove: Option<String>,
+    confirm_adopt: bool,
     plan_index: usize,
     leadership: Option<Box<SessionMatchday>>,
     result: Option<Box<SessionMatchday>>,
@@ -74,6 +75,7 @@ impl MatchdayView {
             tab: Tab::Contingency,
             library: None,
             confirm_remove: None,
+            confirm_adopt: false,
             plan_index: active,
             leadership: None,
             result: None,
@@ -98,6 +100,7 @@ impl MatchdayView {
         }
     }
     pub(super) fn receive(&mut self, r: Box<SessionMatchday>) {
+        self.confirm_adopt = false;
         match r.data() {
             MatchdayData::ReserveTrial(_) => {
                 if self.tab == Tab::Reserves {
@@ -141,6 +144,7 @@ impl MatchdayView {
         self.plan_index = index;
         self.library = None;
         self.confirm_remove = None;
+        self.confirm_adopt = false;
         self.leadership = None;
         self.result = None;
         self.reserve_trial = None;
@@ -219,6 +223,7 @@ impl AppView {
         v.observations.preview = None;
         v.library = None;
         v.confirm_remove = None;
+        v.confirm_adopt = false;
         if matches!(tab, Tab::Contingency | Tab::Leadership) && v.leadership.is_none() {
             self.matchday_leadership(cx);
         }
@@ -388,6 +393,7 @@ impl AppView {
                                     if let Some(v) = this.matchday.as_mut() {
                                         v.opposition_library_open = open;
                                         v.confirm_remove = None;
+                                        v.confirm_adopt = false;
                                     }
                                     cx.notify();
                                 })),

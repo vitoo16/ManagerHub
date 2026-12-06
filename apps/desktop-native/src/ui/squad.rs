@@ -36,6 +36,7 @@ pub(super) struct SquadControls {
     tactical: Option<tactics::TacticalView>,
     tactical_visible: bool,
     rotation: RotationControls,
+    adoption_undo: Option<(usize, Plan)>,
     _subscription: Subscription,
 }
 impl SquadControls {
@@ -62,6 +63,7 @@ impl SquadControls {
             tactical: None,
             tactical_visible: false,
             rotation: Default::default(),
+            adoption_undo: None,
             _subscription: subscription,
         }
     }
@@ -75,6 +77,7 @@ impl SquadControls {
         self.tactical = None;
         self.tactical_visible = false;
         self.rotation = Default::default();
+        self.clear_adoption_undo();
     }
     pub(super) fn invalidate_tactical(&mut self) {
         self.tactical_visible = false;
@@ -111,7 +114,20 @@ impl SquadControls {
     pub(super) fn plans(&self) -> &[Plan; 2] {
         &self.plans
     }
+    pub(super) fn clear_adoption_undo(&mut self) {
+        self.adoption_undo = None;
+    }
+    pub(super) fn record_adoption(&mut self, index: usize, previous: Plan) {
+        self.active = index;
+        self.slot = None;
+        self.exclusions_page = 0;
+        self.clear_candidates();
+        self.adoption_undo = Some((index, previous));
+    }
     pub(super) fn accept_plans(&mut self, plans: [Plan; 2]) {
+        if self.plans != plans {
+            self.clear_adoption_undo();
+        }
         if self.plans[self.active].formation != plans[self.active].formation {
             self.slot = None;
             self.clear_candidates();
@@ -175,6 +191,16 @@ impl AppView {
                 },
                 cx,
             );
+        }
+    }
+    fn undo_opponent_adoption(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.squad.is_none() {
+            return;
+        }
+        if let Some((index, previous)) = &self.squad_controls.adoption_undo {
+            let mut plans = self.squad_controls.plans.clone();
+            plans[*index] = previous.clone();
+            self.submit_squad(plans, cx);
         }
     }
     fn change_plan(&mut self, change: impl FnOnce(&mut Plan), cx: &mut Context<Self>) {
@@ -274,6 +300,38 @@ impl AppView {
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!("{}: {} · {}: {} · {}",self.t("Locks","Khóa"),plan.locked_slots.len(),self.t("Exclusions","Loại trừ"),plan.excluded_player_ids.len(),
                 self.t("Changing formation clears slot locks only.","Đổi sơ đồ chỉ xóa khóa vị trí."))))
             .child(div().flex().gap_3().children(squad.solutions().iter().enumerate().map(|(index,solution)|self.lineup(index,solution,cx))));
+        if let Some((index, _)) = &controls.adoption_undo {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .p_2()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(cx.theme().radius)
+                    .child(div().flex_1().text_sm().child(format!(
+                        "{} {} · {}",
+                        self.t("Adopted XI in plan", "Đã áp dụng XI vào phương án"),
+                        if *index == 0 { "A" } else { "B" },
+                        self.t(
+                            "Undo available until the next plan or career revision change.",
+                            "Có thể hoàn tác trước khi kế hoạch hoặc phiên career thay đổi."
+                        )
+                    )))
+                    .child(
+                        Button::new("undo-opponent-adoption")
+                            .small()
+                            .outline()
+                            .label(self.t("Undo XI adoption", "Hoàn tác áp dụng XI"))
+                            .disabled(self.busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.undo_opponent_adoption(cx)),
+                            ),
+                    ),
+            );
+        }
         let comparison = squad.comparison();
         panel=panel.child(if let (Some(changed),Some(delta))=(comparison.changed_slots,comparison.role_fit_delta) {
             div().text_sm().child(format!("{}: {changed} · {}: {delta:+.1}",self.t("Changed slots","Vị trí thay đổi"),self.t("Role-fit delta B−A","Chênh lệch vai trò B−A")))

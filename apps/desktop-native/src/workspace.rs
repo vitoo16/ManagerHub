@@ -71,6 +71,10 @@ pub(crate) enum Request {
         id: String,
         plans: Box<[Plan; 2]>,
     },
+    AdoptOpponentTrial {
+        preview: Box<managerhub_save_session::OpponentTrialAdoption>,
+        plans: Box<[Plan; 2]>,
+    },
     SquadLibrary {
         id: String,
         action: SquadLibraryAction,
@@ -200,6 +204,12 @@ pub(crate) enum Response {
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad {
+        plans: Box<[Plan; 2]>,
+        result: Box<SessionSquad>,
+    },
+    OpponentTrialAdopted {
+        index: usize,
+        previous: Box<Plan>,
         plans: Box<[Plan; 2]>,
         result: Box<SessionSquad>,
     },
@@ -398,6 +408,18 @@ impl Workspace {
                 let result = self.session.squad(&id, *plans.clone())?;
                 Ok(Response::Squad {
                     plans,
+                    result: Box::new(result),
+                })
+            }
+            Request::AdoptOpponentTrial { preview, plans } => {
+                self.require_managed(preview.id())?;
+                let index = preview.plan_index();
+                let previous = Box::new(plans[index].clone());
+                let (plans, result) = self.session.adopt_opponent_trial(*preview, *plans)?;
+                Ok(Response::OpponentTrialAdopted {
+                    index,
+                    previous,
+                    plans: Box::new(plans),
                     result: Box::new(result),
                 })
             }
@@ -2389,6 +2411,66 @@ mod tests {
             serde_json::to_value(restored.data()).unwrap(),
             serde_json::to_value(trial.data()).unwrap()
         );
+        let MatchdayRequest::OpponentTrial { plan, active, .. } = restored.request() else {
+            panic!("trial request expected")
+        };
+        assert_eq!(*active, MatchdayPlanKey::B);
+        let before = [default_squad_plans()[1].clone(), plan.clone()];
+        let expected = restored.opponent_trial_adoption().unwrap();
+        let Response::OpponentTrialAdopted {
+            index,
+            previous,
+            plans,
+            result,
+        } = workspace
+            .execute(
+                Request::AdoptOpponentTrial {
+                    preview: Box::new(expected),
+                    plans: Box::new(before.clone()),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("adopted trial response expected");
+        };
+        assert_eq!(index, 1);
+        assert_eq!(*previous, before[1]);
+        assert_eq!(plans[0], before[0]);
+        assert_eq!(plans[1].locked_slots.len(), 11);
+        let MatchdayData::OpponentTrial(report) = restored.data() else {
+            panic!("trial expected")
+        };
+        let alternate = &report.trial.as_ref().unwrap().alternative;
+        assert!(result.solutions()[1].complete);
+        assert!(
+            alternate
+                .lineup
+                .iter()
+                .all(|a| plans[1].locked_slots.get(&a.slot.id) == Some(&a.player_id))
+        );
+        // The explicit working-plan undo follows the same normal squad route.
+        let Response::Squad {
+            plans: undone,
+            result,
+        } = workspace
+            .execute(
+                Request::Squad {
+                    id: id.clone(),
+                    plans: Box::new([plans[0].clone(), *previous]),
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("squad response expected")
+        };
+        assert_eq!(*undone, before);
+        assert_eq!(
+            serde_json::to_value(&result.solutions()[1]).unwrap(),
+            serde_json::to_value(&report.baseline.own).unwrap()
+        );
+
         assert!(!workspace.session.has_pending_drafts());
         assert_eq!(fs::read(&path).unwrap(), original);
     }

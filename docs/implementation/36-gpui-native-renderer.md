@@ -1426,3 +1426,47 @@ lint/check pass. Installed Windows rendering, DPI/accessibility/resource
 acceptance, actual fixtures/workload/availability, applying a trial into
 an A/B tactical plan, portable archive support for new kind and independent
 real-career validation remain open. No entire-module acceptance promotion.
+
+### D3 follow-up — GPUI explicit adoption of an opponent trial into A/B (MH-07/11/16/17)
+
+Continue the native saved-opposition trial from PR #184. A complete current
+trial (including one recomputed from the saved-trial catalogue) now offers
+an explicit confirmation for the exact selected A or B plan. Adoption pins
+all eleven starters to their reviewed slots, preserving the formation,
+existing pins, exclusions, the other A/B plan and its separately authored
+tactical scenario. The UI describes the consequence before confirmation;
+the fully pinned case has no new action. Existing Squad Planner and
+Tactical Lab consume the result. The one-step undo restores the previous
+working-plan constraints using the normal validated squad request and is
+available until another plan or career revision change. The existing
+set-piece eligibility refresh still removes preferences for ineligible
+players when Tactical Lab is next opened; the undo is for the plan
+constraints, not a separate transaction over all tactical tool state.
+
+The native session creates an opaque, non-serializable, bounded adoption
+value only from a complete authoritative trial. The typed adapter checks
+the current selection revision, mode, club, target-plan equality and
+preservation of existing pins. It validates both plans and invokes the
+shared normal squad solver; only a complete result matching every reviewed
+slot is returned. No renderer-supplied substitute XI, new weighting rule,
+new store or re-decode is introduced. Report schemas and Browser contracts
+are unchanged. Adoption does not persist either plan or alter source bytes,
+drafts or existing library records. Explicit A/B library persistence
+remains separate; saved trial assumptions on the prior plan become stale
+under the new plan revision.
+
+Verification (implementation/test tree
+`051422534e8a20afc076ac2a5200ab17a5f9057f`): decoded fixture integration
+checks A adoption, exact alternative, untouched B and constraints, stale
+plan/revision/mode, an invalid other-plan member, incomplete and already
+fully pinned trials, restoration and adoption from saved record, unchanged
+catalogue token and original bytes. Native adapter covers B adoption from
+restored trial and exact baseline after undo via the normal squad route.
+Linux and Windows MSVC strict Clippy, Rust formatting, native adapter,
+save-session library, Browser legacy migration/manual summary, domain
+optimizer/opposition/squad parity, existing Matchday/opposition decoded
+oracles and npm lint/check pass. These are local automated checks, not
+installed Windows interaction, DPI/accessibility/performance acceptance or
+independent real-career/writer evidence. Comparison of multiple saved
+trials and portable archive support remain open. No entire-module
+acceptance promotion.
