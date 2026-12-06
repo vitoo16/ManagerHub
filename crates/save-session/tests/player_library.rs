@@ -274,7 +274,7 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         serde_json::from_slice(&fs::read(root.join("planning-cases.json")).unwrap()).unwrap();
     let store = root.join("native");
     let mut token = None;
-    for key in ["mixed", "limited", "sparse"] {
+    for key in ["mixed", "limited", "sparse", "formula"] {
         let archive =
             player_library::read_archive_path(&root.join(format!("{key}.archive.json"))).unwrap();
         let snapshot = archive.import(&store, token.as_deref()).unwrap();
@@ -317,8 +317,76 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         serde_json::to_vec(&actual).unwrap(),
     )
     .unwrap();
+    let candidate_cases: Vec<[String; 4]> =
+        serde_json::from_slice(&fs::read(root.join("candidate-cases.json")).unwrap()).unwrap();
+    let mut results = Vec::new();
+    for [key, formation, slot, query] in candidate_cases {
+        let roster = player_library::open_roster(&store, &key, &token).unwrap();
+        let formation: Formation = serde_json::from_value(Value::String(formation)).unwrap();
+        results.push(
+            roster
+                .imported_squad_candidates(&store, &token, formation, &slot, &query)
+                .unwrap(),
+        );
+    }
+    fs::write(
+        root.join("candidate-actual.json"),
+        serde_json::to_vec(&results).unwrap(),
+    )
+    .unwrap();
+    use managerhub_save_session::player_library::ImportedSquadStorageAction as Storage;
+    let mut formula = player_library::open_roster(&store, "formula", &token).unwrap();
+    let csv_plans: [Plan; 2] =
+        serde_json::from_slice(&fs::read(root.join("csv-plans.json")).unwrap()).unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let csv = output.path().join("plans.csv");
+    let artifact_root = root.join("artifacts");
+    assert!(
+        formula
+            .imported_squad_storage(
+                &store,
+                &artifact_root,
+                &token,
+                Storage::ExportCsv {
+                    plans: Box::new(csv_plans.clone()),
+                    path: csv.clone()
+                }
+            )
+            .unwrap()
+            .exported
+    );
+    let bytes = fs::read(&csv).unwrap();
+    fs::write(root.join("squad-report.csv"), &bytes).unwrap();
+    assert!(
+        formula
+            .imported_squad_storage(
+                &store,
+                &artifact_root,
+                &token,
+                Storage::ExportCsv {
+                    plans: Box::new(csv_plans.clone()),
+                    path: csv.clone()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(fs::read(&csv).unwrap(), bytes);
+    assert!(
+        formula
+            .imported_squad_storage(
+                &store,
+                &artifact_root,
+                &token,
+                Storage::ExportCsv {
+                    plans: Box::new(csv_plans),
+                    path: root.join("blocked.csv")
+                }
+            )
+            .is_err()
+    );
+    assert!(!root.join("blocked.csv").exists());
     run("verify");
-    let roster = player_library::open_roster(&store, "mixed", &token).unwrap();
+    let mut roster = player_library::open_roster(&store, "mixed", &token).unwrap();
     let empty = Plan {
         formation: Formation::FourThreeThree,
         locked_slots: Default::default(),
@@ -368,7 +436,7 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         MatchdayPlanKey, SquadPlanInput, player_library::ImportedSquadStorageAction as A,
     };
     let artifacts = root.join("artifacts");
-    let storage = |action| roster.imported_squad_storage(&store, &artifacts, &token, action);
+    let mut storage = |action| roster.imported_squad_storage(&store, &artifacts, &token, action);
     let first = storage(A::Read).unwrap();
     assert!(first.can_persist && !first.storage_blocked && first.saved.is_none());
     let base = Plan {
@@ -415,7 +483,38 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
     fs::write(root.join("squad-saved.json"), &saved.raw).unwrap();
     run("verify-storage");
     let raw = saved.raw.clone();
-    let fresh = player_library::open_roster(&store, "mixed", &token).unwrap();
+    use managerhub_save_session::ArtifactArchiveStatus as Status;
+    let backup = output.path().join("plans.json");
+    assert!(
+        storage(A::ExportBackup {
+            path: backup.clone(),
+            expected: raw.clone()
+        })
+        .unwrap()
+        .exported
+    );
+    fs::copy(&backup, root.join("native-squad-backup.json")).unwrap();
+    run("verify-backup");
+    let preview = storage(A::ReviewBackup {
+        path: backup.clone(),
+    })
+    .unwrap()
+    .preview
+    .unwrap();
+    assert_eq!(preview.status, Status::Identical);
+    assert!(matches!(
+        storage(A::ConfirmBackup {
+            sha256: preview.sha256
+        }),
+        Err(SessionError::StorageConflict)
+    ));
+    let browser = root.join("browser-squad-backup.json");
+    let invalid = output.path().join("invalid.json");
+    let mut bad: Value = serde_json::from_slice(&fs::read(&backup).unwrap()).unwrap();
+    bad["sha256"] = Value::String("0".repeat(64));
+    fs::write(&invalid, serde_json::to_vec(&bad).unwrap()).unwrap();
+    assert!(storage(A::ReviewBackup { path: invalid }).is_err());
+    let mut fresh = player_library::open_roster(&store, "mixed", &token).unwrap();
     let read = fresh
         .imported_squad_storage(&store, &artifacts, &token, A::Read)
         .unwrap();
@@ -436,7 +535,19 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         restored.restored_names.unwrap().get(&a.player_id),
         Some(&a.name)
     );
-    let other = player_library::open_roster(&store, "limited", &token).unwrap();
+    let mut other = player_library::open_roster(&store, "limited", &token).unwrap();
+    assert!(
+        other
+            .imported_squad_storage(
+                &store,
+                &artifacts,
+                &token,
+                A::ReviewBackup {
+                    path: backup.clone()
+                }
+            )
+            .is_err()
+    );
     assert!(
         other
             .imported_squad_storage(&store, &artifacts, &token, A::Read)
@@ -459,6 +570,12 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
     .saved
     .unwrap();
     assert_ne!(updated.raw, raw);
+    let conflict = storage(A::ReviewBackup {
+        path: backup.clone(),
+    })
+    .unwrap();
+    assert_eq!(conflict.preview.unwrap().status, Status::Conflict);
+    assert_eq!(conflict.saved.unwrap().raw, updated.raw);
     assert!(matches!(
         storage(A::Restore {
             expected: raw.clone()
@@ -505,7 +622,89 @@ fn imported_planning_uses_canonical_squad_and_recruitment_oracles() {
         .is_none()
     );
     assert!(!saved_path.exists());
-    for key in ["mixed", "limited", "sparse"] {
+    let review = storage(A::ReviewBackup {
+        path: browser.clone(),
+    })
+    .unwrap()
+    .preview
+    .unwrap();
+    assert_eq!(review.status, Status::Available);
+    assert_eq!(review.active, MatchdayPlanKey::B);
+    assert_eq!(review.pins, [0, 1]);
+    assert_eq!(review.exclusions, [0, 1]);
+    assert!(!saved_path.exists());
+    fs::write(&saved_path, &saved.raw).unwrap();
+    assert!(matches!(
+        storage(A::ConfirmBackup {
+            sha256: review.sha256
+        }),
+        Err(SessionError::StorageConflict)
+    ));
+    assert_eq!(fs::read_to_string(&saved_path).unwrap(), saved.raw);
+    storage(A::Forget {
+        expected: saved.raw.clone(),
+    })
+    .unwrap();
+    let review = storage(A::ReviewBackup {
+        path: browser.clone(),
+    })
+    .unwrap()
+    .preview
+    .unwrap();
+    storage(A::CancelBackup).unwrap();
+    assert!(
+        storage(A::ConfirmBackup {
+            sha256: review.sha256.clone()
+        })
+        .is_err()
+    );
+    let review = storage(A::ReviewBackup {
+        path: browser.clone(),
+    })
+    .unwrap()
+    .preview
+    .unwrap();
+    assert!(
+        storage(A::ConfirmBackup {
+            sha256: "wrong".into()
+        })
+        .is_err()
+    );
+    assert!(
+        storage(A::ConfirmBackup {
+            sha256: review.sha256
+        })
+        .is_err()
+    );
+    let review = storage(A::ReviewBackup { path: browser })
+        .unwrap()
+        .preview
+        .unwrap();
+    let imported = storage(A::ConfirmBackup {
+        sha256: review.sha256,
+    })
+    .unwrap();
+    assert_eq!(imported.preview.unwrap().status, Status::Restored);
+    assert!(imported.restored_names.is_none());
+    let imported = imported.saved.unwrap();
+    assert_eq!(imported.raw, saved.raw);
+    assert!(
+        storage(A::ExportBackup {
+            path: backup.clone(),
+            expected: imported.raw.clone()
+        })
+        .is_err()
+    );
+    assert!(
+        storage(A::Forget {
+            expected: imported.raw
+        })
+        .unwrap()
+        .saved
+        .is_none()
+    );
+    assert!(!saved_path.exists());
+    for key in ["mixed", "limited", "sparse", "formula"] {
         assert_eq!(
             player_library::export_archive(&store, key, &token).unwrap(),
             fs::read_to_string(root.join(format!("{key}.archive.json"))).unwrap()
@@ -591,6 +790,47 @@ fn imported_planning_maximum_roster_has_bounded_results_and_unique_xi() {
         .evaluate_imported_squad(&store, &snapshot.token, &[empty, constrained])
         .unwrap();
     assert_eq!(squad.player_count, 20_000);
+    let candidates = roster
+        .imported_squad_candidates(&store, &snapshot.token, Formation::FourThreeThree, "st", "")
+        .unwrap();
+    assert!(candidates.total > 60);
+    assert_eq!(candidates.records.len(), 60);
+    assert_eq!(candidates.total, candidates.declared);
+    assert!(
+        candidates
+            .records
+            .windows(2)
+            .all(|w| w[0].candidate.score >= w[1].candidate.score)
+    );
+    assert!(serde_json::to_vec(&candidates).unwrap().len() < 32 * 1024);
+    assert!(
+        roster
+            .imported_squad_candidates(
+                &store,
+                &snapshot.token,
+                Formation::FourThreeThree,
+                "bad-slot",
+                ""
+            )
+            .is_err()
+    );
+    assert!(
+        roster
+            .imported_squad_candidates(&store, "stale", Formation::FourThreeThree, "st", "")
+            .is_err()
+    );
+    assert!(
+        roster
+            .imported_squad_candidates(
+                &store,
+                &snapshot.token,
+                Formation::FourThreeThree,
+                "st",
+                &"x".repeat(121)
+            )
+            .is_err()
+    );
+
     assert!(
         squad
             .solutions

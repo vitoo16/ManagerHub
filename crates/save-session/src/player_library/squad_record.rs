@@ -1,8 +1,10 @@
 //! Explicit v1 A/B plan preferences attached to the imported dataset fingerprint.
-use super::OpenRoster;
+use super::{OpenRoster, export_imported_file};
 use crate::{
-    SavedSquadPlans, SessionError, SquadPlanInput,
+    MatchdayPlanKey, SavedSquadPlans, SessionError, SquadPlanInput,
     artifacts::{self, MAX_RECORD_BYTES, lock_catalogue},
+    artifacts::{ArtifactArchiveStatus, ArtifactKind},
+    reports::squad_csv,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -11,6 +13,7 @@ use std::{
 };
 
 const LOCK: &str = "imported-squad.lock";
+const MAX_BACKUP_BYTES: usize = MAX_RECORD_BYTES * 2 + 512;
 
 pub enum ImportedSquadStorageAction {
     Read,
@@ -24,6 +27,45 @@ pub enum ImportedSquadStorageAction {
     Forget {
         expected: String,
     },
+    ExportCsv {
+        plans: Box<[managerhub_domain::squad::Plan; 2]>,
+        path: PathBuf,
+    },
+    ExportBackup {
+        path: PathBuf,
+        expected: String,
+    },
+    ReviewBackup {
+        path: PathBuf,
+    },
+    ConfirmBackup {
+        sha256: String,
+    },
+    CancelBackup,
+}
+
+#[derive(Debug)]
+pub struct SquadBackupPreview {
+    pub sha256: String,
+    pub saved_at: String,
+    pub active: MatchdayPlanKey,
+    pub pins: [usize; 2],
+    pub exclusions: [usize; 2],
+    pub status: ArtifactArchiveStatus,
+}
+fn preview(
+    sha256: String,
+    record: &SavedSquadPlans,
+    status: ArtifactArchiveStatus,
+) -> SquadBackupPreview {
+    SquadBackupPreview {
+        sha256,
+        saved_at: record.saved_at.clone(),
+        active: record.active,
+        pins: std::array::from_fn(|i| record.plans[i].locked_slots.len()),
+        exclusions: std::array::from_fn(|i| record.plans[i].excluded_player_ids.len()),
+        status,
+    }
 }
 
 #[derive(Debug)]
@@ -33,9 +75,15 @@ pub struct ImportedSquadStorage {
     pub storage_blocked: bool,
     // Only the constrained identities (not attributes); returned on explicit restore.
     pub restored_names: Option<BTreeMap<String, String>>,
+    pub preview: Option<SquadBackupPreview>,
+    pub exported: bool,
 }
 
 impl OpenRoster {
+    pub fn cancel_squad_review(&mut self) {
+        self.pending_squad_backup = None;
+    }
+
     fn saved_squad_path(&self, root: &Path) -> Result<PathBuf, SessionError> {
         let digest = self.shortlist.digest().ok_or(SessionError::InvalidQuery)?;
         Ok(root.join(format!("squad-export-{digest}.json")))
@@ -70,7 +118,7 @@ impl OpenRoster {
     }
 
     pub fn imported_squad_storage(
-        &self,
+        &mut self,
         roster_root: &Path,
         artifact_root: &Path,
         expected_token: &str,
@@ -78,14 +126,22 @@ impl OpenRoster {
     ) -> Result<ImportedSquadStorage, SessionError> {
         use ImportedSquadStorageAction as A;
         let _catalogue = self.guard_planning(roster_root, expected_token)?;
-        let _artifact = if matches!(action, A::Read) {
-            None
-        } else {
+        if !matches!(action, A::ConfirmBackup { .. }) {
+            self.cancel_squad_review();
+        }
+        let _artifact = if matches!(
+            action,
+            A::Save { .. } | A::Restore { .. } | A::Forget { .. } | A::ConfirmBackup { .. }
+        ) {
             self.saved_squad_path(artifact_root)?;
             Some(lock_catalogue(artifact_root, LOCK)?)
+        } else {
+            None
         };
+        let mut review = None;
+        let mut exported = false;
         match action {
-            A::Read => {}
+            A::Read | A::CancelBackup => {}
             A::Save { input, expected } => {
                 let path = self.saved_squad_path(artifact_root)?;
                 self.expected_imported_squad(artifact_root, expected.as_deref())?;
@@ -121,6 +177,8 @@ impl OpenRoster {
                     can_persist: true,
                     storage_blocked: false,
                     restored_names,
+                    preview: None,
+                    exported: false,
                 });
             }
             A::Forget { expected } => {
@@ -132,6 +190,50 @@ impl OpenRoster {
                 #[cfg(unix)]
                 fs::File::open(artifact_root)?.sync_all()?;
             }
+            A::ExportCsv { plans, path } => {
+                let squad = self.solve_imported_squad(&plans)?;
+                let report = squad_csv(
+                    &squad.solutions,
+                    "game_export (provisional)",
+                    "User-exported provisional attributes; role-fit heuristic only. Not CA/PA or predicted match performance.",
+                )?;
+                export_imported_file(artifact_root, &path, "csv", &report.csv)?;
+                exported = true;
+            }
+            A::ExportBackup { path, expected } => {
+                let saved = self
+                    .expected_imported_squad(artifact_root, Some(&expected))?
+                    .ok_or(SessionError::StorageConflict)?;
+                let raw = artifacts::encode_archive(ArtifactKind::SquadPlans, saved.raw)?;
+                export_imported_file(artifact_root, &path, "json", &raw)?;
+                exported = true;
+            }
+            A::ReviewBackup { path } => {
+                let raw = crate::read_bounded_json_path(&path, MAX_BACKUP_BYTES)?;
+                let archive = artifacts::decode_archive(ArtifactKind::SquadPlans, &raw)?;
+                let record = self.decode_imported_squad(&archive.raw)?;
+                let status = match self.read_imported_squad(artifact_root)? {
+                    Some(old) if old.raw == record.raw => ArtifactArchiveStatus::Identical,
+                    Some(_) => ArtifactArchiveStatus::Conflict,
+                    None => ArtifactArchiveStatus::Available,
+                };
+                review = Some(preview(archive.sha256.clone(), &record, status));
+                if status == ArtifactArchiveStatus::Available {
+                    self.pending_squad_backup = Some(archive);
+                }
+            }
+            A::ConfirmBackup { sha256 } => {
+                let archive = self
+                    .pending_squad_backup
+                    .take()
+                    .filter(|a| a.sha256 == sha256)
+                    .ok_or(SessionError::StorageConflict)?;
+                self.expected_imported_squad(artifact_root, None)?;
+                let record = self.decode_imported_squad(&archive.raw)?;
+                let path = self.saved_squad_path(artifact_root)?;
+                artifacts::persist_record(artifact_root, &path, &record.raw, true)?;
+                review = Some(preview(sha256, &record, ArtifactArchiveStatus::Restored));
+            }
         }
         let (saved, storage_blocked) = match self.read_imported_squad(artifact_root) {
             Ok(saved) => (saved, false),
@@ -142,6 +244,8 @@ impl OpenRoster {
             can_persist: self.shortlist.digest().is_some(),
             storage_blocked,
             restored_names: None,
+            preview: review,
+            exported,
         })
     }
 }

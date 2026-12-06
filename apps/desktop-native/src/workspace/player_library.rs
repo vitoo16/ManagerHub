@@ -5,8 +5,8 @@ use managerhub_save_session::{
     file_export::{ExportSlot, MAX_EXPORT_CHUNK},
     player_library::{
         self as library, Control, ImportedShortlistAction, ImportedShortlistView, ImportedSquad,
-        ImportedSquadStorage, ImportedSquadStorageAction, OpenRoster, PlayerArchive,
-        PlayerArchiveReview, PlayerDetail, RosterAnalysis, RosterPage, Snapshot,
+        ImportedSquadCandidates, ImportedSquadStorage, ImportedSquadStorageAction, OpenRoster,
+        PlayerArchive, PlayerArchiveReview, PlayerDetail, RosterAnalysis, RosterPage, Snapshot,
     },
 };
 use std::path::PathBuf;
@@ -38,6 +38,13 @@ pub(crate) enum PlayerLibraryAction {
         id: String,
         expected: String,
         plans: Box<[managerhub_domain::squad::Plan; 2]>,
+    },
+    SquadCandidates {
+        id: String,
+        expected: String,
+        formation: managerhub_domain::squad::Formation,
+        slot_id: String,
+        query: String,
     },
     SquadStorage {
         id: String,
@@ -83,6 +90,7 @@ pub(crate) struct PlayerLibraryView {
     pub(crate) analysis: Option<RosterAnalysis>,
     pub(crate) squad: Option<ImportedSquad>,
     pub(crate) squad_storage: Option<ImportedSquadStorage>,
+    pub(crate) squad_candidates: Option<ImportedSquadCandidates>,
     pub(crate) review: Option<PlayerArchiveReview>,
     pub(crate) exported: bool,
 }
@@ -143,7 +151,13 @@ impl Workspace {
         let mut prepared_detail = None;
         let mut analysis = None;
         let mut squad = None;
+        if !matches!(&action, PlayerLibraryAction::SquadStorage { .. })
+            && let Some((_, roster)) = state.opened.as_mut()
+        {
+            roster.cancel_squad_review();
+        }
         let mut squad_storage = None;
+        let mut squad_candidates = None;
         match action {
             PlayerLibraryAction::Read | PlayerLibraryAction::CancelImport => {}
             PlayerLibraryAction::Open { id, expected } => {
@@ -225,6 +239,26 @@ impl Workspace {
                     .ok_or(SessionError::StaleSelection)?;
                 squad = Some(roster.evaluate_imported_squad(&root, &expected, &plans)?);
             }
+            PlayerLibraryAction::SquadCandidates {
+                id,
+                expected,
+                formation,
+                slot_id,
+                query,
+            } => {
+                if token != Some(expected.as_str()) {
+                    return Err(SessionError::StorageConflict);
+                }
+                let (_, roster) = state
+                    .opened
+                    .as_ref()
+                    .filter(|(token, roster)| token == &expected && roster.summary.id == id)
+                    .ok_or(SessionError::StaleSelection)?;
+                squad_candidates = Some(
+                    roster
+                        .imported_squad_candidates(&root, &expected, formation, &slot_id, &query)?,
+                );
+            }
             PlayerLibraryAction::SquadStorage {
                 id,
                 expected,
@@ -235,7 +269,7 @@ impl Workspace {
                 }
                 let (_, roster) = state
                     .opened
-                    .as_ref()
+                    .as_mut()
                     .filter(|(token, roster)| token == &expected && roster.summary.id == id)
                     .ok_or(SessionError::StaleSelection)?;
                 squad_storage = Some(roster.imported_squad_storage(
@@ -346,6 +380,7 @@ impl Workspace {
             analysis,
             squad,
             squad_storage,
+            squad_candidates,
             shortlist,
             review,
             exported,

@@ -21,6 +21,7 @@ mod squad;
 pub(super) struct PlayerLibraryControls {
     pub(super) view: Option<Box<PlayerLibraryView>>,
     search: Entity<InputState>,
+    squad_search: Entity<InputState>,
     confirming: Option<String>,
     finish_partial: bool,
     choose_role: bool,
@@ -30,6 +31,7 @@ pub(super) struct PlayerLibraryControls {
     shortlist: shortlist::Controls,
     squad: squad::Controls,
     _subscription: Subscription,
+    _squad_search_subscription: Subscription,
 }
 impl PlayerLibraryControls {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
@@ -39,9 +41,16 @@ impl PlayerLibraryControls {
                 this.browse_export_roster(0, cx);
             }
         });
+        let squad_search = cx.new(|cx| InputState::new(window, cx));
+        let squad_search_subscription = cx.subscribe(&squad_search, |this, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) && this.player_library.squad.visible {
+                this.request_roster_squad_candidates(cx);
+            }
+        });
         Self {
             view: None,
             search,
+            squad_search,
             confirming: None,
             finish_partial: false,
             choose_role: false,
@@ -51,6 +60,7 @@ impl PlayerLibraryControls {
             shortlist: Default::default(),
             squad: Default::default(),
             _subscription: subscription,
+            _squad_search_subscription: squad_search_subscription,
         }
     }
 }
@@ -75,7 +85,13 @@ impl AppView {
             self.player_library.squad = Default::default();
         }
         if let Some(storage) = view.squad_storage.take() {
+            if storage.exported {
+                self.notice = Some(self.t("Squad file saved.", "Đã lưu file đội hình.").into());
+            }
             self.player_library.squad.accept_storage(storage);
+        }
+        if let Some(candidates) = view.squad_candidates.take() {
+            self.player_library.squad.accept_candidates(candidates);
         }
         if let Some(result) = view.squad.take() {
             self.player_library.squad.result = Some(result);
@@ -115,7 +131,7 @@ impl AppView {
         }
         self.invalidate_roster_analysis();
         self.invalidate_shortlist_review();
-        self.player_library.squad.confirm_forget = false;
+        self.player_library.squad.invalidate_review();
         self.start(Request::PlayerLibrary(action), cx);
     }
     fn browse_export_roster(&mut self, offset: usize, cx: &mut Context<Self>) {

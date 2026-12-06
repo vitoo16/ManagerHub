@@ -7,7 +7,7 @@ use super::{
 use managerhub_domain::{
     development::Scenario as DevelopmentScenario,
     roles::role_choices,
-    squad::{Formation, Plan, slots},
+    squad::{Formation, Plan, Solution, slots},
     tactical::Scenario,
 };
 use serde::Serialize;
@@ -212,6 +212,51 @@ const DEV_LIMIT: &str = "Hypothetical attributes and role-fit heuristic; not pre
 const TACTIC_LIMIT: &str =
     "Manager-authored scenario, not native FM2013 tactics, CA/PA or predicted match outcomes.";
 
+pub(super) fn squad_csv(
+    solutions: &[Solution; 2],
+    source_label: &str,
+    interpretation: &str,
+) -> Result<ReportArtifact, SessionError> {
+    let mut csv = Csv::new(&[
+        "Plan",
+        "Formation",
+        "Status",
+        "Slot",
+        "Player",
+        "Role",
+        "Role fit (heuristic)",
+        "Attribute coverage (%)",
+        "Data source",
+        "Interpretation",
+    ]);
+    for (i, solution) in solutions.iter().enumerate() {
+        for slot in slots(solution.formation) {
+            let assigned = solution
+                .complete
+                .then(|| solution.lineup.iter().find(|a| a.slot.id == slot.id))
+                .flatten();
+            csv.row([
+                if i == 0 { "A" } else { "B" }.into(),
+                formation(solution.formation),
+                if solution.complete {
+                    "Complete"
+                } else {
+                    "Incomplete"
+                }
+                .into(),
+                slot.label().into(),
+                assigned.map_or_else(String::new, |a| a.name.clone()),
+                role(&slot.role_id),
+                opt(assigned.map(|a| a.role_score)),
+                opt(assigned.map(|a| (a.coverage * 100.).round() as u8)),
+                source_label.to_owned(),
+                interpretation.to_owned(),
+            ]);
+        }
+    }
+    csv.finish()
+}
+
 impl SelectionSession {
     pub fn report(&self, id: &str, request: ReportRequest) -> Result<ReportArtifact, SessionError> {
         let active = self.active(id)?;
@@ -219,44 +264,7 @@ impl SelectionSession {
         match request {
             ReportRequest::Squad { plans } => {
                 let result = self.squad(id, *plans)?;
-                let mut csv = Csv::new(&[
-                    "Plan",
-                    "Formation",
-                    "Status",
-                    "Slot",
-                    "Player",
-                    "Role",
-                    "Role fit (heuristic)",
-                    "Attribute coverage (%)",
-                    "Data source",
-                    "Interpretation",
-                ]);
-                for (i, solution) in result.solutions().iter().enumerate() {
-                    for slot in slots(solution.formation) {
-                        let assigned = solution
-                            .complete
-                            .then(|| solution.lineup.iter().find(|a| a.slot.id == slot.id))
-                            .flatten();
-                        csv.row([
-                            if i == 0 { "A" } else { "B" }.into(),
-                            formation(solution.formation),
-                            if solution.complete {
-                                "Complete"
-                            } else {
-                                "Incomplete"
-                            }
-                            .into(),
-                            slot.label().into(),
-                            assigned.map_or_else(String::new, |a| a.name.clone()),
-                            role(&slot.role_id),
-                            opt(assigned.map(|a| a.role_score)),
-                            opt(assigned.map(|a| (a.coverage * 100.).round() as u8)),
-                            source(s),
-                            ROLE_LIMIT.into(),
-                        ]);
-                    }
-                }
-                csv.finish()
+                squad_csv(result.solutions(), &source(s), ROLE_LIMIT)
             }
             ReportRequest::Tactical {
                 plan,

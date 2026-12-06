@@ -8,9 +8,12 @@ const { portablePlayerRecordFromValue, encodePlayerArchive } = await import('../
 const { assessSquadContribution } = await import('../../packages/domain/src/recruitment-preview.ts');
 const { assessScoutClubScenario } = await import('../../packages/domain/src/scout-club-scenario.ts');
 
-const { optimizeSquad } = await import('../../packages/domain/src/squad-optimizer.ts');
+const { optimizeSquad, eligibleSlotCandidates, declaredPositions, FORMATIONS } = await import('../../packages/domain/src/squad-optimizer.ts');
 const { makeSavedSquadPlans, restoreSavedSquadPlans } = await import('../../packages/domain/src/squad-plan-library.ts');
 const { compareSquadScenarios } = await import('../../packages/domain/src/squad-scenarios.ts');
+
+const { createSquadPlansCsv } = await import('../../packages/domain/src/squad-plan-report.ts');
+const { createUserArtifactArchive, decodeUserArtifactArchive } = await import('../../packages/domain/src/user-artifact-archive.ts');
 
 const [action, root] = process.argv.slice(2);
 const time = '2026-12-05T08:00:00.000Z';
@@ -25,6 +28,7 @@ const records = {
   ],
   limited: pool('only', 'Solo', 11),
   sparse: pool('missing', 'Solo', 11, null),
+  formula: [...pool('safe', 'Home', 12), ['=2+2', 'ST (C)', 'Away', 20]],
 };
 const queries = [
   ['mixed', 'strong', '4-3-3', null, 'comparison-ready'],
@@ -88,6 +92,26 @@ if (action === 'generate') {
     for (const plans of pairs) squadCases.push({ key, plans });
   }
   await writeFile(join(root, 'squad-cases.json'), JSON.stringify(squadCases));
+  const candidates = [
+    ['mixed', '4-3-3', 'st', ''],
+    ['mixed', '4-3-3', 'st', 'AWAY'],
+    ['mixed', '4-2-3-1', 'gk', 'hải phòng'],
+    ['mixed', '4-2-3-1', 'lb', 'D (L)'],
+    ['mixed', '4-3-3', 'st', 'not-present'],
+    ['mixed', '4-3-3', 'st', 'sparse'],
+    ['mixed', '4-3-3', 'st', 'unsupported'],
+    ['limited', '4-3-3', 'gk', ''],
+    ['sparse', '4-2-3-1', 'st', ''],
+    ['formula', '4-3-3', 'st', '=2+2'],
+  ];
+  await writeFile(join(root, 'candidate-cases.json'), JSON.stringify(candidates));
+  const {players} = JSON.parse(await readFile(join(root, 'formula.dataset.json'), 'utf8'));
+  const gk = players.find(p => p.name === 'safe0').id;
+  const plans = [
+    { formation:'4-3-3', lockedSlots:{}, excludedPlayerIds:[] },
+    { formation:'4-2-3-1', lockedSlots:{}, excludedPlayerIds:[gk] }
+  ];
+  await writeFile(join(root, 'csv-plans.json'), JSON.stringify(plans));
 } else if (action === 'verify') {
   const cases = JSON.parse(await readFile(join(root, 'planning-cases.json'), 'utf8'));
   const actual = JSON.parse(await readFile(join(root, 'planning-actual.json'), 'utf8'));
@@ -116,6 +140,31 @@ if (action === 'generate') {
     const comparison = compareSquadScenarios(...solutions);
     assert.deepEqual(normalized(actualSquads[i]), normalized({playerCount: players.length, solutions, comparison}), JSON.stringify(squadCases[i]));
   }
+  const casesForSlot = JSON.parse(await readFile(join(root, 'candidate-cases.json'), 'utf8'));
+  const candidateActual = JSON.parse(await readFile(join(root, 'candidate-actual.json'), 'utf8'));
+  assert.equal(candidateActual.length, casesForSlot.length);
+  for (const [i, [key, formation, slotId, query]] of casesForSlot.entries()) {
+    const {players} = JSON.parse(await readFile(join(root, key + '.dataset.json'), 'utf8'));
+    const slot = FORMATIONS[formation].find(slot => slot.id === slotId);
+    const term = query.toLocaleLowerCase().trim();
+    const matches = players.filter(p => [p.name, p.club, p.position].some(v => (v ?? '').toLocaleLowerCase().includes(term)) && declaredPositions(p.position).has(slot.position));
+    const candidates = eligibleSlotCandidates(players, slot, query);
+    const records = candidates.map(c => {
+      const p = players.find(p => p.id === c.playerId);
+      return {...c, club:p.club ?? null, position:p.position ?? null};
+    });
+    assert.deepEqual(normalized(candidateActual[i]), normalized({formation, slotId, query, total: records.length, declared: matches.length, records}), JSON.stringify(casesForSlot[i]));
+  }
+  console.log(casesForSlot.length + ' imported slot candidate searches match the TypeScript optimizer.');
+  const formula = JSON.parse(await readFile(join(root, 'formula.dataset.json'), 'utf8'));
+  const plans = JSON.parse(await readFile(join(root, 'csv-plans.json'), 'utf8'));
+  const [A,B] = plans.map(plan => optimizeSquad(formula.players, plan.formation, plan));
+  assert.equal(A.complete, true);
+  assert.equal(B.complete, false);
+  const csv = await readFile(join(root, 'squad-report.csv'), 'utf8');
+  assert.equal(csv, createSquadPlansCsv(formula, {A,B}));
+  assert.ok(csv.includes(String.fromCharCode(34, 39) + '=2+2"'));
+  console.log('Native complete / incomplete A/B CSV equals browser output and neutralizes a formula-like player name.');
   console.log(squadCases.length + ' constrained same-export A/B scenarios match TypeScript exactly (coverage tolerance only).');
   console.log(cases.length + ' actual Rust same-export XI and club scenarios match TypeScript, including sparse, missing and incomplete cases.');
 } else if (action === 'verify-storage') {
@@ -126,5 +175,13 @@ if (action === 'generate') {
   assert.deepEqual(await restoreSavedSquadPlans(saved, dataset), expected);
   const other = JSON.parse(await readFile(join(root, 'limited.dataset.json'), 'utf8'));
   await assert.rejects(() => restoreSavedSquadPlans(saved, other), /different_player_export/);
+  await writeFile(join(root, 'browser-squad-backup.json'), await createUserArtifactArchive('squad_plans', JSON.stringify(expected)));
   console.log('Native imported A/B saved record restores with the canonical browser codec and rejects a different dataset.');
+} else if (action === 'verify-backup') {
+  const native = await decodeUserArtifactArchive(await readFile(join(root, 'native-squad-backup.json'), 'utf8'), 'squad_plans');
+  const saved = await readFile(join(root, 'squad-saved.json'), 'utf8');
+  assert.equal(native.raw, saved);
+  const dataset = JSON.parse(await readFile(join(root, 'mixed.dataset.json'), 'utf8'));
+  assert.deepEqual(await restoreSavedSquadPlans(JSON.parse(native.raw), dataset), JSON.parse(saved));
+  console.log('Native squad archive is accepted by the browser envelope and exact dataset validator.');
 } else throw new Error('Unknown player-planning oracle action');
