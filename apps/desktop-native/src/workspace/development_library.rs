@@ -4,7 +4,8 @@ use chrono::{SecondsFormat, Utc};
 use managerhub_domain::development::Scenario;
 use managerhub_save_session::{
     DevelopmentLibrarySnapshot, DevelopmentRebase, DevelopmentRecord, MAX_DEVELOPMENT_RECORDS,
-    SessionError,
+    ReviewedDevelopmentArchive, SessionError,
+    file_export::{ExportSlot, MAX_EXPORT_CHUNK},
 };
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,9 @@ pub(crate) struct LibraryView {
     pub(crate) records: Vec<DevelopmentRecord>,
     pub(crate) rebase: Option<DevelopmentRebase>,
     pub(crate) restore: Option<Scenario>,
+    pub(crate) archive_review: Option<Box<ReviewedDevelopmentArchive>>,
+    pub(crate) exported: bool,
+    pub(crate) imported: bool,
 }
 pub(crate) enum LibraryAction {
     Read,
@@ -31,6 +35,9 @@ pub(crate) enum LibraryChange {
     Duplicate { record_id: String, name: String },
     Restore { record_id: String },
     ReviewRebase { record_id: String },
+    ExportArchive { path: PathBuf },
+    ReviewArchive { path: PathBuf },
+    ConfirmArchive(Box<ReviewedDevelopmentArchive>),
 }
 
 pub(super) fn artifact_root() -> Result<PathBuf, SessionError> {
@@ -77,6 +84,11 @@ impl Workspace {
     ) -> Result<LibraryView, SessionError> {
         let mut snapshot = self.session.read_development_library(id, uid, root)?;
         let mut records = snapshot.records()?;
+        let mut archive_review = None;
+        let mut exported = false;
+        let mut imported = false;
+        let mut rebase = None;
+        let mut restore = None;
         let LibraryAction::Change {
             revision,
             expected,
@@ -88,8 +100,11 @@ impl Workspace {
                 uid,
                 snapshot,
                 records,
-                rebase: None,
-                restore: None,
+                rebase,
+                restore,
+                archive_review,
+                exported,
+                imported,
             });
         };
         if snapshot.revision != revision {
@@ -104,6 +119,7 @@ impl Workspace {
                 .position(|r| r.id == record_id)
                 .ok_or(SessionError::InvalidQuery)
         };
+        let mut write = true;
         match change {
             LibraryChange::Save { name, scenario } => {
                 add_record(&mut records, name, revision.clone(), scenario)?;
@@ -125,52 +141,82 @@ impl Workspace {
                 if record.revision != revision {
                     return Err(SessionError::StaleSelection);
                 }
-                let restore = Some(record.scenario.clone());
-                return Ok(LibraryView {
-                    id: id.into(),
-                    uid,
-                    snapshot,
-                    records,
-                    rebase: None,
-                    restore,
-                });
+                restore = Some(record.scenario.clone());
+                write = false;
             }
             LibraryChange::ReviewRebase { record_id } => {
-                let rebase = self.session.preview_development_rebase(
+                rebase = Some(self.session.preview_development_rebase(
                     id,
                     uid,
                     root,
                     &revision,
                     expected.as_deref(),
                     &record_id,
-                )?;
-                return Ok(LibraryView {
-                    id: id.into(),
+                )?);
+                write = false;
+            }
+            LibraryChange::ExportArchive { path } => {
+                let (raw, current) = self.session.export_development_archive(
+                    id,
                     uid,
-                    snapshot,
-                    records,
-                    rebase: Some(rebase),
-                    restore: None,
-                });
+                    root,
+                    &revision,
+                    expected.as_deref().ok_or(SessionError::InvalidQuery)?,
+                )?;
+                let mut slot = ExportSlot::default();
+                let private = root.parent().ok_or(SessionError::InvalidPath)?;
+                let receipt = slot.begin(&path, "json", raw.len(), private)?;
+                for chunk in raw.as_bytes().chunks(MAX_EXPORT_CHUNK) {
+                    slot.append(&receipt, chunk)?;
+                }
+                slot.finish(&receipt)?;
+                exported = true;
+                snapshot = current;
+                write = false;
+            }
+            LibraryChange::ReviewArchive { path } => {
+                let (review, current) = self.session.review_development_archive(
+                    id,
+                    uid,
+                    root,
+                    &revision,
+                    expected.as_deref(),
+                    &path,
+                )?;
+                archive_review = Some(Box::new(review));
+                snapshot = current;
+                write = false;
+            }
+            LibraryChange::ConfirmArchive(review) => {
+                snapshot = self
+                    .session
+                    .confirm_development_archive(id, uid, root, *review)?;
+                imported = true;
+                write = false;
             }
         }
-        let raw = snapshot.proposed_raw(records)?;
-        snapshot = self.session.write_development_library(
-            id,
-            uid,
-            root,
-            &revision,
-            expected.as_deref(),
-            &raw,
-        )?;
+        if write {
+            let raw = snapshot.proposed_raw(records)?;
+            snapshot = self.session.write_development_library(
+                id,
+                uid,
+                root,
+                &revision,
+                expected.as_deref(),
+                &raw,
+            )?;
+        }
         records = snapshot.records()?;
         Ok(LibraryView {
             id: id.into(),
             uid,
             snapshot,
             records,
-            rebase: None,
-            restore: None,
+            rebase,
+            restore,
+            archive_review,
+            exported,
+            imported,
         })
     }
 }

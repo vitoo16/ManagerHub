@@ -913,6 +913,66 @@ mod tests {
             )),
             Err(SessionError::InvalidQuery)
         ));
+        let outside = tempfile::tempdir().unwrap();
+        let backup = outside.path().join("development.json");
+        let exported = library(change(
+            &removed,
+            LibraryChange::ExportArchive {
+                path: backup.clone(),
+            },
+        ))
+        .unwrap();
+        assert!(exported.exported && exported.restore.is_none());
+        assert_eq!(exported.snapshot.token, removed.snapshot.token);
+        let original_backup = fs::read(&backup).unwrap();
+        assert!(matches!(
+            library(change(
+                &removed,
+                LibraryChange::ExportArchive {
+                    path: backup.clone()
+                }
+            )),
+            Err(SessionError::StorageConflict)
+        ));
+        assert_eq!(fs::read(&backup).unwrap(), original_backup);
+        assert!(matches!(
+            library(change(
+                &removed,
+                LibraryChange::ExportArchive {
+                    path: dir.path().join("private.json")
+                }
+            )),
+            Err(SessionError::InvalidPath)
+        ));
+        let cleared = library(change(
+            &removed,
+            LibraryChange::Forget {
+                record_id: record_id.clone(),
+            },
+        ))
+        .unwrap();
+        assert!(cleared.records.is_empty());
+        let mut reviewed = library(change(
+            &cleared,
+            LibraryChange::ReviewArchive {
+                path: backup.clone(),
+            },
+        ))
+        .unwrap();
+        assert!(reviewed.records.is_empty() && reviewed.restore.is_none() && !reviewed.imported);
+        assert_eq!(
+            reviewed.archive_review.as_ref().unwrap().incoming(),
+            removed.records
+        );
+        fs::remove_file(&backup).unwrap();
+        let confirmation = reviewed.archive_review.take().unwrap();
+        let imported = library(change(
+            &reviewed,
+            LibraryChange::ConfirmArchive(confirmation),
+        ))
+        .unwrap();
+        assert!(imported.imported && imported.restore.is_none() && imported.rebase.is_none());
+        assert_eq!(imported.records, removed.records);
         assert!(!workspace.session.has_pending_drafts());
         assert_eq!(fs::read(&path).unwrap(), original);
 

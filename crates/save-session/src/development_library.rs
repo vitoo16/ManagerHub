@@ -1,7 +1,8 @@
 //! Bounded user-authored development assumptions, independent of save/draft writes.
 use super::{
     SelectionSession, SessionError,
-    artifacts::{persist_record, read_record, timestamp},
+    artifacts::{lock_catalogue, persist_record, read_record, timestamp},
+    portable_json::StrictValue,
 };
 use managerhub_domain::{
     development::{MODEL, Scenario, valid_saved_scenario},
@@ -18,6 +19,9 @@ pub const MAX_DEVELOPMENT_RECORDS: usize = 20;
 const MAX_JSON: usize = 64_000;
 const MAX_BYTES: usize = MAX_JSON * 3;
 const SCHEMA: &str = "managerhub.development-library.v1";
+const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
+const ARCHIVE_KIND: &str = "development_library";
+const MAX_ARCHIVE_BYTES: usize = MAX_BYTES * 2 + 512;
 const IMPORTANCE: &str = "managerhub-role-importance-v1";
 
 /// The existing persisted v1 record, shared by both native renderers.
@@ -39,6 +43,36 @@ struct Library {
     importance_model: String,
     scope: String,
     records: Vec<DevelopmentRecord>,
+}
+
+/// Byte-compatible envelope with Browser/Tauri user-artifact backups.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    schema: String,
+    kind: String,
+    raw: String,
+    sha256: String,
+}
+
+/// Frozen validation result. Only the session can construct it; confirmation
+/// rechecks the original selection, player, destination and storage token.
+#[derive(Debug)]
+pub struct ReviewedDevelopmentArchive {
+    id: String,
+    uid: i32,
+    path: PathBuf,
+    scope: String,
+    revision: String,
+    expected: Option<String>,
+    candidate: String,
+    incoming: Vec<DevelopmentRecord>,
+}
+
+impl ReviewedDevelopmentArchive {
+    pub fn incoming(&self) -> &[DevelopmentRecord] {
+        &self.incoming
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -197,7 +231,10 @@ impl Context {
         if raw.is_empty() || raw.len() > MAX_BYTES || raw.encode_utf16().count() > MAX_JSON {
             return Err(SessionError::InvalidQuery);
         }
-        let library: Library = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+        let StrictValue(value) =
+            serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+        let library: Library =
+            serde_json::from_value(value).map_err(|_| SessionError::InvalidQuery)?;
         if library.schema != SCHEMA
             || library.model != MODEL
             || library.importance_model != IMPORTANCE
@@ -331,7 +368,129 @@ impl SelectionSession {
         Ok(rebase(&record, &context.player))
     }
 
-    /// Compare-and-swap under the host session lock; None means a missing file,
+    /// Export only the validated user-authored v1 records, never save bytes.
+    pub fn export_development_archive(
+        &self,
+        id: &str,
+        uid: i32,
+        root: &Path,
+        revision: &str,
+        expected: &str,
+    ) -> Result<(String, DevelopmentLibrarySnapshot), SessionError> {
+        let context = self.development_library_context(id, uid, root)?;
+        if context.revision != revision {
+            return Err(SessionError::StaleSelection);
+        }
+        let snapshot = context.read(root)?;
+        if snapshot.token.as_deref() != Some(expected) {
+            return Err(SessionError::StorageConflict);
+        }
+        if snapshot.records()?.is_empty() {
+            return Err(SessionError::InvalidQuery);
+        }
+        let raw = snapshot.raw.clone().ok_or(SessionError::InvalidQuery)?;
+        let archive = Archive {
+            schema: ARCHIVE_SCHEMA.into(),
+            kind: ARCHIVE_KIND.into(),
+            sha256: digest(raw.as_bytes()),
+            raw,
+        };
+        let encoded = serde_json::to_string(&archive).map_err(|_| SessionError::InvalidQuery)?;
+        if encoded.len() > MAX_ARCHIVE_BYTES {
+            return Err(SessionError::StorageLimit);
+        }
+        Ok((encoded, snapshot))
+    }
+
+    /// Accept the established checksummed Browser/Tauri backup or the legacy raw
+    /// v1 JSON. Match their add-only import policy (including duplicate rejection).
+    #[allow(clippy::too_many_arguments)]
+    pub fn review_development_archive(
+        &self,
+        id: &str,
+        uid: i32,
+        root: &Path,
+        revision: &str,
+        expected: Option<&str>,
+        path: &Path,
+    ) -> Result<(ReviewedDevelopmentArchive, DevelopmentLibrarySnapshot), SessionError> {
+        let context = self.development_library_context(id, uid, root)?;
+        if context.revision != revision {
+            return Err(SessionError::StaleSelection);
+        }
+        let snapshot = context.read(root)?;
+        if snapshot.token.as_deref() != expected {
+            return Err(SessionError::StorageConflict);
+        }
+        let encoded = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
+        let StrictValue(value) =
+            serde_json::from_str(&encoded).map_err(|_| SessionError::InvalidQuery)?;
+        let raw = if value.get("schema").and_then(|v| v.as_str()) == Some(ARCHIVE_SCHEMA) {
+            let archive: Archive =
+                serde_json::from_value(value).map_err(|_| SessionError::InvalidQuery)?;
+            if archive.kind != ARCHIVE_KIND || archive.sha256 != digest(archive.raw.as_bytes()) {
+                return Err(SessionError::InvalidQuery);
+            }
+            archive.raw
+        } else {
+            encoded
+        };
+        let incoming = context.snapshot(Some(context.canonical(&raw)?)).records()?;
+        let mut records = incoming.clone();
+        if records.is_empty() {
+            return Err(SessionError::InvalidQuery);
+        }
+        for previous in snapshot.records()? {
+            if incoming.iter().any(|record| record.id == previous.id) {
+                return Err(SessionError::StorageConflict);
+            }
+            records.push(previous);
+        }
+        let candidate = context.canonical(&snapshot.proposed_raw(records)?)?;
+        Ok((
+            ReviewedDevelopmentArchive {
+                id: id.into(),
+                uid,
+                path: context.path,
+                scope: context.scope,
+                revision: context.revision,
+                expected: expected.map(str::to_owned),
+                candidate,
+                incoming,
+            },
+            snapshot,
+        ))
+    }
+
+    /// Use only frozen reviewed bytes, not the file currently at the chosen path.
+    /// The shared writer performs the token check under a cross-host lock.
+    pub fn confirm_development_archive(
+        &self,
+        id: &str,
+        uid: i32,
+        root: &Path,
+        review: ReviewedDevelopmentArchive,
+    ) -> Result<DevelopmentLibrarySnapshot, SessionError> {
+        let context = self.development_library_context(id, uid, root)?;
+        if review.id != id
+            || review.uid != uid
+            || review.path != context.path
+            || review.scope != context.scope
+            || review.revision != context.revision
+        {
+            return Err(SessionError::StaleSelection);
+        }
+        self.write_development_library(
+            id,
+            uid,
+            root,
+            &review.revision,
+            review.expected.as_deref(),
+            &review.candidate,
+        )
+    }
+
+    /// Compare-and-swap under the shared catalogue lock; None means a missing file,
     /// including legacy import. Preserve the old library on conflict or invalid data.
     pub fn write_development_library(
         &self,
@@ -347,6 +506,7 @@ impl SelectionSession {
             return Err(SessionError::StaleSelection);
         }
         let canonical = context.canonical(raw)?;
+        let _lock = lock_catalogue(root, "development.lock")?;
         let previous = context.read(root)?;
         if previous.token.as_deref() != expected {
             return Err(SessionError::StorageConflict);

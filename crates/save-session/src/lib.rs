@@ -53,7 +53,7 @@ mod development_library;
 pub use development::{AllocationRequest, DevelopmentSource, SessionDevelopment};
 pub use development_library::{
     DevelopmentLibrarySnapshot, DevelopmentRebase, DevelopmentRebaseStatus, DevelopmentRecord,
-    MAX_DEVELOPMENT_RECORDS,
+    MAX_DEVELOPMENT_RECORDS, ReviewedDevelopmentArchive,
 };
 mod batch_drafts;
 pub use batch_drafts::{BatchCounts, BatchPreview, BatchRequest, BatchScope, MassField};
