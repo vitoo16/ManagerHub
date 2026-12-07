@@ -15,10 +15,11 @@ use managerhub_save_session::{
 
 impl AppView {
     fn visible_archive_library(&self) -> Option<&WorkbenchView> {
-        self.matchday
-            .as_ref()
-            .and_then(|v| v.archive_library())
-            .or_else(|| self.planning.as_ref().and_then(|v| v.archive_library()))
+        if let Some(view) = self.matchday.as_ref() {
+            view.archive_library()
+        } else {
+            self.planning.as_ref()?.archive_library()
+        }
     }
 
     fn visible_archive_library_mut(&mut self) -> Option<&mut WorkbenchView> {
@@ -76,10 +77,15 @@ impl AppView {
         };
         let dialog = if export {
             FileDialog::Save(format!("ManagerHub-{name}-v1.json"))
+        } else if request.kind == WorkbenchKind::Opposition {
+            FileDialog::Open(self.t(
+                "Choose native workbench archive (.json)",
+                "Chọn kho giả định native (.json)",
+            ))
         } else {
             FileDialog::Open(self.t(
-                "Choose workbench archive (.json)",
-                "Chọn kho giả định (.json)",
+                "Choose native or Browser workbench archive (.json)",
+                "Chọn kho giả định native hoặc Browser (.json)",
             ))
         };
         self.choose_file(
@@ -310,15 +316,85 @@ impl AppView {
     ) -> Div {
         let current = review.added().iter().filter(|r| r.current).count();
         let prior = review.added().len() - current;
-        let mut panel = div().flex().flex_col().gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Import preview · add only", "Xem trước nhập · chỉ thêm")))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
-                "Same source, club, library and A/B plan only. Prior revisions remain read-only. No existing assumption, lineup or source save is overwritten.",
-                "Chỉ cùng nguồn, CLB, thư viện và kế hoạch A/B. Revision cũ chỉ xem. Không ghi đè giả định, đội hình hay save gốc."
-            )))
-            .child(property(self.t("New current-revision records", "Bản mới ở revision hiện tại").into(), current.to_string(), cx))
-            .child(property(self.t("New prior-revision records", "Bản mới ở revision cũ").into(), prior.to_string(), cx))
-            .child(property(self.t("Identical records (skipped)", "Bản trùng khớp (bỏ qua)").into(), review.duplicates().to_string(), cx));
+        let legacy = review.legacy_skipped();
+        let (title, description) = if legacy.is_some() {
+            (
+                self.t("Browser migration preview · copy only", "Xem trước di chuyển Browser · chỉ sao chép"),
+                self.t(
+                    "Only records matching the exact old source, club, A/B plan and current Browser revision are copied. Other revisions stay in the original archive. No Browser data, local assumption, lineup or source save is overwritten.",
+                    "Chỉ sao chép bản ghi khớp nguồn, CLB, kế hoạch A/B và revision Browser hiện tại. Revision khác vẫn ở kho cũ. Không ghi đè dữ liệu Browser, giả định, đội hình hay save gốc."
+                ),
+            )
+        } else {
+            (
+                self.t("Import preview · add only", "Xem trước nhập · chỉ thêm"),
+                self.t(
+                    "Same source, club, library and A/B plan only. Prior revisions remain read-only. No existing assumption, lineup or source save is overwritten.",
+                    "Chỉ cùng nguồn, CLB, thư viện và kế hoạch A/B. Revision cũ chỉ xem. Không ghi đè giả định, đội hình hay save gốc."
+                ),
+            )
+        };
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(description),
+            )
+            .child(property(
+                self.t(
+                    "New current-revision records",
+                    "Bản mới ở revision hiện tại",
+                )
+                .into(),
+                current.to_string(),
+                cx,
+            ))
+            .child(property(
+                self.t("Identical records (skipped)", "Bản trùng khớp (bỏ qua)")
+                    .into(),
+                review.duplicates().to_string(),
+                cx,
+            ));
+        if let Some(skipped) = legacy {
+            panel = panel.child(property(
+                self.t(
+                    "Other Browser revisions (not copied)",
+                    "Revision Browser khác (không sao chép)",
+                )
+                .into(),
+                skipped.to_string(),
+                cx,
+            ));
+            if skipped > 0 {
+                panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Keep the original archive. Reopen the matching old source and plan to review those records later.",
+                    "Giữ kho gốc. Mở lại đúng nguồn và phương án cũ để xem trước các bản ghi đó sau."
+                )));
+            }
+        } else {
+            panel = panel.child(property(
+                self.t("New prior-revision records", "Bản mới ở revision cũ")
+                    .into(),
+                prior.to_string(),
+                cx,
+            ));
+        }
+        if review.added().is_empty() {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "No new eligible records to copy.",
+                        "Không có bản ghi mới đủ điều kiện để sao chép.",
+                    )),
+            );
+        }
         for record in review.added() {
             panel = panel.child(
                 div()
@@ -354,7 +430,11 @@ impl AppView {
                     Button::new("workbench-archive-confirm")
                         .small()
                         .primary()
-                        .label(self.t("Confirm import", "Xác nhận nhập"))
+                        .label(if legacy.is_some() {
+                            self.t("Confirm copy", "Xác nhận sao chép")
+                        } else {
+                            self.t("Confirm import", "Xác nhận nhập")
+                        })
                         .disabled(self.busy || review.added().is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.confirm_workbench_import(cx))),
                 )

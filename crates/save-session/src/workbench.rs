@@ -117,6 +117,13 @@ pub struct ReviewedWorkbenchArchive {
     candidate: Option<String>,
     added: Vec<SavedWorkbenchRecord>,
     duplicates: usize,
+    legacy: Option<LegacyArchiveReview>,
+}
+
+struct LegacyArchiveReview {
+    scope: String,
+    revision: String,
+    skipped: usize,
 }
 impl ReviewedWorkbenchArchive {
     pub fn added(&self) -> &[SavedWorkbenchRecord] {
@@ -124,6 +131,11 @@ impl ReviewedWorkbenchArchive {
     }
     pub fn duplicates(&self) -> usize {
         self.duplicates
+    }
+    /// Browser records from other revisions cannot be rebound. None denotes
+    /// a native archive; Some(n) denotes the number left in the old archive.
+    pub fn legacy_skipped(&self) -> Option<usize> {
+        self.legacy.as_ref().map(|legacy| legacy.skipped)
     }
 }
 #[derive(Debug, Serialize)]
@@ -662,6 +674,50 @@ impl SelectionSession {
         let (_, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
         Ok(snapshot(id, binding, raw))
     }
+    fn legacy_binding(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        binding: &Binding,
+    ) -> Result<Binding, SessionError> {
+        if request.kind == WorkbenchKind::Opposition {
+            return Err(SessionError::InvalidQuery);
+        }
+        let (scope, revision) =
+            self.active(id)?
+                .legacy_workbench_revision(binding.club, request, &binding.lineup)?;
+        Ok(Binding {
+            scope,
+            revision,
+            ..binding.clone()
+        })
+    }
+
+    /// Validate the complete old catalogue, then copy only the exact current
+    /// Browser revision into the independently derived native revision.
+    fn rebind_legacy_records(
+        &self,
+        id: &str,
+        kind: WorkbenchKind,
+        binding: &Binding,
+        legacy: &Binding,
+        incoming: Library,
+    ) -> Result<(Vec<Record>, usize), SessionError> {
+        self.validate_workbench(id, kind, legacy, &incoming)?;
+        let total = incoming.records.len();
+        let records: Vec<_> = incoming
+            .records
+            .into_iter()
+            .filter(|record| record.revision == legacy.revision)
+            .map(|record| Record {
+                revision: binding.revision.clone(),
+                ..record
+            })
+            .collect();
+        let skipped = total - records.len();
+        Ok((records, skipped))
+    }
+
     pub fn workbench_legacy_binding(
         &self,
         id: &str,
@@ -672,15 +728,13 @@ impl SelectionSession {
             return Err(SessionError::InvalidQuery);
         }
         let binding = self.workbench_binding(id, request, root)?;
-        let (legacy_scope, legacy_revision) =
-            self.active(id)?
-                .legacy_workbench_revision(binding.club, request, &binding.lineup)?;
+        let legacy = self.legacy_binding(id, request, &binding)?;
         Ok(WorkbenchLegacyBinding {
             id: id.to_owned(),
             scope: binding.scope,
             revision: binding.revision,
-            legacy_scope,
-            legacy_revision,
+            legacy_scope: legacy.scope,
+            legacy_revision: legacy.revision,
         })
     }
 
@@ -899,11 +953,38 @@ impl SelectionSession {
             return Err(SessionError::InvalidQuery);
         }
         let encoded = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
-        let incoming = decode_archive(&encoded, "native", request.kind, true)?;
-        self.validate_workbench(id, request.kind, &binding, &incoming)?;
-        let total = incoming.records.len();
+        let archive = parse_archive(&encoded, request.kind)?;
+        let (records, legacy) = match archive.storage.as_str() {
+            "native" => {
+                let incoming = decode_archive_payload(&archive, true)?;
+                self.validate_workbench(id, request.kind, &binding, &incoming)?;
+                (incoming.records, None)
+            }
+            "browser" => {
+                let legacy = self.legacy_binding(id, request, &binding)?;
+                // Browser JSON property order differs from the native writer.
+                // Reject duplicate keys without requiring native byte ordering.
+                let strict: crate::portable_json::StrictValue =
+                    serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)?;
+                let incoming: Library =
+                    serde_json::from_value(strict.0).map_err(|_| SessionError::InvalidQuery)?;
+                let (records, skipped) =
+                    self.rebind_legacy_records(id, request.kind, &binding, &legacy, incoming)?;
+                (
+                    records,
+                    Some(LegacyArchiveReview {
+                        scope: legacy.scope,
+                        revision: legacy.revision,
+                        skipped,
+                    }),
+                )
+            }
+            _ => return Err(SessionError::InvalidQuery),
+        };
+        let total = records.len();
         let before = local.records.len();
-        let count = merge_records(&mut local, incoming.records)?;
+        let count = merge_records(&mut local, records)?;
+        self.validate_workbench(id, request.kind, &binding, &local)?;
         let mut added = Vec::with_capacity(count);
         for record in &local.records[before..] {
             let current = record.revision == binding.revision;
@@ -933,6 +1014,7 @@ impl SelectionSession {
             candidate,
             added,
             duplicates: total - count,
+            legacy,
         };
         Ok((review, snapshot(id, binding, raw)))
     }
@@ -955,6 +1037,12 @@ impl SelectionSession {
             || binding.path != review.path
         {
             return Err(SessionError::StorageConflict);
+        }
+        if let Some(legacy) = &review.legacy {
+            let current = self.legacy_binding(id, request, &binding)?;
+            if current.scope != legacy.scope || current.revision != legacy.revision {
+                return Err(SessionError::StorageConflict);
+            }
         }
         let _lock = lock_catalogue(root, "workbench.lock")?;
         let (_, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
@@ -1023,7 +1111,7 @@ impl SelectionSession {
                 if request.kind == WorkbenchKind::Opposition {
                     return Err(SessionError::InvalidQuery);
                 }
-                let incoming = decode_archive(&archive, "native", request.kind, false)?;
+                let incoming = decode_archive(&archive, "native", request.kind)?;
                 self.validate_workbench(id, request.kind, &binding, &incoming)?;
                 if merge_records(&mut library, incoming.records)? == 0 {
                     return Ok(snapshot(id, binding, raw));
@@ -1036,30 +1124,13 @@ impl SelectionSession {
                 if request.kind == WorkbenchKind::Opposition {
                     return Err(SessionError::InvalidQuery);
                 }
-                let (scope, revision) = self.active(id)?.legacy_workbench_revision(
-                    binding.club,
-                    request,
-                    &binding.lineup,
-                )?;
-                if revision != expected_legacy_revision {
+                let legacy = self.legacy_binding(id, request, &binding)?;
+                if legacy.revision != expected_legacy_revision {
                     return Err(SessionError::StorageConflict);
                 }
-                let legacy_binding = Binding {
-                    scope,
-                    revision: revision.clone(),
-                    ..binding.clone()
-                };
-                let incoming = decode_archive(&archive, "browser", request.kind, false)?;
-                self.validate_workbench(id, request.kind, &legacy_binding, &incoming)?;
-                // The old Browser record remains intact; only exact current-revision records are copied.
-                let records = incoming
-                    .records
-                    .into_iter()
-                    .filter(|record| record.revision == revision)
-                    .map(|record| Record {
-                        revision: binding.revision.clone(),
-                        ..record
-                    });
+                let incoming = decode_archive(&archive, "browser", request.kind)?;
+                let (records, _) =
+                    self.rebind_legacy_records(id, request.kind, &binding, &legacy, incoming)?;
                 if merge_records(&mut library, records)? == 0 {
                     return Ok(snapshot(id, binding, raw));
                 }
@@ -1079,25 +1150,30 @@ fn encode_library(library: &Library) -> Result<String, SessionError> {
     Ok(next)
 }
 
-fn decode_archive(
-    encoded: &str,
-    storage: &str,
-    kind: WorkbenchKind,
-    strict_native: bool,
-) -> Result<Library, SessionError> {
+fn parse_archive(encoded: &str, kind: WorkbenchKind) -> Result<Archive, SessionError> {
     if encoded.is_empty() || encoded.len() > MAX_ARCHIVE_BYTES {
         return Err(SessionError::StorageLimit);
     }
     let archive: Archive = serde_json::from_str(encoded).map_err(|_| SessionError::InvalidQuery)?;
     if archive.schema != ARCHIVE_SCHEMA
-        || archive.storage != storage
+        || !matches!(archive.storage.as_str(), "native" | "browser")
         || archive.kind != kind
         || archive.raw.len() > MAX_BYTES
         || archive.raw.encode_utf16().count() > MAX_CHARS
-        || archive.sha256 != digest(&json_bytes(&(ARCHIVE_SCHEMA, storage, kind, &archive.raw))?)
+        || archive.sha256
+            != digest(&json_bytes(&(
+                ARCHIVE_SCHEMA,
+                &archive.storage,
+                kind,
+                &archive.raw,
+            ))?)
     {
         return Err(SessionError::InvalidQuery);
     }
+    Ok(archive)
+}
+
+fn decode_archive_payload(archive: &Archive, strict_native: bool) -> Result<Library, SessionError> {
     let library: Library =
         serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)?;
     // Reviewed native archives use the exact compact writer representation.
@@ -1106,6 +1182,18 @@ fn decode_archive(
         return Err(SessionError::InvalidQuery);
     }
     Ok(library)
+}
+
+fn decode_archive(
+    encoded: &str,
+    storage: &str,
+    kind: WorkbenchKind,
+) -> Result<Library, SessionError> {
+    let archive = parse_archive(encoded, kind)?;
+    if archive.storage != storage {
+        return Err(SessionError::InvalidQuery);
+    }
+    decode_archive_payload(&archive, false)
 }
 
 fn merge_records(
