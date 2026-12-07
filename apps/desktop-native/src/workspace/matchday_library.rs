@@ -1,7 +1,7 @@
 //! Bounded native typed access to the existing revision- and token-bound v1 library.
 use super::Workspace;
 use managerhub_save_session::{
-    ManualReviewSummary, ReviewedOpponentArchive, SavedWorkbenchRecord, SessionError,
+    ManualReviewSummary, ReviewedWorkbenchArchive, SavedWorkbenchRecord, SessionError,
     WorkbenchChange, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
     file_export::{ExportSlot, MAX_EXPORT_CHUNK},
 };
@@ -12,7 +12,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) snapshot: WorkbenchSnapshot,
     pub(crate) records: Vec<SavedWorkbenchRecord>,
     pub(crate) summary: Option<ManualReviewSummary>,
-    pub(crate) archive_review: Option<Box<ReviewedOpponentArchive>>,
+    pub(crate) archive_review: Option<Box<ReviewedWorkbenchArchive>>,
     pub(crate) exported: bool,
     pub(crate) imported: bool,
 }
@@ -28,7 +28,7 @@ pub(crate) enum WorkbenchAction {
         expected: Option<String>,
         path: PathBuf,
     },
-    ConfirmArchive(Box<ReviewedOpponentArchive>),
+    ConfirmArchive(Box<ReviewedWorkbenchArchive>),
     Save {
         revision: String,
         expected: Option<String>,
@@ -60,7 +60,7 @@ impl Workspace {
             } => {
                 let (raw, current) = self
                     .session
-                    .export_opponent_archive(id, &request, root, &revision, &expected)?;
+                    .export_workbench_archive(id, &request, root, &revision, &expected)?;
                 let mut slot = ExportSlot::default();
                 let private = root.parent().ok_or(SessionError::InvalidPath)?;
                 let receipt = slot.begin(&path, "json", raw.len(), private)?;
@@ -76,7 +76,7 @@ impl Workspace {
                 expected,
                 path,
             } => {
-                let (reviewed, current) = self.session.review_opponent_archive(
+                let (reviewed, current) = self.session.review_workbench_archive(
                     id,
                     &request,
                     root,
@@ -90,7 +90,7 @@ impl Workspace {
             WorkbenchAction::ConfirmArchive(review) => {
                 imported = true;
                 self.session
-                    .confirm_opponent_archive(id, &request, root, *review)?
+                    .confirm_workbench_archive(id, &request, root, *review)?
             }
             WorkbenchAction::Save {
                 revision,

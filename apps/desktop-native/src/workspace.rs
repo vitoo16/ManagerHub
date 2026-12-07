@@ -2376,12 +2376,63 @@ mod tests {
             }
             assert_eq!(older.records.len(), 1);
             assert!(!older.records[0].current);
+            // The same explicit, bounded file flow must work for every kind.
+            let archive = dir.path().join(format!("{:?}-archive.json", request.kind));
+            let export = || WorkbenchAction::ExportArchive {
+                revision: saved.snapshot.revision().into(),
+                expected: saved.snapshot.token().unwrap().into(),
+                path: archive.clone(),
+            };
+            let exported = library(&request, export()).unwrap();
+            assert!(exported.exported);
+            assert_eq!(exported.snapshot.token(), saved.snapshot.token());
+            let bytes = fs::read(&archive).unwrap();
+            assert!(matches!(
+                library(&request, export()),
+                Err(SessionError::StorageConflict)
+            ));
+            assert_eq!(fs::read(&archive).unwrap(), bytes);
             let removal = WorkbenchAction::Remove {
                 revision: saved.snapshot.revision().into(),
                 expected: saved.snapshot.token().map(str::to_owned),
                 record_id: record.id.clone(),
             };
-            assert!(library(&request, removal).unwrap().records.is_empty());
+            let removed = library(&request, removal).unwrap();
+            assert!(removed.records.is_empty());
+            let preview = || WorkbenchAction::ReviewArchive {
+                revision: removed.snapshot.revision().into(),
+                expected: removed.snapshot.token().map(str::to_owned),
+                path: archive.clone(),
+            };
+            let reviewed = library(&request, preview()).unwrap();
+            assert_eq!(reviewed.snapshot.token(), removed.snapshot.token());
+            let review = reviewed.archive_review.unwrap();
+            assert_eq!(review.added().len(), 1);
+            assert!(review.added()[0].current);
+            assert_eq!(
+                review.added()[0].value.clone().into_json().unwrap(),
+                expected_json
+            );
+            assert_eq!(review.duplicates(), 0);
+            drop(review);
+            assert!(
+                library(&request, WorkbenchAction::Read)
+                    .unwrap()
+                    .records
+                    .is_empty()
+            );
+            let review = library(&request, preview())
+                .unwrap()
+                .archive_review
+                .unwrap();
+            let restored = library(&request, WorkbenchAction::ConfirmArchive(review)).unwrap();
+            assert!(restored.imported);
+            assert_eq!(restored.snapshot.token(), saved.snapshot.token());
+            assert_eq!(restored.records[0].id, record.id);
+            if let Some(summary) = &restored.summary {
+                assert_eq!(summary.scored, 1);
+                assert_eq!(summary.wins, 1);
+            }
         }
         let opposition_request = WorkbenchRequest {
             kind: WorkbenchKind::Opposition,

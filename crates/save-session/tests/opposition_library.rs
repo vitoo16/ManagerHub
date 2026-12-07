@@ -927,7 +927,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
     )
     .unwrap();
     let (archive, export_snapshot) = session
-        .export_opponent_archive(
+        .export_workbench_archive(
             &id,
             &request,
             &source,
@@ -954,7 +954,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
                    req: &WorkbenchRequest,
                    snap: &WorkbenchSnapshot,
                    root: &Path| {
-        session.review_opponent_archive(
+        session.review_workbench_archive(
             &id,
             req,
             root,
@@ -979,7 +979,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
     let (review, _) = preview(&session, &request, &empty, &local).unwrap();
     fs::write(&archive_path, "{}").unwrap();
     let imported = session
-        .confirm_opponent_archive(&id, &request, &local, review)
+        .confirm_workbench_archive(&id, &request, &local, review)
         .unwrap();
     assert_eq!(imported.token(), saved.token());
     assert_eq!(imported.records().unwrap().len(), 2);
@@ -1014,7 +1014,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
     assert_eq!(duplicates.duplicates(), 2);
     assert!(duplicates.added().is_empty());
     let unchanged = session
-        .confirm_opponent_archive(&id, &request, &local, duplicates)
+        .confirm_workbench_archive(&id, &request, &local, duplicates)
         .unwrap();
     assert_eq!(unchanged.token(), imported.token());
     assert!(matches!(
@@ -1038,7 +1038,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
     )
     .unwrap();
     assert!(matches!(
-        session.confirm_opponent_archive(&id, &request, &race, review),
+        session.confirm_workbench_archive(&id, &request, &race, review),
         Err(SessionError::StorageConflict)
     ));
     assert_eq!(
@@ -1050,7 +1050,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
     );
     let (review, _) = preview(&session, &request, &concurrent, &race).unwrap();
     assert!(matches!(
-        session.confirm_opponent_archive(&id, &prior_request, &race, review),
+        session.confirm_workbench_archive(&id, &prior_request, &race, review),
         Err(SessionError::StorageConflict)
     ));
     let mut other = request.clone();
@@ -1062,7 +1062,7 @@ fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
     ));
     let (review, _) = preview(&session, &request, &concurrent, &race).unwrap();
     assert!(matches!(
-        session.confirm_opponent_archive(&id, &other, &race, review),
+        session.confirm_workbench_archive(&id, &other, &race, review),
         Err(SessionError::StorageConflict)
     ));
 

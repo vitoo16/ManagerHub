@@ -40,6 +40,7 @@ mod recovery;
 mod reports;
 mod scout;
 mod squad;
+mod workbench_archive;
 
 const KINDS: [EntityKind; 7] = [
     EntityKind::Player,
@@ -700,11 +701,13 @@ impl AppView {
             Ok(Response::Workbench(result)) => {
                 if self.id().as_deref() == Some(result.snapshot.id()) {
                     if result.exported {
-                        self.notice =
-                            Some(self.t("Trial archive saved.", "Đã lưu kho XI thử.").into());
+                        self.notice = Some(
+                            self.t("Workbench archive saved.", "Đã xuất kho giả định.")
+                                .into(),
+                        );
                     } else if result.imported {
                         self.notice = Some(
-                            self.t("Trial archive imported.", "Đã nhập kho XI thử.")
+                            self.t("Workbench archive imported.", "Đã nhập kho giả định.")
                                 .into(),
                         );
                     }

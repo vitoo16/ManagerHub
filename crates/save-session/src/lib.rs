@@ -7,7 +7,7 @@ mod workbench_legacy;
 mod writer_candidate;
 pub use workbench::{
     ComparedOpponentTrial, MAX_WORKBENCH_RECORDS, ManualMatchReview, OpponentTrialAssumption,
-    ReviewedOpponentArchive, SavedOpponentTrialComparison, SavedWorkbenchRecord, WorkbenchChange,
+    ReviewedWorkbenchArchive, SavedOpponentTrialComparison, SavedWorkbenchRecord, WorkbenchChange,
     WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
 };
 pub mod file_export;
