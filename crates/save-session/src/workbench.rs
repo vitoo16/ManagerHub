@@ -96,7 +96,7 @@ struct Library {
     kind: WorkbenchKind,
     records: Vec<Record>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Archive {
     schema: String,
@@ -104,6 +104,25 @@ struct Archive {
     kind: WorkbenchKind,
     raw: String,
     sha256: String,
+}
+/// Single-use native import review. Only the bounded display summary is
+/// exposed; the validated candidate, selection and CAS token remain private.
+pub struct ReviewedOpponentArchive {
+    id: String,
+    scope: String,
+    revision: String,
+    token: Option<String>,
+    candidate: Option<String>,
+    added: Vec<SavedWorkbenchRecord>,
+    duplicates: usize,
+}
+impl ReviewedOpponentArchive {
+    pub fn added(&self) -> &[SavedWorkbenchRecord] {
+        &self.added
+    }
+    pub fn duplicates(&self) -> usize {
+        self.duplicates
+    }
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -813,6 +832,138 @@ impl SelectionSession {
         })
     }
 
+    /// Export only the exact reviewed native opposition catalogue, including
+    /// prior revisions, not calculated lineups or any source/save bytes.
+    pub fn export_opponent_archive(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        expected_revision: &str,
+        expected_token: &str,
+    ) -> Result<(String, WorkbenchSnapshot), SessionError> {
+        if request.kind != WorkbenchKind::Opposition {
+            return Err(SessionError::InvalidQuery);
+        }
+        let snapshot = self.read_workbench(id, request, root)?;
+        if snapshot.revision() != expected_revision || snapshot.token() != Some(expected_token) {
+            return Err(SessionError::StorageConflict);
+        }
+        let raw = snapshot.raw.as_ref().ok_or(SessionError::InvalidQuery)?;
+        let library: Library = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+        if encode_library(&library)? != *raw {
+            return Err(SessionError::InvalidQuery);
+        }
+        let archive = Archive {
+            schema: ARCHIVE_SCHEMA.into(),
+            storage: "native".into(),
+            kind: request.kind,
+            sha256: digest(&json_bytes(&(
+                ARCHIVE_SCHEMA,
+                "native",
+                request.kind,
+                &raw,
+            ))?),
+            raw: raw.clone(),
+        };
+        let encoded = serde_json::to_string(&archive).map_err(|_| SessionError::InvalidQuery)?;
+        if encoded.len() > MAX_ARCHIVE_BYTES {
+            return Err(SessionError::StorageLimit);
+        }
+        Ok((encoded, snapshot))
+    }
+
+    /// Preview an explicitly selected local file, bound to the displayed
+    /// library and working plan. The candidate is frozen, never reread at
+    /// confirmation. Current additions must pass the canonical complete solve;
+    /// older revisions remain historical assumptions only.
+    pub fn review_opponent_archive(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        expected_revision: &str,
+        expected_token: Option<&str>,
+        path: &Path,
+    ) -> Result<(ReviewedOpponentArchive, WorkbenchSnapshot), SessionError> {
+        if request.kind != WorkbenchKind::Opposition {
+            return Err(SessionError::InvalidQuery);
+        }
+        let binding = self.workbench_binding(id, request, root)?;
+        let (mut local, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
+        let token = raw.as_ref().map(|s| digest(s.as_bytes()));
+        if binding.revision != expected_revision || token.as_deref() != expected_token {
+            return Err(SessionError::StorageConflict);
+        }
+        let encoded = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
+        let incoming = decode_archive(&encoded, "native", request.kind)?;
+        self.validate_workbench(id, request.kind, &binding, &incoming)?;
+        let total = incoming.records.len();
+        let before = local.records.len();
+        let count = merge_records(&mut local, incoming.records)?;
+        let mut added = Vec::with_capacity(count);
+        for record in &local.records[before..] {
+            let current = record.revision == binding.revision;
+            let value = WorkbenchValue::parse(request.kind, record.value.clone())?;
+            let WorkbenchValue::Opposition(scenario) = &value else {
+                return Err(SessionError::InvalidQuery);
+            };
+            if current {
+                self.evaluate_saved_opposition(id, request, scenario)?;
+            }
+            added.push(SavedWorkbenchRecord {
+                id: record.id.clone(),
+                saved_at: record.saved_at.clone(),
+                current,
+                value,
+            });
+        }
+        let candidate = if count == 0 {
+            None
+        } else {
+            Some(encode_library(&local)?)
+        };
+        let review = ReviewedOpponentArchive {
+            id: id.into(),
+            scope: binding.scope.clone(),
+            revision: binding.revision.clone(),
+            token,
+            candidate,
+            added,
+            duplicates: total - count,
+        };
+        Ok((review, snapshot(id, binding, raw)))
+    }
+
+    /// Consume the exact review under the existing catalogue lock. Never
+    /// overwrite a competing update, import across A/B or rebind a revision.
+    pub fn confirm_opponent_archive(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        review: ReviewedOpponentArchive,
+    ) -> Result<WorkbenchSnapshot, SessionError> {
+        if request.kind != WorkbenchKind::Opposition || review.id != id {
+            return Err(SessionError::InvalidQuery);
+        }
+        let binding = self.workbench_binding(id, request, root)?;
+        if binding.scope != review.scope || binding.revision != review.revision {
+            return Err(SessionError::StorageConflict);
+        }
+        let _lock = lock_catalogue(root, "workbench.lock")?;
+        let (_, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
+        if raw.as_ref().map(|s| digest(s.as_bytes())) != review.token {
+            return Err(SessionError::StorageConflict);
+        }
+        if let Some(next) = review.candidate {
+            persist_record(root, &binding.path, &next, false)?;
+            Ok(snapshot(id, binding, Some(next)))
+        } else {
+            Ok(snapshot(id, binding, raw))
+        }
+    }
+
     pub fn change_workbench(
         &self,
         id: &str,
@@ -910,14 +1061,19 @@ impl SelectionSession {
             }
         }
         self.validate_workbench(id, request.kind, &binding, &library)?;
-        let next = serde_json::to_string(&library).map_err(|_| SessionError::InvalidQuery)?;
-        if next.len() > MAX_BYTES || next.encode_utf16().count() > MAX_CHARS {
-            return Err(SessionError::StorageLimit);
-        }
+        let next = encode_library(&library)?;
         persist_record(root, &binding.path, &next, false)?;
         Ok(snapshot(id, binding, Some(next)))
     }
 }
+fn encode_library(library: &Library) -> Result<String, SessionError> {
+    let next = serde_json::to_string(library).map_err(|_| SessionError::InvalidQuery)?;
+    if next.len() > MAX_BYTES || next.encode_utf16().count() > MAX_CHARS {
+        return Err(SessionError::StorageLimit);
+    }
+    Ok(next)
+}
+
 fn decode_archive(
     encoded: &str,
     storage: &str,
@@ -936,7 +1092,14 @@ fn decode_archive(
     {
         return Err(SessionError::InvalidQuery);
     }
-    serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)
+    let library: Library =
+        serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)?;
+    // Native opposition archives use the exact compact writer representation.
+    // This also rejects ambiguous duplicate keys in nested JSON Value payloads.
+    if kind == WorkbenchKind::Opposition && encode_library(&library)? != archive.raw {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(library)
 }
 
 fn merge_records(

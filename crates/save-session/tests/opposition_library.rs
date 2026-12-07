@@ -328,7 +328,7 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
         session.read_workbench(&id, &incomplete_plan, &root),
         Err(SessionError::InvalidQuery)
     ));
-    // Both native archive import and Browser migration are unsupported for this new kind.
+    // Unreviewed generic import and Browser migration are unsupported for this native kind.
     for change in [
         WorkbenchChange::Import {
             archive: "{}".into(),
@@ -838,5 +838,360 @@ fn saved_opposition_comparison_is_bounded_like_for_like_and_read_only() {
         compare(&session, &staged, &request, &removed, &ids),
         Err(SessionError::InvalidQuery)
     ));
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn native_opposition_archive_review_is_add_only_scoped_and_frozen() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/generate-fixtures.mjs")
+            .arg(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = dir.path().join("matchday-boundaries.fm");
+    let original = fs::read(&path).unwrap();
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let hash = format!("{:x}", Sha256::digest(&original));
+    let request = WorkbenchRequest {
+        kind: WorkbenchKind::Opposition,
+        active: MatchdayPlanKey::A,
+        plan: Plan {
+            formation: Formation::FourThreeThree,
+            locked_slots: [("gk".into(), format!("{}:50000", &hash[..12]))].into(),
+            excluded_player_ids: Vec::new(),
+        },
+    };
+    let mut prior_request = request.clone();
+    prior_request.plan.locked_slots.clear();
+    let trial = session
+        .matchday(
+            &id,
+            MatchdayRequest::OpponentTrial {
+                uid: 9029,
+                formation: Formation::FourTwoThreeOne,
+                plan: request.plan.clone(),
+                active: request.active,
+                priority: Priority {
+                    lane: Lane::Midfield,
+                    attribute: "passing".into(),
+                },
+            },
+        )
+        .unwrap();
+    let MatchdayData::OpponentTrial(report) = trial.data() else {
+        panic!("trial expected")
+    };
+    let payload = WorkbenchValue::Opposition(OpponentTrialAssumption::from_report(report).unwrap())
+        .into_json()
+        .unwrap();
+    let source = dir.path().join("source");
+    let local = dir.path().join("local");
+    let empty = session
+        .read_workbench(&id, &prior_request, &source)
+        .unwrap();
+    let older = save(
+        &session,
+        &id,
+        &prior_request,
+        &source,
+        &empty,
+        "older",
+        payload.clone(),
+    )
+    .unwrap();
+    let current = session.read_workbench(&id, &request, &source).unwrap();
+    assert_ne!(current.revision(), older.revision());
+    let saved = save(
+        &session,
+        &id,
+        &request,
+        &source,
+        &current,
+        "current",
+        payload.clone(),
+    )
+    .unwrap();
+    let (archive, export_snapshot) = session
+        .export_opponent_archive(
+            &id,
+            &request,
+            &source,
+            saved.revision(),
+            saved.token().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(export_snapshot.token(), saved.token());
+    assert!(!archive.contains("lineup"));
+    assert!(!archive.contains("currentAbility"));
+    assert!(!archive.contains("roleFit"));
+    assert!(!archive.contains("matchday-boundaries.fm"));
+    let envelope: Value = serde_json::from_str(&archive).unwrap();
+    assert_eq!(
+        envelope["schema"],
+        "managerhub.football-workbench-archive.v1"
+    );
+    assert_eq!(envelope["storage"], "native");
+    assert_eq!(envelope["kind"], "opposition");
+    let archive_path = dir.path().join("trial.json");
+    fs::write(&archive_path, &archive).unwrap();
+    let empty = session.read_workbench(&id, &request, &local).unwrap();
+    let preview = |session: &SelectionSession,
+                   req: &WorkbenchRequest,
+                   snap: &WorkbenchSnapshot,
+                   root: &Path| {
+        session.review_opponent_archive(
+            &id,
+            req,
+            root,
+            snap.revision(),
+            snap.token(),
+            &archive_path,
+        )
+    };
+    let (review, unchanged) = preview(&session, &request, &empty, &local).unwrap();
+    assert_eq!(unchanged.token(), None);
+    assert_eq!(review.duplicates(), 0);
+    assert_eq!(review.added().len(), 2);
+    assert!(review.added()[0].current);
+    assert!(!review.added()[1].current);
+    assert!(!local.exists());
+    // Cancel by dropping the single-use review; no catalogue or lock created.
+    drop(review);
+    assert!(!local.exists());
+
+    // Frozen input: changing the chosen file after preview cannot replace the
+    // reviewed candidate or silently import a different payload.
+    let (review, _) = preview(&session, &request, &empty, &local).unwrap();
+    fs::write(&archive_path, "{}").unwrap();
+    let imported = session
+        .confirm_opponent_archive(&id, &request, &local, review)
+        .unwrap();
+    assert_eq!(imported.token(), saved.token());
+    assert_eq!(imported.records().unwrap().len(), 2);
+    assert_eq!(
+        json!(
+            session
+                .restore_opponent_trial(
+                    &id,
+                    &request,
+                    &local,
+                    imported.revision(),
+                    imported.token().unwrap(),
+                    "current"
+                )
+                .unwrap()
+        )["data"],
+        json!(trial)["data"]
+    );
+    assert!(matches!(
+        session.restore_opponent_trial(
+            &id,
+            &request,
+            &local,
+            imported.revision(),
+            imported.token().unwrap(),
+            "older"
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+    fs::write(&archive_path, &archive).unwrap();
+    let (duplicates, _) = preview(&session, &request, &imported, &local).unwrap();
+    assert_eq!(duplicates.duplicates(), 2);
+    assert!(duplicates.added().is_empty());
+    let unchanged = session
+        .confirm_opponent_archive(&id, &request, &local, duplicates)
+        .unwrap();
+    assert_eq!(unchanged.token(), imported.token());
+    assert!(matches!(
+        preview(&session, &request, &empty, &local),
+        Err(SessionError::StorageConflict)
+    ));
+
+    // Stale review cannot overwrite a competing addition, or be rebound to
+    // another A/B scope or revision even with an empty target.
+    let race = dir.path().join("race");
+    let empty = session.read_workbench(&id, &request, &race).unwrap();
+    let (review, _) = preview(&session, &request, &empty, &race).unwrap();
+    let concurrent = save(
+        &session,
+        &id,
+        &request,
+        &race,
+        &empty,
+        "concurrent",
+        payload.clone(),
+    )
+    .unwrap();
+    assert!(matches!(
+        session.confirm_opponent_archive(&id, &request, &race, review),
+        Err(SessionError::StorageConflict)
+    ));
+    assert_eq!(
+        session
+            .read_workbench(&id, &request, &race)
+            .unwrap()
+            .token(),
+        concurrent.token()
+    );
+    let (review, _) = preview(&session, &request, &concurrent, &race).unwrap();
+    assert!(matches!(
+        session.confirm_opponent_archive(&id, &prior_request, &race, review),
+        Err(SessionError::StorageConflict)
+    ));
+    let mut other = request.clone();
+    other.active = MatchdayPlanKey::B;
+    let foreign = session.read_workbench(&id, &other, &local).unwrap();
+    assert!(matches!(
+        preview(&session, &other, &foreign, &local),
+        Err(SessionError::InvalidQuery)
+    ));
+    let (review, _) = preview(&session, &request, &concurrent, &race).unwrap();
+    assert!(matches!(
+        session.confirm_opponent_archive(&id, &other, &race, review),
+        Err(SessionError::StorageConflict)
+    ));
+
+    // Construct adversarial archives with correctly recomputed checksums:
+    // digest integrity alone cannot authorize schema, identity, model or XI.
+    let raw = envelope["raw"].as_str().unwrap();
+    let write_raw = |replacement: String| {
+        let mut altered = envelope.clone();
+        altered["sha256"] = json!(format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&(
+                    "managerhub.football-workbench-archive.v1",
+                    "native",
+                    WorkbenchKind::Opposition,
+                    &replacement
+                ))
+                .unwrap()
+            )
+        ));
+        altered["raw"] = json!(replacement);
+        fs::write(&archive_path, serde_json::to_vec(&altered).unwrap()).unwrap();
+    };
+    let invalid = dir.path().join("invalid");
+    let empty = session.read_workbench(&id, &request, &invalid).unwrap();
+    for bad in [
+        raw.replace("\"passing\"", "\"currentAbility\""),
+        raw.replace("\"opponentUid\":9029", "\"opponentUid\":9030"),
+        raw.replace(
+            "\"opponentUid\":9029",
+            "\"opponentUid\":9030,\"opponentUid\":9029",
+        ),
+        raw.replace("\"id\":\"older\"", "\"id\":\"current\""),
+        raw.replace(PRIORITY_MODEL, "unknown-model"),
+    ] {
+        assert_ne!(bad, raw);
+        write_raw(bad);
+        assert!(matches!(
+            preview(&session, &request, &empty, &invalid),
+            Err(SessionError::InvalidQuery)
+        ));
+        assert!(!invalid.exists());
+    }
+    let incomplete = session
+        .matchday(
+            &id,
+            MatchdayRequest::OpponentTrial {
+                uid: 9028,
+                formation: Formation::FourTwoThreeOne,
+                plan: request.plan.clone(),
+                active: request.active,
+                priority: Priority {
+                    lane: Lane::Midfield,
+                    attribute: "passing".into(),
+                },
+            },
+        )
+        .unwrap();
+    let MatchdayData::OpponentTrial(incomplete) = incomplete.data() else {
+        panic!("trial expected")
+    };
+    assert!(incomplete.trial.is_none());
+    let old_name = serde_json::to_string(&report.baseline.opposition.club.full_name).unwrap();
+    let new_name = serde_json::to_string(&incomplete.baseline.opposition.club.full_name).unwrap();
+    write_raw(
+        raw.replace("\"opponentUid\":9029", "\"opponentUid\":9028")
+            .replace(&old_name, &new_name),
+    );
+    assert!(matches!(
+        preview(&session, &request, &empty, &invalid),
+        Err(SessionError::InvalidQuery)
+    ));
+    let mut tampered = envelope.clone();
+    tampered["sha256"] = json!("0".repeat(64));
+    fs::write(&archive_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
+    assert!(matches!(
+        preview(&session, &request, &empty, &invalid),
+        Err(SessionError::InvalidQuery)
+    ));
+    fs::write(&archive_path, "x".repeat(600_001)).unwrap();
+    assert!(matches!(
+        preview(&session, &request, &empty, &invalid),
+        Err(SessionError::StorageLimit)
+    ));
+    fs::write(&archive_path, &archive).unwrap();
+    let collision = dir.path().join("collision");
+    let empty = session.read_workbench(&id, &request, &collision).unwrap();
+    let mut competing = payload.clone();
+    competing["priority"]["attribute"] = json!("decisions");
+    let existing = save(
+        &session, &id, &request, &collision, &empty, "current", competing,
+    )
+    .unwrap();
+    assert!(matches!(
+        preview(&session, &request, &existing, &collision),
+        Err(SessionError::StorageConflict)
+    ));
+    assert_eq!(
+        session
+            .read_workbench(&id, &request, &collision)
+            .unwrap()
+            .token(),
+        existing.token()
+    );
+    let mut full = concurrent;
+    for n in 0..11 {
+        full = save(
+            &session,
+            &id,
+            &request,
+            &race,
+            &full,
+            &format!("full-{n}"),
+            payload.clone(),
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        preview(&session, &request, &full, &race),
+        Err(SessionError::StorageLimit)
+    ));
+    assert_eq!(
+        session
+            .read_workbench(&id, &request, &race)
+            .unwrap()
+            .token(),
+        full.token()
+    );
+    assert!(!invalid.exists());
+    assert!(!session.has_pending_drafts());
     assert_eq!(fs::read(&path).unwrap(), original);
 }

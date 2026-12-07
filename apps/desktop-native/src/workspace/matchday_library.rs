@@ -1,19 +1,34 @@
 //! Bounded native typed access to the existing revision- and token-bound v1 library.
 use super::Workspace;
 use managerhub_save_session::{
-    ManualReviewSummary, SavedWorkbenchRecord, SessionError, WorkbenchChange, WorkbenchRequest,
-    WorkbenchSnapshot, WorkbenchValue,
+    ManualReviewSummary, ReviewedOpponentArchive, SavedWorkbenchRecord, SessionError,
+    WorkbenchChange, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
+    file_export::{ExportSlot, MAX_EXPORT_CHUNK},
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) struct WorkbenchView {
     pub(crate) request: WorkbenchRequest,
     pub(crate) snapshot: WorkbenchSnapshot,
     pub(crate) records: Vec<SavedWorkbenchRecord>,
     pub(crate) summary: Option<ManualReviewSummary>,
+    pub(crate) archive_review: Option<Box<ReviewedOpponentArchive>>,
+    pub(crate) exported: bool,
+    pub(crate) imported: bool,
 }
 pub(crate) enum WorkbenchAction {
     Read,
+    ExportArchive {
+        revision: String,
+        expected: String,
+        path: PathBuf,
+    },
+    ReviewArchive {
+        revision: String,
+        expected: Option<String>,
+        path: PathBuf,
+    },
+    ConfirmArchive(Box<ReviewedOpponentArchive>),
     Save {
         revision: String,
         expected: Option<String>,
@@ -33,8 +48,50 @@ impl Workspace {
         action: WorkbenchAction,
         root: &Path,
     ) -> Result<WorkbenchView, SessionError> {
+        let mut archive_review = None;
+        let mut exported = false;
+        let mut imported = false;
         let snapshot = match action {
             WorkbenchAction::Read => self.session.read_workbench(id, &request, root)?,
+            WorkbenchAction::ExportArchive {
+                revision,
+                expected,
+                path,
+            } => {
+                let (raw, current) = self
+                    .session
+                    .export_opponent_archive(id, &request, root, &revision, &expected)?;
+                let mut slot = ExportSlot::default();
+                let private = root.parent().ok_or(SessionError::InvalidPath)?;
+                let receipt = slot.begin(&path, "json", raw.len(), private)?;
+                for chunk in raw.as_bytes().chunks(MAX_EXPORT_CHUNK) {
+                    slot.append(&receipt, chunk)?;
+                }
+                slot.finish(&receipt)?;
+                exported = true;
+                current
+            }
+            WorkbenchAction::ReviewArchive {
+                revision,
+                expected,
+                path,
+            } => {
+                let (reviewed, current) = self.session.review_opponent_archive(
+                    id,
+                    &request,
+                    root,
+                    &revision,
+                    expected.as_deref(),
+                    &path,
+                )?;
+                archive_review = Some(Box::new(reviewed));
+                current
+            }
+            WorkbenchAction::ConfirmArchive(review) => {
+                imported = true;
+                self.session
+                    .confirm_opponent_archive(id, &request, root, *review)?
+            }
             WorkbenchAction::Save {
                 revision,
                 expected,
@@ -86,6 +143,9 @@ impl Workspace {
             snapshot,
             records,
             summary,
+            archive_review,
+            exported,
+            imported,
         })
     }
 }
