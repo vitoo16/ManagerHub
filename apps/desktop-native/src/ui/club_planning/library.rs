@@ -12,6 +12,17 @@ impl PlanningView {
             MatchdayPlanKey::B
         }
     }
+    pub(in crate::ui) fn archive_library(&self) -> Option<&WorkbenchView> {
+        let library = self.library.as_deref()?;
+        (self.tab == Tab::Continuity
+            && library.request.kind == WorkbenchKind::Continuity
+            && self.key() == library.request.active)
+            .then_some(library)
+    }
+    pub(in crate::ui) fn archive_library_mut(&mut self) -> Option<&mut WorkbenchView> {
+        self.archive_library()?;
+        self.library.as_deref_mut()
+    }
     pub(in crate::ui) fn receive_library(&mut self, v: Box<WorkbenchView>) {
         if self.tab == Tab::Continuity
             && v.request.kind == WorkbenchKind::Continuity
@@ -108,6 +119,15 @@ impl AppView {
         let Some(l) = v.library.as_ref() else {
             return panel;
         };
+        if let Some(review) = l.archive_review.as_ref() {
+            return div()
+                .p_3()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded(cx.theme().radius)
+                .child(self.workbench_archive_review(review, cx));
+        }
+        panel = panel.child(self.workbench_archive_toolbar(l, cx));
         panel = panel.child(
             div()
                 .flex()

@@ -107,8 +107,10 @@ struct Archive {
 }
 /// Single-use native import review. Only the bounded display summary is
 /// exposed; the validated candidate, selection and CAS token remain private.
-pub struct ReviewedOpponentArchive {
+pub struct ReviewedWorkbenchArchive {
     id: String,
+    kind: WorkbenchKind,
+    path: PathBuf,
     scope: String,
     revision: String,
     token: Option<String>,
@@ -116,7 +118,7 @@ pub struct ReviewedOpponentArchive {
     added: Vec<SavedWorkbenchRecord>,
     duplicates: usize,
 }
-impl ReviewedOpponentArchive {
+impl ReviewedWorkbenchArchive {
     pub fn added(&self) -> &[SavedWorkbenchRecord] {
         &self.added
     }
@@ -832,9 +834,9 @@ impl SelectionSession {
         })
     }
 
-    /// Export only the exact reviewed native opposition catalogue, including
-    /// prior revisions, not calculated lineups or any source/save bytes.
-    pub fn export_opponent_archive(
+    /// Export the exact native assumptions catalogue, including prior revisions,
+    /// not calculated lineups or any source/save bytes.
+    pub fn export_workbench_archive(
         &self,
         id: &str,
         request: &WorkbenchRequest,
@@ -842,9 +844,6 @@ impl SelectionSession {
         expected_revision: &str,
         expected_token: &str,
     ) -> Result<(String, WorkbenchSnapshot), SessionError> {
-        if request.kind != WorkbenchKind::Opposition {
-            return Err(SessionError::InvalidQuery);
-        }
         let snapshot = self.read_workbench(id, request, root)?;
         if snapshot.revision() != expected_revision || snapshot.token() != Some(expected_token) {
             return Err(SessionError::StorageConflict);
@@ -875,9 +874,9 @@ impl SelectionSession {
 
     /// Preview an explicitly selected local file, bound to the displayed
     /// library and working plan. The candidate is frozen, never reread at
-    /// confirmation. Current additions must pass the canonical complete solve;
-    /// older revisions remain historical assumptions only.
-    pub fn review_opponent_archive(
+    /// confirmation. Current opposition additions must pass the canonical
+    /// complete solve; older revisions remain historical assumptions only.
+    pub fn review_workbench_archive(
         &self,
         id: &str,
         request: &WorkbenchRequest,
@@ -885,18 +884,22 @@ impl SelectionSession {
         expected_revision: &str,
         expected_token: Option<&str>,
         path: &Path,
-    ) -> Result<(ReviewedOpponentArchive, WorkbenchSnapshot), SessionError> {
-        if request.kind != WorkbenchKind::Opposition {
-            return Err(SessionError::InvalidQuery);
-        }
+    ) -> Result<(ReviewedWorkbenchArchive, WorkbenchSnapshot), SessionError> {
         let binding = self.workbench_binding(id, request, root)?;
         let (mut local, raw) = self.read_workbench_library(id, request.kind, &binding, root)?;
         let token = raw.as_ref().map(|s| digest(s.as_bytes()));
         if binding.revision != expected_revision || token.as_deref() != expected_token {
             return Err(SessionError::StorageConflict);
         }
+        // A hand-edited or ambiguous local catalogue must not be silently
+        // normalized as a side effect of importing new records.
+        if let Some(raw) = &raw
+            && encode_library(&local)? != *raw
+        {
+            return Err(SessionError::InvalidQuery);
+        }
         let encoded = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
-        let incoming = decode_archive(&encoded, "native", request.kind)?;
+        let incoming = decode_archive(&encoded, "native", request.kind, true)?;
         self.validate_workbench(id, request.kind, &binding, &incoming)?;
         let total = incoming.records.len();
         let before = local.records.len();
@@ -905,10 +908,7 @@ impl SelectionSession {
         for record in &local.records[before..] {
             let current = record.revision == binding.revision;
             let value = WorkbenchValue::parse(request.kind, record.value.clone())?;
-            let WorkbenchValue::Opposition(scenario) = &value else {
-                return Err(SessionError::InvalidQuery);
-            };
-            if current {
+            if current && let WorkbenchValue::Opposition(scenario) = &value {
                 self.evaluate_saved_opposition(id, request, scenario)?;
             }
             added.push(SavedWorkbenchRecord {
@@ -923,8 +923,10 @@ impl SelectionSession {
         } else {
             Some(encode_library(&local)?)
         };
-        let review = ReviewedOpponentArchive {
+        let review = ReviewedWorkbenchArchive {
             id: id.into(),
+            kind: request.kind,
+            path: binding.path.clone(),
             scope: binding.scope.clone(),
             revision: binding.revision.clone(),
             token,
@@ -937,18 +939,21 @@ impl SelectionSession {
 
     /// Consume the exact review under the existing catalogue lock. Never
     /// overwrite a competing update, import across A/B or rebind a revision.
-    pub fn confirm_opponent_archive(
+    pub fn confirm_workbench_archive(
         &self,
         id: &str,
         request: &WorkbenchRequest,
         root: &Path,
-        review: ReviewedOpponentArchive,
+        review: ReviewedWorkbenchArchive,
     ) -> Result<WorkbenchSnapshot, SessionError> {
-        if request.kind != WorkbenchKind::Opposition || review.id != id {
+        if review.kind != request.kind || review.id != id {
             return Err(SessionError::InvalidQuery);
         }
         let binding = self.workbench_binding(id, request, root)?;
-        if binding.scope != review.scope || binding.revision != review.revision {
+        if binding.scope != review.scope
+            || binding.revision != review.revision
+            || binding.path != review.path
+        {
             return Err(SessionError::StorageConflict);
         }
         let _lock = lock_catalogue(root, "workbench.lock")?;
@@ -1018,7 +1023,7 @@ impl SelectionSession {
                 if request.kind == WorkbenchKind::Opposition {
                     return Err(SessionError::InvalidQuery);
                 }
-                let incoming = decode_archive(&archive, "native", request.kind)?;
+                let incoming = decode_archive(&archive, "native", request.kind, false)?;
                 self.validate_workbench(id, request.kind, &binding, &incoming)?;
                 if merge_records(&mut library, incoming.records)? == 0 {
                     return Ok(snapshot(id, binding, raw));
@@ -1044,7 +1049,7 @@ impl SelectionSession {
                     revision: revision.clone(),
                     ..binding.clone()
                 };
-                let incoming = decode_archive(&archive, "browser", request.kind)?;
+                let incoming = decode_archive(&archive, "browser", request.kind, false)?;
                 self.validate_workbench(id, request.kind, &legacy_binding, &incoming)?;
                 // The old Browser record remains intact; only exact current-revision records are copied.
                 let records = incoming
@@ -1078,6 +1083,7 @@ fn decode_archive(
     encoded: &str,
     storage: &str,
     kind: WorkbenchKind,
+    strict_native: bool,
 ) -> Result<Library, SessionError> {
     if encoded.is_empty() || encoded.len() > MAX_ARCHIVE_BYTES {
         return Err(SessionError::StorageLimit);
@@ -1094,9 +1100,9 @@ fn decode_archive(
     }
     let library: Library =
         serde_json::from_str(&archive.raw).map_err(|_| SessionError::InvalidQuery)?;
-    // Native opposition archives use the exact compact writer representation.
+    // Reviewed native archives use the exact compact writer representation.
     // This also rejects ambiguous duplicate keys in nested JSON Value payloads.
-    if kind == WorkbenchKind::Opposition && encode_library(&library)? != archive.raw {
+    if strict_native && encode_library(&library)? != archive.raw {
         return Err(SessionError::InvalidQuery);
     }
     Ok(library)
