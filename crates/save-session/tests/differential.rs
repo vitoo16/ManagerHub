@@ -4877,7 +4877,18 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
             &library(vec![rebased, renamed]).to_string(),
         )
         .unwrap();
-    let wire = json!({"uid":uid,"age":age,"source":source,"current":current,"changedSource":changed_source,"changed":changed,"both":both});
+    let (archive, exported) = session
+        .export_development_archive(
+            &staged,
+            uid,
+            &root,
+            &both.revision,
+            both.token.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(json!(exported), json!(both));
+    let wire = json!({"uid":uid,"age":age,"source":source,"current":current,"changedSource":changed_source,"changed":changed,"both":both,"archive":archive});
+    let browser_path = temp.path().join("browser-backup.json");
     let wire_path = temp.path().join("development-library-wire.json");
     fs::write(&wire_path, wire.to_string()).unwrap();
     assert!(
@@ -4885,16 +4896,249 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .arg("tests/native/validate-development-library-ipc.mjs")
             .arg(&wire_path)
+            .arg(&browser_path)
             .status()
             .unwrap()
             .success()
     );
 
+    // Real TS output, not a hand-authored copy of the Browser envelope.
+    let browser_backup = fs::read_to_string(&browser_path).unwrap();
+    let destination = temp.path().join("migration");
+    let (reviewed, prior) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &destination,
+            &both.revision,
+            None,
+            &browser_path,
+        )
+        .unwrap();
+    assert_eq!(reviewed.incoming(), both.records().unwrap());
+    assert!(prior.raw.is_none());
+    assert!(!destination.exists());
+    assert_ne!(reviewed.incoming()[1].revision, both.revision);
+    // Input changes after review cannot change the frozen import.
+    fs::write(&browser_path, "not the reviewed file").unwrap();
+    let migrated = session
+        .confirm_development_archive(&staged, uid, &destination, reviewed)
+        .unwrap();
+    assert_eq!(json!(migrated), json!(both));
+    fs::write(&browser_path, &browser_backup).unwrap();
+    assert!(matches!(
+        session.review_development_archive(
+            &staged,
+            uid,
+            &destination,
+            &both.revision,
+            migrated.token.as_deref(),
+            &browser_path
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+
+    let candidate_root = temp.path().join("candidate");
+    let bad_path = temp.path().join("invalid.json");
+    let mut bad_envelope: Value = serde_json::from_str(&browser_backup).unwrap();
+    bad_envelope["sha256"] = json!("0".repeat(64));
+    let mut wrong_kind: Value = serde_json::from_str(&browser_backup).unwrap();
+    wrong_kind["kind"] = json!("squad_plans");
+    let mut wrong_scope: Value = serde_json::from_str(both.raw.as_ref().unwrap()).unwrap();
+    wrong_scope["scope"] = json!("0".repeat(64));
+    let duplicate_nested = both
+        .raw
+        .as_ref()
+        .unwrap()
+        .replace("\"passing\":", "\"passing\":0,\"passing\":");
+    assert_ne!(duplicate_nested, *both.raw.as_ref().unwrap());
+    for bad in [
+        bad_envelope.to_string(),
+        wrong_kind.to_string(),
+        wrong_scope.to_string(),
+        duplicate_nested,
+        " ".repeat(384_513),
+        archive.replacen("\"kind\":", "\"kind\":\"development_library\",\"kind\":", 1),
+        library(vec![]).to_string(),
+    ] {
+        fs::write(&bad_path, bad).unwrap();
+        assert!(
+            session
+                .review_development_archive(
+                    &staged,
+                    uid,
+                    &candidate_root,
+                    &both.revision,
+                    None,
+                    &bad_path
+                )
+                .is_err()
+        );
+        assert!(!candidate_root.exists());
+    }
+    let other_snapshot = session
+        .read_development_library(&staged, other, &candidate_root)
+        .unwrap();
+    assert!(matches!(
+        session.review_development_archive(
+            &staged,
+            other,
+            &candidate_root,
+            &other_snapshot.revision,
+            None,
+            &browser_path
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+
+    // Legacy raw JSON remains importable; the review cannot be moved to another root.
+    fs::write(&bad_path, both.raw.as_ref().unwrap()).unwrap();
+    let (raw_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            None,
+            &bad_path,
+        )
+        .unwrap();
+    assert!(matches!(
+        session.confirm_development_archive(&staged, uid, &destination, raw_review),
+        Err(SessionError::StaleSelection)
+    ));
+    let (race_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            None,
+            &bad_path,
+        )
+        .unwrap();
+    let existing = session
+        .write_development_library(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            None,
+            both.raw.as_ref().unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(
+        session.confirm_development_archive(&staged, uid, &candidate_root, race_review),
+        Err(SessionError::StorageConflict)
+    ));
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(candidate_root.join("development.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(
+        session.write_development_library(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            existing.token.as_deref(),
+            both.raw.as_ref().unwrap()
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+    lock.unlock().unwrap();
+
+    // The merge is bounded as a whole and preserves the previous bytes on failure.
+    let full = library(
+        (0..19)
+            .map(|i| {
+                let mut record = serde_json::to_value(&both.records().unwrap()[0]).unwrap();
+                record["id"] = json!(format!("full-{i}"));
+                record
+            })
+            .collect(),
+    );
+    let full_snapshot = session
+        .write_development_library(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            existing.token.as_deref(),
+            &full.to_string(),
+        )
+        .unwrap();
+    assert!(matches!(
+        session.review_development_archive(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            full_snapshot.token.as_deref(),
+            &bad_path
+        ),
+        Err(SessionError::StorageLimit)
+    ));
+    assert_eq!(
+        json!(
+            session
+                .read_development_library(&staged, uid, &candidate_root)
+                .unwrap()
+        ),
+        json!(full_snapshot)
+    );
+    // Non-conflicting merge retains existing rows and incoming revision/identity.
+    let merge_root = temp.path().join("merge");
+    let solo = library(vec![full["records"][0].clone()]);
+    let solo_snapshot = session
+        .write_development_library(
+            &staged,
+            uid,
+            &merge_root,
+            &both.revision,
+            None,
+            &solo.to_string(),
+        )
+        .unwrap();
+    let (merge_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &merge_root,
+            &both.revision,
+            solo_snapshot.token.as_deref(),
+            &bad_path,
+        )
+        .unwrap();
+    let merged = session
+        .confirm_development_archive(&staged, uid, &merge_root, merge_review)
+        .unwrap();
+    assert_eq!(
+        merged.records().unwrap(),
+        [both.records().unwrap(), solo_snapshot.records().unwrap()].concat()
+    );
+
+    let (stale_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &temp.path().join("stale"),
+            &both.revision,
+            None,
+            &bad_path,
+        )
+        .unwrap();
     let undone = session
         .draft_action(&staged, DraftAction::Undo)
         .unwrap()
         .id
         .clone();
+    assert!(matches!(
+        session.confirm_development_archive(&undone, uid, &temp.path().join("stale"), stale_review),
+        Err(SessionError::StaleSelection)
+    ));
     assert_eq!(
         session
             .read_development_library(&undone, uid, &root)

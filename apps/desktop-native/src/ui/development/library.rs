@@ -1,5 +1,6 @@
 //! Named scenarios only. Explicit revision-bound restore and rebase; no auto-apply.
 use super::*;
+use crate::ui::file_dialog::FileDialog;
 use gpui_kit::component::input::Input;
 use managerhub_save_session::{DevelopmentRebaseStatus, MAX_DEVELOPMENT_RECORDS};
 
@@ -93,6 +94,11 @@ impl AppView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(view) = this.development.as_mut() {
                                     view.library_open = !view.library_open;
+                                    if !view.library_open
+                                        && let Some(library) = view.library.as_mut()
+                                    {
+                                        library.archive_review = None;
+                                    }
                                     if view.library_open && view.library.is_none() {
                                         this.request_development_library(None, cx);
                                     }
@@ -113,6 +119,10 @@ impl AppView {
         let Some(library) = view.library.as_ref() else {
             return panel;
         };
+        if let Some(review) = library.archive_review.as_ref() {
+            return panel.child(self.development_archive_review(library, review, cx));
+        }
+        panel = panel.child(self.development_archive_toolbar(library, cx));
         let name = view.library_name.read(cx).value().trim().to_owned();
         let valid_name = !name.is_empty()
             && name.encode_utf16().count() <= 80
@@ -425,5 +435,229 @@ impl AppView {
             );
         }
         panel
+    }
+}
+
+impl AppView {
+    fn development_archive_picker(
+        &mut self,
+        export: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(library) = self
+            .development
+            .as_ref()
+            .and_then(|view| view.library.as_ref())
+        else {
+            return;
+        };
+        let id = library.id.clone();
+        let uid = library.uid;
+        let revision = library.snapshot.revision.clone();
+        let expected = library.snapshot.token.clone();
+        let stale = self.t(
+            "Library changed; refresh it.",
+            "Thư viện đã thay đổi; hãy tải lại.",
+        );
+        let dialog = if export {
+            FileDialog::Save("managerhub-development-library-backup-v1.json".into())
+        } else {
+            FileDialog::Open(self.t(
+                "Choose Browser, Tauri or native development backup (.json)",
+                "Chọn bản sao lưu phát triển từ Browser, Tauri hoặc native (.json)",
+            ))
+        };
+        self.choose_file(
+            dialog,
+            move |this, path| {
+                if this.id().as_deref() != Some(&id)
+                    || this.development.as_ref().is_none_or(|view| {
+                        !view.library_open
+                            || view.uid != uid
+                            || view.library.as_ref().is_none_or(|library| {
+                                library.id != id
+                                    || library.snapshot.revision != revision
+                                    || library.snapshot.token != expected
+                                    || library.archive_review.is_some()
+                            })
+                    })
+                {
+                    return Err(stale);
+                }
+                let change = if export {
+                    LibraryChange::ExportArchive { path }
+                } else {
+                    LibraryChange::ReviewArchive { path }
+                };
+                Ok(Request::DevelopmentLibrary {
+                    id,
+                    uid,
+                    action: LibraryAction::Change {
+                        revision,
+                        expected,
+                        change,
+                    },
+                })
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn development_archive_toolbar(&self, library: &LibraryView, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_col().gap_1()
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "Portable JSON backups contain saved names and assumptions only, not save bytes. Import is add-only and rejects duplicate IDs.",
+                "Bản sao JSON chỉ chứa tên và giả định đã lưu, không chứa dữ liệu tệp save. Nhập chỉ thêm mới và từ chối ID trùng.",
+            )))
+            .child(div().flex().flex_wrap().gap_2()
+                .child(Button::new("dev-archive-export").small().outline()
+                    .label(self.t("Export backup…", "Xuất bản sao…"))
+                    .disabled(self.busy || library.records.is_empty())
+                    .on_click(cx.listener(|this, _, window, cx| this.development_archive_picker(true, window, cx))))
+                .child(Button::new("dev-archive-import").small().outline()
+                    .label(self.t("Review backup import…", "Xem trước nhập bản sao…"))
+                    .disabled(self.busy || library.records.len() >= MAX_DEVELOPMENT_RECORDS)
+                    .on_click(cx.listener(|this, _, window, cx| this.development_archive_picker(false, window, cx)))))
+    }
+
+    fn development_archive_review(
+        &self,
+        library: &LibraryView,
+        review: &managerhub_save_session::ReviewedDevelopmentArchive,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut panel = div().flex().flex_col().gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Review development backup", "Xem trước bản sao phát triển")))
+            .child(div().text_sm().child(format!("{}: {} + {} / {MAX_DEVELOPMENT_RECORDS}",
+                self.t("Saved scenarios after import", "Kịch bản đã lưu sau khi nhập"),
+                library.records.len(), review.incoming().len())))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                "The reviewed records match this player and source. Older revisions stay stale and require explicit rebase. No scenario, draft or original save changes automatically.",
+                "Các bản ghi khớp cầu thủ và nguồn này. Phiên bản cũ vẫn cần cập nhật nguồn rõ ràng. Không tự thay đổi kịch bản, bản nháp hay tệp save.",
+            )));
+        for record in review.incoming() {
+            let scenario = &record.scenario;
+            let current = record.revision == library.snapshot.revision;
+            let overrides = scenario
+                .overrides
+                .iter()
+                .map(|(key, value)| {
+                    format!(
+                        "{}: {value}",
+                        self.field_label(DraftEntity::Player, &format!("attributes.{key}"))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let locks = scenario
+                .locked
+                .iter()
+                .map(|key| self.field_label(DraftEntity::Player, &format!("attributes.{key}")))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .pb_2()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(record.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("{} · {}", record.id, record.saved_at)),
+                    )
+                    .child(div().text_sm().child(format!(
+                        "{} · {} · {} · {} {}",
+                        option_name(scenario.target.role_id(), self.vi()),
+                        scenario.target.position(),
+                        duty_name(scenario.target.duty(), self.vi()),
+                        self.t("Benchmark", "Mốc"),
+                        scenario.benchmark
+                    )))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(if current {
+                                cx.theme().muted_foreground
+                            } else {
+                                cx.theme().danger
+                            })
+                            .child(if current {
+                                self.t("Current revision", "Phiên bản hiện tại")
+                            } else {
+                                self.t(
+                                    "Older revision — cannot restore directly",
+                                    "Phiên bản cũ — không khôi phục trực tiếp",
+                                )
+                            }),
+                    )
+                    .child(div().text_sm().child(format!(
+                        "{}: {}",
+                        self.t("Absolute targets", "Mục tiêu tuyệt đối"),
+                        if overrides.is_empty() {
+                            "—"
+                        } else {
+                            &overrides
+                        }
+                    )))
+                    .child(div().text_sm().child(format!(
+                        "{}: {}",
+                        self.t("Locked attributes", "Thuộc tính khóa"),
+                        if locks.is_empty() { "—" } else { &locks }
+                    ))),
+            );
+        }
+        panel.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    Button::new("dev-archive-confirm")
+                        .primary()
+                        .label(self.t("Add reviewed scenarios", "Thêm kịch bản đã xem"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.busy {
+                                return;
+                            }
+                            let review = this
+                                .development
+                                .as_mut()
+                                .and_then(|v| v.library.as_mut())
+                                .and_then(|l| l.archive_review.take());
+                            if let Some(review) = review {
+                                this.request_development_library(
+                                    Some(LibraryChange::ConfirmArchive(review)),
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("dev-archive-cancel")
+                        .outline()
+                        .label(self.t("Cancel review", "Hủy xem trước"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(library) =
+                                this.development.as_mut().and_then(|v| v.library.as_mut())
+                            {
+                                library.archive_review = None;
+                            }
+                            cx.notify();
+                        })),
+                ),
+        )
     }
 }

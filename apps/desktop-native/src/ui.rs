@@ -781,12 +781,25 @@ impl AppView {
                 }
             }
             Ok(Response::DevelopmentLibrary(mut library)) => {
+                let notice = if library.exported {
+                    Some(self.t("Development backup saved.", "Đã lưu bản sao phát triển."))
+                } else if library.imported {
+                    Some(self.t(
+                        "Reviewed development scenarios added; active assumptions unchanged.",
+                        "Đã thêm kịch bản phát triển đã xem; giả định hiện tại không đổi.",
+                    ))
+                } else {
+                    None
+                };
                 if self.id().as_ref() == Some(&library.id)
                     && let Some(view) = self.development.as_mut()
                     && view.uid == library.uid
                 {
                     let restore = library.restore.take();
                     view.receive_library(library);
+                    if let Some(notice) = notice {
+                        self.notice = Some(notice.into());
+                    }
                     if let Some(scenario) = restore {
                         view.restore_scenario(scenario);
                         self.calculate_development(false, cx);
