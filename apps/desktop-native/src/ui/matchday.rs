@@ -17,6 +17,7 @@ use managerhub_fm_save::OpponentClub;
 use managerhub_save_session::{
     DraftEntity, ManualMatchReview, MatchdayData, MatchdayPlanKey, MatchdayRequest, SessionMatchday,
 };
+mod comparison;
 mod library;
 mod observations;
 mod opposition;
@@ -36,6 +37,8 @@ pub(super) struct MatchdayView {
     library: Option<Box<crate::workspace::WorkbenchView>>,
     confirm_remove: Option<String>,
     confirm_adopt: bool,
+    compare_ids: Vec<String>,
+    comparison: Option<Box<managerhub_save_session::SavedOpponentTrialComparison>>,
     plan_index: usize,
     leadership: Option<Box<SessionMatchday>>,
     result: Option<Box<SessionMatchday>>,
@@ -76,6 +79,8 @@ impl MatchdayView {
             library: None,
             confirm_remove: None,
             confirm_adopt: false,
+            compare_ids: vec![],
+            comparison: None,
             plan_index: active,
             leadership: None,
             result: None,
@@ -119,6 +124,7 @@ impl MatchdayView {
                 self.opponent = Some(report.baseline.opposition.club.clone());
                 self.formation = report.baseline.opposition.solution.formation;
                 self.opposition_library_open = false;
+                self.clear_opponent_comparison();
                 self.opposition_page = 3;
                 self.matchup_lane = report
                     .baseline
@@ -145,6 +151,7 @@ impl MatchdayView {
         self.library = None;
         self.confirm_remove = None;
         self.confirm_adopt = false;
+        self.clear_opponent_comparison();
         self.leadership = None;
         self.result = None;
         self.reserve_trial = None;
@@ -224,6 +231,7 @@ impl AppView {
         v.library = None;
         v.confirm_remove = None;
         v.confirm_adopt = false;
+        v.clear_opponent_comparison();
         if matches!(tab, Tab::Contingency | Tab::Leadership) && v.leadership.is_none() {
             self.matchday_leadership(cx);
         }
@@ -394,6 +402,7 @@ impl AppView {
                                         v.opposition_library_open = open;
                                         v.confirm_remove = None;
                                         v.confirm_adopt = false;
+                                        v.clear_opponent_comparison();
                                     }
                                     cx.notify();
                                 })),

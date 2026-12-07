@@ -706,6 +706,13 @@ impl AppView {
                     }
                 }
             }
+            Ok(Response::OpponentComparison(result)) => {
+                if self.id().as_deref() == Some(result.id())
+                    && let Some(view) = self.matchday.as_mut()
+                {
+                    view.receive_opponent_comparison(result);
+                }
+            }
             Ok(Response::ReportExported { rows }) => {
                 self.notice = Some(format!(
                     "{} · {rows} {}",

@@ -20,6 +20,7 @@ impl MatchdayView {
         if self.kind() == Some(view.request.kind) && self.key() == view.request.active {
             self.library = Some(view);
             self.confirm_remove = None;
+            self.clear_opponent_comparison();
         }
     }
     fn saved_value(&self) -> Option<WorkbenchValue> {
@@ -76,6 +77,9 @@ impl AppView {
             active: v.key(),
             plan: self.squad_controls.plans()[v.plan_index].clone(),
         };
+        if let Some(view) = self.matchday.as_mut() {
+            view.clear_opponent_comparison();
+        }
         self.start(
             Request::Workbench {
                 id,
@@ -189,6 +193,11 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let mut panel = div().flex().flex_col().gap_2();
+        if v.tab == Tab::Opposition
+            && let Some(result) = v.comparison.as_ref()
+        {
+            return self.opponent_comparison_panel(result, cx);
+        }
         if v.kind().is_none() {
             return panel;
         }
@@ -275,6 +284,9 @@ impl AppView {
                 .child(property(self.t("Wins / draws / losses (manual)", "Thắng / hòa / thua (thủ công)").into(),result,cx))
                 .child(property(self.t("Goals for / against (manual)", "Bàn thắng / thua (thủ công)").into(),goals,cx)));
         }
+        if v.tab == Tab::Opposition {
+            panel = panel.child(self.opponent_comparison_controls(v, cx));
+        }
         for (i, r) in lib.records.iter().enumerate() {
             let restore_id = r.id.clone();
             let remove_id = r.id.clone();
@@ -335,6 +347,10 @@ impl AppView {
                                         r.saved_at
                                     )),
                             ),
+                    )
+                    .children(
+                        (v.tab == Tab::Opposition)
+                            .then(|| self.opponent_compare_choice(v, r, i, cx)),
                     )
                     .child(
                         Button::new(("matchday-library-restore", i))

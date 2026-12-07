@@ -127,6 +127,17 @@ pub struct OpponentTrialResult {
     pub lane: LaneMatchup,
 }
 
+pub const MAX_COMPARED_OPPONENT_TRIALS: usize = 3;
+
+/// Full like-for-like public lane evidence for a complete trial. Used only
+/// by the native multi-trial comparator; the existing single-trial wire schema stays unchanged.
+#[derive(Debug)]
+pub struct OpponentTrialEvaluation {
+    pub alternative: Solution,
+    pub comparison: Comparison,
+    pub lanes: Vec<LaneMatchup>,
+}
+
 /// An explicit, temporary optimization with no changes to either saved plan.
 /// If either hypothetical XI or the selected evidence is incomplete, no trial is published.
 #[derive(Debug, Serialize)]
@@ -321,23 +332,66 @@ impl ActiveSelection {
         active: PlanKey,
         priority: &Priority,
     ) -> Result<OpponentTrialReport, SessionError> {
-        self.validate_club_plan(club, plan)?;
-        let weighted =
-            Optimizer::with_priority(plan, priority).ok_or(SessionError::InvalidQuery)?;
-        let opposition = self.matchday_opponent(club, uid, formation)?;
-        // Both objectives share the same managed-club scan and visible revision.
-        let (_, _, mut solutions) = self.evaluate_optimizers(
-            Some(club),
-            vec![Optimizer::new(plan), weighted],
-            &[],
-            false,
-            |_, _, _| Ok(()),
+        let (baseline, mut evaluated) = self.evaluate_opponent_trials(
+            club,
+            uid,
+            formation,
+            plan,
+            active,
+            std::slice::from_ref(priority),
         )?;
-        let alternative = solutions.pop().ok_or(SessionError::InvalidQuery)?;
-        let own = solutions.pop().ok_or(SessionError::InvalidQuery)?;
+        let trial = evaluated
+            .pop()
+            .ok_or(SessionError::InvalidQuery)?
+            .map(|result| {
+                let lane = result
+                    .lanes
+                    .into_iter()
+                    .find(|row| row.lane == priority.lane)
+                    .ok_or(SessionError::InvalidQuery)?;
+                Ok::<_, SessionError>(OpponentTrialResult {
+                    alternative: result.alternative,
+                    comparison: result.comparison,
+                    lane,
+                })
+            })
+            .transpose()?;
+        Ok(OpponentTrialReport {
+            baseline,
+            priority: priority.clone(),
+            max_bonus: PRIORITY_BONUS_MAX,
+            model: PRIORITY_MODEL,
+            trial,
+        })
+    }
+
+    /// One original opponent solve and one shared managed-club scan for
+    /// the baseline and all requested priority objectives.
+    pub(super) fn evaluate_opponent_trials(
+        &self,
+        club: i32,
+        uid: i32,
+        formation: Formation,
+        plan: &Plan,
+        active: PlanKey,
+        priorities: &[Priority],
+    ) -> Result<(OpponentMatchupReport, Vec<Option<OpponentTrialEvaluation>>), SessionError> {
+        if !(1..=MAX_COMPARED_OPPONENT_TRIALS).contains(&priorities.len()) {
+            return Err(SessionError::InvalidQuery);
+        }
+        self.validate_club_plan(club, plan)?;
+        let mut solvers = vec![Optimizer::new(plan)];
+        for priority in priorities {
+            solvers
+                .push(Optimizer::with_priority(plan, priority).ok_or(SessionError::InvalidQuery)?);
+        }
+        let opposition = self.matchday_opponent(club, uid, formation)?;
+        let (_, _, solutions) =
+            self.evaluate_optimizers(Some(club), solvers, &[], false, |_, _, _| Ok(()))?;
+        let mut solutions = solutions.into_iter();
+        let own = solutions.next().ok_or(SessionError::InvalidQuery)?;
         let lanes = self.matchday_lanes(club, &own, &opposition);
-        // Never infer weakness or make a trial against missing comparison evidence.
-        let observed = lanes.as_ref().is_some_and(|lanes| {
+        let observed = |lanes: &[LaneMatchup], priority: &Priority| {
             lanes.iter().any(|lane| {
                 lane.lane == priority.lane
                     && lane
@@ -345,39 +399,37 @@ impl ActiveSelection {
                         .iter()
                         .any(|a| a.key == priority.attribute && a.difference.is_some())
             })
-        });
-        let trial = if observed {
-            // The original XI is a feasible weighted assignment because all
-            // selected values are known. Revalidate the completed alternative.
-            let lane = self
+        };
+        let mut evaluated = Vec::with_capacity(priorities.len());
+        for priority in priorities {
+            let alternative = solutions.next().ok_or(SessionError::InvalidQuery)?;
+            // Missing selected evidence never becomes an optimization result.
+            if !lanes
+                .as_ref()
+                .is_some_and(|lanes| observed(lanes, priority))
+            {
+                evaluated.push(None);
+                continue;
+            }
+            let alternative_lanes = self
                 .matchday_lanes(club, &alternative, &opposition)
-                .and_then(|lanes| lanes.into_iter().find(|row| row.lane == priority.lane))
-                .filter(|row| {
-                    row.attributes
-                        .iter()
-                        .any(|a| a.key == priority.attribute && a.difference.is_some())
-                })
+                .filter(|lanes| observed(lanes, priority))
                 .ok_or(SessionError::InvalidQuery)?;
-            Some(OpponentTrialResult {
+            evaluated.push(Some(OpponentTrialEvaluation {
                 comparison: compare(&own, &alternative),
                 alternative,
-                lane,
-            })
-        } else {
-            None
-        };
-        Ok(OpponentTrialReport {
-            baseline: OpponentMatchupReport {
+                lanes: alternative_lanes,
+            }));
+        }
+        Ok((
+            OpponentMatchupReport {
                 active,
                 own,
                 opposition,
                 lanes,
             },
-            priority: priority.clone(),
-            max_bonus: PRIORITY_BONUS_MAX,
-            model: PRIORITY_MODEL,
-            trial,
-        })
+            evaluated,
+        ))
     }
 
     fn matchday_contingency(

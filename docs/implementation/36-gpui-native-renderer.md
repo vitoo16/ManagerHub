@@ -1470,3 +1470,53 @@ installed Windows interaction, DPI/accessibility/performance acceptance or
 independent real-career/writer evidence. Comparison of multiple saved
 trials and portable archive support remain open. No entire-module
 acceptance promotion.
+
+### D3 follow-up — GPUI comparison of saved opposition trials (MH-11/16/17/27)
+
+The saved trials subtab now permits choosing two or three distinct current
+records, in the user's selection order. Records must have the same source,
+managed club, active A/B plan revision, opponent UID, hypothetical opponent
+formation and canonical priority model. Separate assumptions may choose
+different public lane attributes. The comparison page presents one common
+baseline, each alternative XI and its unweighted mean role fit (0–100),
+changed slots and players versus the baseline, and each selected lane's
+attribute difference (own minus opponent on the original 1–20 attribute
+scale) across every XI. Each starter row shows the slot, player and original
+role fit. Missing evidence remains unavailable. No cross-objective ranking,
+composite matchup score, implied outcome, or inferred opponent tactic is
+introduced.
+
+The session's typed compare route reuses the restore record-identification
+and revision/token checks, reads the bounded catalogue once, and rejects
+duplicate, missing, prior-revision, mixed-context and out-of-bound requests.
+After validating the workbench binding, the existing single-trial path
+and new compare path share the same evaluator: one original opponent solve
+and a shared managed-club scan with the normal baseline and up to three
+weighted solvers. It recomputes every alternative's complete public lane
+evidence; the single-trial serialized contract and the original optimizer
+objective are unchanged. The comparator returns only bounded DTOs, never
+writes the save, plans, draft, or catalogue and does not decode the save
+again. The VI/EN UI uses a compact side-by-side table on a separate page
+within Saved trials. Selection/results clear on plan/tab/library changes;
+returning to the library preserves the chosen IDs until changed. Users
+restore an individual trial using the existing reviewed restore route
+before deciding to adopt it. No new dependency or persistent schema.
+
+Verification (implementation/test tree
+`2cbf90cbd4632c20061aaaee43a83be46cba6c3c`): decoded fixture coverage
+checks two and three different assumptions, exact order and full XI/
+comparison equality against individually restored trials, all seven lane
+reports against the independently re-solved pinned XI, mixed opponent
+formation, duplicate/missing/invalid/oversized selection, A/B separation,
+prior revision, stale selection/catalogue, removed record, Editor opponent
+source isolation and immutable original bytes/catalogue. Native adapter
+covers typed two-record compare and existing restore/adoption/undo.
+Rust fmt, strict Linux and Windows MSVC Clippy, domain parity, two opposition
+library tests, 17 native adapter tests, 111 save-session unit tests
+(two optional resource probes ignored), legacy/manual-summary tests,
+48 lane reports, 336 priority queries and 4,294 Matchday decoded oracle
+results pass. npm lint/check includes 475 Vitest and 153 Node tests plus
+production web build/bundle budgets. Installed Windows interaction,
+DPI/accessibility/resource and independent real career/writer acceptance
+remain open; portable opposition archives remain open. No module status
+promotion.

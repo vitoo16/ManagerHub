@@ -565,3 +565,278 @@ fn opposition_trials_save_restore_with_exact_revisions_tokens_and_source_privacy
     assert_eq!(fs::read(stored_path).unwrap(), corrupt);
     assert_eq!(fs::read(&path).unwrap(), original);
 }
+
+#[test]
+fn saved_opposition_comparison_is_bounded_like_for_like_and_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/generate-fixtures.mjs")
+            .arg(dir.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let path = dir.path().join("matchday-boundaries.fm");
+    let original = fs::read(&path).unwrap();
+    let root = dir.path().join("artifacts");
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let plan = Plan {
+        formation: Formation::FourThreeThree,
+        locked_slots: Default::default(),
+        excluded_player_ids: vec![],
+    };
+    let request = WorkbenchRequest {
+        kind: WorkbenchKind::Opposition,
+        active: MatchdayPlanKey::B,
+        plan,
+    };
+    let mut snapshot = session.read_workbench(&id, &request, &root).unwrap();
+    assert!(!root.exists());
+    let compare = |session: &SelectionSession,
+                   id: &str,
+                   req: &WorkbenchRequest,
+                   snap: &WorkbenchSnapshot,
+                   ids: &[&str]| {
+        session.compare_opponent_trials(
+            id,
+            req,
+            &root,
+            snap.revision(),
+            snap.token().unwrap_or(""),
+            &ids.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let variants = [
+        ("passing", Lane::Midfield, Formation::FourTwoThreeOne),
+        ("technique", Lane::Midfield, Formation::FourTwoThreeOne),
+        ("pace", Lane::OwnLeftAttack, Formation::FourTwoThreeOne),
+        ("passing", Lane::Midfield, Formation::FourThreeThree),
+    ];
+    for (n, (attribute, lane, formation)) in variants.into_iter().enumerate() {
+        let individual = session
+            .matchday(
+                &id,
+                MatchdayRequest::OpponentTrial {
+                    uid: 9029,
+                    formation,
+                    plan: request.plan.clone(),
+                    active: request.active,
+                    priority: Priority {
+                        lane,
+                        attribute: attribute.into(),
+                    },
+                },
+            )
+            .unwrap();
+        let MatchdayData::OpponentTrial(report) = individual.data() else {
+            panic!("trial expected")
+        };
+        let value =
+            WorkbenchValue::Opposition(OpponentTrialAssumption::from_report(report).unwrap())
+                .into_json()
+                .unwrap();
+        snapshot = save(
+            &session,
+            &id,
+            &request,
+            &root,
+            &snapshot,
+            &format!("variant-{n}"),
+            value,
+        )
+        .unwrap();
+    }
+    let ids = ["variant-2", "variant-0", "variant-1"];
+    let before = json!(snapshot);
+    let compared = compare(&session, &id, &request, &snapshot, &ids).unwrap();
+    assert_eq!(compared.id(), id);
+    assert_eq!(compared.baseline.active, MatchdayPlanKey::B);
+    assert_eq!(
+        compared
+            .trials
+            .iter()
+            .map(|r| r.record_id.as_str())
+            .collect::<Vec<_>>(),
+        ids
+    );
+    assert!(compared.baseline.own.complete && compared.baseline.opposition.solution.complete);
+    for row in &compared.trials {
+        let restored = session
+            .restore_opponent_trial(
+                &id,
+                &request,
+                &root,
+                snapshot.revision(),
+                snapshot.token().unwrap(),
+                &row.record_id,
+            )
+            .unwrap();
+        let MatchdayData::OpponentTrial(report) = restored.data() else {
+            panic!("trial expected")
+        };
+        let result = report.trial.as_ref().unwrap();
+        assert_eq!(json!(report.baseline), json!(compared.baseline));
+        assert_eq!(json!(row.evaluation.alternative), json!(result.alternative));
+        assert_eq!(json!(row.evaluation.comparison), json!(result.comparison));
+        assert_eq!(
+            json!(
+                row.evaluation
+                    .lanes
+                    .iter()
+                    .find(|lane| lane.lane == row.scenario.priority.lane)
+                    .unwrap()
+            ),
+            json!(result.lane)
+        );
+        // Full public lane evidence (not just each variant's optimized attribute) is canonical.
+        let pinned = Plan {
+            locked_slots: row
+                .evaluation
+                .alternative
+                .lineup
+                .iter()
+                .map(|a| (a.slot.id.clone(), a.player_id.clone()))
+                .collect(),
+            ..request.plan.clone()
+        };
+        let check = session
+            .matchday(
+                &id,
+                MatchdayRequest::OpponentMatchups {
+                    uid: row.scenario.opponent_uid,
+                    formation: row.scenario.formation,
+                    plan: pinned,
+                    active: request.active,
+                },
+            )
+            .unwrap();
+        let MatchdayData::OpponentMatchups(check) = check.data() else {
+            panic!("lane evidence expected")
+        };
+        assert_eq!(json!(row.evaluation.lanes), json!(check.lanes));
+    }
+    assert_eq!(
+        compare(&session, &id, &request, &snapshot, &ids[..2])
+            .unwrap()
+            .trials
+            .len(),
+        2
+    );
+    for invalid in [
+        vec![],
+        vec!["variant-0"],
+        vec!["variant-0", "variant-0"],
+        vec!["variant-0", "missing"],
+        vec!["variant-0", "variant-3"],
+        vec!["variant-0", "invalid/key"],
+        vec!["variant-0", "variant-1", "variant-2", "variant-3"],
+    ] {
+        assert!(matches!(
+            compare(&session, &id, &request, &snapshot, &invalid),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let a = WorkbenchRequest {
+        active: MatchdayPlanKey::A,
+        ..request.clone()
+    };
+    assert!(matches!(
+        compare(&session, &id, &a, &snapshot, &ids),
+        Err(SessionError::StorageConflict)
+    ));
+    let changed = WorkbenchRequest {
+        plan: Plan {
+            locked_slots: compared
+                .baseline
+                .own
+                .lineup
+                .iter()
+                .map(|a| (a.slot.id.clone(), a.player_id.clone()))
+                .collect(),
+            ..request.plan.clone()
+        },
+        ..request.clone()
+    };
+    let prior = session.read_workbench(&id, &changed, &root).unwrap();
+    assert!(matches!(
+        compare(&session, &id, &changed, &prior, &ids),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(
+        json!(session.read_workbench(&id, &request, &root).unwrap()),
+        before
+    );
+    assert!(!session.has_pending_drafts());
+    assert_eq!(fs::read(&path).unwrap(), original);
+
+    // A changed selection revision is rejected, and opponent-only Editor values are not visible.
+    let editor = session
+        .set_context(&id, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        compare(&session, &id, &request, &snapshot, &ids),
+        Err(SessionError::StaleSelection)
+    ));
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![DraftInput {
+                kind: DraftEntity::Player,
+                uid: 50026,
+                field: "attributes.pace".into(),
+                value: DraftValue::Number(1),
+            }],
+        )
+        .unwrap();
+    let staged = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    let current = session.read_workbench(&staged, &request, &root).unwrap();
+    assert_eq!(current.revision(), snapshot.revision());
+    let editor_report = compare(&session, &staged, &request, &current, &ids).unwrap();
+    assert_eq!(json!(editor_report.baseline), json!(compared.baseline));
+    for (a, b) in editor_report.trials.iter().zip(&compared.trials) {
+        assert_eq!(json!(a.evaluation.lanes), json!(b.evaluation.lanes));
+        assert_eq!(
+            json!(a.evaluation.alternative),
+            json!(b.evaluation.alternative)
+        );
+    }
+    let removed = session
+        .change_workbench(
+            &staged,
+            &request,
+            &root,
+            current.revision(),
+            current.token(),
+            WorkbenchChange::Remove {
+                record_id: "variant-1".into(),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        compare(&session, &staged, &request, &current, &ids),
+        Err(SessionError::StorageConflict)
+    ));
+    assert!(matches!(
+        compare(&session, &staged, &request, &removed, &ids),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
