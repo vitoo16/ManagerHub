@@ -2050,7 +2050,7 @@ mod tests {
         let original = fs::read(&path).unwrap();
         let cancel = AtomicBool::new(false);
         let mut workspace = Workspace {
-            artifact_root: Some(dir.path().join("artifacts")),
+            artifact_root: Some(dir.path().join("private").join("artifacts")),
             ..Default::default()
         };
         let opened = selection(
@@ -2432,6 +2432,71 @@ mod tests {
             ),
             Err(SessionError::InvalidQuery)
         ));
+        let archive = dir.path().join("opposition-trials.json");
+        let export_action = |path| WorkbenchAction::ExportArchive {
+            revision: second.snapshot.revision().into(),
+            expected: second.snapshot.token().unwrap().into(),
+            path,
+        };
+        let exported = library(&opposition_request, export_action(archive.clone())).unwrap();
+        assert!(exported.exported);
+        assert_eq!(exported.snapshot.token(), second.snapshot.token());
+        assert!(archive.is_file());
+        let archive_before = fs::read(&archive).unwrap();
+        assert!(matches!(
+            library(&opposition_request, export_action(archive.clone())),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(matches!(
+            library(
+                &opposition_request,
+                export_action(dir.path().join("private").join("bad.json"))
+            ),
+            Err(SessionError::InvalidPath)
+        ));
+        assert_eq!(fs::read(&archive).unwrap(), archive_before);
+        let removed = library(
+            &opposition_request,
+            WorkbenchAction::Remove {
+                revision: second.snapshot.revision().into(),
+                expected: second.snapshot.token().map(str::to_owned),
+                record_id: saved.records[0].id.clone(),
+            },
+        )
+        .unwrap();
+        assert_eq!(removed.records.len(), 1);
+        let preview_action = || WorkbenchAction::ReviewArchive {
+            revision: removed.snapshot.revision().into(),
+            expected: removed.snapshot.token().map(str::to_owned),
+            path: archive.clone(),
+        };
+        let mut reviewed = library(&opposition_request, preview_action()).unwrap();
+        assert_eq!(reviewed.snapshot.token(), removed.snapshot.token());
+        let preview = reviewed.archive_review.take().unwrap();
+        assert_eq!(preview.added().len(), 1);
+        assert_eq!(preview.duplicates(), 1);
+        drop(preview);
+        assert_eq!(
+            library(&opposition_request, WorkbenchAction::Read)
+                .unwrap()
+                .snapshot
+                .token(),
+            removed.snapshot.token()
+        );
+        let preview = library(&opposition_request, preview_action())
+            .unwrap()
+            .archive_review
+            .unwrap();
+        let imported = library(
+            &opposition_request,
+            WorkbenchAction::ConfirmArchive(preview),
+        )
+        .unwrap();
+        assert!(imported.imported);
+        assert!(imported.archive_review.is_none());
+        assert_eq!(imported.snapshot.token(), second.snapshot.token());
+        assert_eq!(imported.records.len(), 2);
+        let second = imported;
         let Response::OpponentComparison(comparison) = workspace
             .execute(
                 Request::CompareOpponentTrials {

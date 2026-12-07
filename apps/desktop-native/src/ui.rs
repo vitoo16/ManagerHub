@@ -699,6 +699,15 @@ impl AppView {
             }
             Ok(Response::Workbench(result)) => {
                 if self.id().as_deref() == Some(result.snapshot.id()) {
+                    if result.exported {
+                        self.notice =
+                            Some(self.t("Trial archive saved.", "Đã lưu kho XI thử.").into());
+                    } else if result.imported {
+                        self.notice = Some(
+                            self.t("Trial archive imported.", "Đã nhập kho XI thử.")
+                                .into(),
+                        );
+                    }
                     if let Some(view) = self.matchday.as_mut() {
                         view.receive_library(result);
                     } else if let Some(view) = self.planning.as_mut() {

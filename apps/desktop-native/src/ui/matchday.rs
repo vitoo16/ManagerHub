@@ -400,6 +400,9 @@ impl AppView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(v) = this.matchday.as_mut() {
                                         v.opposition_library_open = open;
+                                        if let Some(lib) = v.library.as_mut() {
+                                            lib.archive_review = None;
+                                        }
                                         v.confirm_remove = None;
                                         v.confirm_adopt = false;
                                         v.clear_opponent_comparison();

@@ -89,6 +89,173 @@ impl AppView {
             cx,
         );
     }
+    fn opponent_archive_picker(
+        &mut self,
+        export: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::file_dialog::FileDialog;
+        let Some(v) = self
+            .matchday
+            .as_ref()
+            .filter(|v| v.tab == Tab::Opposition && v.opposition_library_open)
+        else {
+            return;
+        };
+        let Some(lib) = v.library.as_ref() else {
+            return;
+        };
+        let id = lib.snapshot.id().to_owned();
+        let request = lib.request.clone();
+        let revision = lib.snapshot.revision().to_owned();
+        let expected = lib.snapshot.token().map(str::to_owned);
+        let stale = self.t(
+            "Library changed; read it again.",
+            "Thư viện đã thay đổi; hãy đọc lại.",
+        );
+        let dialog = if export {
+            FileDialog::Save("ManagerHub-opposition-trials-v1.json".into())
+        } else {
+            FileDialog::Open(self.t(
+                "Choose opposition trial archive (.json)",
+                "Chọn kho XI thử đối thủ (.json)",
+            ))
+        };
+        self.choose_file(
+            dialog,
+            move |this, path| {
+                let Some(v) = this
+                    .matchday
+                    .as_ref()
+                    .filter(|v| v.tab == Tab::Opposition && v.opposition_library_open)
+                else {
+                    return Err(stale);
+                };
+                if this.id().as_ref() != Some(&id)
+                    || v.key() != request.active
+                    || this.squad_controls.plans()[v.plan_index] != request.plan
+                    || v.library.as_ref().is_none_or(|l| {
+                        l.snapshot.revision() != revision
+                            || l.snapshot.token() != expected.as_deref()
+                    })
+                {
+                    return Err(stale);
+                }
+                let action = if export {
+                    WorkbenchAction::ExportArchive {
+                        revision,
+                        expected: expected.ok_or(stale)?,
+                        path,
+                    }
+                } else {
+                    WorkbenchAction::ReviewArchive {
+                        revision,
+                        expected,
+                        path,
+                    }
+                };
+                Ok(Request::Workbench {
+                    id,
+                    request,
+                    action,
+                })
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn opponent_archive_review(
+        &self,
+        review: &managerhub_save_session::ReviewedOpponentArchive,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let current = review.added().iter().filter(|r| r.current).count();
+        let prior = review.added().len() - current;
+        let mut panel = div().flex().flex_col().gap_2()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Import preview · add only", "Xem trước nhập · chỉ thêm")))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
+                "Same source, club and A/B plan only. Prior revisions remain read-only. No existing trial, lineup or save is overwritten.",
+                "Chỉ cùng nguồn, CLB và kế hoạch A/B. Revision cũ chỉ xem. Không ghi đè XI thử, đội hình hay save hiện có."
+            )))
+            .child(property(self.t("New current-revision trials", "XI thử mới ở revision hiện tại").into(), current.to_string(), cx))
+            .child(property(self.t("New prior-revision trials", "XI thử mới ở revision cũ").into(), prior.to_string(), cx))
+            .child(property(self.t("Identical records (skipped)", "Bản trùng khớp (bỏ qua)").into(), review.duplicates().to_string(), cx));
+        for record in review.added() {
+            if let WorkbenchValue::Opposition(scenario) = &record.value {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .py_1()
+                        .child(self.opposition_assumption_label(scenario))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{} · {} UTC",
+                                    if record.current {
+                                        self.t("Current revision", "Revision hiện tại")
+                                    } else {
+                                        self.t("Prior revision", "Revision cũ")
+                                    },
+                                    record.saved_at
+                                )),
+                        ),
+                );
+            }
+        }
+        panel.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    Button::new("opposition-archive-confirm")
+                        .small()
+                        .primary()
+                        .label(self.t("Confirm import", "Xác nhận nhập"))
+                        .disabled(self.busy || review.added().is_empty())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.busy {
+                                return;
+                            }
+                            if let Some(review) = this
+                                .matchday
+                                .as_mut()
+                                .and_then(|v| v.library.as_mut())
+                                .and_then(|l| l.archive_review.take())
+                            {
+                                this.matchday_library_request(
+                                    WorkbenchAction::ConfirmArchive(review),
+                                    cx,
+                                );
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("opposition-archive-cancel")
+                        .small()
+                        .outline()
+                        .label(self.t("Cancel", "Hủy"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(lib) =
+                                this.matchday.as_mut().and_then(|v| v.library.as_mut())
+                            {
+                                lib.archive_review = None;
+                            }
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+
     fn restore_matchday_record(
         &mut self,
         record_id: &str,
@@ -201,6 +368,19 @@ impl AppView {
         if v.kind().is_none() {
             return panel;
         }
+        if v.tab == Tab::Opposition
+            && let Some(review) = v
+                .library
+                .as_ref()
+                .and_then(|lib| lib.archive_review.as_ref())
+        {
+            return panel
+                .p_3()
+                .border_1()
+                .border_color(cx.theme().border)
+                .rounded(cx.theme().radius)
+                .child(self.opponent_archive_review(review, cx));
+        }
         let complete = v.tab == Tab::Opposition
             || v.leadership
                 .as_ref()
@@ -285,6 +465,36 @@ impl AppView {
                 .child(property(self.t("Goals for / against (manual)", "Bàn thắng / thua (thủ công)").into(),goals,cx)));
         }
         if v.tab == Tab::Opposition {
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        Button::new("opposition-archive-export")
+                            .small()
+                            .outline()
+                            .label(self.t("Export archive…", "Xuất kho…"))
+                            .disabled(
+                                self.busy
+                                    || lib.snapshot.token().is_none()
+                                    || lib.records.is_empty(),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.opponent_archive_picker(true, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("opposition-archive-import")
+                            .small()
+                            .outline()
+                            .label(self.t("Review import…", "Xem trước nhập…"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.opponent_archive_picker(false, window, cx)
+                            })),
+                    ),
+            );
             panel = panel.child(self.opponent_comparison_controls(v, cx));
         }
         for (i, r) in lib.records.iter().enumerate() {
