@@ -1,16 +1,18 @@
 //! Source/club-scoped tactical geometry, never a decoded tactic or an edited save.
-use super::Workspace;
+use super::{ArtifactArchiveAction, ArtifactArchiveState, Workspace};
 use managerhub_domain::{squad::Formation, tactical::Scenario};
 use managerhub_save_session::{ArtifactKind, SavedTacticalScenarios, SessionError};
 use std::path::Path;
 
 pub(crate) struct TacticalLibraryView {
     pub(crate) id: String,
+    pub(crate) archive: ArtifactArchiveState,
     pub(crate) saved: Option<SavedTacticalScenarios>,
     pub(crate) restored: bool,
 }
 pub(crate) enum TacticalLibraryAction {
     Read,
+    Archive(ArtifactArchiveAction),
     Save {
         scenarios: Box<[Scenario; 2]>,
         expected: Option<String>,
@@ -32,8 +34,15 @@ impl Workspace {
     ) -> Result<TacticalLibraryView, SessionError> {
         let mut saved = self.session.read_saved_tactical_scenarios(id, root)?;
         let mut restored = false;
+        let mut archive = ArtifactArchiveState::default();
         match action {
             TacticalLibraryAction::Read => {}
+            TacticalLibraryAction::Archive(action) => {
+                archive =
+                    self.artifact_archive_at(id, ArtifactKind::TacticalScenarios, root, action)?;
+                saved = self.session.read_saved_tactical_scenarios(id, root)?;
+            }
+
             TacticalLibraryAction::Save {
                 scenarios,
                 expected,
@@ -63,8 +72,12 @@ impl Workspace {
                 if saved.as_ref().is_none_or(|r| r.raw != expected) {
                     return Err(SessionError::StorageConflict);
                 }
-                self.session
-                    .forget_artifact(id, ArtifactKind::TacticalScenarios, root)?;
+                self.session.forget_reviewed_artifact(
+                    id,
+                    ArtifactKind::TacticalScenarios,
+                    root,
+                    &expected,
+                )?;
                 saved = None;
             }
         };
@@ -72,6 +85,7 @@ impl Workspace {
             id: id.into(),
             saved,
             restored,
+            archive,
         })
     }
 }

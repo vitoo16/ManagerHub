@@ -21,8 +21,9 @@ mod portable_json;
 pub mod preferences;
 pub mod recovery_inventory;
 pub use artifacts::{
-    ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind, SavedScoutShortlist,
-    SavedSquadPlans, SavedTacticalScenarios, SquadPlanInput,
+    ArtifactArchiveContent, ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind,
+    ReviewedArtifactArchive, SavedScoutShortlist, SavedSquadPlans, SavedTacticalScenarios,
+    SquadPlanInput,
 };
 mod matchday;
 mod staff_briefing;

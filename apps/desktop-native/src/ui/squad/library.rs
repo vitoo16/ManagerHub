@@ -19,6 +19,7 @@ impl SquadControls {
             self.accept_plans(record.plans.clone());
         }
         self.library = Some(view.saved);
+        self.archive = view.archive;
         self.confirm_forget = false;
         view.restored
     }
@@ -41,6 +42,15 @@ impl AppView {
         let Some(saved) = controls.library.as_ref() else {
             return panel;
         };
+        panel = panel.child(self.artifact_archive_panel(
+            managerhub_save_session::ArtifactKind::SquadPlans,
+            saved.is_some(),
+            &controls.archive,
+            cx,
+        ));
+        if controls.archive.review.is_some() {
+            return panel;
+        }
         let expected = saved.as_ref().map(|r| r.raw.clone());
         panel = panel
             .child(if let Some(record) = saved {

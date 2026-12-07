@@ -27,6 +27,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod artifact_archive;
 mod club_planning;
 mod development;
 mod file_dialog;
@@ -520,7 +521,7 @@ impl AppView {
         }
         self.planning = None;
         self.matchday = None;
-        self.scout.visible = false;
+        self.scout.hide();
         self.mass = None;
         self.draft_page = None;
         self.clear_inspection();
@@ -817,7 +818,7 @@ impl AppView {
             Ok(Response::Page(page)) => {
                 self.planning = None;
                 self.matchday = None;
-                self.scout.visible = false;
+                self.scout.hide();
                 self.mass = None;
                 self.draft_page = None;
                 self.squad = None;
@@ -871,7 +872,7 @@ impl AppView {
             Ok(Response::DraftPage(page)) => {
                 self.planning = None;
                 self.matchday = None;
-                self.scout.visible = false;
+                self.scout.hide();
                 self.mass = None;
                 self.squad = None;
                 self.clear_inspection();

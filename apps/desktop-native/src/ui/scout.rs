@@ -42,6 +42,7 @@ pub(super) struct ScoutView {
     career: bool,
     library: Option<Option<SavedScoutShortlist>>,
     confirm_forget: bool,
+    archive: crate::workspace::ArtifactArchiveState,
 }
 impl Default for ScoutView {
     fn default() -> Self {
@@ -61,10 +62,35 @@ impl Default for ScoutView {
             career: false,
             library: None,
             confirm_forget: false,
+            archive: Default::default(),
         }
     }
 }
 impl ScoutView {
+    pub(super) fn artifact_state(
+        &self,
+    ) -> Option<(Option<&str>, &crate::workspace::ArtifactArchiveState)> {
+        if !self.visible {
+            return None;
+        }
+        Some((
+            self.library.as_ref()?.as_ref().map(|r| r.raw.as_str()),
+            &self.archive,
+        ))
+    }
+    pub(super) fn artifact_state_mut(
+        &mut self,
+    ) -> Option<&mut crate::workspace::ArtifactArchiveState> {
+        if !self.visible {
+            return None;
+        }
+        self.library.as_ref().map(|_| &mut self.archive)
+    }
+    pub(super) fn hide(&mut self) {
+        self.visible = false;
+        self.archive = Default::default();
+    }
+
     pub(super) fn at_limit(&self) -> bool {
         self.ids.len() >= MAX_SHORTLIST
     }
@@ -72,6 +98,7 @@ impl ScoutView {
         self.shortlist = None;
         self.result = None;
         self.library = None;
+        self.archive = Default::default();
         self.confirm_forget = false;
         self.page = 0;
         self.visible = false;

@@ -1,5 +1,5 @@
 //! Small, explicitly saved user artifacts. No save/cache bytes or arbitrary paths.
-use super::{SelectionSession, SessionError};
+use super::{SelectionSession, SessionError, portable_json::StrictValue};
 use managerhub_domain::{calendar::calendar_day, squad::Plan, tactical::Scenario};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -12,7 +12,7 @@ use tempfile::NamedTempFile;
 
 pub(super) const MAX_RECORD_BYTES: usize = 12_000;
 const MAX_RECORDS: usize = 2048;
-const MAX_ARCHIVE_BYTES: usize = 30_000;
+const ARTIFACT_LOCK: &str = "artifact.lock";
 const ARCHIVE_SCHEMA: &str = "managerhub.user-artifact-archive.v1";
 
 #[derive(Deserialize, Serialize)]
@@ -42,12 +42,14 @@ pub(super) fn encode_archive(kind: ArtifactKind, raw: String) -> Result<String, 
 }
 
 pub(super) fn decode_archive(kind: ArtifactKind, text: &str) -> Result<Archive, SessionError> {
-    if text.is_empty() || text.len() > MAX_ARCHIVE_BYTES {
+    if text.is_empty() || text.len() > kind.archive_maximum() {
         return Err(SessionError::InvalidQuery);
     }
     let archive: Archive = serde_json::from_str(text).map_err(|_| SessionError::InvalidQuery)?;
     if archive.schema != ARCHIVE_SCHEMA
         || archive.kind != kind
+        || archive.raw.is_empty()
+        || archive.raw.len() > kind.maximum()
         || archive.sha256 != format!("{:x}", Sha256::digest(archive.raw.as_bytes()))
     {
         return Err(SessionError::InvalidQuery);
@@ -72,6 +74,56 @@ pub struct ArtifactArchiveReview {
     pub status: ArtifactArchiveStatus,
 }
 
+/// Typed preview of an already validated artifact; not a working scenario.
+#[derive(Debug)]
+pub enum ArtifactArchiveContent {
+    Squad(Box<SavedSquadPlans>),
+    Tactical(Box<SavedTacticalScenarios>),
+    Scout(SavedScoutShortlist),
+}
+
+impl ArtifactArchiveContent {
+    pub fn saved_at(&self) -> &str {
+        match self {
+            Self::Squad(value) => &value.saved_at,
+            Self::Tactical(value) => &value.saved_at,
+            Self::Scout(value) => &value.saved_at,
+        }
+    }
+    fn raw(&self) -> &str {
+        match self {
+            Self::Squad(value) => &value.raw,
+            Self::Tactical(value) => &value.raw,
+            Self::Scout(value) => &value.raw,
+        }
+    }
+}
+
+/// Frozen local review, only constructible by the authoritative session.
+#[derive(Debug)]
+pub struct ReviewedArtifactArchive {
+    id: String,
+    kind: ArtifactKind,
+    path: PathBuf,
+    status: ArtifactArchiveStatus,
+    sha256: String,
+    content: ArtifactArchiveContent,
+}
+impl ReviewedArtifactArchive {
+    pub fn kind(&self) -> ArtifactKind {
+        self.kind
+    }
+    pub fn status(&self) -> ArtifactArchiveStatus {
+        self.status
+    }
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+    pub fn content(&self) -> &ArtifactArchiveContent {
+        &self.content
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtifactKind {
@@ -87,6 +139,10 @@ impl ArtifactKind {
             Self::TacticalScenarios => "tactical",
             Self::ScoutShortlist => "scout",
         }
+    }
+
+    fn archive_maximum(self) -> usize {
+        self.maximum() * 2 + 512
     }
 
     fn maximum(self) -> usize {
@@ -442,6 +498,8 @@ impl SelectionSession {
         if raw.is_empty() || raw.len() > kind.maximum() {
             return Err(SessionError::InvalidQuery);
         }
+        // Reject duplicate keys recursively before maps can collapse them.
+        let _: StrictValue = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
         let invalid = |_| SessionError::InvalidQuery;
         let record = match kind {
             ArtifactKind::SquadPlans => {
@@ -497,6 +555,19 @@ impl SelectionSession {
         raw: &str,
         import_only: bool,
     ) -> Result<(), SessionError> {
+        self.active(id)?;
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
+        self.write_artifact_locked(id, kind, root, raw, import_only)
+    }
+
+    fn write_artifact_locked(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        raw: &str,
+        import_only: bool,
+    ) -> Result<(), SessionError> {
         let (digest, path) = self.artifact_binding(id, kind, root)?;
         let canonical = self.validated_artifact(id, kind, &digest, raw)?;
         if !import_only {
@@ -524,7 +595,7 @@ impl SelectionSession {
         }))
     }
 
-    /// Reuse the v1 envelope and compare the reviewed record under the host session lock.
+    /// Reuse the v1 envelope and compare the reviewed record under the shared catalogue lock.
     pub fn save_squad_plans(
         &self,
         id: &str,
@@ -532,13 +603,15 @@ impl SelectionSession {
         input: SquadPlanInput,
         expected: Option<&str>,
     ) -> Result<SavedSquadPlans, SessionError> {
+        self.active(id)?;
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
         let current = self.read_saved_squad_plans(id, root)?;
         if current.as_ref().map(|record| record.raw.as_str()) != expected {
             return Err(SessionError::StorageConflict);
         }
         let (digest, _) = self.artifact_binding(id, ArtifactKind::SquadPlans, root)?;
         let raw = squad_record_json(&digest, input)?;
-        self.write_artifact(id, ArtifactKind::SquadPlans, root, &raw, expected.is_none())?;
+        self.write_artifact_locked(id, ArtifactKind::SquadPlans, root, &raw, expected.is_none())?;
         self.read_saved_squad_plans(id, root)?
             .ok_or(SessionError::Io)
     }
@@ -568,6 +641,8 @@ impl SelectionSession {
         saved_at: String,
         expected: Option<&str>,
     ) -> Result<SavedTacticalScenarios, SessionError> {
+        self.active(id)?;
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
         let current = self.read_saved_tactical_scenarios(id, root)?;
         if current.as_ref().map(|record| record.raw.as_str()) != expected {
             return Err(SessionError::StorageConflict);
@@ -581,7 +656,7 @@ impl SelectionSession {
             scenarios: Pair { a, b },
         })
         .map_err(|_| SessionError::InvalidQuery)?;
-        self.write_artifact(
+        self.write_artifact_locked(
             id,
             ArtifactKind::TacticalScenarios,
             root,
@@ -616,13 +691,15 @@ impl SelectionSession {
         saved_at: String,
         expected: Option<&str>,
     ) -> Result<SavedScoutShortlist, SessionError> {
+        self.active(id)?;
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
         let current = self.read_saved_scout_shortlist(id, root)?;
         if current.as_ref().map(|r| r.raw.as_str()) != expected {
             return Err(SessionError::StorageConflict);
         }
         let (digest, _) = self.artifact_binding(id, ArtifactKind::ScoutShortlist, root)?;
         let raw = scout_record_json(&digest, player_ids, saved_at)?;
-        self.write_artifact(
+        self.write_artifact_locked(
             id,
             ArtifactKind::ScoutShortlist,
             root,
@@ -632,6 +709,106 @@ impl SelectionSession {
         self.read_saved_scout_shortlist(id, root)?
             .ok_or(SessionError::Io)
     }
+    /// Export a previously read record. A stale review does not export changed data.
+    pub fn export_artifact_archive(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        expected: &str,
+    ) -> Result<String, SessionError> {
+        let raw = self
+            .read_artifact(id, kind, root)?
+            .filter(|raw| raw == expected)
+            .ok_or(SessionError::StorageConflict)?;
+        encode_archive(kind, raw)
+    }
+
+    /// Review a bounded file. Keep the destination state and validated content
+    /// frozen; a file replaced after review is never reread by confirmation.
+    pub fn review_artifact_file(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        expected: Option<&str>,
+        file: &Path,
+    ) -> Result<ReviewedArtifactArchive, SessionError> {
+        let (digest, path) = self.artifact_binding(id, kind, root)?;
+        let previous = self.read_artifact(id, kind, root)?;
+        if previous.as_deref() != expected {
+            return Err(SessionError::StorageConflict);
+        }
+        let encoded = crate::read_bounded_json_path(file, kind.archive_maximum())?;
+        let archive = decode_archive(kind, &encoded)?;
+        let raw = self.validated_artifact(id, kind, &digest, &archive.raw)?;
+        let status = match previous {
+            Some(previous) if previous == raw => ArtifactArchiveStatus::Identical,
+            Some(_) => ArtifactArchiveStatus::Conflict,
+            None => ArtifactArchiveStatus::Available,
+        };
+        let content = match kind {
+            ArtifactKind::SquadPlans => {
+                let record: SquadRecord =
+                    serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+                ArtifactArchiveContent::Squad(Box::new(SavedSquadPlans {
+                    raw,
+                    plans: [record.plans.a, record.plans.b],
+                    active: record.active,
+                    saved_at: record.saved_at,
+                }))
+            }
+            ArtifactKind::TacticalScenarios => {
+                let record: TacticalRecord =
+                    serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+                ArtifactArchiveContent::Tactical(Box::new(SavedTacticalScenarios {
+                    raw,
+                    scenarios: [record.scenarios.a, record.scenarios.b],
+                    saved_at: record.saved_at,
+                }))
+            }
+            ArtifactKind::ScoutShortlist => {
+                let record: ScoutRecord =
+                    serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+                ArtifactArchiveContent::Scout(SavedScoutShortlist {
+                    raw,
+                    player_ids: record.player_ids,
+                    saved_at: record.saved_at,
+                })
+            }
+        };
+        Ok(ReviewedArtifactArchive {
+            id: id.into(),
+            kind,
+            path,
+            status,
+            sha256: archive.sha256,
+            content,
+        })
+    }
+
+    pub fn confirm_artifact_file(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        review: ReviewedArtifactArchive,
+    ) -> Result<(), SessionError> {
+        let (digest, path) = self.artifact_binding(id, kind, root)?;
+        if review.id != id || review.kind != kind || review.path != path {
+            return Err(SessionError::StaleSelection);
+        }
+        if review.status != ArtifactArchiveStatus::Available {
+            return Err(SessionError::StorageConflict);
+        }
+        let raw = self.validated_artifact(id, kind, &digest, review.content.raw())?;
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
+        if self.read_artifact(id, kind, root)?.is_some() {
+            return Err(SessionError::StorageConflict);
+        }
+        persist_record(root, &path, &raw, true)
+    }
+
     /// A portable backup is one existing user-owned record. Review is read-only;
     /// confirmation must bind the exact reviewed bytes and can only create a missing record.
     pub fn review_artifact_archive(
@@ -649,6 +826,9 @@ impl SelectionSession {
         }
         let (digest, path) = self.artifact_binding(id, kind, root)?;
         let canonical = self.validated_artifact(id, kind, &digest, &archive.raw)?;
+        let _lock = expected_sha256
+            .map(|_| lock_catalogue(root, ARTIFACT_LOCK))
+            .transpose()?;
         let previous = self.read_artifact(id, kind, root)?;
         let status = match previous {
             Some(previous) if previous == canonical => ArtifactArchiveStatus::Identical,
@@ -667,6 +847,36 @@ impl SelectionSession {
     }
 
     pub fn forget_artifact(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+    ) -> Result<(), SessionError> {
+        self.artifact_binding(id, kind, root)?;
+        if !safe_root(root, false)? {
+            return Ok(());
+        }
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
+        self.forget_artifact_locked(id, kind, root)
+    }
+
+    /// Native delete is bound to the reviewed record and serialized with writes.
+    pub fn forget_reviewed_artifact(
+        &self,
+        id: &str,
+        kind: ArtifactKind,
+        root: &Path,
+        expected: &str,
+    ) -> Result<(), SessionError> {
+        self.active(id)?;
+        let _lock = lock_catalogue(root, ARTIFACT_LOCK)?;
+        if self.read_artifact(id, kind, root)?.as_deref() != Some(expected) {
+            return Err(SessionError::StorageConflict);
+        }
+        self.forget_artifact_locked(id, kind, root)
+    }
+
+    fn forget_artifact_locked(
         &self,
         id: &str,
         kind: ArtifactKind,

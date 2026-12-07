@@ -113,7 +113,7 @@ impl AppView {
         }
         self.clear_inspection();
         self.squad = None;
-        self.scout.visible = false;
+        self.scout.hide();
         self.planning = None;
         self.matchday = None;
         self.draft_page = None;

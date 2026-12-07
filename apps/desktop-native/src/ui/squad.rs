@@ -16,7 +16,7 @@ use managerhub_save_session::{
 };
 mod library;
 pub(super) mod rotation;
-mod tactics;
+pub(super) mod tactics;
 use crate::squad_rotation::{RotationControls, RotationEdit};
 use rotation::RotationActions;
 
@@ -33,6 +33,7 @@ pub(super) struct SquadControls {
     exclusions_page: usize,
     library: Option<Option<SavedSquadPlans>>,
     confirm_forget: bool,
+    archive: crate::workspace::ArtifactArchiveState,
     tactical: Option<tactics::TacticalView>,
     tactical_visible: bool,
     rotation: RotationControls,
@@ -60,6 +61,7 @@ impl SquadControls {
             exclusions_page: 0,
             library: None,
             confirm_forget: false,
+            archive: Default::default(),
             tactical: None,
             tactical_visible: false,
             rotation: Default::default(),
@@ -82,11 +84,44 @@ impl SquadControls {
     pub(super) fn invalidate_tactical(&mut self) {
         self.tactical_visible = false;
         if let Some(view) = &mut self.tactical {
+            view.clear_archive();
             view.invalidate();
         }
     }
+    pub(super) fn artifact_state(
+        &self,
+        kind: managerhub_save_session::ArtifactKind,
+    ) -> Option<(Option<&str>, &crate::workspace::ArtifactArchiveState)> {
+        use managerhub_save_session::ArtifactKind::*;
+        match kind {
+            SquadPlans if !self.tactical_visible => Some((
+                self.library.as_ref()?.as_ref().map(|r| r.raw.as_str()),
+                &self.archive,
+            )),
+            TacticalScenarios if self.tactical_visible => self.tactical.as_ref()?.artifact_state(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn artifact_state_mut(
+        &mut self,
+        kind: managerhub_save_session::ArtifactKind,
+    ) -> Option<&mut crate::workspace::ArtifactArchiveState> {
+        use managerhub_save_session::ArtifactKind::*;
+        match kind {
+            SquadPlans if !self.tactical_visible => {
+                self.library.as_ref().map(|_| &mut self.archive)
+            }
+            TacticalScenarios if self.tactical_visible => {
+                self.tactical.as_mut()?.artifact_state_mut()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn clear_library(&mut self) {
         self.library = None;
+        self.archive = Default::default();
         self.confirm_forget = false;
     }
     pub(super) fn has_constraints(&self) -> bool {
@@ -156,7 +191,7 @@ impl SquadControls {
 fn player_uid(player: &str) -> &str {
     player.split_once(':').map_or(player, |(_, uid)| uid)
 }
-fn formation_name(formation: Formation) -> &'static str {
+pub(super) fn formation_name(formation: Formation) -> &'static str {
     match formation {
         Formation::FourThreeThree => "4-3-3",
         Formation::FourTwoThreeOne => "4-2-3-1",

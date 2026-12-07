@@ -6,6 +6,7 @@ impl ScoutView {
             self.receive(restored);
         }
         self.library = Some(view.saved);
+        self.archive = view.archive;
         self.confirm_forget = false;
     }
 }
@@ -50,6 +51,15 @@ impl AppView {
         let Some(saved) = view.library.as_ref() else {
             return panel;
         };
+        panel = panel.child(self.artifact_archive_panel(
+            managerhub_save_session::ArtifactKind::ScoutShortlist,
+            saved.is_some(),
+            &view.archive,
+            cx,
+        ));
+        if view.archive.review.is_some() {
+            return panel;
+        }
         panel = panel
             .child(div().text_sm().child(saved.as_ref().map_or_else(
                 || {

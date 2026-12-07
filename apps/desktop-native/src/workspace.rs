@@ -1,4 +1,6 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
+mod artifact_archive;
+pub(crate) use artifact_archive::{ArtifactArchiveAction, ArtifactArchiveState};
 mod development_library;
 mod historical_library;
 mod inspection_library;
