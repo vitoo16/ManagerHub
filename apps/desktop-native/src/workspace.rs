@@ -115,6 +115,13 @@ pub(crate) enum Request {
         expected: String,
         record_id: String,
     },
+    CompareOpponentTrials {
+        id: String,
+        request: managerhub_save_session::WorkbenchRequest,
+        revision: String,
+        expected: String,
+        record_ids: Vec<String>,
+    },
     ExportReport {
         id: String,
         request: Box<managerhub_save_session::ReportRequest>,
@@ -226,6 +233,7 @@ pub(crate) enum Response {
     },
     Workbench(Box<WorkbenchView>),
     Matchday(Box<SessionMatchday>),
+    OpponentComparison(Box<managerhub_save_session::SavedOpponentTrialComparison>),
     ReportExported {
         rows: usize,
     },
@@ -514,6 +522,22 @@ impl Workspace {
                     &revision,
                     &expected,
                     &record_id,
+                )?,
+            ))),
+            Request::CompareOpponentTrials {
+                id,
+                request,
+                revision,
+                expected,
+                record_ids,
+            } => Ok(Response::OpponentComparison(Box::new(
+                self.session.compare_opponent_trials(
+                    &id,
+                    &request,
+                    &self.artifact_root()?,
+                    &revision,
+                    &expected,
+                    &record_ids,
                 )?,
             ))),
             Request::ExportReport { id, request, path } => {
@@ -2376,6 +2400,18 @@ mod tests {
             },
         )
         .unwrap();
+        let mut second_scenario =
+            managerhub_save_session::OpponentTrialAssumption::from_report(report).unwrap();
+        second_scenario.priority.attribute = "acceleration".into();
+        let second = library(
+            &opposition_request,
+            WorkbenchAction::Save {
+                revision: saved.snapshot.revision().into(),
+                expected: saved.snapshot.token().map(str::to_owned),
+                value: WorkbenchValue::Opposition(second_scenario),
+            },
+        )
+        .unwrap();
         let request = WorkbenchRequest {
             kind: WorkbenchKind::Training,
             active: MatchdayPlanKey::B,
@@ -2396,11 +2432,43 @@ mod tests {
             ),
             Err(SessionError::InvalidQuery)
         ));
+        let Response::OpponentComparison(comparison) = workspace
+            .execute(
+                Request::CompareOpponentTrials {
+                    id: id.clone(),
+                    request: opposition_request.clone(),
+                    revision: second.snapshot.revision().into(),
+                    expected: second.snapshot.token().unwrap().into(),
+                    record_ids: vec![
+                        saved.records[0].id.clone(),
+                        second
+                            .records
+                            .iter()
+                            .find(|r| r.id != saved.records[0].id)
+                            .unwrap()
+                            .id
+                            .clone(),
+                    ],
+                },
+                &cancel,
+            )
+            .unwrap()
+        else {
+            panic!("comparison expected")
+        };
+        assert_eq!(comparison.id(), id);
+        assert_eq!(comparison.baseline.active, MatchdayPlanKey::B);
+        assert_eq!(comparison.trials.len(), 2);
+        assert_eq!(comparison.trials[0].scenario.priority.attribute, "pace");
+        assert_eq!(
+            comparison.trials[1].scenario.priority.attribute,
+            "acceleration"
+        );
         let restore_request = Request::RestoreOpponentTrial {
             id: id.clone(),
             request: opposition_request,
-            revision: saved.snapshot.revision().into(),
-            expected: saved.snapshot.token().unwrap().into(),
+            revision: second.snapshot.revision().into(),
+            expected: second.snapshot.token().unwrap().into(),
             record_id: saved.records[0].id.clone(),
         };
         let Response::Matchday(restored) = workspace.execute(restore_request, &cancel).unwrap()

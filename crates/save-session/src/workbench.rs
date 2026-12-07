@@ -1,6 +1,7 @@
 //! Source/plan/revision-bound local manager assumptions, never decoded match facts.
 use super::{
-    DraftEntity, MatchdayData, MatchdayPlanKey, MatchdayRequest, OpponentTrialReport, ReadMode,
+    DraftEntity, MAX_COMPARED_OPPONENT_TRIALS, MatchdayData, MatchdayPlanKey, MatchdayRequest,
+    OpponentMatchupReport, OpponentTrialEvaluation, OpponentTrialReport, ReadMode,
     SelectionSession, SessionError, SessionMatchday,
     artifacts::{lock_catalogue, persist_record, read_record, timestamp},
 };
@@ -239,6 +240,28 @@ impl OpponentTrialAssumption {
             active: context.active,
             priority: self.priority.clone(),
         }
+    }
+}
+
+/// Current-revision saved assumptions recomputed together, never persisted as results.
+#[derive(Debug)]
+pub struct ComparedOpponentTrial {
+    pub record_id: String,
+    pub saved_at: String,
+    pub scenario: OpponentTrialAssumption,
+    pub evaluation: OpponentTrialEvaluation,
+}
+
+#[derive(Debug)]
+pub struct SavedOpponentTrialComparison {
+    id: String,
+    pub baseline: OpponentMatchupReport,
+    pub trials: Vec<ComparedOpponentTrial>,
+}
+
+impl SavedOpponentTrialComparison {
+    pub fn id(&self) -> &str {
+        &self.id
     }
 }
 
@@ -668,22 +691,126 @@ impl SelectionSession {
         expected_token: &str,
         saved_id: &str,
     ) -> Result<SessionMatchday, SessionError> {
-        if request.kind != WorkbenchKind::Opposition || !record_id(saved_id) {
+        let mut records = self.reviewed_opponent_trials(
+            id,
+            request,
+            root,
+            expected_revision,
+            expected_token,
+            &[saved_id.to_owned()],
+        )?;
+        let (_, _, scenario) = records.pop().ok_or(SessionError::InvalidQuery)?;
+        self.evaluate_saved_opposition(id, request, &scenario)
+    }
+
+    fn reviewed_opponent_trials(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        expected_revision: &str,
+        expected_token: &str,
+        saved_ids: &[String],
+    ) -> Result<Vec<(String, String, OpponentTrialAssumption)>, SessionError> {
+        if request.kind != WorkbenchKind::Opposition
+            || !(1..=MAX_COMPARED_OPPONENT_TRIALS).contains(&saved_ids.len())
+            || saved_ids.iter().any(|id| !record_id(id))
+            || saved_ids.iter().collect::<BTreeSet<_>>().len() != saved_ids.len()
+        {
             return Err(SessionError::InvalidQuery);
         }
         let snapshot = self.read_workbench(id, request, root)?;
         if snapshot.revision() != expected_revision || snapshot.token() != Some(expected_token) {
             return Err(SessionError::StorageConflict);
         }
-        let record = snapshot
-            .records()?
-            .into_iter()
-            .find(|r| r.id == saved_id && r.current)
-            .ok_or(SessionError::InvalidQuery)?;
-        let WorkbenchValue::Opposition(scenario) = record.value else {
+        let records = snapshot.records()?;
+        saved_ids
+            .iter()
+            .map(|id| {
+                let record = records
+                    .iter()
+                    .find(|r| r.id == *id && r.current)
+                    .ok_or(SessionError::InvalidQuery)?;
+                let WorkbenchValue::Opposition(scenario) = &record.value else {
+                    return Err(SessionError::InvalidQuery);
+                };
+                Ok((record.id.clone(), record.saved_at.clone(), scenario.clone()))
+            })
+            .collect()
+    }
+
+    /// Compare two or three exact current records against a common hypothetical
+    /// opponent XI and own baseline. Recompute them together, with no writes.
+    pub fn compare_opponent_trials(
+        &self,
+        id: &str,
+        request: &WorkbenchRequest,
+        root: &Path,
+        expected_revision: &str,
+        expected_token: &str,
+        saved_ids: &[String],
+    ) -> Result<SavedOpponentTrialComparison, SessionError> {
+        if saved_ids.len() < 2 {
             return Err(SessionError::InvalidQuery);
-        };
-        self.evaluate_saved_opposition(id, request, &scenario)
+        }
+        let records = self.reviewed_opponent_trials(
+            id,
+            request,
+            root,
+            expected_revision,
+            expected_token,
+            saved_ids,
+        )?;
+        let first = &records[0].2;
+        if records.iter().any(|(_, _, scenario)| {
+            scenario.opponent_uid != first.opponent_uid
+                || scenario.formation != first.formation
+                || scenario.model != first.model
+        }) {
+            return Err(SessionError::InvalidQuery);
+        }
+        let active = self.active(id)?;
+        let club = active
+            .selection
+            .context
+            .managed_club
+            .as_ref()
+            .ok_or(SessionError::InvalidQuery)?
+            .uid;
+        let priorities: Vec<_> = records
+            .iter()
+            .map(|(_, _, scenario)| scenario.priority.clone())
+            .collect();
+        let (baseline, results) = active.evaluate_opponent_trials(
+            club,
+            first.opponent_uid,
+            first.formation,
+            &request.plan,
+            request.active,
+            &priorities,
+        )?;
+        if baseline.opposition.club.full_name != first.opponent_name
+            || results.len() != records.len()
+        {
+            return Err(SessionError::InvalidQuery);
+        }
+        let trials = records
+            .into_iter()
+            .zip(results)
+            .map(|((record_id, saved_at, scenario), evaluation)| {
+                Ok(ComparedOpponentTrial {
+                    record_id,
+                    saved_at,
+                    scenario,
+                    evaluation: evaluation.ok_or(SessionError::InvalidQuery)?,
+                })
+            })
+            .collect::<Result<_, SessionError>>()?;
+        Ok(SavedOpponentTrialComparison {
+            id: id.into(),
+            baseline,
+            trials,
+        })
     }
 
     pub fn change_workbench(
