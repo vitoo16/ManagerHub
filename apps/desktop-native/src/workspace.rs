@@ -2024,6 +2024,124 @@ mod tests {
     }
 
     #[test]
+    fn native_browser_workbench_archives_review_and_copy_without_touching_originals() {
+        use managerhub_save_session::{WorkbenchKind, WorkbenchRequest};
+        use std::{fs, process::Command};
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            Command::new("node")
+                .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+                .arg("tests/native/generate-workbench-legacy-fixtures.mjs")
+                .arg(dir.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let cases: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.path().join("legacy.json")).unwrap()).unwrap();
+        let case = &cases[0];
+        let path = dir
+            .path()
+            .join(case["file"].as_str().unwrap())
+            .canonicalize()
+            .unwrap();
+        let original = fs::read(&path).unwrap();
+        let root = dir.path().join("private").join("artifacts");
+        let cancel = AtomicBool::new(false);
+        let mut workspace = Workspace {
+            artifact_root: Some(root.clone()),
+            ..Default::default()
+        };
+        let opened = selection(
+            workspace
+                .execute(Request::Open(path.clone()), &cancel)
+                .unwrap(),
+        );
+        let managed = selection(
+            workspace
+                .execute(
+                    Request::ManagedClub {
+                        id: opened.id,
+                        uid: Some(case["club"].as_i64().unwrap() as i32),
+                    },
+                    &cancel,
+                )
+                .unwrap(),
+        );
+        let id = managed.id;
+        for (kind, item) in case["archives"].as_object().unwrap() {
+            let request: WorkbenchRequest = serde_json::from_value(serde_json::json!({
+                "kind":kind,"active":case["active"],"plan":case["plan"],
+            }))
+            .unwrap();
+            let archive_path = dir.path().join(format!("browser-{kind}.json"));
+            let archive = item["archive"].as_str().unwrap();
+            fs::write(&archive_path, archive).unwrap();
+            let mut library = |action| {
+                let Response::Workbench(view) = workspace
+                    .execute(
+                        Request::Workbench {
+                            id: id.clone(),
+                            request: request.clone(),
+                            action,
+                        },
+                        &cancel,
+                    )
+                    .unwrap()
+                else {
+                    panic!("workbench expected")
+                };
+                view
+            };
+            let empty = library(WorkbenchAction::Read);
+            assert!(empty.records.is_empty());
+            let preview = || WorkbenchAction::ReviewArchive {
+                revision: empty.snapshot.revision().into(),
+                expected: None,
+                path: archive_path.clone(),
+            };
+            let reviewed = library(preview());
+            assert_eq!(reviewed.snapshot.token(), None);
+            let review = reviewed.archive_review.unwrap();
+            assert_eq!(review.legacy_skipped(), Some(1));
+            assert_eq!(review.added().len(), 1);
+            drop(review);
+            assert!(library(WorkbenchAction::Read).records.is_empty());
+            let review = library(preview()).archive_review.unwrap();
+            let restored = library(WorkbenchAction::ConfirmArchive(review));
+            assert!(restored.imported && restored.archive_review.is_none());
+            assert_eq!(restored.records.len(), 1);
+            assert_eq!(
+                restored.records[0].id,
+                item["record"]["id"].as_str().unwrap()
+            );
+            assert_eq!(
+                restored.records[0].value.clone().into_json().unwrap(),
+                item["record"]["value"]
+            );
+            assert!(restored.records[0].current);
+            if request.kind == WorkbenchKind::Review {
+                let summary = restored.summary.as_ref().unwrap();
+                assert_eq!(summary.scored, 1);
+                assert_eq!(summary.wins, 1);
+            }
+            let duplicate = library(WorkbenchAction::ReviewArchive {
+                revision: restored.snapshot.revision().into(),
+                expected: restored.snapshot.token().map(str::to_owned),
+                path: archive_path.clone(),
+            })
+            .archive_review
+            .unwrap();
+            assert_eq!(duplicate.legacy_skipped(), Some(1));
+            assert_eq!(duplicate.duplicates(), 1);
+            assert!(duplicate.added().is_empty());
+            assert_eq!(fs::read_to_string(&archive_path).unwrap(), archive);
+        }
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(!workspace.session.has_pending_drafts());
+    }
+
+    #[test]
     fn native_matchday_and_typed_workbench_preserve_original_and_scope() {
         use managerhub_domain::{club_strategy::ContinuityCriteria, matchday::Strategy};
         use managerhub_save_session::{
