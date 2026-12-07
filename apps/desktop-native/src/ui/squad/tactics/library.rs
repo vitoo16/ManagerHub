@@ -17,6 +17,7 @@ impl SquadControls {
             view.invalidate();
         }
         view.library = Some(library.saved);
+        view.archive = library.archive;
         view.confirm_forget = false;
         restored
     }
@@ -65,6 +66,15 @@ impl AppView {
         let Some(record) = view.library.as_ref() else {
             return panel;
         };
+        panel = panel.child(self.artifact_archive_panel(
+            managerhub_save_session::ArtifactKind::TacticalScenarios,
+            record.is_some(),
+            &view.archive,
+            cx,
+        ));
+        if view.archive.review.is_some() {
+            return panel;
+        }
         let saved = record.as_ref();
         let matches = saved.is_some_and(|r| {
             r.scenarios.each_ref().map(|s| s.formation)

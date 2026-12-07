@@ -1,5 +1,5 @@
 //! Career-bound shortlist contains only canonical IDs, not duplicated player data.
-use super::Workspace;
+use super::{ArtifactArchiveAction, ArtifactArchiveState, Workspace};
 use managerhub_save_session::{
     ArtifactKind, SavedScoutShortlist, ScoutRequest, SessionError, SessionScout,
 };
@@ -7,11 +7,13 @@ use std::path::Path;
 
 pub(crate) struct ScoutLibraryView {
     pub(crate) id: String,
+    pub(crate) archive: ArtifactArchiveState,
     pub(crate) saved: Option<SavedScoutShortlist>,
     pub(crate) restored: Option<Box<SessionScout>>,
 }
 pub(crate) enum ScoutLibraryAction {
     Read,
+    Archive(ArtifactArchiveAction),
     Save {
         ids: Vec<String>,
         expected: Option<String>,
@@ -32,8 +34,15 @@ impl Workspace {
     ) -> Result<ScoutLibraryView, SessionError> {
         let mut saved = self.session.read_saved_scout_shortlist(id, root)?;
         let mut restored = None;
+        let mut archive = ArtifactArchiveState::default();
         match action {
             ScoutLibraryAction::Read => {}
+            ScoutLibraryAction::Archive(action) => {
+                archive =
+                    self.artifact_archive_at(id, ArtifactKind::ScoutShortlist, root, action)?;
+                saved = self.session.read_saved_scout_shortlist(id, root)?;
+            }
+
             ScoutLibraryAction::Save { ids, expected } => {
                 saved = Some(self.session.save_scout_shortlist(
                     id,
@@ -59,8 +68,12 @@ impl Workspace {
                 if saved.as_ref().is_none_or(|r| r.raw != expected) {
                     return Err(SessionError::StorageConflict);
                 }
-                self.session
-                    .forget_artifact(id, ArtifactKind::ScoutShortlist, root)?;
+                self.session.forget_reviewed_artifact(
+                    id,
+                    ArtifactKind::ScoutShortlist,
+                    root,
+                    &expected,
+                )?;
                 saved = None;
             }
         }
@@ -68,6 +81,7 @@ impl Workspace {
             id: id.into(),
             saved,
             restored,
+            archive,
         })
     }
 }

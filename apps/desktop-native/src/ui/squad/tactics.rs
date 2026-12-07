@@ -46,8 +46,26 @@ pub(super) struct TacticalView {
     pieces: Option<Box<SessionSetPiece>>,
     library: Option<Option<SavedTacticalScenarios>>,
     confirm_forget: bool,
+    archive: crate::workspace::ArtifactArchiveState,
 }
 impl TacticalView {
+    pub(super) fn artifact_state(
+        &self,
+    ) -> Option<(Option<&str>, &crate::workspace::ArtifactArchiveState)> {
+        Some((
+            self.library.as_ref()?.as_ref().map(|r| r.raw.as_str()),
+            &self.archive,
+        ))
+    }
+    pub(super) fn artifact_state_mut(
+        &mut self,
+    ) -> Option<&mut crate::workspace::ArtifactArchiveState> {
+        self.library.as_ref().map(|_| &mut self.archive)
+    }
+    pub(super) fn clear_archive(&mut self) {
+        self.archive = Default::default();
+    }
+
     pub(super) fn scenario(&self, index: usize) -> &Scenario {
         &self.scenarios[index]
     }
@@ -71,6 +89,7 @@ impl TacticalView {
             pieces: None,
             library: None,
             confirm_forget: false,
+            archive: Default::default(),
         };
         view.bind(squad, active);
         view
@@ -107,6 +126,7 @@ impl TacticalView {
         self.active = active;
         self.selected_slot = "gk".into();
         self.library = None;
+        self.archive = Default::default();
         self.confirm_forget = false;
         self.invalidate();
     }
@@ -149,7 +169,7 @@ impl SquadControls {
         }
     }
 }
-fn level_label(level: Level, vi: bool) -> &'static str {
+pub(in crate::ui) fn level_label(level: Level, vi: bool) -> &'static str {
     match (level, vi) {
         (Level::Low, true) => "Thấp",
         (Level::Balanced, true) => "Cân bằng",
@@ -159,7 +179,7 @@ fn level_label(level: Level, vi: bool) -> &'static str {
         (Level::High, false) => "High",
     }
 }
-fn width_label(width: Width, vi: bool) -> &'static str {
+pub(in crate::ui) fn width_label(width: Width, vi: bool) -> &'static str {
     match (width, vi) {
         (Width::Narrow, true) => "Hẹp",
         (Width::Balanced, true) => "Cân bằng",

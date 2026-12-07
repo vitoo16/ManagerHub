@@ -193,7 +193,7 @@ impl AppView {
         self.mass = None;
         self.draft_page = None;
         self.squad = None;
-        self.scout.visible = false;
+        self.scout.hide();
         self.matchday = None;
         self.planning = Some(PlanningView::new(window, cx));
         self.run_planning(0, cx);
