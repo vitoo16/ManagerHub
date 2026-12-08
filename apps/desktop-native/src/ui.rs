@@ -14,9 +14,7 @@ use gpui_kit::{
 };
 use managerhub_domain::drafts::{DraftError, DraftValue};
 use managerhub_fm_save::{EntityIdentity, IdentitySort};
-use managerhub_save_session::preferences::{
-    Glass, Locale, Preferences, Schema, Theme as PreferenceTheme,
-};
+use managerhub_save_session::preferences::{Locale, Preferences, Theme as PreferenceTheme};
 use managerhub_save_session::{
     BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPage, DraftPreview, EntityKind,
     IdentityQuery, ReadMode, Selection, SessionError, SessionSquad,
@@ -27,6 +25,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod appearance_backup;
 mod artifact_archive;
 mod club_planning;
 mod development;
@@ -193,6 +192,8 @@ struct AppView {
     dark: bool,
     preferences: Option<Option<Preferences>>,
     preference_request: bool,
+    appearance_request: bool,
+    appearance: appearance_backup::AppearanceControls,
     recovery: Arc<managerhub_save_session::recovery_inventory::RecoveryInventory>,
     inspection_library: inspection_library::LibraryControls,
     player_library: player_library::PlayerLibraryControls,
@@ -281,6 +282,8 @@ impl AppView {
             dark: true,
             preferences: None,
             preference_request: false,
+            appearance_request: false,
+            appearance: Default::default(),
             recovery: Default::default(),
             inspection_library: Default::default(),
             player_library: player_library::PlayerLibraryControls::new(window, cx),
@@ -323,12 +326,7 @@ impl AppView {
         let Some(expected) = self.preferences else {
             return;
         };
-        let mut value = expected.unwrap_or(Preferences {
-            schema: Schema::V1,
-            theme: PreferenceTheme::Dark,
-            locale: Locale::En,
-            glass: Glass::On,
-        });
+        let mut value = expected.unwrap_or(managerhub_save_session::preferences::DEFAULT);
         if toggle_theme {
             value.theme = if value.theme == PreferenceTheme::Dark {
                 PreferenceTheme::Light
@@ -474,6 +472,7 @@ impl AppView {
             Request::HistoricalLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::AppearanceBackup(_)
         ) {
             self.historical_library.view = None;
         }
@@ -481,7 +480,12 @@ impl AppView {
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
         );
+        self.appearance_request = matches!(&request, Request::AppearanceBackup(_));
+        if self.preference_request {
+            self.appearance.review = None;
+        }
         if !self.preference_request
+            && !self.appearance_request
             && !matches!(
                 &request,
                 Request::Inspections(_) | Request::PlayerLibrary(_) | Request::HistoricalLibrary(_)
@@ -535,7 +539,16 @@ impl AppView {
         self.cancel = None;
         self.cancellable = false;
         let preference_request = std::mem::take(&mut self.preference_request);
+        let appearance_request = std::mem::take(&mut self.appearance_request);
         match result {
+            Err(error) if appearance_request => {
+                self.appearance.review = None;
+                if error == SessionError::StorageConflict {
+                    self.preferences = None;
+                }
+                self.error = Some(self.appearance_error(error));
+            }
+            Ok(Response::AppearanceBackup(result)) => self.accept_appearance(result, cx),
             Err(error) if preference_request => {
                 self.preferences = None;
                 self.error = Some(format!(
@@ -1159,6 +1172,16 @@ impl AppView {
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.change_preferences(false, cx)),
                             ),
+                    )
+                    .child(
+                        Button::new("appearance-backup")
+                            .label(self.t("Appearance", "Giao diện"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.appearance.open = !this.appearance.open;
+                                this.appearance.review = None;
+                                cx.notify();
+                            })),
                     )
                     .when(self.preferences.is_none() && !self.busy, |row| {
                         row.child(
@@ -1853,6 +1876,9 @@ impl Render for AppView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.toolbar(cx))
+            .when(self.appearance.open, |root| {
+                root.child(self.appearance_panel(cx))
+            })
             .child(if let Some(view) = &self.historical_library.view {
                 self.historical_library_panel(view, cx).into_any_element()
             } else if let Some(view) = &self.player_library.view {
