@@ -1,4 +1,5 @@
 use crate::draft_ui::{self, Group, MassMode};
+use crate::profile::{DetailRows, ProfileSection};
 use crate::workspace::{
     Inspection, PAGE_SIZE, Request, Response, Workspace, attribute_tier, display_value,
 };
@@ -19,7 +20,6 @@ use managerhub_save_session::{
     BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPage, DraftPreview, EntityKind,
     IdentityQuery, ReadMode, Selection, SessionError, SessionSquad,
 };
-use serde_json::Value;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -171,11 +171,9 @@ impl TableDelegate for RosterTable {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
-    #[default]
-    Overview,
-    Attributes,
+    Profile(ProfileSection),
     Roles,
     Ability,
     Draft,
@@ -309,7 +307,7 @@ impl AppView {
             details: DetailRows::default(),
             restore_uid: None,
             cancellable: false,
-            section: Section::Overview,
+            section: Section::Profile(ProfileSection::Overview),
             field: None,
             field_offset: 0,
             field_group: None,
@@ -396,7 +394,7 @@ impl AppView {
         self.development = None;
         self.inspection = None;
         self.details = DetailRows::default();
-        self.section = Section::Overview;
+        self.section = Section::Profile(ProfileSection::Overview);
         self.field = None;
         self.field_offset = 0;
         self.field_group = None;
@@ -864,7 +862,7 @@ impl AppView {
             Ok(Response::Inspection(inspection)) => {
                 self.details = DetailRows::from_inspection(&inspection);
                 self.inspection = Some(inspection);
-                self.section = Section::Overview;
+                self.section = Section::Profile(ProfileSection::Overview);
                 self.field = None;
                 self.field_offset = 0;
                 self.field_group = None;
@@ -1586,14 +1584,33 @@ impl AppView {
                     .on_click(cx.listener(|this, _, window, cx| this.open_development(window, cx))),
             );
         }
-        let sections = [
-            (Section::Overview, self.t("Info", "Thông tin")),
-            (Section::Attributes, self.t("Attributes", "Chỉ số")),
+        let mut sections = ProfileSection::ORDER
+            .map(|group| {
+                let label = match group {
+                    ProfileSection::Overview => self.t("Info", "Thông tin"),
+                    ProfileSection::Attributes if self.kind == EntityKind::Staff => {
+                        self.t("Coaching", "Huấn luyện")
+                    }
+                    ProfileSection::Attributes => self.t("Attributes", "Chỉ số"),
+                    ProfileSection::Positions => self.t("Positions", "Vị trí"),
+                    ProfileSection::Contract => self.t("Contract", "Hợp đồng"),
+                    ProfileSection::International => self.t("International", "Đội tuyển"),
+                    ProfileSection::Roster => self.t("Roster counts", "Số nhân sự"),
+                    ProfileSection::Finance => self.t("Finance", "Tài chính"),
+                    ProfileSection::Facilities => self.t("Facilities", "Cơ sở vật chất"),
+                    ProfileSection::Capacity => self.t("Capacity", "Sức chứa"),
+                    ProfileSection::Location => self.t("Location", "Vị trí địa lý"),
+                    ProfileSection::Restricted => self.t("Editor data", "Dữ liệu Editor"),
+                };
+                (Section::Profile(group), label)
+            })
+            .to_vec();
+        sections.extend([
             (Section::Roles, self.t("Roles", "Vai trò")),
             (Section::Ability, self.t("Ability", "Năng lực")),
             (Section::Draft, self.t("Draft", "Bản nháp")),
             (Section::Presets, self.t("Presets", "Thiết lập sẵn")),
-        ];
+        ]);
         panel = panel.child(
             div().flex().flex_wrap().gap_1().children(
                 sections
@@ -1606,8 +1623,8 @@ impl AppView {
                         Section::Presets => inspection.drafts.as_ref().is_some_and(|fields| {
                             matches!(fields.kind, DraftEntity::Player | DraftEntity::Club)
                         }),
-                        Section::Attributes => !self.details.attributes.is_empty(),
-                        _ => true,
+                        Section::Profile(ProfileSection::Overview) => true,
+                        Section::Profile(group) => !self.details.rows(*group).is_empty(),
                     })
                     .map(|(index, (section, label))| {
                         let b = Button::new(("section", index))
@@ -1638,12 +1655,20 @@ impl AppView {
             .flex_col()
             .gap_2();
         match self.section {
-            Section::Overview | Section::Attributes => {
-                let rows = if self.section == Section::Attributes {
-                    &self.details.attributes
-                } else {
-                    &self.details.overview
-                };
+            Section::Profile(group) => {
+                let rows = self.details.rows(group);
+                let vietnamese = matches!(self.language, Language::Vietnamese);
+                if group == ProfileSection::International {
+                    content = content.child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(self.t(
+                                "International career totals; not club-season statistics.",
+                                "Tổng thành tích đội tuyển; không phải thống kê mùa giải CLB.",
+                            )),
+                    );
+                }
                 content = content.children(rows.iter().map(|row| {
                     let color = row.tier.map(|tier| {
                         rgb(if self.dark {
@@ -1653,7 +1678,7 @@ impl AppView {
                         })
                         .into()
                     });
-                    colored_property(row.label.clone(), row.value.clone(), color, cx)
+                    colored_property(row.label(vietnamese), row.value(vietnamese), color, cx)
                 }));
             }
             Section::Roles => {
@@ -1945,109 +1970,12 @@ impl Render for AppView {
     }
 }
 
-fn friendly(key: &str) -> String {
-    let mut result = String::new();
-    for (i, c) in key.chars().enumerate() {
-        if c == '.' || c == '_' {
-            result.push(' ');
-            continue;
-        }
-        if c.is_ascii_uppercase() && i != 0 && !result.ends_with(' ') {
-            result.push(' ');
-        }
-        if i == 0 {
-            result.extend(c.to_uppercase());
-        } else {
-            result.push(c);
-        }
-    }
-    result
-}
 const DARK_TIERS: [u32; 7] = [
     0x8993A0, 0xB2BAC5, 0xC29B6A, 0xD9B34C, 0xF6DC63, 0x55CE8A, 0xFF9D42,
 ];
 const LIGHT_TIERS: [u32; 7] = [
     0x46525e, 0x606a74, 0x805522, 0x79600c, 0x6e5800, 0x17683b, 0xa64406,
 ];
-#[derive(Default)]
-struct DetailRows {
-    name: String,
-    uid: String,
-    overview: Vec<PropertyRow>,
-    attributes: Vec<PropertyRow>,
-}
-struct PropertyRow {
-    label: String,
-    value: String,
-    tier: Option<usize>,
-}
-impl DetailRows {
-    fn from_inspection(inspection: &Inspection) -> Self {
-        let data = serde_json::to_value(&inspection.detail.detail).unwrap_or(Value::Null);
-        let record = &data["record"];
-        let identity = &record["identity"];
-        let mut result = Self {
-            name: identity["name"].as_str().unwrap_or("—").to_owned(),
-            uid: identity["uid"].to_string(),
-            ..Self::default()
-        };
-        if let Some(map) = record.as_object() {
-            for (key, value) in map {
-                if key == "identity" {
-                    continue;
-                }
-                let attribute = matches!(key.as_str(), "attributes" | "positions");
-                let rows = if attribute {
-                    &mut result.attributes
-                } else {
-                    &mut result.overview
-                };
-                collect_rows(key, value, rows, 0);
-            }
-        }
-        result
-    }
-}
-fn collect_rows(key: &str, value: &Value, rows: &mut Vec<PropertyRow>, depth: usize) {
-    if rows.len() >= 256 || depth > 5 {
-        return;
-    }
-    match value {
-        Value::Object(map) => {
-            for (child, value) in map {
-                collect_rows(&format!("{key}.{child}"), value, rows, depth + 1);
-            }
-        }
-        Value::Array(values) => {
-            for (index, value) in values.iter().enumerate() {
-                collect_rows(&format!("{key}.{}", index + 1), value, rows, depth + 1);
-            }
-        }
-        _ => {
-            let rating = key.starts_with("attributes.")
-                || key.starts_with("positions.")
-                || key.starts_with("private.hiddenPlaying.")
-                || key.starts_with("private.personality.")
-                || key == "leftFoot"
-                || key == "rightFoot";
-            let tier = if rating {
-                value.as_i64().and_then(|v| attribute_tier(v, false))
-            } else {
-                None
-            };
-            let value = match value {
-                Value::Null => "—".into(),
-                Value::String(value) => value.clone(),
-                _ => value.to_string(),
-            };
-            rows.push(PropertyRow {
-                label: friendly(key),
-                value,
-                tier,
-            });
-        }
-    }
-}
 fn property(label: String, value: String, cx: &App) -> impl IntoElement {
     colored_property(label, value, None, cx)
 }
