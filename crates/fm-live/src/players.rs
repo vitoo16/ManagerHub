@@ -1,5 +1,5 @@
 //! Address-free provisional player projections; exact ratings are editor-preview only.
-use crate::ObservationMode;
+use crate::{ClubIndex, ObservationMode};
 use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +84,28 @@ impl PositionDefinition {
     pub fn native_code(&self) -> &str { &self.native_code }
 }
 
+/// Contract slots are observations of a bounded native vector, not classified
+/// employment/loan records. EmptyVector does not prove a free agent.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ContractObservation {
+    Unavailable,
+    EmptyVector,
+    Observed(Vec<ObservedContract>),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ObservedContract {
+    club: Option<LinkedObject>,
+    start_date: Option<NaiveDate>,
+    expiry_date: Option<NaiveDate>,
+}
+
+impl ObservedContract {
+    pub fn club(&self) -> Option<&LinkedObject> { self.club.as_ref() }
+    pub fn start_date(&self) -> Option<NaiveDate> { self.start_date }
+    pub fn expiry_date(&self) -> Option<NaiveDate> { self.expiry_date }
+}
+
 /// Fields are provisional, not an inferred manager-visible scouting profile.
 /// No hidden ability, raw bytes, or native addresses are retained.
 #[derive(Clone, PartialEq, Eq)]
@@ -92,6 +114,7 @@ pub struct EditorValues {
     positions: [u8; 15],
     birth_date: Option<NaiveDate>,
     primary_nation: Option<LinkedObject>,
+    contracts: ContractObservation,
 }
 
 impl std::fmt::Debug for EditorValues {
@@ -103,6 +126,7 @@ impl std::fmt::Debug for EditorValues {
 impl EditorValues {
     pub fn birth_date(&self) -> Option<NaiveDate> { self.birth_date }
     pub fn primary_nation(&self) -> Option<&LinkedObject> { self.primary_nation.as_ref() }
+    pub fn contracts(&self) -> &ContractObservation { &self.contracts }
     /// Completed calendar years at the observed game date, not a game-engine age field.
     pub fn calendar_age(&self, as_of: NaiveDate) -> Option<u32> {
         let birth = self.birth_date?;
@@ -147,6 +171,7 @@ pub enum ScanStop {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterObservation {
     pub(crate) players: Vec<CandidatePlayer>,
+    pub(crate) clubs: ClubIndex,
     pub(crate) mode: ObservationMode,
     pub(crate) attributes: Vec<AttributeDefinition>,
     pub(crate) positions: Vec<PositionDefinition>,
@@ -196,6 +221,19 @@ impl RosterObservation {
         if self.mode != ObservationMode::EditorPreview { return None; }
         let values = self.player(uid)?.editor_values()?;
         Some(self.positions.iter().zip(values.positions.iter().copied()))
+    }
+
+    pub fn clubs(&self) -> &ClubIndex { &self.clubs }
+
+    /// Only links from the retained candidate cohort, never a full squad.
+    pub fn club_players(&self, uid: u32, offset: usize, limit: usize) -> Option<PlayerPage<'_>> {
+        if limit == 0 || limit > 100 { return None; }
+        let club = self.clubs.club(uid)?;
+        let total = club.player_uids().len();
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let rows = club.player_uids().iter().skip(offset).take(limit)
+            .map(|uid| self.player(*uid)).collect::<Option<Vec<_>>>()?;
+        Some(PlayerPage { rows, total, offset })
     }
 
     pub fn players(&self) -> &[CandidatePlayer] {
@@ -417,15 +455,23 @@ mod decode {
         }
     }
 
+    fn club_from_team(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        team: u32,
+    ) -> Option<LinkedObject> {
+        let slot = team.checked_add(32)?;
+        let club = pointer(word(read, slot)?)?;
+        let value = linked_object(read, club, 20, 32)?;
+        (word(read, slot)? == club).then_some(value)
+    }
+
     fn club_link(
         read: &mut impl FnMut(u32, &mut [u8]) -> bool,
         base: u32, person: u32, kind: CandidateKind,
     ) -> Option<ClubLink> {
         let team = team_pointer(read, base, person, kind)?;
-        let slot = team.checked_add(32)?;
-        let club = pointer(word(read, slot)?)?;
-        let value = linked_object(read, club, 20, 32)?;
-        if team_pointer(read, base, person, kind)? != team || word(read, slot)? != club {
+        let value = club_from_team(read, team)?;
+        if team_pointer(read, base, person, kind)? != team {
             return None;
         }
         Some(ClubLink {
@@ -435,6 +481,92 @@ mod decode {
                 CandidateKind::PlayerStaff => ClubRelation::FirstContractTeam,
             },
         })
+    }
+
+    // Bounded vector from the exact-build static layout (dual first slot
+    // corroborated in the prior reference study). No guessed team UID,
+    // salary units, employer type or active/expired/loan classification.
+    #[derive(PartialEq, Eq)]
+    struct ContractVector {
+        begin: u32,
+        end: u32,
+        slots: Vec<u32>,
+    }
+
+    fn contract_vector(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        base: u32, kind: CandidateKind,
+    ) -> Option<ContractVector> {
+        let offset = match kind {
+            CandidateKind::Player => 512,
+            CandidateKind::PlayerStaff => 608,
+        };
+        let slot = base.checked_add(offset)?;
+        let begin = word(read, slot)?;
+        let end = word(read, slot.checked_add(4)?)?;
+        let count = if begin == 0 && end == 0 {
+            0
+        } else {
+            pointer(begin)?;
+            pointer(end)?;
+            let bytes = end.checked_sub(begin)?;
+            if bytes > 16 || !bytes.is_multiple_of(4) { return None; }
+            bytes / 4
+        };
+        let mut slots = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let address = pointer(word(read, begin.checked_add(i * 4)?)?)?;
+            if slots.contains(&address) { return None; }
+            slots.push(address);
+        }
+        if word(read, slot)? != begin || word(read, slot.checked_add(4)?)? != end {
+            return None;
+        }
+        Some(ContractVector { begin, end, slots })
+    }
+
+    #[derive(PartialEq, Eq)]
+    struct ContractFields {
+        person: u32,
+        team: u32,
+        start: Option<[u8; 4]>,
+        expiry: Option<[u8; 4]>,
+    }
+
+    fn contract_fields(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        address: u32,
+    ) -> Option<ContractFields> {
+        let person = word(read, address.checked_add(4)?)?;
+        let team = word(read, address.checked_add(8)?)?;
+        let mut date = |offset| {
+            let mut bytes = [0; 4];
+            read(address.checked_add(offset)?, &mut bytes).then_some(bytes)
+        };
+        Some(ContractFields { person, team, start: date(32), expiry: date(40) })
+    }
+
+    fn observed_contracts(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        base: u32, person: u32, kind: CandidateKind,
+    ) -> Option<ContractObservation> {
+        let vector = contract_vector(read, base, kind)?;
+        let mut rows = Vec::with_capacity(vector.slots.len());
+        for &address in &vector.slots {
+            let before = contract_fields(read, address)?;
+            if before.person != person { return None; }
+            let club = pointer(before.team).and_then(|team| club_from_team(read, team));
+            let after = contract_fields(read, address)?;
+            if before != after { return None; }
+            rows.push(ObservedContract {
+                club,
+                start_date: before.start.and_then(|bytes| crate::decode_date(bytes).ok()),
+                expiry_date: before.expiry.and_then(|bytes| crate::decode_date(bytes).ok()),
+            });
+        }
+        if vector != contract_vector(read, base, kind)? { return None; }
+        Some(if rows.is_empty() { ContractObservation::EmptyVector }
+            else { ContractObservation::Observed(rows) })
     }
 
     fn birth_date(
@@ -501,6 +633,7 @@ mod decode {
                 ratings, positions,
                 birth_date: birth_date(read, person, &profile.biography),
                 primary_nation: nation(read, person, &profile.biography),
+                contracts: observed_contracts(read, base, person, kind).unwrap_or(ContractObservation::Unavailable),
             })
         } else { None };
         if !read(start, &mut second)
@@ -578,20 +711,30 @@ mod decode {
                 put_word(&mut memory, 0x64000 + 20, 99);
                 put_word(&mut memory, 0x64000 + 32, 0x65000);
                 put(&mut memory, 0x65000, &[1, 1, 0, 0, b'C', 0]);
-                match kind {
-                    CandidateKind::Player => put_word(&mut memory, base + 664, 0x63000),
-                    CandidateKind::PlayerStaff => {
-                        put_word(&mut memory, base + 608, 0x66000);
-                        put_word(&mut memory, base + 612, 0x66004);
-                        put_word(&mut memory, 0x66000, 0x67000);
-                        put_word(&mut memory, 0x67000 + 4, person);
-                        put_word(&mut memory, 0x67000 + 8, 0x63000);
+                let vector_offset = match kind {
+                    CandidateKind::Player => {
+                        put_word(&mut memory, base + 664, 0x63000);
+                        512
                     }
+                    CandidateKind::PlayerStaff => 608,
+                };
+                put_word(&mut memory, base + vector_offset, 0x66000);
+                put_word(&mut memory, base + vector_offset + 4, 0x66008);
+                for (slot, address) in [(0x66000, 0x67000), (0x66004, 0x68000)] {
+                    put_word(&mut memory, slot, address);
+                    put_word(&mut memory, address + 4, person);
+                    put_word(&mut memory, address + 8, 0x63000);
+                    put(&mut memory, address + 32, &[0, 0, 220, 7]); // 2012-01-01
+                    put(&mut memory, address + 40, &[180, 0, 223, 7]); // 2015-06-30
                 }
+                put(&mut memory, 0x68000 + 40, &[255, 255, 223, 7]); // invalid
                 let observe = |memory: &BTreeMap<u32, u8>, change_attributes: bool, mode: ObservationMode| {
                     let mut attr_reads = 0;
                     candidate(
                         &mut |address, out| {
+                            if mode == ObservationMode::Public {
+                                assert!(![0x67020, 0x67028, 0x68020, 0x68028].contains(&address));
+                            }
                             assert!(mode != ObservationMode::Public || !matches!(address, a if a == person + 80 || a == person + 108),
                                 "Public mode must not read restricted biography slots");
                             for (i, byte) in out.iter_mut().enumerate() {
@@ -635,6 +778,12 @@ mod decode {
                 assert_eq!(values.calendar_age(NaiveDate::from_ymd_opt(2013, 2, 28).unwrap()), Some(12));
                 assert_eq!(values.calendar_age(NaiveDate::from_ymd_opt(2013, 3, 1).unwrap()), Some(13));
                 assert_eq!(values.calendar_age(NaiveDate::from_ymd_opt(1999, 3, 1).unwrap()), None);
+                let ContractObservation::Observed(contracts) = values.contracts() else { panic!("expected two slots") };
+                assert_eq!(contracts.len(), 2);
+                assert_eq!(contracts[0].club().unwrap().uid(), 99);
+                assert_eq!(contracts[0].start_date(), NaiveDate::from_ymd_opt(2012, 1, 1));
+                assert_eq!(contracts[0].expiry_date(), NaiveDate::from_ymd_opt(2015, 6, 30));
+                assert!(contracts[1].expiry_date().is_none());
                 // An unresolved optional link is unknown; identity remains valid.
                 put_word(&mut memory, 0x63000 + 32, 0);
                 let no_link = observe(&memory, false, ObservationMode::Public).unwrap();
@@ -670,6 +819,7 @@ mod decode {
                     club: None,
                     editor: None,
                 }).collect(),
+                clubs: ClubIndex::default(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,
@@ -691,6 +841,96 @@ mod decode {
             assert!(roster.player(56).is_none());
             assert!(roster.ratings(42).is_none());
             assert!(roster.familiarity(42).is_none());
+        }
+
+        #[test]
+        fn contract_vectors_reject_invalid_members_and_unstable_fields() {
+            let base = 0x20000;
+            let person = base + 320;
+            let mut memory = BTreeMap::new();
+            let offset = base + 512;
+            put_word(&mut memory, offset, 0);
+            put_word(&mut memory, offset + 4, 0);
+            let observe = |memory: &BTreeMap<u32, u8>| {
+                observed_contracts(&mut |address, out| {
+                    for (i, byte) in out.iter_mut().enumerate() {
+                        let Some(value) = memory.get(&(address + i as u32)) else { return false; };
+                        *byte = *value;
+                    }
+                    true
+                }, base, person, CandidateKind::Player)
+            };
+            assert!(matches!(observe(&memory), Some(ContractObservation::EmptyVector)));
+            put_word(&mut memory, offset, 0x66000);
+            assert!(observe(&memory).is_none());
+            put_word(&mut memory, offset + 4, 0x66014); // exceeds 4 slots
+            assert!(observe(&memory).is_none());
+            put_word(&mut memory, offset + 4, 0x66008);
+            put_word(&mut memory, 0x66000, 0x67000);
+            put_word(&mut memory, 0x66004, 0x67000);
+            assert!(observe(&memory).is_none()); // duplicate pointer
+            put_word(&mut memory, offset + 4, 0x66004);
+            put_word(&mut memory, 0x67004, person + 4);
+            put_word(&mut memory, 0x67008, 0);
+            assert!(observe(&memory).is_none()); // wrong owner
+            put_word(&mut memory, 0x67004, person);
+            let Some(ContractObservation::Observed(rows)) = observe(&memory) else { panic!("valid slot") };
+            assert!(rows[0].start_date().is_none());
+            assert!(rows[0].expiry_date().is_none());
+            assert!(rows[0].club().is_none());
+            put(&mut memory, 0x67020, &[0, 0, 220, 7]);
+            let mut reads = 0;
+            let result = observed_contracts(&mut |address, out| {
+                for (i, byte) in out.iter_mut().enumerate() {
+                    let Some(value) = memory.get(&(address + i as u32)) else { return false; };
+                    *byte = *value;
+                }
+                if address == 0x67020 {
+                    reads += 1;
+                    if reads == 2 { out[0] = 1; }
+                }
+                true
+            }, base, person, CandidateKind::Player);
+            assert!(result.is_none());
+        }
+
+        #[test]
+        fn club_index_excludes_conflicts_and_pages_linked_cohort() {
+            let roster_players = [
+                (1, Some((55, "Club A", ClubRelation::PlayerTeam))),
+                (2, Some((99, "Club B", ClubRelation::PlayerTeam))),
+                (3, Some((55, "Club A", ClubRelation::FirstContractTeam))),
+                (4, Some((99, "Other", ClubRelation::FirstContractTeam))),
+                (5, Some((99, "Club B", ClubRelation::PlayerTeam))),
+                (6, None),
+                (7, Some((77, "Club C", ClubRelation::PlayerTeam))),
+            ].into_iter().map(|(uid, link)| CandidatePlayer {
+                uid, name: format!("Player {uid}"), kind: CandidateKind::Player,
+                club: link.map(|(uid, name, relation)| ClubLink {
+                    club: LinkedObject { uid, name: name.to_owned() }, relation,
+                }), editor: None,
+            }).collect::<Vec<_>>();
+            let index = ClubIndex::build(&roster_players);
+            assert_eq!(index.rows().len(), 2);
+            assert_eq!(index.unknown_player_links(), 1);
+            assert_eq!(index.conflicted_club_uids(), 1);
+            assert_eq!(index.conflicted_player_links(), 3);
+            assert!(index.club(99).is_none());
+            let club = index.club(55).unwrap();
+            assert_eq!((club.observed_links(), club.direct_team_links(), club.first_contract_links()), (2, 1, 1));
+            assert_eq!(index.browse("CLUB A", 0, 25).unwrap().rows[0].club().uid(), 55);
+            assert_eq!(index.browse("", usize::MAX, 1).unwrap().rows[0].club().uid(), 77);
+            assert!(index.browse("", 0, 101).is_none());
+            assert!(index.browse(&"a".repeat(513), 0, 1).is_none());
+            let roster = RosterObservation {
+                mode: ObservationMode::Public, players: roster_players, clubs: index,
+                attributes: Vec::new(), positions: Vec::new(),
+                attempted_bytes: 0, matches: 7, rejected: 0, duplicate_records: 0, read_faults: 0,
+                stop: ScanStop::SelectedMappingsExhausted,
+            };
+            let page = roster.club_players(55, usize::MAX, 1).unwrap();
+            assert_eq!((page.total, page.offset, page.rows[0].uid()), (2, 1, 3));
+            assert!(roster.club_players(99, 0, 25).is_none());
         }
 
         #[test]

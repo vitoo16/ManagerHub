@@ -15,10 +15,12 @@ use std::{path::PathBuf, sync::atomic::AtomicU64};
 
 #[cfg(windows)]
 mod platform;
+mod clubs;
 mod players;
+pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
     AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink,
-    ClubRelation, EditorValues, LinkedObject, PlayerPage, PositionDefinition,
+    ClubRelation, ContractObservation, ObservedContract, EditorValues, LinkedObject, PlayerPage, PositionDefinition,
     RosterObservation, ScanStop,
 };
 

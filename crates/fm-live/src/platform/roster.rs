@@ -109,6 +109,7 @@ pub(super) fn scan(
     let duration = Duration::from_millis(limits.max_duration_ms);
     let mut result = RosterObservation {
         players: Vec::new(),
+        clubs: ClubIndex::default(),
         mode,
         attributes: if mode == ObservationMode::EditorPreview { profile.attributes.clone() } else { Vec::new() },
         positions: if mode == ObservationMode::EditorPreview { profile.positions.clone() } else { Vec::new() },
@@ -244,5 +245,6 @@ pub(super) fn scan(
     check_cancel(cancel)?;
     require_running(process)?;
     result.players = records.into_values().collect();
+    result.clubs = ClubIndex::build(&result.players);
     Ok(result)
 }

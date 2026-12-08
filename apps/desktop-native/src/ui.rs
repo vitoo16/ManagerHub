@@ -249,7 +249,13 @@ impl AppView {
         let live = live::LiveControls::new(window, cx);
         let live_search_subscription = cx.subscribe(&live.search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
-                this.live.reset();
+                this.live.reset_player();
+                cx.notify();
+            }
+        });
+        let live_club_search_subscription = cx.subscribe(&live.club_search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.live.reset_club();
                 cx.notify();
             }
         });
@@ -331,7 +337,7 @@ impl AppView {
             preview_preset: None,
             preview_offset: 0,
             confirm_discard: false,
-            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription],
+            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription, live_club_search_subscription],
         }
     }
 
