@@ -52,6 +52,8 @@ pub(crate) enum Request {
         expected: Option<managerhub_save_session::preferences::Preferences>,
         value: managerhub_save_session::preferences::Preferences,
     },
+    DiscoverLive,
+    ObserveLive(managerhub_fm_live::Candidate),
     Open(PathBuf),
     AttachLanguage {
         id: String,
@@ -214,6 +216,7 @@ pub(crate) enum Response {
     HistoricalClosed,
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
     AppearanceBackup(AppearanceResult),
+    LiveAdmission(managerhub_fm_live::Admission),
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad {
@@ -262,6 +265,7 @@ pub(crate) enum Response {
 #[derive(Default)]
 pub(crate) struct Workspace {
     session: SelectionSession,
+    live_candidates: Vec<managerhub_fm_live::Candidate>,
     player_library: player_library::PlayerLibraryState,
     historical_library: historical_library::HistoricalState,
     pending_inspection_archive: Option<inspection_library::PendingArchive>,
@@ -340,6 +344,27 @@ impl Workspace {
             self.historical_library = Default::default();
         }
         match request {
+            Request::DiscoverLive => {
+                self.live_candidates.clear();
+                // Never leave the old offline index masquerading as a live database.
+                if self.session.selected().is_some() {
+                    return Err(SessionError::InvalidQuery);
+                }
+                let result = managerhub_fm_live::discover(cancelled);
+                if let managerhub_fm_live::Admission::Choose(candidates) = &result {
+                    self.live_candidates.clone_from(candidates);
+                }
+                Ok(Response::LiveAdmission(result))
+            }
+            Request::ObserveLive(candidate) => {
+                let candidates = std::mem::take(&mut self.live_candidates);
+                if self.session.selected().is_some() || !candidates.contains(&candidate) {
+                    return Err(SessionError::StaleSelection);
+                }
+                Ok(Response::LiveAdmission(managerhub_fm_live::observe(
+                    candidate, cancelled,
+                )))
+            }
             Request::HistoricalLibrary(action) => self.historical_library(action),
             Request::PlayerLibrary(action) => self.player_library(action),
             Request::Inspections(action) => Ok(Response::Inspections(Box::new(
@@ -357,6 +382,7 @@ impl Workspace {
                 )?,
             ))),
             Request::Open(path) => {
+                self.live_candidates.clear();
                 if self.session.has_pending_drafts() {
                     return Err(SessionError::PendingDrafts);
                 }
@@ -4885,6 +4911,26 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"invalid");
         assert!(workspace.session.selected().is_none());
         assert!(!dir.path().join("artifacts-v1").exists());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn live_discovery_does_not_create_an_offline_or_live_selection() {
+        let mut workspace = Workspace::default();
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(
+            workspace.execute(Request::DiscoverLive, &cancel).unwrap(),
+            Response::LiveAdmission(managerhub_fm_live::Admission::Rejected(
+                managerhub_fm_live::LiveError::UnsupportedPlatform
+            ))
+        ));
+        assert!(workspace.session.selected().is_none());
+        assert!(workspace.live_candidates.is_empty());
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            workspace.execute(Request::DiscoverLive, &cancel),
+            Err(SessionError::Cancelled)
+        ));
     }
 
     #[test]

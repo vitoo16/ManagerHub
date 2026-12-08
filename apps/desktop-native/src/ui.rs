@@ -32,6 +32,7 @@ mod development;
 mod file_dialog;
 mod historical_library;
 mod inspection_library;
+mod live;
 mod mass;
 mod matchday;
 mod player_library;
@@ -183,6 +184,8 @@ enum Section {
 struct AppView {
     workspace: Arc<Mutex<Workspace>>,
     selection: Option<Box<Selection>>,
+    live_admission: Option<managerhub_fm_live::Admission>,
+    live_request: bool,
     table: Entity<TableState<RosterTable>>,
     search: Entity<InputState>,
     input: Entity<InputState>,
@@ -273,6 +276,8 @@ impl AppView {
         Self {
             workspace: Arc::new(Mutex::new(Workspace::default())),
             selection: None,
+            live_admission: None,
+            live_request: false,
             table,
             search,
             input,
@@ -474,6 +479,10 @@ impl AppView {
         ) {
             self.historical_library.view = None;
         }
+        self.live_request = matches!(&request, Request::DiscoverLive | Request::ObserveLive(_));
+        if self.live_request {
+            self.live_admission = None;
+        }
         self.preference_request = matches!(
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
@@ -493,7 +502,11 @@ impl AppView {
         }
         let workspace = self.workspace.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        self.cancellable = matches!(&request, Request::Open(_) | Request::AttachLanguage { .. });
+        self.cancellable = matches!(
+            &request,
+            Request::Open(_) | Request::AttachLanguage { .. }
+                | Request::DiscoverLive | Request::ObserveLive(_)
+        );
         self.cancel = Some(cancel.clone());
         self.busy = true;
         self.error = None;
@@ -538,6 +551,7 @@ impl AppView {
         self.cancellable = false;
         let preference_request = std::mem::take(&mut self.preference_request);
         let appearance_request = std::mem::take(&mut self.appearance_request);
+        self.live_request = false;
         match result {
             Err(error) if appearance_request => {
                 self.appearance.review = None;
@@ -590,7 +604,11 @@ impl AppView {
                 self.error = Some(self.language.error(error));
                 self.clear_preview();
             }
+            Ok(Response::LiveAdmission(admission)) => {
+                self.live_admission = Some(admission);
+            }
             Ok(Response::Selection(selection)) => {
+                self.live_admission = None;
                 self.inspection_library = Default::default();
                 self.player_library.view = None;
                 self.historical_library.view = None;
@@ -1015,7 +1033,10 @@ impl AppView {
         let selection = self.selection.as_ref();
         let status = selection
             .map(|s| {
-                let mut items = vec![s.source.file_name.clone()];
+                let mut items = vec![
+                    self.t("Offline save", "Save ngoại tuyến").into(),
+                    s.source.file_name.clone(),
+                ];
                 if let Some(summary) = &s.source.summary {
                     items.push(summary.game_version.clone());
                     if let Some(date) = &summary.game_date {
@@ -1030,7 +1051,7 @@ impl AppView {
                 }
                 items.join(" · ")
             })
-            .unwrap_or_else(|| self.t("No save open", "Chưa mở save").into());
+            .unwrap_or_else(|| self.t("No active career", "Chưa có career đang hoạt động").into());
         div()
             .flex()
             .items_center()
@@ -1067,8 +1088,7 @@ impl AppView {
                     .gap_2()
                     .child(
                         Button::new("open")
-                            .primary()
-                            .label(self.t("Open save…", "Mở save…"))
+                            .label(self.t("Open offline save…", "Mở save ngoại tuyến…"))
                             .disabled(!can_open)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open(false, window, cx)),
@@ -1911,29 +1931,7 @@ impl Render for AppView {
             } else if let Some(view) = &self.inspection_library.view {
                 self.inspections_panel(view, cx).into_any_element()
             } else if self.selection.is_none() {
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t("Open your football career", "Mở sự nghiệp bóng đá")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.t(
-                                "FM2013 · Local save · Read-only original",
-                                "FM2013 · Save cục bộ · Tệp gốc chỉ đọc",
-                            )),
-                    )
-                    .into_any_element()
+                self.live_panel(cx).into_any_element()
             } else {
                 div()
                     .flex_1()

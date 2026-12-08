@@ -1,0 +1,27 @@
+[package]
+name = "managerhub-fm-live"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono = "=0.4.45"
+serde.workspace = true
+serde_json = "=1.0.154"
+sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+# Existing workspace remains forbid. Only platform.rs may use reviewed Win32 FFI.
+[lints.rust]
+unsafe_code = "deny"

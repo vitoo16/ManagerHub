@@ -13,6 +13,8 @@ Date: 2026-12-08. Target: [ADR 43](43-live-editor-architecture-adr.md) and [P05 
 | L6 | Resilience, performance, accessibility | Installed process lifecycle, repeated reconnect/refresh, cross-career isolation, cancellation, stale handles, recovery conflict states, memory/idle CPU/load budgets, 10k/50k/150k cohorts where supported, DPI keyboard/a11y, no regression in offline analysis or app data. |
 | L7 | Production acceptance | Exact clean integrated commit, independent Windows installed UAT with FM2013 running and all applicable journeys, full 27 scope, security/signing/license, no unresolved release-blocking defects, reproducible receipt and owner review. Keep writer disabled on unknown fields/builds. |
 
+Implementation in progress: [native process observation (L1 candidate)](46-native-live-process-reader.md). This does not admit a loaded career or mark L1 passed.
+
 ## Minimum acceptance case inventory
 
 | Case | Action & expected result |

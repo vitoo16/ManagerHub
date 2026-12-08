@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+managerhub-fm-live = { path = "../../crates/fm-live" }
 managerhub-save-session = { path = "../../crates/save-session" }
 managerhub-fm-save = { path = "../../crates/fm-save" }
 managerhub-domain = { path = "../../crates/domain" }
