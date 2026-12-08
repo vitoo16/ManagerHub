@@ -1,5 +1,7 @@
 //! The native presentation adapter. The existing Rust session remains the only data owner.
+mod appearance_backup;
 mod artifact_archive;
+pub(crate) use appearance_backup::{AppearanceAction, AppearanceResult};
 pub(crate) use artifact_archive::{ArtifactArchiveAction, ArtifactArchiveState};
 mod development_library;
 mod historical_library;
@@ -42,6 +44,7 @@ pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 
 pub(crate) enum Request {
     ReadPreferences,
+    AppearanceBackup(AppearanceAction),
     Inspections(InspectionAction),
     PlayerLibrary(PlayerLibraryAction),
     HistoricalLibrary(HistoricalAction),
@@ -210,6 +213,7 @@ pub(crate) enum Response {
     HistoricalLibrary(Box<HistoricalView>),
     HistoricalClosed,
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
+    AppearanceBackup(AppearanceResult),
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad {
@@ -319,7 +323,10 @@ impl Workspace {
         }
         if !matches!(
             &request,
-            Request::PlayerLibrary(_) | Request::ReadPreferences | Request::WritePreferences { .. }
+            Request::PlayerLibrary(_)
+                | Request::ReadPreferences
+                | Request::WritePreferences { .. }
+                | Request::AppearanceBackup(_)
         ) {
             self.player_library = Default::default();
         }
@@ -328,6 +335,7 @@ impl Workspace {
             Request::HistoricalLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::AppearanceBackup(_)
         ) {
             self.historical_library = Default::default();
         }
@@ -337,6 +345,7 @@ impl Workspace {
             Request::Inspections(action) => Ok(Response::Inspections(Box::new(
                 self.inspection_library(action)?,
             ))),
+            Request::AppearanceBackup(action) => self.appearance_backup(action),
             Request::ReadPreferences => Ok(Response::Preferences(
                 managerhub_save_session::preferences::read(&self.preferences_root()?)?,
             )),

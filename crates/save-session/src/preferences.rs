@@ -168,3 +168,13 @@ mod tests {
         assert_eq!(fs::read(&other).unwrap(), b"keep");
     }
 }
+
+/// The effective native appearance when the private record does not yet exist.
+pub const DEFAULT: Preferences = Preferences {
+    schema: Schema::V1,
+    theme: Theme::Dark,
+    glass: Glass::On,
+    locale: Locale::En,
+};
+
+pub mod backup;
