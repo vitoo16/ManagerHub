@@ -186,6 +186,7 @@ struct AppView {
     selection: Option<Box<Selection>>,
     live_admission: Option<managerhub_fm_live::Admission>,
     live_request: bool,
+    live: live::LiveControls,
     table: Entity<TableState<RosterTable>>,
     search: Entity<InputState>,
     input: Entity<InputState>,
@@ -244,6 +245,13 @@ impl AppView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID"));
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Value / Giá trị"));
+        let live = live::LiveControls::new(window, cx);
+        let live_search_subscription = cx.subscribe(&live.search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.live.reset();
+                cx.notify();
+            }
+        });
         let table = cx.new(|cx| {
             TableState::new(
                 RosterTable {
@@ -278,6 +286,7 @@ impl AppView {
             selection: None,
             live_admission: None,
             live_request: false,
+            live,
             table,
             search,
             input,
@@ -321,7 +330,7 @@ impl AppView {
             preview_preset: None,
             preview_offset: 0,
             confirm_discard: false,
-            _subscriptions: vec![subscription, selection_subscription, input_subscription],
+            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription],
         }
     }
 
@@ -479,9 +488,10 @@ impl AppView {
         ) {
             self.historical_library.view = None;
         }
-        self.live_request = matches!(&request, Request::DiscoverLive | Request::ObserveLive(_));
-        if self.live_request {
+        self.live_request = matches!(&request, Request::DiscoverLive(_) | Request::ObserveLive(_));
+        if self.live_request || matches!(&request, Request::Open(_)) {
             self.live_admission = None;
+            self.live.reset();
         }
         self.preference_request = matches!(
             &request,
@@ -505,7 +515,7 @@ impl AppView {
         self.cancellable = matches!(
             &request,
             Request::Open(_) | Request::AttachLanguage { .. }
-                | Request::DiscoverLive | Request::ObserveLive(_)
+                | Request::DiscoverLive(_) | Request::ObserveLive(_)
         );
         self.cancel = Some(cancel.clone());
         self.busy = true;
@@ -609,6 +619,7 @@ impl AppView {
             }
             Ok(Response::Selection(selection)) => {
                 self.live_admission = None;
+                self.live.reset();
                 self.inspection_library = Default::default();
                 self.player_library.view = None;
                 self.historical_library.view = None;
@@ -1114,7 +1125,9 @@ impl AppView {
                     )
                     .child(
                         Button::new("mode")
-                            .label(if self.editor() { "Editor" } else { "Realism" })
+                            .label(if selection.is_none() {
+                                self.t("No active mode", "Chưa có chế độ")
+                            } else if self.editor() { "Editor" } else { "Realism" })
                             .disabled(selection.is_none() || self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(id) = this.id() {

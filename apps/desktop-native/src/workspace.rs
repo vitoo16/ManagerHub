@@ -52,7 +52,7 @@ pub(crate) enum Request {
         expected: Option<managerhub_save_session::preferences::Preferences>,
         value: managerhub_save_session::preferences::Preferences,
     },
-    DiscoverLive,
+    DiscoverLive(managerhub_fm_live::ObservationMode),
     ObserveLive(managerhub_fm_live::Candidate),
     Open(PathBuf),
     AttachLanguage {
@@ -344,13 +344,13 @@ impl Workspace {
             self.historical_library = Default::default();
         }
         match request {
-            Request::DiscoverLive => {
+            Request::DiscoverLive(mode) => {
                 self.live_candidates.clear();
                 // Never leave the old offline index masquerading as a live database.
                 if self.session.selected().is_some() {
                     return Err(SessionError::InvalidQuery);
                 }
-                let result = managerhub_fm_live::discover(cancelled);
+                let result = managerhub_fm_live::discover_with_mode(mode, cancelled);
                 if let managerhub_fm_live::Admission::Choose(candidates) = &result {
                     self.live_candidates.clone_from(candidates);
                 }
@@ -4919,7 +4919,7 @@ mod tests {
         let mut workspace = Workspace::default();
         let cancel = AtomicBool::new(false);
         assert!(matches!(
-            workspace.execute(Request::DiscoverLive, &cancel).unwrap(),
+            workspace.execute(Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public), &cancel).unwrap(),
             Response::LiveAdmission(managerhub_fm_live::Admission::Rejected(
                 managerhub_fm_live::LiveError::UnsupportedPlatform
             ))
@@ -4928,7 +4928,7 @@ mod tests {
         assert!(workspace.live_candidates.is_empty());
         cancel.store(true, Ordering::Release);
         assert!(matches!(
-            workspace.execute(Request::DiscoverLive, &cancel),
+            workspace.execute(Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public), &cancel),
             Err(SessionError::Cancelled)
         ));
     }

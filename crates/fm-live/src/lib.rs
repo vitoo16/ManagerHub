@@ -11,7 +11,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)]
 mod platform;
 mod players;
-pub use players::{CandidateKind, CandidatePlayer, RosterObservation, ScanStop};
+pub use players::{
+    AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink,
+    ClubRelation, EditorValues, LinkedObject, PlayerPage, PositionDefinition,
+    RosterObservation, ScanStop,
+};
 
 #[cfg(any(windows, test))]
 use std::io::Read;
@@ -36,9 +40,17 @@ pub enum LiveError {
     OsFailure,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ObservationMode {
+    #[default]
+    Public,
+    EditorPreview,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
     pid: u32,
+    mode: ObservationMode,
     // Full FILETIME ticks, not Unix seconds; an error means instance identity was unavailable.
     creation_ticks: Result<u64, LiveError>,
 }
@@ -46,6 +58,10 @@ pub struct Candidate {
 impl Candidate {
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    pub fn mode(&self) -> ObservationMode {
+        self.mode
     }
 
     pub fn error(&self) -> Option<LiveError> {
@@ -97,8 +113,9 @@ struct Profile {
     game_date: DateLocation,
     native_kinds: players::NativeKinds,
     limits: players::ScanLimits,
-    attributes: Vec<players::Field>,
-    positions: Vec<players::Field>,
+    attributes: Vec<AttributeDefinition>,
+    positions: Vec<PositionDefinition>,
+    biography: players::BiographyLayout,
 }
 
 #[cfg(any(windows, test))]
@@ -115,7 +132,7 @@ fn profile() -> Result<Profile, LiveError> {
         "../../../packages/domain/src/fm2013-live-profile.json"
     ))
     .map_err(|_| LiveError::UnsupportedBuild)?;
-    if !players::valid_layout(
+    if !value.biography.valid() || !players::valid_layout(
         &value.native_kinds,
         &value.limits,
         &value.attributes,
@@ -206,9 +223,13 @@ fn stable_date(first: [u8; 4], second: [u8; 4]) -> Result<NaiveDate, LiveError> 
 /// Explicit Load Game action. A single visible process can be observed automatically;
 /// multiple instances must be chosen, even if one of them cannot be queried.
 pub fn discover(cancel: &AtomicBool) -> Admission {
+    discover_with_mode(ObservationMode::Public, cancel)
+}
+
+pub fn discover_with_mode(mode: ObservationMode, cancel: &AtomicBool) -> Admission {
     #[cfg(windows)]
     {
-        match platform::candidates(cancel) {
+        match platform::candidates(mode, cancel) {
             Ok(candidates) if candidates.is_empty() => Admission::NoProcess,
             Ok(candidates) if candidates.len() == 1 => observe(candidates[0], cancel),
             Ok(candidates) => Admission::Choose(candidates),
@@ -217,6 +238,7 @@ pub fn discover(cancel: &AtomicBool) -> Admission {
     }
     #[cfg(not(windows))]
     {
+        let _ = mode;
         Admission::Rejected(check_cancel(cancel).err().unwrap_or(LiveError::UnsupportedPlatform))
     }
 }

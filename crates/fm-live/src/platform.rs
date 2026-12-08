@@ -163,7 +163,7 @@ fn observe_candidate(pid: u32) -> Result<u64, LiveError> {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn candidates(cancel: &AtomicBool) -> Result<Vec<Candidate>, LiveError> {
+pub(super) fn candidates(mode: ObservationMode, cancel: &AtomicBool) -> Result<Vec<Candidate>, LiveError> {
     check_cancel(cancel)?;
     let snapshot = snapshot(TH32CS_SNAPPROCESS, 0)?;
     let mut entry = PROCESSENTRY32W {
@@ -193,6 +193,7 @@ pub(super) fn candidates(cancel: &AtomicBool) -> Result<Vec<Candidate>, LiveErro
             let pid = entry.th32ProcessID;
             result.push(Candidate {
                 pid,
+                mode,
                 creation_ticks: observe_candidate(pid),
             });
         }
@@ -441,7 +442,7 @@ pub(super) fn observe(
     let first = read_game_date(&process, base, &profile)?;
     let second = read_game_date(&process, base, &profile)?;
     let candidate_game_date = stable_date(first, second)?;
-    let roster = roster::scan(&process, base, &profile, cancel)?;
+    let roster = roster::scan(&process, base, &profile, candidate.mode, cancel)?;
     // A date change during scanning invalidates the complete observation.
     stable_date(second, read_game_date(&process, base, &profile)?)?;
     if creation_ticks(&process)? != expected
@@ -469,6 +470,7 @@ mod tests {
         let process = open(pid, false).unwrap();
         let candidate = Candidate {
             pid,
+            mode: ObservationMode::Public,
             creation_ticks: creation_ticks(&process),
         };
         assert_eq!(observe(candidate, &cancel), Err(LiveError::UnsupportedBuild));
@@ -479,6 +481,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let candidate = Candidate {
             pid: std::process::id(),
+            mode: ObservationMode::Public,
             creation_ticks: Ok(0),
         };
         assert_eq!(observe(candidate, &cancel), Err(LiveError::ProcessChanged));

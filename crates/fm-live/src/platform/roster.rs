@@ -90,6 +90,7 @@ pub(super) fn scan(
     process: &OwnedHandle,
     base: usize,
     profile: &Profile,
+    mode: ObservationMode,
     cancel: &AtomicBool,
 ) -> Result<RosterObservation, LiveError> {
     let types = [
@@ -108,6 +109,9 @@ pub(super) fn scan(
     let duration = Duration::from_millis(limits.max_duration_ms);
     let mut result = RosterObservation {
         players: Vec::new(),
+        mode,
+        attributes: if mode == ObservationMode::EditorPreview { profile.attributes.clone() } else { Vec::new() },
+        positions: if mode == ObservationMode::EditorPreview { profile.positions.clone() } else { Vec::new() },
         attempted_bytes: 0,
         matches: 0,
         rejected: 0,
@@ -191,7 +195,7 @@ pub(super) fn scan(
                 }
                 result.matches += 1;
                 let person = (cursor + index as u64 * 4) as u32;
-                let (kind, layout, _) = types[i];
+                let (kind, _, _) = types[i];
                 let record = players::candidate(
                     &mut |address, bytes| {
                         if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
@@ -205,9 +209,8 @@ pub(super) fn scan(
                     person,
                     value,
                     kind,
-                    layout,
-                    &profile.attributes,
-                    &profile.positions,
+                    profile,
+                    mode,
                 );
                 check_cancel(cancel)?;
                 if started.elapsed() >= duration {
