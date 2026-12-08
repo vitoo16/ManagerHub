@@ -21,7 +21,7 @@ pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
     AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink,
     ClubRelation, ContractObservation, ObservedContract, EditorValues, LinkedObject, PlayerPage, PositionDefinition,
-    RosterObservation, ScanStop,
+    RosterObservation, ScanStop, StaffFacet, StaffPage,
 };
 
 #[cfg(any(windows, test))]

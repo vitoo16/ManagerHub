@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { findPe32RttiVtables } from './pe32-rtti-vtables.mjs';
+import { findPe32RttiVtables, inventoryPe32RttiVtables } from './pe32-rtti-vtables.mjs';
+import { inventoryFm2013Rtti } from './fm2013-rtti-inventory.mjs';
 
 const selection = { decoratedName: '.?AVSYNTHETIC_PLAYER@@', subobjectOffset: 356 };
 function fixture() {
@@ -51,4 +52,52 @@ test('rejects truncated, wrong-architecture, overlapping and out-of-file PE layo
     assert.throws(() => findPe32RttiVtables(bytes, selection), RangeError);
   }
   assert.throws(() => findPe32RttiVtables(fixture(), { ...selection, decoratedName: 'unbounded\0name' }), RangeError);
+});
+
+test('inventories typed names and actual displacement rather than assuming class names or offsets', () => {
+  const bytes = fixture(), before = Buffer.from(bytes);
+  let result = inventoryPe32RttiVtables(bytes, { keywords: ['PLAYER', 'STADIUM'] });
+  assert.deepEqual(result.typeNameCandidates, [selection.decoratedName]);
+  assert.equal(result.candidates[0].subobjectOffset, 356);
+  assert.equal(result.runtimeVerified, false);
+  assert.deepEqual(bytes, before);
+  bytes.writeUInt32LE(0, 0x704);
+  result = inventoryPe32RttiVtables(bytes, { keywords: ['PLAYER'] });
+  assert.equal(result.candidates[0].subobjectOffset, 0);
+  assert.equal(findPe32RttiVtables(bytes, selection).candidates.length, 0);
+});
+
+test('inventory reports all subobject offsets and preserves the exact-type finder', () => {
+  const bytes = fixture();
+  bytes.copy(bytes, 0x720, 0x700, 0x714);
+  bytes.writeUInt32LE(0, 0x724);
+  bytes.copy(bytes, 0x640, 0x620, 0x630);
+  bytes.writeUInt32LE(0x402120, 0x640);
+  const result = inventoryPe32RttiVtables(bytes, { keywords: ['PLAYER'] });
+  assert.deepEqual(result.candidates.map(row => row.subobjectOffset), [356, 0]);
+  const exact = findPe32RttiVtables(bytes, selection);
+  assert.equal(exact.candidates.length, 1);
+  assert.equal(exact.candidates[0].subobjectOffset, 356);
+});
+
+test('inventory distinguishes string matches from valid vtable chains and retains ambiguity', () => {
+  const bytes = fixture();
+  bytes.write('.?AVSYNTHETIC_STADIUM@@\0', 0xa88, 'ascii');
+  bytes.copy(bytes, 0x640, 0x620, 0x630);
+  let result = inventoryPe32RttiVtables(bytes, { keywords: ['PLAYER', 'STADIUM'] });
+  assert.deepEqual(result.typeNameCandidates, [selection.decoratedName, '.?AVSYNTHETIC_STADIUM@@']);
+  assert.equal(result.candidates.length, 2);
+  assert.ok(result.candidates.every(row => row.decoratedName === selection.decoratedName));
+  bytes.writeUInt32LE(0xffffffff, 0x704);
+  result = inventoryPe32RttiVtables(bytes, { keywords: ['PLAYER', 'STADIUM'] });
+  assert.equal(result.typeNameCandidates.length, 2);
+  assert.equal(result.candidates.length, 0);
+});
+
+test('inventory validates keyword and PE bounds; exact FM2013 research refuses synthetic executable', () => {
+  for (const keywords of [[], ['.*'], ['ab'], ['PLAYER', 'PLAYER'], ['x'.repeat(33)], Array(13).fill('PLAYER')]) {
+    assert.throws(() => inventoryPe32RttiVtables(fixture(), { keywords }), /invalid_inventory_keywords/u);
+  }
+  assert.throws(() => inventoryPe32RttiVtables(fixture().subarray(0, 150), { keywords: ['PLAYER'] }), RangeError);
+  assert.throws(() => inventoryFm2013Rtti(fixture()), /unsupported_fm2013_executable/u);
 });

@@ -7,6 +7,8 @@ use managerhub_fm_live::{
     Observation, ObservationCheck, ObservationMode, ObservationTicket, ScanStop,
 };
 
+mod staff;
+
 const LIVE_PAGE_SIZE: usize = 25;
 const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -24,6 +26,7 @@ enum LiveTab {
 enum LiveObject {
     #[default]
     Player,
+    Staff,
     Club,
 }
 
@@ -38,9 +41,25 @@ enum ClubTab {
     Facilities,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum StaffTab {
+    #[default]
+    Overview,
+    Coaching,
+    Contract,
+    Career,
+    Season,
+    Tactics,
+    Editor,
+}
+
 pub(super) struct LiveControls {
     pub(super) search: Entity<InputState>,
     pub(super) club_search: Entity<InputState>,
+    pub(super) staff_search: Entity<InputState>,
+    staff_offset: usize,
+    staff_selected: Option<u32>,
+    staff_tab: StaffTab,
     pub(super) stats: super::live_stats::StatsControls,
     object: LiveObject,
     club_offset: usize,
@@ -60,6 +79,10 @@ impl LiveControls {
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID")),
             club_search: cx.new(|cx| InputState::new(window, cx).placeholder("Club / UID")),
+            staff_search: cx.new(|cx| InputState::new(window, cx).placeholder("Staff / Nhân sự / UID")),
+            staff_offset: 0,
+            staff_selected: None,
+            staff_tab: StaffTab::Overview,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
             club_offset: 0,
@@ -89,9 +112,17 @@ impl LiveControls {
         self.club_players_offset = 0;
     }
 
+    pub(super) fn reset_staff(&mut self) {
+        self.stats.cancel();
+        self.staff_offset = 0;
+        self.staff_selected = None;
+        self.staff_tab = StaffTab::Overview;
+    }
+
     fn reset(&mut self) {
         self.reset_player();
         self.reset_club();
+        self.reset_staff();
         self.object = LiveObject::Player;
     }
 
@@ -101,6 +132,13 @@ impl LiveControls {
         self.club_selected = Some(uid);
         self.club_tab = ClubTab::Overview;
         self.club_players_offset = 0;
+    }
+
+    fn open_staff(&mut self, uid: u32) {
+        self.stats.cancel();
+        self.object = LiveObject::Staff;
+        self.staff_selected = Some(uid);
+        self.staff_tab = StaffTab::Overview;
     }
 
     fn open_player(&mut self, uid: u32) {
@@ -319,21 +357,20 @@ impl AppView {
         }.into())
     }
 
-    fn live_player_contracts(&self, player: &CandidatePlayer, cx: &mut Context<Self>) -> impl IntoElement {
+    fn live_contract_slots(&self, contracts: Option<&ContractObservation>, cx: &App) -> Div {
         let mut panel = div().flex().flex_col().gap_3()
-            .child(property(self.t("Observed club link", "Liên kết CLB quan sát được").into(), self.live_club_text(player), cx))
             .child(div().text_sm().child(self.t(
                 "A native contract slot is not proof of employment, loan status or expiry status. Wage units and roles remain unverified.",
                 "Vị trí bản ghi hợp đồng không chứng minh quan hệ lao động, cho mượn hay tình trạng hết hạn. Chưa xác minh đơn vị lương và vai trò.")));
-        match player.editor_values().map(|value| value.contracts()) {
+        match contracts {
             None => {
-                panel = panel.child(self.t("Contract dates are withheld in public inspection.", "Ngày hợp đồng được ẩn trong quan sát công khai."));
+                panel = panel.child(self.t("No editor contract observation in this view.", "Không có quan sát hợp đồng Editor trong chế độ này."));
             }
             Some(ContractObservation::Unavailable) => {
                 panel = panel.child(self.t("Contract vector unreadable, invalid or changed. No contract conclusion.", "Vector hợp đồng không đọc được, không hợp lệ hoặc thay đổi. Không kết luận tình trạng hợp đồng."));
             }
             Some(ContractObservation::EmptyVector) => {
-                panel = panel.child(self.t("Observed empty vector; not proof of free-agent status.", "Quan sát thấy vector rỗng; không chứng minh cầu thủ tự do."));
+                panel = panel.child(self.t("Observed empty vector; not proof of employment status.", "Quan sát thấy vector rỗng; không chứng minh tình trạng lao động."));
             }
             Some(ContractObservation::Observed(records)) => {
                 panel = panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!(
@@ -351,7 +388,14 @@ impl AppView {
                 }
             }
         }
-        panel.children([
+        panel
+    }
+
+    fn live_player_contracts(&self, player: &CandidatePlayer, cx: &App) -> Div {
+        div().flex().flex_col().gap_3()
+            .child(property(self.t("Observed club link", "Liên kết CLB quan sát được").into(), self.live_club_text(player), cx))
+            .child(self.live_contract_slots(player.editor_values().map(|value| value.contracts()), cx))
+            .children([
             self.t("Employer / parent club", "Đơn vị ký / CLB chủ quản"),
             self.t("Contract / loan type", "Loại hợp đồng / cho mượn"),
             self.t("Role / status", "Vai trò / trạng thái"),
@@ -396,10 +440,18 @@ impl AppView {
                             "Thông tin tiểu sử và chỉ số chính xác được ẩn khi xem công khai cho đến khi xác minh quyền quan sát của HLV.")));
                 }
                 overview
-                    .when(player.kind() == CandidateKind::PlayerStaff, |panel| panel.child(
-                        div().text_sm().child(self.t(
-                            "PlayerStaff: player facet only. Contract slots are not classified; staff role and coaching not decoded.",
-                            "PlayerStaff: mới có phần cầu thủ. Chưa phân loại hợp đồng; vai trò và huấn luyện của nhân sự chưa giải mã."))))
+                    .when(roster.staff(player.uid()).is_some(), |panel| {
+                        let uid = player.uid();
+                        panel.child(div().text_sm().child(self.t(
+                            "Dual PlayerStaff identity. Staff role and coaching are not decoded.",
+                            "Danh tính kép PlayerStaff. Chưa giải mã vai trò và năng lực huấn luyện.")))
+                            .child(Button::new("live-open-staff-facet").small().outline()
+                                .label(self.t("Open staff facet", "Mở hồ sơ nhân sự"))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_staff(uid); cx.notify();
+                                })))
+                    })
                     .child(property(self.t("Season summary", "Tổng kết mùa").into(), self.missing_live().into(), cx))
                     .into_any_element()
             }
@@ -549,6 +601,13 @@ impl AppView {
                                 .child(Button::new(("club-linked-player", player_uid as usize)).small().ghost()
                                     .label(format!("{} · {}", player.name(), player_uid))
                                     .on_click(cx.listener(move |this, _, _, cx| { this.live.open_player(player_uid); cx.notify(); })))
+                                .when(roster.staff(player_uid).is_some(), |row| row.child(
+                                    Button::new(("club-linked-dual-staff", player_uid as usize)).small().ghost()
+                                        .label(self.t("Staff facet", "Hồ sơ nhân sự"))
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.open_staff(player_uid); cx.notify();
+                                        }))))
                                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                                     player.club().map_or(self.missing_live(), |link| match link.relation() {
                                         ClubRelation::PlayerTeam => self.t("Direct team", "Đội trực tiếp"),
@@ -746,9 +805,10 @@ impl AppView {
                     "5-second process/date checks; 2-minute capture limit. Same-day career reloads are not detectable yet.",
                     "Kiểm tra tiến trình/ngày mỗi 5 giây; giới hạn quan sát 2 phút. Chưa phát hiện được tải career khác cùng ngày.")))
                 .child(div().flex().gap_2()
-                    .children([LiveObject::Player, LiveObject::Club].into_iter().enumerate().map(|(i, object)| {
+                    .children([LiveObject::Player, LiveObject::Staff, LiveObject::Club].into_iter().enumerate().map(|(i, object)| {
                         let label = match object {
                             LiveObject::Player => self.t("Players", "Cầu thủ"),
+                            LiveObject::Staff => self.t("Staff (dual)", "Nhân sự (kép)"),
                             LiveObject::Club => self.t("Linked Clubs", "CLB liên kết"),
                         };
                         let button = Button::new(("live-object", i)).small().label(label)
@@ -757,7 +817,8 @@ impl AppView {
                                 this.live.stats.cancel();
                                 this.live.object = object;
                                 if (object == LiveObject::Player && this.live.tab == LiveTab::Season)
-                                    || (object == LiveObject::Club && this.live.club_tab == ClubTab::Season) {
+                                    || (object == LiveObject::Club && this.live.club_tab == ClubTab::Season)
+                                    || (object == LiveObject::Staff && this.live.staff_tab == StaffTab::Season) {
                                     this.ensure_live_layouts(cx);
                                 }
                                 cx.notify();
@@ -766,6 +827,7 @@ impl AppView {
                     })))
                 .child(match self.live.object {
                     LiveObject::Player => self.live_roster(observation, cx).into_any_element(),
+                    LiveObject::Staff => self.live_staff(observation, cx).into_any_element(),
                     LiveObject::Club => self.live_clubs(observation, cx).into_any_element(),
                 });
         }

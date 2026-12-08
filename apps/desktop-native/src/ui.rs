@@ -260,6 +260,12 @@ impl AppView {
                 cx.notify();
             }
         });
+        let live_staff_search_subscription = cx.subscribe(&live.staff_search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.live.reset_staff();
+                cx.notify();
+            }
+        });
         let live_stats_search_subscription = cx.subscribe(&live.stats.search, |_, _, event, cx| {
             if matches!(event, InputEvent::Change) { cx.notify(); }
         });
@@ -341,7 +347,7 @@ impl AppView {
             preview_preset: None,
             preview_offset: 0,
             confirm_discard: false,
-            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription, live_club_search_subscription, live_stats_search_subscription],
+            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription, live_club_search_subscription, live_staff_search_subscription, live_stats_search_subscription],
         }
     }
 

@@ -189,6 +189,43 @@ pub struct PlayerPage<'a> {
     pub offset: usize,
 }
 
+/// The staff facet of an already observed PlayerStaff person. No independent
+/// Staff discovery or job, coaching, staff CA/PA or employment inference.
+#[derive(Clone, Copy)]
+pub struct StaffFacet<'a> {
+    person: &'a CandidatePlayer,
+    mode: ObservationMode,
+}
+
+impl<'a> StaffFacet<'a> {
+    fn from_player(person: &'a CandidatePlayer, mode: ObservationMode) -> Option<Self> {
+        (person.kind() == CandidateKind::PlayerStaff).then_some(Self { person, mode })
+    }
+
+    pub fn uid(self) -> u32 { self.person.uid() }
+    pub fn name(self) -> &'a str { self.person.name() }
+
+    /// This link originates in the first contract vector slot of a dual
+    /// person; it has not been classified as a staff employer.
+    pub fn club(self) -> Option<&'a ClubLink> { self.person.club() }
+
+    fn editor(self) -> Option<&'a EditorValues> {
+        if self.mode != ObservationMode::EditorPreview { return None; }
+        self.person.editor_values()
+    }
+
+    pub fn birth_date(self) -> Option<NaiveDate> { self.editor()?.birth_date() }
+    pub fn calendar_age(self, as_of: NaiveDate) -> Option<u32> { self.editor()?.calendar_age(as_of) }
+    pub fn primary_nation(self) -> Option<&'a LinkedObject> { self.editor()?.primary_nation() }
+    pub fn contracts(self) -> Option<&'a ContractObservation> { Some(self.editor()?.contracts()) }
+}
+
+pub struct StaffPage<'a> {
+    pub rows: Vec<StaffFacet<'a>>,
+    pub total: usize,
+    pub offset: usize,
+}
+
 impl RosterObservation {
     pub fn mode(&self) -> ObservationMode { self.mode }
 
@@ -209,6 +246,28 @@ impl RosterObservation {
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
         let rows = self.players.iter().filter(matches).skip(offset).take(limit).collect();
         Some(PlayerPage { rows, total, offset })
+    }
+
+    pub fn staff(&self, uid: u32) -> Option<StaffFacet<'_>> {
+        StaffFacet::from_player(self.player(uid)?, self.mode)
+    }
+
+    /// Paginate only retained dual-class records. One identity, no duplicate
+    /// stored person or process read. Empty/partial does not mean no staff.
+    pub fn browse_staff(&self, query: &str, offset: usize, limit: usize) -> Option<StaffPage<'_>> {
+        if query.len() > 512 || limit == 0 || limit > 100 { return None; }
+        let query = query.trim().to_lowercase();
+        let uid = query.parse::<u32>().ok();
+        let matches = |player: &&CandidatePlayer| {
+            player.kind() == CandidateKind::PlayerStaff
+                && (query.is_empty() || uid == Some(player.uid())
+                    || player.name().to_lowercase().contains(&query))
+        };
+        let total = self.players.iter().filter(matches).count();
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let rows = self.players.iter().filter(matches).skip(offset).take(limit)
+            .filter_map(|player| StaffFacet::from_player(player, self.mode)).collect();
+        Some(StaffPage { rows, total, offset })
     }
 
     pub fn ratings(&self, uid: u32) -> Option<impl Iterator<Item = (&AttributeDefinition, u8)>> {
@@ -931,6 +990,51 @@ mod decode {
             let page = roster.club_players(55, usize::MAX, 1).unwrap();
             assert_eq!((page.total, page.offset, page.rows[0].uid()), (2, 1, 3));
             assert!(roster.club_players(99, 0, 25).is_none());
+        }
+
+        #[test]
+        fn staff_facet_is_dual_only_bounded_and_mode_gated() {
+            let editor = EditorValues {
+                ratings: [9; 49], positions: [10; 15],
+                birth_date: NaiveDate::from_ymd_opt(1980, 1, 1),
+                primary_nation: Some(LinkedObject { uid: 123, name: "Nation".into() }),
+                contracts: ContractObservation::EmptyVector,
+            };
+            let mut roster = RosterObservation {
+                mode: ObservationMode::Public,
+                players: (1..=55).map(|uid| CandidatePlayer {
+                    uid, name: format!("Person {uid}"),
+                    kind: if uid % 2 == 0 { CandidateKind::Player } else { CandidateKind::PlayerStaff },
+                    club: None, editor: Some(editor.clone()),
+                }).collect(),
+                clubs: ClubIndex::default(), attributes: Vec::new(), positions: Vec::new(),
+                attempted_bytes: 0, matches: 55, rejected: 0, duplicate_records: 0,
+                read_faults: 0, stop: ScanStop::SelectedMappingsExhausted,
+            };
+            assert!(roster.staff(2).is_none());
+            assert!(roster.staff(100).is_none());
+            let page = roster.browse_staff("PERSON", usize::MAX, 25).unwrap();
+            assert_eq!((page.total, page.offset, page.rows.len()), (28, 25, 3));
+            assert_eq!(page.rows[0].uid(), 51);
+            assert_eq!(roster.browse_staff("3", 0, 25).unwrap().rows[0].uid(), 3);
+            assert!(roster.browse_staff("2", 0, 25).unwrap().rows.iter().all(|row| row.uid() % 2 == 1));
+            assert_eq!(roster.browse_staff("Person 20", 0, 25).unwrap().total, 0);
+            assert!(roster.browse_staff("", 0, 0).is_none());
+            assert!(roster.browse_staff("", 0, 101).is_none());
+            assert!(roster.browse_staff(&"x".repeat(513), 0, 25).is_none());
+            let public = roster.staff(1).unwrap();
+            assert_eq!(public.name(), roster.player(1).unwrap().name());
+            // Even an inconsistent internal projection cannot leak editor biography via the facet.
+            assert!(public.birth_date().is_none());
+            assert!(public.primary_nation().is_none());
+            assert!(public.contracts().is_none());
+            assert!(public.calendar_age(NaiveDate::from_ymd_opt(2013, 1, 1).unwrap()).is_none());
+            roster.mode = ObservationMode::EditorPreview;
+            let staff = roster.staff(1).unwrap();
+            assert_eq!(staff.birth_date(), editor.birth_date());
+            assert_eq!(staff.calendar_age(NaiveDate::from_ymd_opt(2013, 1, 1).unwrap()), Some(33));
+            assert_eq!(staff.primary_nation().unwrap().uid(), 123);
+            assert!(matches!(staff.contracts(), Some(ContractObservation::EmptyVector)));
         }
 
         #[test]
