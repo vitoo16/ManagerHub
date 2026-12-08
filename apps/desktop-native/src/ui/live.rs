@@ -1,6 +1,6 @@
 //! Connection entry surface. The observation is never an active career.
 use super::*;
-use managerhub_fm_live::{Admission, LiveError};
+use managerhub_fm_live::{Admission, CandidateKind, LiveError, ScanStop};
 
 impl AppView {
     fn live_error(&self, error: LiveError) -> &'static str {
@@ -31,8 +31,8 @@ impl AppView {
                 "Không thể xác minh executable hoặc module FM cục bộ.",
             ),
             LiveError::MemoryUnavailable => self.t(
-                "FM's date field could not be read safely. Wait for the game to finish loading.",
-                "Không thể đọc an toàn trường ngày trong FM. Hãy chờ game tải xong.",
+                "FM's date or player layout could not be read safely. Wait for the game to finish loading.",
+                "Không thể đọc an toàn ngày hoặc cấu trúc cầu thủ trong FM. Hãy chờ game tải xong.",
             ),
             LiveError::ChangingDate => self.t(
                 "The observed date changed during reading. Pause game progress and retry.",
@@ -78,10 +78,13 @@ impl AppView {
             _ => &[],
         };
         div()
+            .id("live-connection-scroll")
             .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .justify_center()
             .items_center()
             .p_6()
             .child(
@@ -108,6 +111,17 @@ impl AppView {
                             _ => None,
                         },
                         |panel, observation| {
+                            let roster = observation.roster();
+                            let players = roster.players().iter().filter(|p| p.kind() == CandidateKind::Player).count();
+                            let dual = roster.players().len() - players;
+                            let stop = match roster.stop() {
+                                ScanStop::SelectedMappingsExhausted => self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn"),
+                                ScanStop::ByteLimit => self.t("Byte limit", "Giới hạn dung lượng"),
+                                ScanStop::TimeLimit => self.t("Time limit", "Giới hạn thời gian"),
+                                ScanStop::RecordLimit => self.t("Record limit", "Giới hạn số bản ghi"),
+                                ScanStop::MatchLimit => self.t("Match limit", "Giới hạn dấu hiệu"),
+                                ScanStop::QueryFailed => self.t("Memory query stopped", "Truy vấn bộ nhớ bị dừng"),
+                            };
                             panel
                                 .child(property(
                                     "PID / Build".into(),
@@ -119,14 +133,32 @@ impl AppView {
                                     observation.candidate_game_date().to_string(),
                                     cx,
                                 ))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .child(self.t(
-                                            "Only a point-in-time read. No current career, roster or editing session has been loaded.",
-                                            "Chỉ đọc tại thời điểm kiểm tra. Chưa tải career, danh sách đối tượng hay phiên chỉnh sửa.",
-                                        )),
-                                )
+                                .child(property(
+                                    self.t("Candidate records (not a career roster)", "Bản ghi ứng viên (chưa xác minh career)").into(),
+                                    format!("{} Player · {} PlayerStaff", players, dual),
+                                    cx,
+                                ))
+                                .child(property(
+                                    self.t("Scan coverage", "Phạm vi quét").into(),
+                                    format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.),
+                                    cx,
+                                ))
+                                .child(property(
+                                    self.t("Matches / rejected / duplicates / read faults", "Dấu hiệu / bị loại / trùng / lỗi đọc").into(),
+                                    format!("{} / {} / {} / {}", roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()),
+                                    cx,
+                                ))
+                                .child(div().text_sm().child(self.t(
+                                    "Preview of observed identities (up to 5):",
+                                    "Xem trước danh tính quan sát được (tối đa 5):",
+                                )))
+                                .children(roster.players().iter().take(5).map(|player| {
+                                    property(format!("UID {}", player.uid()), player.name().to_owned(), cx)
+                                }))
+                                .child(div().text_sm().child(self.t(
+                                    "Point-in-time observations only. Zero candidates does not prove an empty career. No verified live source or editing session.",
+                                    "Chỉ là quan sát tại thời điểm đọc. Không có ứng viên không có nghĩa career trống. Chưa có nguồn live hay phiên chỉnh sửa được xác minh.",
+                                )))
                         },
                     )
                     .child(

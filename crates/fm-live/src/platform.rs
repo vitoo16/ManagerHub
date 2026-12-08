@@ -2,6 +2,7 @@
 //! or raw address API is exposed. See the separate FFI review in ADR evidence.
 
 use super::*;
+mod roster;
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
@@ -324,6 +325,47 @@ fn image_base(
     result.ok_or(LiveError::ImageUnavailable)
 }
 
+// The only general remote reader is private to this OS boundary.
+#[allow(unsafe_code)]
+fn query_region(process: &OwnedHandle, address: usize) -> Option<MEMORY_BASIC_INFORMATION> {
+    let mut region = MEMORY_BASIC_INFORMATION::default();
+    // SAFETY: numeric remote address; initialized local output struct.
+    let size = unsafe {
+        VirtualQueryEx(process.as_raw_handle(), address as *const _, &mut region,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>())
+    };
+    (size == std::mem::size_of::<MEMORY_BASIC_INFORMATION>()).then_some(region)
+}
+
+#[allow(unsafe_code)]
+fn read_in_region(
+    process: &OwnedHandle,
+    address: usize,
+    bytes: &mut [u8],
+    region: &MEMORY_BASIC_INFORMATION,
+) -> bool {
+    let start = region.BaseAddress as usize;
+    if bytes.is_empty()
+        || region.State != MEM_COMMIT
+        || !matches!(region.Protect, PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY
+            | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
+        || address < start
+        || address.checked_add(bytes.len()).is_none_or(|end| {
+            end > u32::MAX as usize || start.checked_add(region.RegionSize).is_none_or(|limit| end > limit)
+        })
+    {
+        return false;
+    }
+    let mut read = 0usize;
+    // SAFETY: validated remote range; local slice is writable for the exact
+    // requested length. A changed mapping can still cause an OS read failure.
+    let success = unsafe {
+        ReadProcessMemory(process.as_raw_handle(), address as *const _,
+            bytes.as_mut_ptr().cast(), bytes.len(), &mut read)
+    };
+    success != 0 && read == bytes.len()
+}
+
 #[allow(unsafe_code)]
 fn read_game_date(
     process: &OwnedHandle,
@@ -399,6 +441,9 @@ pub(super) fn observe(
     let first = read_game_date(&process, base, &profile)?;
     let second = read_game_date(&process, base, &profile)?;
     let candidate_game_date = stable_date(first, second)?;
+    let roster = roster::scan(&process, base, &profile, cancel)?;
+    // A date change during scanning invalidates the complete observation.
+    stable_date(second, read_game_date(&process, base, &profile)?)?;
     if creation_ticks(&process)? != expected
         || canonical_image(&image_path(&process)?)? != path
     {
@@ -409,6 +454,7 @@ pub(super) fn observe(
         pid: candidate.pid,
         build: profile.build,
         candidate_game_date,
+        roster,
     })
 }
 

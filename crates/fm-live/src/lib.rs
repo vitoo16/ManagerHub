@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(windows)]
 mod platform;
+mod players;
+pub use players::{CandidateKind, CandidatePlayer, RosterObservation, ScanStop};
 
 #[cfg(any(windows, test))]
 use std::io::Read;
@@ -57,6 +59,7 @@ pub struct Observation {
     build: String,
     // Candidate only. A valid date cannot establish a loaded career.
     candidate_game_date: NaiveDate,
+    roster: RosterObservation,
 }
 
 impl Observation {
@@ -66,6 +69,10 @@ impl Observation {
 
     pub fn build(&self) -> &str {
         &self.build
+    }
+
+    pub fn roster(&self) -> &RosterObservation {
+        &self.roster
     }
 
     pub fn candidate_game_date(&self) -> NaiveDate {
@@ -88,6 +95,10 @@ struct Profile {
     build: String,
     binary_sha256: String,
     game_date: DateLocation,
+    native_kinds: players::NativeKinds,
+    limits: players::ScanLimits,
+    attributes: Vec<players::Field>,
+    positions: Vec<players::Field>,
 }
 
 #[cfg(any(windows, test))]
@@ -104,7 +115,13 @@ fn profile() -> Result<Profile, LiveError> {
         "../../../packages/domain/src/fm2013-live-profile.json"
     ))
     .map_err(|_| LiveError::UnsupportedBuild)?;
-    if value.build != "13.3.3f359652"
+    if !players::valid_layout(
+        &value.native_kinds,
+        &value.limits,
+        &value.attributes,
+        &value.positions,
+        value.game_date.image_size,
+    ) || value.build != "13.3.3f359652"
         || value.binary_sha256.len() != 64
         || !value
             .binary_sha256

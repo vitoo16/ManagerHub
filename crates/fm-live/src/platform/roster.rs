@@ -1,0 +1,245 @@
+//! Bounded candidate scan of the selected FM process. Never opens another handle.
+use super::*;
+use crate::players::{self, DUAL_MARKER_RVA, PLAYER_MARKER_RVA};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::System::Memory::MEM_PRIVATE;
+
+const CHUNK: usize = 64 * 1024;
+const END: u64 = 1u64 << 32;
+
+fn in_image(
+    process: &OwnedHandle,
+    base: usize,
+    image_size: u32,
+    address: u32,
+    bytes: &mut [u8],
+    executable: bool,
+) -> bool {
+    let address = address as usize;
+    if address < base
+        || address
+            .checked_add(bytes.len())
+            .is_none_or(|end| end > base + image_size as usize)
+    {
+        return false;
+    }
+    let Some(region) = query_region(process, address) else {
+        return false;
+    };
+    if region.Type != MEM_IMAGE
+        || region.AllocationBase as usize != base
+        || (executable
+            && !matches!(
+                region.Protect,
+                PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+            ))
+    {
+        return false;
+    }
+    read_in_region(process, address, bytes, &region)
+}
+
+/// Validate the rebased marker's x86 RTTI locator and type name in the mapped
+/// game image. This is a narrow structural check, not full image authentication.
+fn verified_marker(
+    process: &OwnedHandle,
+    base: usize,
+    size: u32,
+    rva: u32,
+    layout: &players::NativeKind,
+) -> Option<u32> {
+    let marker = u32::try_from(base.checked_add(rva as usize)?).ok()?;
+    let mut read = |address, bytes: &mut [u8]| {
+        in_image(process, base, size, address, bytes, false)
+    };
+    let locator = players::pointer(players::word(&mut read, marker.checked_sub(4)?)?)?;
+    if players::word(&mut read, locator)? != 0
+        || players::word(&mut read, locator.checked_add(4)?)? != layout.person_offset
+        || players::word(&mut read, locator.checked_add(8)?)? != 4
+    {
+        return None;
+    }
+    let descriptor = players::pointer(players::word(&mut read, locator.checked_add(12)?)?)?;
+    let hierarchy = players::pointer(players::word(&mut read, locator.checked_add(16)?)?)?;
+    let mut header = [0; 16];
+    if !read(hierarchy, &mut header) {
+        return None;
+    }
+    let len = layout.decorated_name.len() + 1;
+    let mut name = [0; 64];
+    if len > name.len()
+        || !read(descriptor.checked_add(8)?, &mut name[..len])
+        || &name[..len - 1] != layout.decorated_name.as_bytes()
+        || name[len - 1] != 0
+    {
+        return None;
+    }
+    for offset in [0, 4, 8] {
+        let function = players::word(&mut read, marker.checked_add(offset)?)?;
+        if !in_image(process, base, size, function, &mut [0], true) {
+            return None;
+        }
+    }
+    Some(marker)
+}
+
+pub(super) fn scan(
+    process: &OwnedHandle,
+    base: usize,
+    profile: &Profile,
+    cancel: &AtomicBool,
+) -> Result<RosterObservation, LiveError> {
+    let types = [
+        (CandidateKind::Player, &profile.native_kinds.player, PLAYER_MARKER_RVA),
+        (CandidateKind::PlayerStaff, &profile.native_kinds.player_staff, DUAL_MARKER_RVA),
+    ];
+    let mut markers = [0; 2];
+    for (i, (_, layout, rva)) in types.iter().enumerate() {
+        check_cancel(cancel)?;
+        markers[i] = verified_marker(process, base, profile.game_date.image_size, *rva, layout)
+            .ok_or(LiveError::MemoryUnavailable)?;
+    }
+
+    let limits = &profile.limits;
+    let started = Instant::now();
+    let duration = Duration::from_millis(limits.max_duration_ms);
+    let mut result = RosterObservation {
+        players: Vec::new(),
+        attempted_bytes: 0,
+        matches: 0,
+        rejected: 0,
+        duplicate_records: 0,
+        read_faults: 0,
+        stop: ScanStop::SelectedMappingsExhausted,
+    };
+    let mut records = BTreeMap::new();
+    let mut duplicates = BTreeSet::new();
+    let mut buffer = vec![0; CHUNK];
+    let mut cursor = 0x10000u64;
+
+    'regions: while cursor < END {
+        check_cancel(cancel)?;
+        if started.elapsed() >= duration {
+            result.stop = ScanStop::TimeLimit;
+            break;
+        }
+        if result.attempted_bytes >= limits.max_bytes {
+            result.stop = ScanStop::ByteLimit;
+            break;
+        }
+        let Some(region) = query_region(process, cursor as usize) else {
+            // A failed query is not evidence of exhausted mappings.
+            result.stop = ScanStop::QueryFailed;
+            break;
+        };
+        let region_start = region.BaseAddress as u64;
+        let region_end = region_start.saturating_add(region.RegionSize as u64).min(END);
+        if region_start > cursor || region_end <= cursor {
+            result.stop = ScanStop::QueryFailed;
+            break;
+        }
+        if region.State != MEM_COMMIT || region.Type != MEM_PRIVATE || region.Protect != PAGE_READWRITE {
+            cursor = region_end;
+            continue;
+        }
+        // Scan only aligned x86 pointer slots. Windows region boundaries are page
+        // aligned, so 64 KiB chunks cannot split a candidate marker.
+        cursor = (cursor + 3) & !3;
+        while cursor + 4 <= region_end {
+            check_cancel(cancel)?;
+            if started.elapsed() >= duration {
+                result.stop = ScanStop::TimeLimit;
+                break 'regions;
+            }
+            let len = (region_end - cursor)
+                .min(CHUNK as u64)
+                .min(limits.max_bytes - result.attempted_bytes) as usize
+                & !3;
+            if len < 4 {
+                result.stop = ScanStop::ByteLimit;
+                break 'regions;
+            }
+            result.attempted_bytes += len as u64;
+            // The region may have been remapped while processing a previous chunk.
+            let fresh = query_region(process, cursor as usize);
+            let readable = fresh.as_ref().is_some_and(|current| {
+                current.State == MEM_COMMIT && current.Type == MEM_PRIVATE
+                    && current.Protect == PAGE_READWRITE
+                    && read_in_region(process, cursor as usize, &mut buffer[..len], current)
+            });
+            if !readable {
+                result.read_faults += 1;
+                cursor += len as u64;
+                continue;
+            }
+            for (index, bytes) in buffer[..len].chunks_exact(4).enumerate() {
+                let value = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                let Some(i) = markers.iter().position(|marker| *marker == value) else {
+                    continue;
+                };
+                check_cancel(cancel)?;
+                if started.elapsed() >= duration {
+                    result.stop = ScanStop::TimeLimit;
+                    break 'regions;
+                }
+                if result.matches >= limits.max_matches {
+                    result.stop = ScanStop::MatchLimit;
+                    break 'regions;
+                }
+                result.matches += 1;
+                let person = (cursor + index as u64 * 4) as u32;
+                let (kind, layout, _) = types[i];
+                let record = players::candidate(
+                    &mut |address, bytes| {
+                        if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                            return false;
+                        }
+                        query_region(process, address as usize).is_some_and(|region| {
+                            // No local dereference or guard/noaccess region reads.
+                            read_in_region(process, address as usize, bytes, &region)
+                        })
+                    },
+                    person,
+                    value,
+                    kind,
+                    layout,
+                    &profile.attributes,
+                    &profile.positions,
+                );
+                check_cancel(cancel)?;
+                if started.elapsed() >= duration {
+                    result.rejected += 1;
+                    result.stop = ScanStop::TimeLimit;
+                    break 'regions;
+                }
+                let Some(record) = record else {
+                    result.rejected += 1;
+                    continue;
+                };
+                let uid = record.uid();
+                if duplicates.contains(&uid) {
+                    result.duplicate_records += 1;
+                } else if records.remove(&uid).is_some() {
+                    // Do not silently prefer one of two ambiguous native objects.
+                    duplicates.insert(uid);
+                    result.duplicate_records += 2;
+                } else {
+                    records.insert(uid, record);
+                }
+                if records.len() >= limits.max_records {
+                    result.stop = ScanStop::RecordLimit;
+                    break 'regions;
+                }
+            }
+            cursor += len as u64;
+        }
+        cursor = region_end;
+    }
+    check_cancel(cancel)?;
+    require_running(process)?;
+    result.players = records.into_values().collect();
+    Ok(result)
+}
