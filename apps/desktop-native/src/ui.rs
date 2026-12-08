@@ -238,6 +238,7 @@ impl Drop for AppView {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Release);
         }
+        self.live.cancel_watch();
     }
 }
 
@@ -488,10 +489,10 @@ impl AppView {
         ) {
             self.historical_library.view = None;
         }
-        self.live_request = matches!(&request, Request::DiscoverLive(_) | Request::ObserveLive(_));
-        if self.live_request || matches!(&request, Request::Open(_)) {
+        self.live_request = matches!(&request, Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_));
+        if self.live_request || matches!(&request, Request::Open(_) | Request::ForgetLive) {
             self.live_admission = None;
-            self.live.reset();
+            self.live.invalidate();
         }
         self.preference_request = matches!(
             &request,
@@ -515,7 +516,7 @@ impl AppView {
         self.cancellable = matches!(
             &request,
             Request::Open(_) | Request::AttachLanguage { .. }
-                | Request::DiscoverLive(_) | Request::ObserveLive(_)
+                | Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_)
         );
         self.cancel = Some(cancel.clone());
         self.busy = true;
@@ -615,11 +616,22 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::LiveAdmission(admission)) => {
+                let ticket = match &admission {
+                    managerhub_fm_live::Admission::Observed(observation) => Some(observation.ticket().clone()),
+                    _ => None,
+                };
                 self.live_admission = Some(admission);
+                if let Some(ticket) = ticket {
+                    self.watch_live(ticket, cx);
+                }
+            }
+            Ok(Response::LiveCleared) => {
+                self.live_admission = None;
+                self.live.invalidate();
             }
             Ok(Response::Selection(selection)) => {
                 self.live_admission = None;
-                self.live.reset();
+                self.live.invalidate();
                 self.inspection_library = Default::default();
                 self.player_library.view = None;
                 self.historical_library.view = None;

@@ -2,10 +2,11 @@
 use super::*;
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation, LiveError,
-    Observation, ObservationMode, ScanStop,
+    Observation, ObservationCheck, ObservationMode, ObservationTicket, ScanStop,
 };
 
 const LIVE_PAGE_SIZE: usize = 25;
+const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum LiveTab {
@@ -22,6 +23,9 @@ pub(super) struct LiveControls {
     offset: usize,
     selected: Option<u32>,
     tab: LiveTab,
+    watch_cancel: Option<Arc<AtomicBool>>,
+    check_matched: bool,
+    stale: Option<(ObservationTicket, ObservationCheck)>,
 }
 
 impl LiveControls {
@@ -31,6 +35,9 @@ impl LiveControls {
             offset: 0,
             selected: None,
             tab: LiveTab::Overview,
+            watch_cancel: None,
+            check_matched: false,
+            stale: None,
         }
     }
     pub(super) fn reset(&mut self) {
@@ -38,10 +45,110 @@ impl LiveControls {
         self.selected = None;
         self.tab = LiveTab::Overview;
     }
+
+    pub(super) fn cancel_watch(&mut self) {
+        if let Some(cancel) = self.watch_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.cancel_watch();
+        self.reset();
+        self.check_matched = false;
+        self.stale = None;
+    }
 }
 
 
 impl AppView {
+    /// One watcher per observation; weak view, cancellation, no roster scan and
+    /// no waiting on a busy Workspace. The ticket equality check rejects late
+    /// results from an overwritten observation or a changed mode.
+    pub(super) fn watch_live(&mut self, ticket: ObservationTicket, cx: &mut Context<Self>) {
+        self.live.cancel_watch();
+        self.live.check_matched = false;
+        self.live.stale = None;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.live.watch_cancel = Some(cancel.clone());
+        let workspace = self.workspace.clone();
+        cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(WATCH_INTERVAL).await;
+                if cancel.load(Ordering::Acquire) {
+                    break;
+                }
+                let current_ticket = ticket.clone();
+                let worker_ticket = current_ticket.clone();
+                let worker_cancel = cancel.clone();
+                let worker_workspace = workspace.clone();
+                let result = cx.background_spawn(async move {
+                    if worker_cancel.load(Ordering::Acquire) {
+                        return None;
+                    }
+                    if worker_ticket.expired() {
+                        return Some(ObservationCheck::Expired);
+                    }
+                    let lock = worker_workspace.try_lock();
+                    match lock {
+                        Ok(mut workspace) => Some(workspace.check_live(&worker_ticket, &worker_cancel)),
+                        Err(std::sync::TryLockError::WouldBlock) => None,
+                        Err(std::sync::TryLockError::Poisoned(_)) =>
+                            Some(ObservationCheck::Rejected(LiveError::OsFailure)),
+                    }
+                }).await;
+                if cancel.load(Ordering::Acquire) {
+                    break;
+                }
+                let Some(result) = result else { continue; };
+                let keep_watching = view.update(cx, |this, cx| {
+                    let same = matches!(&this.live_admission, Some(Admission::Observed(observation))
+                        if observation.ticket() == &current_ticket);
+                    if !same || cancel.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    if result == ObservationCheck::ProcessAndDateMatched {
+                        // A heartbeat never renews capture age or asserts career identity.
+                        if !this.live.check_matched {
+                            this.live.check_matched = true;
+                            cx.notify();
+                        }
+                        true
+                    } else {
+                        this.live_admission = None; // release all old player values
+                        this.live.invalidate();
+                        this.live.stale = Some((current_ticket, result));
+                        cx.notify();
+                        false
+                    }
+                });
+                if !matches!(keep_watching, Ok(true)) {
+                    break;
+                }
+            }
+        }).detach();
+    }
+
+    fn live_refresh_allowed(check: ObservationCheck) -> bool {
+        matches!(check, ObservationCheck::DateChanged(_) | ObservationCheck::Expired
+            | ObservationCheck::Rejected(LiveError::ChangingDate))
+    }
+
+    fn live_stale_status(&self, check: ObservationCheck) -> String {
+        match check {
+            ObservationCheck::DateChanged(date) => format!("{}: {date}. {}",
+                self.t("Game date changed", "Ngày trong game đã thay đổi"),
+                self.t("Refresh to observe the selected process again.", "Hãy làm mới để quan sát lại tiến trình đã chọn.")),
+            ObservationCheck::Expired => self.t(
+                "Observation expired. The old player data is no longer displayed.",
+                "Quan sát đã hết hạn. Dữ liệu cầu thủ cũ không còn được hiển thị.").into(),
+            ObservationCheck::Rejected(error) => self.live_error(error).into(),
+            ObservationCheck::ProcessAndDateMatched => self.t(
+                "Process and date matched; career still unverified.",
+                "Tiến trình và ngày khớp; chưa xác minh career.").into(),
+        }
+    }
+
     fn live_error(&self, error: LiveError) -> &'static str {
         match error {
             LiveError::Cancelled => self.t("Connection check cancelled.", "Đã hủy kiểm tra kết nối."),
@@ -300,17 +407,34 @@ impl AppView {
     }
 
     pub(super) fn live_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let status = if self.live_request {
-            self.t("Checking running FM2013…", "Đang kiểm tra FM2013 đang chạy…")
+        let observed = match &self.live_admission {
+            Some(Admission::Observed(observation)) => Some(observation),
+            _ => None,
+        };
+        let expired = observed.is_some_and(|observation| observation.ticket().expired());
+        let refresh_ticket = observed.map(Observation::ticket).or_else(|| {
+            self.live.stale.as_ref().and_then(|(ticket, check)| {
+                Self::live_refresh_allowed(*check).then_some(ticket)
+            })
+        });
+        let status: String = if self.live_request {
+            self.t("Checking running FM2013…", "Đang kiểm tra FM2013 đang chạy…").into()
+        } else if expired {
+            self.live_stale_status(ObservationCheck::Expired)
+        } else if let Some((_, check)) = &self.live.stale {
+            self.live_stale_status(*check)
         } else {
             match &self.live_admission {
                 None => self.t("Start FM2013 and load a career in the game first.", "Khởi động FM2013 và tải career trong game trước."),
                 Some(Admission::NoProcess) => self.t("No running fm.exe found.", "Không tìm thấy fm.exe đang chạy."),
                 Some(Admission::Choose(_)) => self.t("Multiple FM processes found. Choose an instance.", "Tìm thấy nhiều tiến trình FM. Hãy chọn phiên cần kiểm tra."),
+                Some(Admission::Observed(_)) if self.live.check_matched => self.t(
+                    "Process/date heartbeat matched. Player values are point-in-time; career unverified, writing disabled.",
+                    "Tiến trình/ngày khớp khi kiểm tra. Dữ liệu cầu thủ tại thời điểm đọc; chưa xác minh career, khóa quyền ghi."),
                 Some(Admission::Observed(_)) => self.t("Point-in-time observation. Loaded career is not verified; writing disabled.",
                     "Quan sát tại một thời điểm. Chưa xác minh career đang tải; khóa quyền ghi."),
                 Some(Admission::Rejected(error)) => self.live_error(*error),
-            }
+            }.into()
         };
         let candidates = match &self.live_admission {
             Some(Admission::Choose(candidates)) => candidates.as_slice(),
@@ -328,10 +452,15 @@ impl AppView {
                     .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
                         this.start(Request::DiscoverLive(ObservationMode::EditorPreview), cx);
                     })))
-                .when(matches!(self.live_admission.as_ref(), Some(Admission::Observed(_))), |bar| bar.child(
+                .when_some(refresh_ticket.cloned(), |bar, ticket| bar.child(
+                    Button::new("refresh-live").outline().label(self.t("Refresh selected FM", "Làm mới phiên FM đã chọn"))
+                        .disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| {
+                            this.start(Request::RefreshLive(ticket.clone()), cx);
+                        }))))
+                .when(self.live_admission.is_some() || self.live.stale.is_some(), |bar| bar.child(
                     Button::new("clear-live-observation").ghost().label(self.t("Clear observation", "Xóa quan sát"))
                         .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
-                            this.live_admission = None; this.live.reset(); cx.notify();
+                            this.start(Request::ForgetLive, cx);
                         })))))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                 "Editor preview explicitly includes provisional exact ratings and biography; neither option edits FM or opens a save file.",
@@ -346,7 +475,18 @@ impl AppView {
                     .disabled(self.busy || candidate.error().is_some())
                     .on_click(cx.listener(move |this, _, _, cx| this.start(Request::ObserveLive(candidate), cx)))
             })));
-        if let Some(Admission::Observed(observation)) = &self.live_admission {
+        if let Some((ticket, check)) = &self.live.stale {
+            if Self::live_refresh_allowed(*check) {
+                let mode = if ticket.mode() == ObservationMode::EditorPreview {
+                    self.t("Editor preview", "Xem trước Editor")
+                } else {
+                    self.t("Public inspection", "Quan sát công khai")
+                };
+                panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground)
+                    .child(format!("PID {} · {mode}", ticket.pid())));
+            }
+        }
+        if let Some(observation) = observed.filter(|_| !expired) {
             let roster = observation.roster();
             let players = roster.players().iter().filter(|p| p.kind() == CandidateKind::Player).count();
             let dual = roster.players().len() - players;
@@ -367,6 +507,9 @@ impl AppView {
                     "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
                     roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()
                 )))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                    "5-second process/date checks; 2-minute capture limit. Same-day career reloads are not detectable yet.",
+                    "Kiểm tra tiến trình/ngày mỗi 5 giây; giới hạn quan sát 2 phút. Chưa phát hiện được tải career khác cùng ngày.")))
                 .child(self.live_roster(observation, cx));
         }
         panel

@@ -54,6 +54,8 @@ pub(crate) enum Request {
     },
     DiscoverLive(managerhub_fm_live::ObservationMode),
     ObserveLive(managerhub_fm_live::Candidate),
+    RefreshLive(managerhub_fm_live::ObservationTicket),
+    ForgetLive,
     Open(PathBuf),
     AttachLanguage {
         id: String,
@@ -217,6 +219,7 @@ pub(crate) enum Response {
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
     AppearanceBackup(AppearanceResult),
     LiveAdmission(managerhub_fm_live::Admission),
+    LiveCleared,
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad {
@@ -266,6 +269,7 @@ pub(crate) enum Response {
 pub(crate) struct Workspace {
     session: SelectionSession,
     live_candidates: Vec<managerhub_fm_live::Candidate>,
+    live_ticket: Option<managerhub_fm_live::ObservationTicket>,
     player_library: player_library::PlayerLibraryState,
     historical_library: historical_library::HistoricalState,
     pending_inspection_archive: Option<inspection_library::PendingArchive>,
@@ -317,6 +321,39 @@ impl Workspace {
         }
         Ok(())
     }
+    fn accept_live(&mut self, result: managerhub_fm_live::Admission) -> Response {
+        use managerhub_fm_live::Admission;
+        self.live_candidates.clear();
+        self.live_ticket = None;
+        match &result {
+            Admission::Choose(candidates) => self.live_candidates.clone_from(candidates),
+            Admission::Observed(observation) => self.live_ticket = Some(observation.ticket().clone()),
+            _ => {}
+        }
+        Response::LiveAdmission(result)
+    }
+
+    /// Periodic read-only status check. It does not go through execute's
+    /// unrelated view invalidation or create an active SelectionSession.
+    pub(crate) fn check_live(
+        &mut self,
+        ticket: &managerhub_fm_live::ObservationTicket,
+        cancel: &AtomicBool,
+    ) -> managerhub_fm_live::ObservationCheck {
+        use managerhub_fm_live::{LiveError, ObservationCheck};
+        if self.session.selected().is_some() || self.live_ticket.as_ref() != Some(ticket) {
+            return ObservationCheck::Rejected(LiveError::ProcessChanged);
+        }
+        let result = managerhub_fm_live::check_observation(ticket, cancel);
+        // A changed date or age limit retains only the ticket for an explicit
+        // refresh. Other failures require the user to select a process again.
+        if matches!(result, ObservationCheck::Rejected(error)
+            if !matches!(error, LiveError::ChangingDate | LiveError::Cancelled)) {
+            self.live_ticket = None;
+        }
+        result
+    }
+
     pub(crate) fn execute(
         &mut self,
         request: Request,
@@ -346,24 +383,35 @@ impl Workspace {
         match request {
             Request::DiscoverLive(mode) => {
                 self.live_candidates.clear();
+                self.live_ticket = None;
                 // Never leave the old offline index masquerading as a live database.
                 if self.session.selected().is_some() {
                     return Err(SessionError::InvalidQuery);
                 }
                 let result = managerhub_fm_live::discover_with_mode(mode, cancelled);
-                if let managerhub_fm_live::Admission::Choose(candidates) = &result {
-                    self.live_candidates.clone_from(candidates);
-                }
-                Ok(Response::LiveAdmission(result))
+                Ok(self.accept_live(result))
             }
             Request::ObserveLive(candidate) => {
                 let candidates = std::mem::take(&mut self.live_candidates);
                 if self.session.selected().is_some() || !candidates.contains(&candidate) {
                     return Err(SessionError::StaleSelection);
                 }
-                Ok(Response::LiveAdmission(managerhub_fm_live::observe(
-                    candidate, cancelled,
-                )))
+                self.live_ticket = None;
+                let result = managerhub_fm_live::observe(candidate, cancelled);
+                Ok(self.accept_live(result))
+            }
+            Request::RefreshLive(ticket) => {
+                if self.session.selected().is_some() || self.live_ticket.as_ref() != Some(&ticket) {
+                    return Err(SessionError::StaleSelection);
+                }
+                self.live_ticket = None;
+                let result = managerhub_fm_live::refresh_observation(&ticket, cancelled);
+                Ok(self.accept_live(result))
+            }
+            Request::ForgetLive => {
+                self.live_candidates.clear();
+                self.live_ticket = None;
+                Ok(Response::LiveCleared)
             }
             Request::HistoricalLibrary(action) => self.historical_library(action),
             Request::PlayerLibrary(action) => self.player_library(action),
@@ -383,6 +431,7 @@ impl Workspace {
             ))),
             Request::Open(path) => {
                 self.live_candidates.clear();
+                self.live_ticket = None;
                 if self.session.has_pending_drafts() {
                     return Err(SessionError::PendingDrafts);
                 }
@@ -4926,6 +4975,8 @@ mod tests {
         ));
         assert!(workspace.session.selected().is_none());
         assert!(workspace.live_candidates.is_empty());
+        assert!(workspace.live_ticket.is_none());
+        assert!(matches!(workspace.execute(Request::ForgetLive, &cancel), Ok(Response::LiveCleared)));
         cancel.store(true, Ordering::Release);
         assert!(matches!(
             workspace.execute(Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public), &cancel),

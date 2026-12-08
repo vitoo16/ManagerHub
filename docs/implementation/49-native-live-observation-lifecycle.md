@@ -1,0 +1,77 @@
+# Native live observation lifecycle (L1/L3 development)
+
+Extends [48](48-native-live-player-inspection.md). The UI still exposes a
+point-in-time observation, never an admitted career or a writer.
+
+## Connection, refresh and invalidation
+
+- The read-only adapter issues an opaque process-local ticket after a
+  successful bounded observation. It binds a unique generation, the original
+  process creation FILETIME, selected read mode, observed date, admitted image
+  path/base and monotonic capture start. It is not persisted, does not contain
+  a heap address, and does not expose native coordinates or path in Debug.
+- Workspace retains only the current ticket (not a duplicate roster). GPUI
+  owns one address-free observation for browsing. The new **Refresh selected
+  FM** action consumes the current matching ticket and re-runs full executable
+  SHA, architecture, image, process-instance, date and bounded scan guards
+  against that same selected process and mode. Refresh never automatically
+  retargets a replacement PID or changes career. New generation releases old
+  player selection; UID equality is not continuity evidence.
+- After an observation, the GPUI watcher schedules a check every five seconds
+  on the background executor. It uses the existing read-only OS adapter:
+  creation time, architecture, canonical path, image base/size and two
+  stable date reads. It does not re-hash the file or scan player memory on
+  a heartbeat. Full hash and scan happen only on explicit connection or
+  refresh. No persistent process handle, background full scan or write.
+- A changed date, unreadable or changed process, expired observation or
+  other failed check drops all old player values and selection. Date changes
+  (including backwards), changing date reads and expiry retain only the
+  original ticket for an explicit same-process refresh. Other observed
+  failures require selecting a process again.
+- Each observation expires 120 seconds from capture start, even if every
+  check matched. Monotonic time regression also expires it. Expiry is checked
+  in rendering and in the watcher even when Workspace is busy. The heartbeat
+  uses a nonblocking lock attempt; the five-second interval is a schedule,
+  not a guarantee of OS-call latency. There is no roster scan on a tab or
+  search change.
+- The watcher has a cancellation flag and weak UI reference. Reconnect,
+  refresh, clear, offline open, and app destruction cancel the old watcher.
+  Delayed checks are ignored unless their exact generation/mode ticket is
+  still displayed. Clearing also consumes all Workspace live candidates and
+  the live ticket. No offline source, reports, drafts or settings are
+  promoted or modified by a heartbeat.
+
+## Honest scope
+
+Process/date matches do **not** establish loaded-career identity, atomicity,
+freshness of individual player fields, or that FM still displays the same
+save. Same-process/same-day career reloads cannot yet be detected reliably.
+The 120-second window bounds continued presentation of an old observation;
+it is not a guarantee that values are current for that window. There is
+no certified live source for the 27 modules yet and no live writer.
+Do not infer employment, season statistics or manager visibility from
+a successful check.
+
+The new user-visible UI copy identifies the provisional state, the read
+mode and process, stale/expiry reason, refresh and clear actions.
+No file chooser in the live path; the separate offline path is retained.
+
+## Verification
+
+Portable Rust tests cover monotonic age, generation inequality, forward/
+backward date changes, cancellation and ticket privacy, and the Windows
+fixture checks an incorrect creation timestamp for the running test process
+before a refresh/check could reach a game read. Workspace tests extend
+non-Windows rejection and clear handling. The pinned Rust toolchain and
+real Windows/FM2013 are unavailable in the authoring workspace; these tests
+and GPUI compilation are **not run**. Existing npm regressions passed:
+lint, typecheck, 475 Vitest tests, 153 Node tests, web build/bundle budgets
+and manifest format. git diff --check passed. These are separate from native
+verification and no actual game process was read or changed in this turn.
+
+Required real-game cases: exit, relaunch, multiple instances, denied reads,
+advancing game date, loading another career on the same day, manual refresh,
+cancel/reconnect during a check, expired timer while busy, sustained
+attached/idle resource budgets and no stale selected rows. The same-day
+career case remains blocked by the missing independent career identity
+signal. No L1/L3 or production gate is promoted. PR #193 stays unchanged.

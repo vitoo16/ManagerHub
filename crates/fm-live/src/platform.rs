@@ -427,6 +427,14 @@ pub(super) fn observe(
     candidate: Candidate,
     cancel: &AtomicBool,
 ) -> Result<Observation, LiveError> {
+    observe_bound(candidate, None, cancel)
+}
+
+pub(super) fn observe_bound(
+    candidate: Candidate,
+    prior: Option<&ObservationTicket>,
+    cancel: &AtomicBool,
+) -> Result<Observation, LiveError> {
     check_cancel(cancel)?;
     let expected = candidate.creation_ticks?;
     let profile = profile()?;
@@ -438,7 +446,11 @@ pub(super) fn observe(
     let path = canonical_image(&image_path(&process)?)?;
     let _file = verified_file(&path, &profile, cancel)?;
     let base = image_base(&process, candidate, &path, &profile, cancel)?;
+    if prior.is_some_and(|ticket| ticket.candidate != candidate || ticket.image_path != path || ticket.image_base != base) {
+        return Err(LiveError::ProcessChanged);
+    }
     check_cancel(cancel)?;
+    let observed_at = Instant::now();
     let first = read_game_date(&process, base, &profile)?;
     let second = read_game_date(&process, base, &profile)?;
     let candidate_game_date = stable_date(first, second)?;
@@ -452,11 +464,53 @@ pub(super) fn observe(
     }
     check_cancel(cancel)?;
     Ok(Observation {
-        pid: candidate.pid,
+        ticket: ObservationTicket {
+            generation: next_observation_generation()?,
+            candidate,
+            date: candidate_game_date,
+            observed_at,
+            image_path: path,
+            image_base: base,
+        },
         build: profile.build,
-        candidate_game_date,
         roster,
     })
+}
+
+/// Check only the originally selected process and two date reads. No heap
+/// scan or file hash on the heartbeat: the full hash is rechecked on refresh.
+/// The mapped image coordinates and process identity are not career identity.
+pub(super) fn check_observation(
+    ticket: &ObservationTicket,
+    cancel: &AtomicBool,
+) -> Result<NaiveDate, LiveError> {
+    check_cancel(cancel)?;
+    let candidate = ticket.candidate;
+    let expected = candidate.creation_ticks?;
+    let profile = profile()?;
+    let process = open(candidate.pid, true)?;
+    if creation_ticks(&process)? != expected {
+        return Err(LiveError::ProcessChanged);
+    }
+    require_x86_on_x64(&process)?;
+    let path = canonical_image(&image_path(&process)?)?;
+    if path != ticket.image_path {
+        return Err(LiveError::ProcessChanged);
+    }
+    let base = image_base(&process, candidate, &path, &profile, cancel)?;
+    if base != ticket.image_base {
+        return Err(LiveError::ProcessChanged);
+    }
+    check_cancel(cancel)?;
+    let first = read_game_date(&process, base, &profile)?;
+    let second = read_game_date(&process, base, &profile)?;
+    if creation_ticks(&process)? != expected
+        || canonical_image(&image_path(&process)?)? != path
+    {
+        return Err(LiveError::ProcessChanged);
+    }
+    check_cancel(cancel)?;
+    stable_date(first, second)
 }
 
 #[cfg(test)]
@@ -474,6 +528,26 @@ mod tests {
             creation_ticks: creation_ticks(&process),
         };
         assert_eq!(observe(candidate, &cancel), Err(LiveError::UnsupportedBuild));
+    }
+
+    #[test]
+    fn stale_ticket_cannot_check_or_refresh_a_reused_pid() {
+        let ticket = ObservationTicket {
+            generation: next_observation_generation().unwrap(),
+            candidate: Candidate {
+                pid: std::process::id(),
+                mode: ObservationMode::EditorPreview,
+                creation_ticks: Ok(0),
+            },
+            date: NaiveDate::from_ymd_opt(2013, 1, 1).unwrap(),
+            observed_at: Instant::now(),
+            image_path: PathBuf::from("synthetic"),
+            image_base: 0x10000,
+        };
+        let cancel = AtomicBool::new(false);
+        assert_eq!(check_observation(&ticket, &cancel), Err(LiveError::ProcessChanged));
+        assert_eq!(observe_bound(ticket.candidate, Some(&ticket), &cancel), Err(LiveError::ProcessChanged));
+        assert_eq!(crate::refresh_observation(&ticket, &cancel), Admission::Rejected(LiveError::ProcessChanged));
     }
 
     #[test]

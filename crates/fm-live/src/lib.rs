@@ -6,7 +6,12 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 #[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+#[cfg(any(windows, test))]
+use std::{path::PathBuf, sync::atomic::AtomicU64};
 
 #[cfg(windows)]
 mod platform;
@@ -69,18 +74,89 @@ impl Candidate {
     }
 }
 
+/// A point-in-time development observation is never valid indefinitely.
+pub const MAX_OBSERVATION_AGE: Duration = Duration::from_secs(120);
+
+/// Opaque, process-local ticket. It cannot admit a career, retarget a PID,
+/// authorize a write or contain a heap address. No native coordinates or path
+/// are exposed through the public API or Debug.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ObservationTicket {
+    generation: u64,
+    candidate: Candidate,
+    date: NaiveDate,
+    observed_at: Instant,
+    #[cfg(any(windows, test))]
+    image_path: PathBuf,
+    #[cfg(any(windows, test))]
+    image_base: usize,
+}
+
+impl std::fmt::Debug for ObservationTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ObservationTicket")
+            .field("generation", &self.generation)
+            .field("pid", &self.candidate.pid)
+            .field("mode", &self.candidate.mode)
+            .field("date", &self.date)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ObservationTicket {
+    pub fn pid(&self) -> u32 {
+        self.candidate.pid
+    }
+
+    pub fn mode(&self) -> ObservationMode {
+        self.candidate.mode
+    }
+
+    pub fn date(&self) -> NaiveDate {
+        self.date
+    }
+
+    pub fn expired(&self) -> bool {
+        self.expired_at(Instant::now())
+    }
+
+    fn expired_at(&self, now: Instant) -> bool {
+        now.checked_duration_since(self.observed_at)
+            .is_none_or(|age| age >= MAX_OBSERVATION_AGE)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn next_observation_generation() -> Result<u64, LiveError> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |generation| generation.checked_add(1))
+        .map_err(|_| LiveError::OsFailure)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservationCheck {
+    /// Only the original process, mapped image coordinates and date matched.
+    /// This does not prove a loaded or unchanged career or current player values.
+    ProcessAndDateMatched,
+    DateChanged(NaiveDate),
+    Expired,
+    Rejected(LiveError),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Observation {
-    pid: u32,
+    ticket: ObservationTicket,
     build: String,
-    // Candidate only. A valid date cannot establish a loaded career.
-    candidate_game_date: NaiveDate,
     roster: RosterObservation,
 }
 
 impl Observation {
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.ticket.pid()
+    }
+
+    pub fn ticket(&self) -> &ObservationTicket {
+        &self.ticket
     }
 
     pub fn build(&self) -> &str {
@@ -92,7 +168,7 @@ impl Observation {
     }
 
     pub fn candidate_game_date(&self) -> NaiveDate {
-        self.candidate_game_date
+        self.ticket.date()
     }
 }
 
@@ -260,9 +336,92 @@ pub fn observe(candidate: Candidate, cancel: &AtomicBool) -> Admission {
     }
 }
 
+/// A bounded check, not a new scan. Expiration is never renewed by a heartbeat.
+pub fn check_observation(ticket: &ObservationTicket, cancel: &AtomicBool) -> ObservationCheck {
+    if let Err(error) = check_cancel(cancel) {
+        return ObservationCheck::Rejected(error);
+    }
+    if ticket.expired() {
+        return ObservationCheck::Expired;
+    }
+    #[cfg(windows)]
+    {
+        match platform::check_observation(ticket, cancel) {
+            Ok(_) if ticket.expired() => ObservationCheck::Expired,
+            Ok(date) => classify_observation_date(ticket.date, date),
+            Err(error) => ObservationCheck::Rejected(error),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        ObservationCheck::Rejected(LiveError::UnsupportedPlatform)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn classify_observation_date(previous: NaiveDate, observed: NaiveDate) -> ObservationCheck {
+    if previous == observed {
+        ObservationCheck::ProcessAndDateMatched
+    } else {
+        ObservationCheck::DateChanged(observed)
+    }
+}
+
+/// Explicit refresh of the selected process and mode. No discovery or retargeting,
+/// including after expiry. The full image/reader guards run for the new observation.
+pub fn refresh_observation(ticket: &ObservationTicket, cancel: &AtomicBool) -> Admission {
+    #[cfg(windows)]
+    {
+        match platform::observe_bound(ticket.candidate, Some(ticket), cancel) {
+            Ok(observation) => Admission::Observed(observation),
+            Err(error) => Admission::Rejected(error),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ticket;
+        Admission::Rejected(check_cancel(cancel).err().unwrap_or(LiveError::UnsupportedPlatform))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observation_tickets_expire_without_extension_and_dates_are_not_careers() {
+        let now = Instant::now();
+        let date = NaiveDate::from_ymd_opt(2013, 1, 1).unwrap();
+        let ticket = ObservationTicket {
+            generation: next_observation_generation().unwrap(),
+            candidate: Candidate { pid: 1, mode: ObservationMode::Public, creation_ticks: Ok(42) },
+            date,
+            observed_at: now,
+            image_path: PathBuf::from("synthetic"),
+            image_base: 0x10000,
+        };
+        assert!(!ticket.expired_at(now));
+        assert!(ticket.expired_at(now + MAX_OBSERVATION_AGE));
+        let future = now + Duration::from_secs(1);
+        let mut moved_clock = ticket.clone();
+        moved_clock.observed_at = future;
+        assert!(moved_clock.expired_at(now));
+        let mut different_generation = ticket.clone();
+        different_generation.generation = next_observation_generation().unwrap();
+        assert_ne!(ticket, different_generation);
+        assert_eq!(classify_observation_date(date, date), ObservationCheck::ProcessAndDateMatched);
+        let next = date.succ_opt().unwrap();
+        assert_eq!(classify_observation_date(date, next), ObservationCheck::DateChanged(next));
+        assert_eq!(classify_observation_date(next, date), ObservationCheck::DateChanged(date));
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(check_observation(&ticket, &cancelled), ObservationCheck::Rejected(LiveError::Cancelled));
+        if let Some(past) = now.checked_sub(MAX_OBSERVATION_AGE) {
+            let mut expired = ticket.clone();
+            expired.observed_at = past;
+            assert_eq!(check_observation(&expired, &AtomicBool::new(false)), ObservationCheck::Expired);
+        }
+        assert!(!format!("{ticket:?}").contains("synthetic"));
+    }
 
     #[test]
     fn existing_exact_profile_is_consistent() {
