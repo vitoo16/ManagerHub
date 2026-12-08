@@ -69,7 +69,7 @@ function runStage(stage, number) {
     const file = createWriteStream(join(runDir, logfile));
     const logHash = createHash('sha256');
     const write = (data) => { logHash.update(data); file.write(data); };
-    const env = { ...process.env, CI: '1', ...config.env, ...stage.env };
+    const env = { ...process.env, CI: 'true', ...config.env, ...stage.env };
     if (stage.id === 'desktop-mobile-e2e') delete env.NO_COLOR;
     console.log('\n>>> ' + stage.id + ': ' + stage.command);
     const child = spawn(stage.command, {
