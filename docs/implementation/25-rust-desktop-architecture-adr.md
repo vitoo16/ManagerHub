@@ -1,5 +1,7 @@
 # ManagerHub — Windows Desktop / Native Save Architecture Decision
 
+> **2026-12-08 supersession — [ADR 43: Live Editor](43-live-editor-architecture-adr.md):** the owner now requires Load Game against the already-running FM2013 career, one shared live session and independently certified in-game Apply Changes without reloading the save. FM2013 itself persists via Save Game. The selected-file/closed-game Ctrl+S sections below now describe the retained offline-only path, not the primary user journey. GPUI/Rust, resource targets, feature parity and file safety still apply. New gates [L0–L7](44-live-editor-acceptance.md) complement preserved historical D0–D6 evidence; [object UX P05](../product/05-live-object-profiles-ux.md) is mandatory.
+
 **Date:** 2026-11-30
 **Source baseline:** `main @ 301a7aab8fa5d4bf2ebd81ea368df3eafc47afd1` (PR #134)
 **Decision (owner-approved target, updated 2026-12-04):** Rust-native locally installed Windows desktop application using GPUI Kit; no Tauri, React, WebView2 or JavaScript runtime in the target desktop process. Certified direct save-file editing remains at the selected original path rather than the browser import/download workflow. The 2026-11-30 Tauri/React decision is superseded only for the renderer and packaging; preserve the existing app as the migration/parity baseline until equivalent native acceptance.

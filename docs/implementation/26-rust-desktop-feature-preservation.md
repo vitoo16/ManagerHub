@@ -1,5 +1,7 @@
 # ManagerHub — Rust-first Desktop Migration & Feature Preservation Contract
 
+> **2026-12-08 owner-approved primary-source overlay:** [ADR 43 — Live Editor](43-live-editor-architecture-adr.md), [P05 — Live object profiles UX](../product/05-live-object-profiles-ux.md) and [L0–L7 acceptance](44-live-editor-acceptance.md) are the new source/interaction requirements. FM2013 runs and loads the career; ManagerHub connects to that career and uses one shared live session. Certified live apply does not require game restart/reload. The original-path file workflow, D4/D5 file-specific tests and diagrams below are retained for the optional offline baseline and historical evidence, not the primary live workflow. All 27 modules, seven phases, GPUI, data safety, resource and quality gates remain in force. No module or writer is newly certified.
+
 **Ngày:** 30/11/2026 · Cập nhật renderer 04/12/2026
 
 **Vai trò:** Tech Lead / Architecture Reviewer

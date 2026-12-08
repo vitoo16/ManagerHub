@@ -1,5 +1,7 @@
 > **2026-10-27 update:** Canonical visual and motion rules: [Apple-inspired Liquid Glass + GSAP](../implementation/03-liquid-glass-motion-spec.md). Taste v2 includes dashboard and analytics app-screen rules in `references/app-screens.md`; use them with Impeccable and Vercel. For application surfaces rely on Impeccable, Vercel guidelines and ManagerHub Motion/Data UX skills.
 
+> **2026-12-08:** [P05 live object profiles and customizable season statistics](05-live-object-profiles-ux.md) extends this design system. Persistent live career context replaces the file selection as primary workflow; object-specific dense views, actual public performance statistics in both modes, detailed contracts and custom per-type columns are mandatory. Preserve GPUI native, typography, tier colors and accessibility; no copied proprietary layout.
+
 > **Taste v2 (verified upstream):** supports dashboards and app screens with dedicated `references/app-screens.md` and `library/app.json`. For ManagerHub apply its **app-screen workflow**, not marketing landing layouts. See `.agents/SKILLS-SOURCES.md`.
 
 # P02 — ManagerHub Design System / UI-UX Product Brief

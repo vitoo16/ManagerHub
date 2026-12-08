@@ -2,13 +2,19 @@
 
 **Updated 2026-10-27.** These are specifications, original fictional coaching interviews and a researched agent workflow, **not built application features**.
 
-## Active architecture decision — Rust Desktop (2026-11-30)
+## Active architecture decision — Rust Desktop + Live Editor (2026-12-08)
+
+- [ADR 43: primary FM2013 Live Game Session](implementation/43-live-editor-architecture-adr.md) — owner-approved direction, not yet certified runtime. Load Game against a running career, no required file chooser; certified live apply, FM2013 Save Game.
+- [P05: Object-specific profiles and actual customizable season stats](product/05-live-object-profiles-ux.md) — required Player/Staff/Club/Stadium detail contract including in-game stats and contracts.
+- [L0–L7 Live Editor acceptance](implementation/44-live-editor-acceptance.md) — distinct new evidence gates; PR #193 offline Windows NO-GO remains unchanged.
+
+## Retained Rust desktop and offline baseline references (2026-11-30)
 
 - [ADR: Rust-first Windows Desktop & Native Save](implementation/25-rust-desktop-architecture-adr.md) — approved target, not implemented yet.
 - [Migration & Feature Preservation Contract](implementation/26-rust-desktop-feature-preservation.md) — 27-module parity, D0–D6, RAM/CPU, native CI, [DEV start prompt](implementation/26-rust-desktop-feature-preservation.md#15-actionable-devagent-start-prompt).
 - [Baseline Tech Lead performance audit](engineering/architecture-performance-audit-2026-11-30.md) — historical measurements/findings, not Rust benchmark results.
 
-Start here for desktop migration. Preserve the existing codebase and product plan; no original save write until certification and consent.
+Start with ADR 43 for the primary source workflow, then retain the desktop migration design and existing code/product plan. No production live or original-file write until the applicable independent certification and consent.
 
 ## Product (WHAT and user experience)
 - [Complete 27-module Feature Catalogue](product/01-full-feature-catalog.md)
