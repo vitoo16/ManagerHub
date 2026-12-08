@@ -33,6 +33,7 @@ mod file_dialog;
 mod historical_library;
 mod inspection_library;
 mod live;
+mod live_stats;
 mod mass;
 mod matchday;
 mod player_library;
@@ -259,6 +260,9 @@ impl AppView {
                 cx.notify();
             }
         });
+        let live_stats_search_subscription = cx.subscribe(&live.stats.search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) { cx.notify(); }
+        });
         let table = cx.new(|cx| {
             TableState::new(
                 RosterTable {
@@ -337,7 +341,7 @@ impl AppView {
             preview_preset: None,
             preview_offset: 0,
             confirm_discard: false,
-            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription, live_club_search_subscription],
+            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription, live_club_search_subscription, live_stats_search_subscription],
         }
     }
 
@@ -491,6 +495,8 @@ impl AppView {
             Request::HistoricalLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::ReadLiveStatsLayouts
+                | Request::WriteLiveStatsLayouts { .. }
                 | Request::AppearanceBackup(_)
         ) {
             self.historical_library.view = None;
@@ -504,12 +510,14 @@ impl AppView {
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
         );
+        self.live.stats.request = matches!(&request, Request::ReadLiveStatsLayouts | Request::WriteLiveStatsLayouts { .. });
         self.appearance_request = matches!(&request, Request::AppearanceBackup(_));
         if self.preference_request {
             self.appearance.review = None;
         }
         if !self.preference_request
             && !self.appearance_request
+            && !self.live.stats.request
             && !matches!(
                 &request,
                 Request::Inspections(_) | Request::PlayerLibrary(_) | Request::HistoricalLibrary(_)
@@ -568,8 +576,17 @@ impl AppView {
         self.cancellable = false;
         let preference_request = std::mem::take(&mut self.preference_request);
         let appearance_request = std::mem::take(&mut self.appearance_request);
+        let stats_request = std::mem::take(&mut self.live.stats.request);
         self.live_request = false;
         match result {
+            Err(error) if stats_request => {
+                self.live.stats.failed();
+                self.error = Some(format!("{} ({error:?})", self.t(
+                    "Statistics layout could not be saved or read. Reload layouts to retry.",
+                    "Không thể lưu hoặc đọc bố cục chỉ số. Hãy tải lại bố cục để thử lại."
+                )));
+            }
+            Ok(Response::LiveStatsLayouts(value)) => self.live.stats.accept(value),
             Err(error) if appearance_request => {
                 self.appearance.review = None;
                 if error == SessionError::StorageConflict {

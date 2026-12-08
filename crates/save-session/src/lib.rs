@@ -19,6 +19,7 @@ pub mod inspection_library;
 pub mod player_library;
 mod portable_json;
 pub mod preferences;
+pub mod live_stats;
 pub mod recovery_inventory;
 pub use artifacts::{
     ArtifactArchiveContent, ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind,

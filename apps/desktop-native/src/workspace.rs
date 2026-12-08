@@ -44,6 +44,11 @@ pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 
 pub(crate) enum Request {
     ReadPreferences,
+    ReadLiveStatsLayouts,
+    WriteLiveStatsLayouts {
+        expected: Option<managerhub_save_session::live_stats::Layouts>,
+        value: managerhub_save_session::live_stats::Layouts,
+    },
     AppearanceBackup(AppearanceAction),
     Inspections(InspectionAction),
     PlayerLibrary(PlayerLibraryAction),
@@ -217,6 +222,7 @@ pub(crate) enum Response {
     HistoricalLibrary(Box<HistoricalView>),
     HistoricalClosed,
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
+    LiveStatsLayouts(Option<managerhub_save_session::live_stats::Layouts>),
     AppearanceBackup(AppearanceResult),
     LiveAdmission(managerhub_fm_live::Admission),
     LiveCleared,
@@ -367,6 +373,8 @@ impl Workspace {
             Request::PlayerLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::ReadLiveStatsLayouts
+                | Request::WriteLiveStatsLayouts { .. }
                 | Request::AppearanceBackup(_)
         ) {
             self.player_library = Default::default();
@@ -376,6 +384,8 @@ impl Workspace {
             Request::HistoricalLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::ReadLiveStatsLayouts
+                | Request::WriteLiveStatsLayouts { .. }
                 | Request::AppearanceBackup(_)
         ) {
             self.historical_library = Default::default();
@@ -419,6 +429,12 @@ impl Workspace {
                 self.inspection_library(action)?,
             ))),
             Request::AppearanceBackup(action) => self.appearance_backup(action),
+            Request::ReadLiveStatsLayouts => Ok(Response::LiveStatsLayouts(
+                managerhub_save_session::live_stats::read(&self.preferences_root()?)?,
+            )),
+            Request::WriteLiveStatsLayouts { expected, value } => Ok(Response::LiveStatsLayouts(Some(
+                managerhub_save_session::live_stats::write(&self.preferences_root()?, expected, value)?,
+            ))),
             Request::ReadPreferences => Ok(Response::Preferences(
                 managerhub_save_session::preferences::read(&self.preferences_root()?)?,
             )),
@@ -4960,6 +4976,33 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"invalid");
         assert!(workspace.session.selected().is_none());
         assert!(!dir.path().join("artifacts-v1").exists());
+    }
+
+    #[test]
+    fn live_stats_layout_preferences_are_independent_and_restart_safe() {
+        use managerhub_save_session::live_stats::{Layouts, Metric, StatKind};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("artifacts-v1");
+        let cancel = AtomicBool::new(false);
+        let mut first = Workspace { artifact_root: Some(root.clone()), ..Default::default() };
+        let mut second = Workspace { artifact_root: Some(root.clone()), ..Default::default() };
+        assert!(matches!(first.execute(Request::ReadLiveStatsLayouts, &cancel).unwrap(),
+            Response::LiveStatsLayouts(None)));
+        let mut value = Layouts::default();
+        value.replace(StatKind::Player, vec![Metric::Assists, Metric::Goals]).unwrap();
+        assert!(matches!(first.execute(Request::WriteLiveStatsLayouts { expected: None, value: value.clone() }, &cancel).unwrap(),
+            Response::LiveStatsLayouts(Some(saved)) if saved == value));
+        assert!(matches!(second.execute(Request::WriteLiveStatsLayouts { expected: None, value: Layouts::default() }, &cancel),
+            Err(SessionError::StorageConflict)));
+        assert!(matches!(second.execute(Request::ReadLiveStatsLayouts, &cancel).unwrap(),
+            Response::LiveStatsLayouts(Some(saved)) if saved == value));
+        assert!(matches!(second.execute(Request::ReadPreferences, &cancel).unwrap(), Response::Preferences(None)));
+        assert!(first.session.selected().is_none());
+        assert!(second.session.selected().is_none());
+        assert!(first.live_ticket.is_none());
+        assert!(second.live_ticket.is_none());
+        assert!(!root.exists());
+        assert!(dir.path().join("settings-v1/live-stats-layouts.json").is_file());
     }
 
     #[cfg(not(windows))]

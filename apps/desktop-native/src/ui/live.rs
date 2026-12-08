@@ -1,5 +1,6 @@
 //! Address-free read-only inspection of one bounded observation. Never an active career.
 use super::*;
+use managerhub_save_session::live_stats::StatKind;
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation, ContractObservation,
     ObservedClub, LiveError,
@@ -40,6 +41,7 @@ enum ClubTab {
 pub(super) struct LiveControls {
     pub(super) search: Entity<InputState>,
     pub(super) club_search: Entity<InputState>,
+    pub(super) stats: super::live_stats::StatsControls,
     object: LiveObject,
     club_offset: usize,
     club_selected: Option<u32>,
@@ -58,6 +60,7 @@ impl LiveControls {
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID")),
             club_search: cx.new(|cx| InputState::new(window, cx).placeholder("Club / UID")),
+            stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
             club_offset: 0,
             club_selected: None,
@@ -72,12 +75,14 @@ impl LiveControls {
         }
     }
     pub(super) fn reset_player(&mut self) {
+        self.stats.cancel();
         self.offset = 0;
         self.selected = None;
         self.tab = LiveTab::Overview;
     }
 
     pub(super) fn reset_club(&mut self) {
+        self.stats.cancel();
         self.club_offset = 0;
         self.club_selected = None;
         self.club_tab = ClubTab::Overview;
@@ -91,6 +96,7 @@ impl LiveControls {
     }
 
     fn open_club(&mut self, uid: u32) {
+        self.stats.cancel();
         self.object = LiveObject::Club;
         self.club_selected = Some(uid);
         self.club_tab = ClubTab::Overview;
@@ -98,6 +104,7 @@ impl LiveControls {
     }
 
     fn open_player(&mut self, uid: u32) {
+        self.stats.cancel();
         self.object = LiveObject::Player;
         self.selected = Some(uid);
         self.tab = LiveTab::Overview;
@@ -426,20 +433,7 @@ impl AppView {
                 }
                 panel.into_any_element()
             }
-            LiveTab::Season => div().flex().flex_col().gap_1()
-                .child(div().text_sm().child(self.t(
-                    "Season, competition and team statistics are not decoded from this build yet. No inferred totals.",
-                    "Chưa giải mã thống kê theo mùa, giải đấu và đội ở build này. Không suy diễn tổng số.")))
-                .children([
-                    self.t("Season / competition", "Mùa / giải đấu"),
-                    self.t("Appearances", "Số trận"),
-                    self.t("Minutes", "Số phút"),
-                    self.t("Goals", "Bàn thắng"),
-                    self.t("Assists", "Kiến tạo"),
-                    self.t("Average rating", "Điểm trung bình"),
-                    self.t("Yellow / red cards", "Thẻ vàng / đỏ"),
-                ].into_iter().map(|label| property(label.into(), self.missing_live().into(), cx)))
-                .into_any_element(),
+            LiveTab::Season => self.live_season_stats(StatKind::Player, cx).into_any_element(),
             LiveTab::Contract => self.live_player_contracts(player, cx).into_any_element(),
         };
         div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3()
@@ -451,7 +445,13 @@ impl AppView {
             )))
             .child(div().flex().flex_wrap().gap_1().children(tabs.into_iter().enumerate().map(|(i, tab)| {
                 let button = Button::new(("live-profile-tab", i)).small().label(self.live_tab_label(tab))
-                    .on_click(cx.listener(move |this, _, _, cx| { this.live.tab = tab; cx.notify(); }));
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.live.stats.cancel();
+                        this.live.tab = tab;
+                        if tab == LiveTab::Season { this.ensure_live_layouts(cx); }
+                        cx.notify();
+                    }));
                 if self.live.tab == tab { button.primary() } else { button.ghost() }
             })))
             .child(div().id("live-profile-scroll").flex_1().min_h_0().overflow_y_scroll().child(content))
@@ -476,8 +476,7 @@ impl AppView {
                         let button = Button::new(("live-player", uid as usize)).small()
                             .label(format!("{} · {}", player.name(), uid))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.selected = Some(uid);
-                                this.live.tab = LiveTab::Overview;
+                                this.live.open_player(uid);
                                 cx.notify();
                             }));
                         if self.live.selected == Some(uid) { button.primary() } else { button.ghost() }
@@ -568,11 +567,7 @@ impl AppView {
                 }
                 panel.into_any_element()
             }
-            ClubTab::Season => unavailable(&[
-                self.t("Competition / season", "Giải đấu / mùa"), self.t("Matches / wins / draws / losses", "Trận / thắng / hòa / thua"),
-                self.t("Goals for / against", "Bàn thắng / thua"), self.t("Points / table position", "Điểm / vị trí"),
-                self.t("Fixtures / results", "Lịch thi đấu / kết quả"), self.t("Attendance", "Khán giả"),
-            ], cx),
+            ClubTab::Season => self.live_season_stats(StatKind::Club, cx).into_any_element(),
             ClubTab::Contracts => unavailable(&[
                 self.t("Player and staff employment", "Hợp đồng cầu thủ và nhân sự"),
                 self.t("Transfers / loans", "Chuyển nhượng / cho mượn"), self.t("Fees / wage commitments", "Phí / cam kết lương"),
@@ -596,7 +591,13 @@ impl AppView {
                 ClubTab::Overview, ClubTab::LinkedPlayers, ClubTab::Season, ClubTab::Contracts, ClubTab::Finance, ClubTab::Facilities,
             ].into_iter().enumerate().map(|(i, tab)| {
                 let button = Button::new(("live-club-tab", i)).small().label(self.live_club_tab_label(tab))
-                    .on_click(cx.listener(move |this, _, _, cx| { this.live.club_tab = tab; cx.notify(); }));
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.live.stats.cancel();
+                        this.live.club_tab = tab;
+                        if tab == ClubTab::Season { this.ensure_live_layouts(cx); }
+                        cx.notify();
+                    }));
                 if self.live.club_tab == tab { button.primary() } else { button.ghost() }
             })))
             .child(div().id("live-club-detail-scroll").flex_1().min_h_0().overflow_y_scroll().child(content))
@@ -751,7 +752,16 @@ impl AppView {
                             LiveObject::Club => self.t("Linked Clubs", "CLB liên kết"),
                         };
                         let button = Button::new(("live-object", i)).small().label(label)
-                            .on_click(cx.listener(move |this, _, _, cx| { this.live.object = object; cx.notify(); }));
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.stats.cancel();
+                                this.live.object = object;
+                                if (object == LiveObject::Player && this.live.tab == LiveTab::Season)
+                                    || (object == LiveObject::Club && this.live.club_tab == ClubTab::Season) {
+                                    this.ensure_live_layouts(cx);
+                                }
+                                cx.notify();
+                            }));
                         if self.live.object == object { button.primary() } else { button.ghost() }
                     })))
                 .child(match self.live.object {
