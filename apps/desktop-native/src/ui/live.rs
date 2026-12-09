@@ -7,6 +7,7 @@ use managerhub_fm_live::{
 };
 use managerhub_save_session::live_stats::StatKind;
 
+mod analysis;
 mod graph;
 mod staff;
 
@@ -20,6 +21,8 @@ enum LiveTab {
     Attributes,
     Positions,
     Roles,
+    Compare,
+    Development,
     Season,
     Contract,
 }
@@ -34,6 +37,7 @@ enum LiveObject {
     Stadium,
     Nation,
     Competition,
+    Dashboard,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -86,6 +90,8 @@ pub(super) struct LiveControls {
     club_players_offset: usize,
     offset: usize,
     selected: Option<u32>,
+    compare_uid: Option<u32>,
+    dev_step: u8,
     tab: LiveTab,
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
@@ -125,6 +131,8 @@ impl LiveControls {
             club_players_offset: 0,
             offset: 0,
             selected: None,
+            compare_uid: None,
+            dev_step: 2,
             tab: LiveTab::Overview,
             watch_cancel: None,
             check_matched: false,
@@ -185,6 +193,8 @@ impl LiveControls {
 
     fn reset(&mut self) {
         self.reset_player();
+        self.compare_uid = None;
+        self.dev_step = 2;
         self.reset_club();
         self.reset_staff();
         self.reset_stadium();
@@ -401,51 +411,11 @@ impl AppView {
             LiveTab::Attributes => self.t("Attributes", "Thuộc tính"),
             LiveTab::Positions => self.t("Positions", "Vị trí"),
             LiveTab::Roles => self.t("Role Fit", "Vai trò"),
+            LiveTab::Compare => self.t("Compare", "So sánh"),
+            LiveTab::Development => self.t("Development", "Phát triển"),
             LiveTab::Season => self.t("Season Stats", "Thống kê mùa"),
             LiveTab::Contract => self.t("Contract", "Hợp đồng"),
         }
-    }
-
-    fn live_rca_input(
-        roster: &managerhub_fm_live::RosterObservation,
-        player: &CandidatePlayer,
-    ) -> Option<managerhub_domain::rca::RcaPlayerInput> {
-        let values = player.editor_values()?;
-        let ratings = roster.ratings(player.uid())?;
-        let familiarity = roster.familiarity(player.uid())?;
-        let mut attributes = std::collections::BTreeMap::new();
-        let mut left_foot = None;
-        let mut right_foot = None;
-        for (def, val) in ratings {
-            match def.key() {
-                "leftFoot" => left_foot = Some(f64::from(val)),
-                "rightFoot" => right_foot = Some(f64::from(val)),
-                key => {
-                    attributes.insert(key.to_owned(), f64::from(val));
-                }
-            }
-        }
-        let mut positions = std::collections::BTreeMap::new();
-        for (def, val) in familiarity {
-            positions.insert(def.native_code().to_owned(), f64::from(val));
-        }
-        let (actual_ca, potential_ability) = values
-            .ability()
-            .map(|a| {
-                (
-                    Some(f64::from(a.current_ability)),
-                    Some(f64::from(a.potential_ability)),
-                )
-            })
-            .unwrap_or((None, None));
-        Some(managerhub_domain::rca::RcaPlayerInput {
-            attributes,
-            positions,
-            left_foot,
-            right_foot,
-            actual_ca,
-            potential_ability,
-        })
     }
 
     fn live_category_label(&self, category: AttributeCategory) -> &'static str {
@@ -638,6 +608,8 @@ impl AppView {
             LiveTab::Attributes,
             LiveTab::Positions,
             LiveTab::Roles,
+            LiveTab::Compare,
+            LiveTab::Development,
             LiveTab::Season,
             LiveTab::Contract,
         ];
@@ -677,13 +649,9 @@ impl AppView {
                     );
                 }
                 if let Some(values) = editor {
-                    let rca_snapshot = Self::live_rca_input(roster, player).map(|input| {
-                        managerhub_domain::rca::inspect_ability(
-                            &input,
-                            Some("FM2013"),
-                            Some(observation.build()),
-                        )
-                    });
+                    let rca_snapshot =
+                        analysis::inspect_live_ability(roster, player, observation.build());
+                    let sw = analysis::strengths_and_weaknesses(roster, player);
                     overview = overview
                         .child(property(
                             self.t("Birth date", "Ngày sinh").into(),
@@ -761,6 +729,28 @@ impl AppView {
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ))
+                        .when_some(sw, |panel, (strengths, weaknesses)| {
+                            let fmt_list = |items: Vec<(&str, &str, u8)>| {
+                                items
+                                    .into_iter()
+                                    .map(|(k, src, v)| {
+                                        format!("{} ({v})", self.live_attribute_label(k, src))
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" · ")
+                            };
+                            panel
+                                .child(property(
+                                    self.t("Top 3 strengths", "3 điểm mạnh nhất").into(),
+                                    fmt_list(strengths),
+                                    cx,
+                                ))
+                                .child(property(
+                                    self.t("Top 3 weaknesses", "3 điểm yếu nhất").into(),
+                                    fmt_list(weaknesses),
+                                    cx,
+                                ))
+                        })
                         .child(property(
                             self.t("Height / Weight", "Chiều cao / Cân nặng").into(),
                             values
@@ -959,36 +949,15 @@ impl AppView {
                 }
                 panel.into_any_element()
             }
-            LiveTab::Roles => {
-                let mut panel = div().flex().flex_col().gap_2();
-                if let Some(ratings) = roster.ratings(player.uid()) {
-                    let attr_map: std::collections::BTreeMap<&str, u8> =
-                        ratings.map(|(def, val)| (def.key(), val)).collect();
-                    let ranked = managerhub_domain::roles::analyze_roles("FM2013", |key| {
-                        attr_map.get(key).copied()
-                    });
-                    panel = panel
-                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                            self.t(
-                                "FM2013 weighted attribute-fit roles (read-only advisory, Auto Match CA disabled).",
-                                "Xếp hạng vai trò theo trọng số FM2013 (chỉ đọc tham khảo, khóa Auto Match CA).",
-                            ),
-                        ))
-                        .children(ranked.into_iter().take(12).map(|role| {
-                            let score_text = role
-                                .score
-                                .map(|s| format!("{s}/100 ({:.0}%)", role.coverage * 100.0))
-                                .unwrap_or_else(|| self.missing_live().into());
-                            property(role.title.into(), score_text, cx)
-                        }));
-                } else {
-                    panel = panel.child(self.t(
-                        "Role analysis requires exact attributes (withheld in public Realism mode).",
-                        "Phân tích vai trò cần chỉ số chính xác (được ẩn trong chế độ Realism công khai).",
-                    ));
-                }
-                panel.into_any_element()
-            }
+            LiveTab::Roles => self
+                .live_player_roles_tab(observation, player, cx)
+                .into_any_element(),
+            LiveTab::Compare => self
+                .live_player_compare_tab(observation, player, cx)
+                .into_any_element(),
+            LiveTab::Development => self
+                .live_player_development_tab(observation, player, cx)
+                .into_any_element(),
             LiveTab::Season => self
                 .live_season_stats(StatKind::Player, cx)
                 .into_any_element(),
@@ -1755,6 +1724,7 @@ impl AppView {
                         LiveObject::Stadium,
                         LiveObject::Nation,
                         LiveObject::Competition,
+                        LiveObject::Dashboard,
                     ].into_iter().enumerate().map(|(i, object)| {
                         let label = match object {
                             LiveObject::Player => self.t("Players", "Cầu thủ"),
@@ -1764,6 +1734,7 @@ impl AppView {
                             LiveObject::Stadium => self.t("Stadiums", "Sân vận động"),
                             LiveObject::Nation => self.t("Nations", "Quốc gia"),
                             LiveObject::Competition => self.t("Competitions", "Giải đấu"),
+                            LiveObject::Dashboard => self.t("Dashboard", "Tổng quan"),
                         };
                         let button = Button::new(("live-object", i)).small().label(label)
                             .disabled(self.busy)
@@ -1787,6 +1758,7 @@ impl AppView {
                     LiveObject::Stadium => self.live_stadiums(observation, cx).into_any_element(),
                     LiveObject::Nation => self.live_nations(observation, cx).into_any_element(),
                     LiveObject::Competition => self.live_competitions(observation, cx).into_any_element(),
+                    LiveObject::Dashboard => self.live_dashboard(observation, cx).into_any_element(),
                 });
         }
         panel

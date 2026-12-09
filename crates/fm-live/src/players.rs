@@ -478,7 +478,7 @@ fn contains_ci(haystack: &str, needle_lower: &str, ascii_needle: bool) -> bool {
     if needle_lower.is_empty() {
         return true;
     }
-    if ascii_needle {
+    if ascii_needle && haystack.is_ascii() {
         let nb = needle_lower.as_bytes();
         let hb = haystack.as_bytes();
         return hb.len() >= nb.len() && hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb));
@@ -2778,6 +2778,26 @@ mod decode {
                 (clamped.total, clamped.offset, clamped.rows[0].uid()),
                 (2, 1, 2)
             );
+
+            // Differential Unicode equivalence: Kelvin sign (U+212A -> 'k') and mixed-script.
+            let cases = [
+                ("\u{212A}elvin FC", "k"),
+                ("\u{212A}elvin FC", "kelvin"),
+                ("İstanbul Başakşehir", "istanbul"),
+                ("Nguyễn Công Phượng", "nguyễn"),
+                ("São Paulo FC", "são"),
+                ("Allianz Arena", "ARENA"),
+                ("Plain ASCII", "xyz"),
+            ];
+            for (haystack, raw_query) in cases {
+                let needle_lower = raw_query.trim().to_lowercase();
+                let expected = haystack.to_lowercase().contains(&needle_lower);
+                assert_eq!(
+                    contains_ci(haystack, &needle_lower, needle_lower.is_ascii()),
+                    expected,
+                    "contains_ci diverged for haystack={haystack:?} query={raw_query:?}"
+                );
+            }
         }
     }
 }
