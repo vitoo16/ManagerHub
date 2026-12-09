@@ -6,22 +6,22 @@ use chrono::NaiveDate;
 use serde::Deserialize;
 #[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
+#[cfg(any(windows, test))]
+use std::{path::PathBuf, sync::atomic::AtomicU64};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
-#[cfg(any(windows, test))]
-use std::{path::PathBuf, sync::atomic::AtomicU64};
 
+mod clubs;
 #[cfg(windows)]
 mod platform;
-mod clubs;
 mod players;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
-    AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink,
-    ClubRelation, ContractObservation, ObservedContract, EditorValues, LinkedObject, PlayerPage, PositionDefinition,
-    RosterObservation, ScanStop, StaffFacet, StaffPage,
+    AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink, ClubRelation,
+    ContractObservation, EditorValues, LinkedObject, ObservedContract, PlayerPage,
+    PositionDefinition, RosterObservation, ScanStop, StaffFacet, StaffPage,
 };
 
 #[cfg(any(windows, test))]
@@ -131,8 +131,10 @@ impl ObservationTicket {
 #[cfg(any(windows, test))]
 fn next_observation_generation() -> Result<u64, LiveError> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |generation| generation.checked_add(1))
-        .map_err(|_| LiveError::OsFailure)
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
+        generation.checked_add(1)
+    })
+    .map_err(|_| LiveError::OsFailure)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +180,7 @@ impl Observation {
 pub enum Admission {
     NoProcess,
     Choose(Vec<Candidate>),
-    Observed(Observation),
+    Observed(Box<Observation>),
     Rejected(LiveError),
 }
 
@@ -210,13 +212,15 @@ fn profile() -> Result<Profile, LiveError> {
         "../../../packages/domain/src/fm2013-live-profile.json"
     ))
     .map_err(|_| LiveError::UnsupportedBuild)?;
-    if !value.biography.valid() || !players::valid_layout(
-        &value.native_kinds,
-        &value.limits,
-        &value.attributes,
-        &value.positions,
-        value.game_date.image_size,
-    ) || value.build != "13.3.3f359652"
+    if !value.biography.valid()
+        || !players::valid_layout(
+            &value.native_kinds,
+            &value.limits,
+            &value.attributes,
+            &value.positions,
+            value.game_date.image_size,
+        )
+        || value.build != "13.3.3f359652"
         || value.binary_sha256.len() != 64
         || !value
             .binary_sha256
@@ -317,7 +321,11 @@ pub fn discover_with_mode(mode: ObservationMode, cancel: &AtomicBool) -> Admissi
     #[cfg(not(windows))]
     {
         let _ = mode;
-        Admission::Rejected(check_cancel(cancel).err().unwrap_or(LiveError::UnsupportedPlatform))
+        Admission::Rejected(
+            check_cancel(cancel)
+                .err()
+                .unwrap_or(LiveError::UnsupportedPlatform),
+        )
     }
 }
 
@@ -327,14 +335,18 @@ pub fn observe(candidate: Candidate, cancel: &AtomicBool) -> Admission {
     #[cfg(windows)]
     {
         match platform::observe(candidate, cancel) {
-            Ok(observation) => Admission::Observed(observation),
+            Ok(observation) => Admission::Observed(Box::new(observation)),
             Err(error) => Admission::Rejected(error),
         }
     }
     #[cfg(not(windows))]
     {
         let _ = candidate;
-        Admission::Rejected(check_cancel(cancel).err().unwrap_or(LiveError::UnsupportedPlatform))
+        Admission::Rejected(
+            check_cancel(cancel)
+                .err()
+                .unwrap_or(LiveError::UnsupportedPlatform),
+        )
     }
 }
 
@@ -375,14 +387,18 @@ pub fn refresh_observation(ticket: &ObservationTicket, cancel: &AtomicBool) -> A
     #[cfg(windows)]
     {
         match platform::observe_bound(ticket.candidate, Some(ticket), cancel) {
-            Ok(observation) => Admission::Observed(observation),
+            Ok(observation) => Admission::Observed(Box::new(observation)),
             Err(error) => Admission::Rejected(error),
         }
     }
     #[cfg(not(windows))]
     {
         let _ = ticket;
-        Admission::Rejected(check_cancel(cancel).err().unwrap_or(LiveError::UnsupportedPlatform))
+        Admission::Rejected(
+            check_cancel(cancel)
+                .err()
+                .unwrap_or(LiveError::UnsupportedPlatform),
+        )
     }
 }
 
@@ -396,7 +412,11 @@ mod tests {
         let date = NaiveDate::from_ymd_opt(2013, 1, 1).unwrap();
         let ticket = ObservationTicket {
             generation: next_observation_generation().unwrap(),
-            candidate: Candidate { pid: 1, mode: ObservationMode::Public, creation_ticks: Ok(42) },
+            candidate: Candidate {
+                pid: 1,
+                mode: ObservationMode::Public,
+                creation_ticks: Ok(42),
+            },
             date,
             observed_at: now,
             image_path: PathBuf::from("synthetic"),
@@ -411,16 +431,31 @@ mod tests {
         let mut different_generation = ticket.clone();
         different_generation.generation = next_observation_generation().unwrap();
         assert_ne!(ticket, different_generation);
-        assert_eq!(classify_observation_date(date, date), ObservationCheck::ProcessAndDateMatched);
+        assert_eq!(
+            classify_observation_date(date, date),
+            ObservationCheck::ProcessAndDateMatched
+        );
         let next = date.succ_opt().unwrap();
-        assert_eq!(classify_observation_date(date, next), ObservationCheck::DateChanged(next));
-        assert_eq!(classify_observation_date(next, date), ObservationCheck::DateChanged(date));
+        assert_eq!(
+            classify_observation_date(date, next),
+            ObservationCheck::DateChanged(next)
+        );
+        assert_eq!(
+            classify_observation_date(next, date),
+            ObservationCheck::DateChanged(date)
+        );
         let cancelled = AtomicBool::new(true);
-        assert_eq!(check_observation(&ticket, &cancelled), ObservationCheck::Rejected(LiveError::Cancelled));
+        assert_eq!(
+            check_observation(&ticket, &cancelled),
+            ObservationCheck::Rejected(LiveError::Cancelled)
+        );
         if let Some(past) = now.checked_sub(MAX_OBSERVATION_AGE) {
             let mut expired = ticket.clone();
             expired.observed_at = past;
-            assert_eq!(check_observation(&expired, &AtomicBool::new(false)), ObservationCheck::Expired);
+            assert_eq!(
+                check_observation(&expired, &AtomicBool::new(false)),
+                ObservationCheck::Expired
+            );
         }
         assert!(!format!("{ticket:?}").contains("synthetic"));
     }

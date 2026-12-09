@@ -254,20 +254,24 @@ impl AppView {
                 cx.notify();
             }
         });
-        let live_club_search_subscription = cx.subscribe(&live.club_search, |this, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.live.reset_club();
-                cx.notify();
-            }
-        });
-        let live_staff_search_subscription = cx.subscribe(&live.staff_search, |this, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.live.reset_staff();
-                cx.notify();
-            }
-        });
+        let live_club_search_subscription =
+            cx.subscribe(&live.club_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_club();
+                    cx.notify();
+                }
+            });
+        let live_staff_search_subscription =
+            cx.subscribe(&live.staff_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_staff();
+                    cx.notify();
+                }
+            });
         let live_stats_search_subscription = cx.subscribe(&live.stats.search, |_, _, event, cx| {
-            if matches!(event, InputEvent::Change) { cx.notify(); }
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
         });
         let table = cx.new(|cx| {
             TableState::new(
@@ -347,7 +351,15 @@ impl AppView {
             preview_preset: None,
             preview_offset: 0,
             confirm_discard: false,
-            _subscriptions: vec![subscription, selection_subscription, input_subscription, live_search_subscription, live_club_search_subscription, live_staff_search_subscription, live_stats_search_subscription],
+            _subscriptions: vec![
+                subscription,
+                selection_subscription,
+                input_subscription,
+                live_search_subscription,
+                live_club_search_subscription,
+                live_staff_search_subscription,
+                live_stats_search_subscription,
+            ],
         }
     }
 
@@ -507,7 +519,10 @@ impl AppView {
         ) {
             self.historical_library.view = None;
         }
-        self.live_request = matches!(&request, Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_));
+        self.live_request = matches!(
+            &request,
+            Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_)
+        );
         if self.live_request || matches!(&request, Request::Open(_) | Request::ForgetLive) {
             self.live_admission = None;
             self.live.invalidate();
@@ -516,7 +531,10 @@ impl AppView {
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
         );
-        self.live.stats.request = matches!(&request, Request::ReadLiveStatsLayouts | Request::WriteLiveStatsLayouts { .. });
+        self.live.stats.request = matches!(
+            &request,
+            Request::ReadLiveStatsLayouts | Request::WriteLiveStatsLayouts { .. }
+        );
         self.appearance_request = matches!(&request, Request::AppearanceBackup(_));
         if self.preference_request {
             self.appearance.review = None;
@@ -535,8 +553,11 @@ impl AppView {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancellable = matches!(
             &request,
-            Request::Open(_) | Request::AttachLanguage { .. }
-                | Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_)
+            Request::Open(_)
+                | Request::AttachLanguage { .. }
+                | Request::DiscoverLive(_)
+                | Request::ObserveLive(_)
+                | Request::RefreshLive(_)
         );
         self.cancel = Some(cancel.clone());
         self.busy = true;
@@ -587,7 +608,8 @@ impl AppView {
         match result {
             Err(error) if stats_request => {
                 self.live.stats.failed();
-                self.error = Some(format!("{} ({error:?})", self.t(
+                self.error =
+                    Some(format!("{} ({error:?})", self.t(
                     "Statistics layout could not be saved or read. Reload layouts to retry.",
                     "Không thể lưu hoặc đọc bố cục chỉ số. Hãy tải lại bố cục để thử lại."
                 )));
@@ -646,7 +668,9 @@ impl AppView {
             }
             Ok(Response::LiveAdmission(admission)) => {
                 let ticket = match &admission {
-                    managerhub_fm_live::Admission::Observed(observation) => Some(observation.ticket().clone()),
+                    managerhub_fm_live::Admission::Observed(observation) => {
+                        Some(observation.ticket().clone())
+                    }
                     _ => None,
                 };
                 self.live_admission = Some(admission);
@@ -1103,7 +1127,10 @@ impl AppView {
                 }
                 items.join(" · ")
             })
-            .unwrap_or_else(|| self.t("No active career", "Chưa có career đang hoạt động").into());
+            .unwrap_or_else(|| {
+                self.t("No active career", "Chưa có career đang hoạt động")
+                    .into()
+            });
         div()
             .flex()
             .items_center()
@@ -1168,7 +1195,11 @@ impl AppView {
                         Button::new("mode")
                             .label(if selection.is_none() {
                                 self.t("No active mode", "Chưa có chế độ")
-                            } else if self.editor() { "Editor" } else { "Realism" })
+                            } else if self.editor() {
+                                "Editor"
+                            } else {
+                                "Realism"
+                            })
                             .disabled(selection.is_none() || self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(id) = this.id() {
@@ -1733,15 +1764,13 @@ impl AppView {
                 let rows = self.details.rows(group);
                 let vietnamese = matches!(self.language, Language::Vietnamese);
                 if group == ProfileSection::International {
-                    content = content.child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(self.t(
+                    content =
+                        content.child(div().text_sm().text_color(theme.muted_foreground).child(
+                            self.t(
                                 "International career totals; not club-season statistics.",
                                 "Tổng thành tích đội tuyển; không phải thống kê mùa giải CLB.",
-                            )),
-                    );
+                            ),
+                        ));
                 }
                 content = content.children(rows.iter().map(|row| {
                     let color = row.tier.map(|tier| {

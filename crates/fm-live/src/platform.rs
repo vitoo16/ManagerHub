@@ -25,8 +25,8 @@ use windows_sys::Win32::{
             Debug::ReadProcessMemory,
             ToolHelp::{
                 CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
-                PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE32,
-                TH32CS_SNAPPROCESS,
+                PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE,
+                TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
             },
         },
         Memory::{
@@ -48,7 +48,10 @@ const MAX_PROCESSES: usize = 65_536;
 const MAX_MODULES: usize = 4096;
 
 fn os_error() -> LiveError {
-    match io::Error::last_os_error().raw_os_error().map(|value| value as u32) {
+    match io::Error::last_os_error()
+        .raw_os_error()
+        .map(|value| value as u32)
+    {
         Some(ERROR_ACCESS_DENIED) => LiveError::AccessDenied,
         Some(ERROR_INVALID_PARAMETER) => LiveError::ProcessChanged,
         _ => LiveError::OsFailure,
@@ -128,12 +131,7 @@ fn image_path(process: &OwnedHandle) -> Result<PathBuf, LiveError> {
     let mut length = buffer.len() as u32;
     // SAFETY: writable UTF-16 array of the exact capacity supplied to the API.
     if unsafe {
-        QueryFullProcessImageNameW(
-            process.as_raw_handle(),
-            0,
-            buffer.as_mut_ptr(),
-            &mut length,
-        )
+        QueryFullProcessImageNameW(process.as_raw_handle(), 0, buffer.as_mut_ptr(), &mut length)
     } == 0
     {
         return Err(os_error());
@@ -141,7 +139,9 @@ fn image_path(process: &OwnedHandle) -> Result<PathBuf, LiveError> {
     if length == 0 || length as usize >= buffer.len() {
         return Err(LiveError::ImageUnavailable);
     }
-    Ok(PathBuf::from(OsString::from_wide(&buffer[..length as usize])))
+    Ok(PathBuf::from(OsString::from_wide(
+        &buffer[..length as usize],
+    )))
 }
 
 fn wide_name(buffer: &[u16]) -> OsString {
@@ -150,7 +150,8 @@ fn wide_name(buffer: &[u16]) -> OsString {
 }
 
 fn is_fm_name(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| name.eq_ignore_ascii_case("fm.exe"))
+    name.to_str()
+        .is_some_and(|name| name.eq_ignore_ascii_case("fm.exe"))
 }
 
 fn observe_candidate(pid: u32) -> Result<u64, LiveError> {
@@ -163,7 +164,10 @@ fn observe_candidate(pid: u32) -> Result<u64, LiveError> {
 }
 
 #[allow(unsafe_code)]
-pub(super) fn candidates(mode: ObservationMode, cancel: &AtomicBool) -> Result<Vec<Candidate>, LiveError> {
+pub(super) fn candidates(
+    mode: ObservationMode,
+    cancel: &AtomicBool,
+) -> Result<Vec<Candidate>, LiveError> {
     check_cancel(cancel)?;
     let snapshot = snapshot(TH32CS_SNAPPROCESS, 0)?;
     let mut entry = PROCESSENTRY32W {
@@ -237,11 +241,7 @@ fn canonical_image(path: &Path) -> Result<PathBuf, LiveError> {
     Ok(canonical)
 }
 
-fn verified_file(
-    path: &Path,
-    profile: &Profile,
-    cancel: &AtomicBool,
-) -> Result<File, LiveError> {
+fn verified_file(path: &Path, profile: &Profile, cancel: &AtomicBool) -> Result<File, LiveError> {
     // Preserve a read-only file handle with sharing limited to readers while
     // observing the process. A file digest does not authenticate mapped bytes.
     let file = OpenOptions::new()
@@ -281,7 +281,8 @@ fn image_base(
     cancel: &AtomicBool,
 ) -> Result<usize, LiveError> {
     require_running(process)?;
-    let modules = snapshot(TH32CS_SNAPMODULE32, candidate.pid)?;
+    // The WoW64 module view alone can omit the executable.
+    let modules = snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, candidate.pid)?;
     let mut entry = MODULEENTRY32W {
         dwSize: std::mem::size_of::<MODULEENTRY32W>() as u32,
         ..Default::default()
@@ -312,10 +313,12 @@ fn image_base(
                 || base
                     .checked_add(entry.modBaseSize as usize)
                     .is_none_or(|end| end > u32::MAX as usize)
-                || result.replace(base).is_some()
+                // Both views can report the same mapping.
+                || result.is_some_and(|previous| previous != base)
             {
                 return Err(LiveError::UnsupportedBuild);
             }
+            result = Some(base);
         }
         // SAFETY: same owned snapshot and correctly sized output.
         more = unsafe { Module32NextW(modules.as_raw_handle(), &mut entry) };
@@ -332,8 +335,12 @@ fn query_region(process: &OwnedHandle, address: usize) -> Option<MEMORY_BASIC_IN
     let mut region = MEMORY_BASIC_INFORMATION::default();
     // SAFETY: numeric remote address; initialized local output struct.
     let size = unsafe {
-        VirtualQueryEx(process.as_raw_handle(), address as *const _, &mut region,
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>())
+        VirtualQueryEx(
+            process.as_raw_handle(),
+            address as *const _,
+            &mut region,
+            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+        )
     };
     (size == std::mem::size_of::<MEMORY_BASIC_INFORMATION>()).then_some(region)
 }
@@ -348,11 +355,21 @@ fn read_in_region(
     let start = region.BaseAddress as usize;
     if bytes.is_empty()
         || region.State != MEM_COMMIT
-        || !matches!(region.Protect, PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY
-            | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)
+        || !matches!(
+            region.Protect,
+            PAGE_READONLY
+                | PAGE_READWRITE
+                | PAGE_WRITECOPY
+                | PAGE_EXECUTE_READ
+                | PAGE_EXECUTE_READWRITE
+                | PAGE_EXECUTE_WRITECOPY
+        )
         || address < start
         || address.checked_add(bytes.len()).is_none_or(|end| {
-            end > u32::MAX as usize || start.checked_add(region.RegionSize).is_none_or(|limit| end > limit)
+            end > u32::MAX as usize
+                || start
+                    .checked_add(region.RegionSize)
+                    .is_none_or(|limit| end > limit)
         })
     {
         return false;
@@ -361,8 +378,13 @@ fn read_in_region(
     // SAFETY: validated remote range; local slice is writable for the exact
     // requested length. A changed mapping can still cause an OS read failure.
     let success = unsafe {
-        ReadProcessMemory(process.as_raw_handle(), address as *const _,
-            bytes.as_mut_ptr().cast(), bytes.len(), &mut read)
+        ReadProcessMemory(
+            process.as_raw_handle(),
+            address as *const _,
+            bytes.as_mut_ptr().cast(),
+            bytes.len(),
+            &mut read,
+        )
     };
     success != 0 && read == bytes.len()
 }
@@ -395,11 +417,17 @@ fn read_game_date(
         || region.AllocationBase as usize != base
         || !matches!(
             region.Protect,
-            PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ
-                | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY
+            PAGE_READONLY
+                | PAGE_READWRITE
+                | PAGE_WRITECOPY
+                | PAGE_EXECUTE_READ
+                | PAGE_EXECUTE_READWRITE
+                | PAGE_EXECUTE_WRITECOPY
         )
         || address < start
-        || start.checked_add(region.RegionSize).is_none_or(|limit| end > limit)
+        || start
+            .checked_add(region.RegionSize)
+            .is_none_or(|limit| end > limit)
     {
         return Err(LiveError::MemoryUnavailable);
     }
@@ -423,10 +451,7 @@ fn read_game_date(
     Ok(bytes)
 }
 
-pub(super) fn observe(
-    candidate: Candidate,
-    cancel: &AtomicBool,
-) -> Result<Observation, LiveError> {
+pub(super) fn observe(candidate: Candidate, cancel: &AtomicBool) -> Result<Observation, LiveError> {
     observe_bound(candidate, None, cancel)
 }
 
@@ -446,7 +471,9 @@ pub(super) fn observe_bound(
     let path = canonical_image(&image_path(&process)?)?;
     let _file = verified_file(&path, &profile, cancel)?;
     let base = image_base(&process, candidate, &path, &profile, cancel)?;
-    if prior.is_some_and(|ticket| ticket.candidate != candidate || ticket.image_path != path || ticket.image_base != base) {
+    if prior.is_some_and(|ticket| {
+        ticket.candidate != candidate || ticket.image_path != path || ticket.image_base != base
+    }) {
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
@@ -457,9 +484,7 @@ pub(super) fn observe_bound(
     let roster = roster::scan(&process, base, &profile, candidate.mode, cancel)?;
     // A date change during scanning invalidates the complete observation.
     stable_date(second, read_game_date(&process, base, &profile)?)?;
-    if creation_ticks(&process)? != expected
-        || canonical_image(&image_path(&process)?)? != path
-    {
+    if creation_ticks(&process)? != expected || canonical_image(&image_path(&process)?)? != path {
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
@@ -504,9 +529,7 @@ pub(super) fn check_observation(
     check_cancel(cancel)?;
     let first = read_game_date(&process, base, &profile)?;
     let second = read_game_date(&process, base, &profile)?;
-    if creation_ticks(&process)? != expected
-        || canonical_image(&image_path(&process)?)? != path
-    {
+    if creation_ticks(&process)? != expected || canonical_image(&image_path(&process)?)? != path {
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
@@ -527,7 +550,10 @@ mod tests {
             mode: ObservationMode::Public,
             creation_ticks: creation_ticks(&process),
         };
-        assert_eq!(observe(candidate, &cancel), Err(LiveError::UnsupportedBuild));
+        assert_eq!(
+            observe(candidate, &cancel),
+            Err(LiveError::UnsupportedBuild)
+        );
     }
 
     #[test]
@@ -545,9 +571,18 @@ mod tests {
             image_base: 0x10000,
         };
         let cancel = AtomicBool::new(false);
-        assert_eq!(check_observation(&ticket, &cancel), Err(LiveError::ProcessChanged));
-        assert_eq!(observe_bound(ticket.candidate, Some(&ticket), &cancel), Err(LiveError::ProcessChanged));
-        assert_eq!(crate::refresh_observation(&ticket, &cancel), Admission::Rejected(LiveError::ProcessChanged));
+        assert_eq!(
+            check_observation(&ticket, &cancel),
+            Err(LiveError::ProcessChanged)
+        );
+        assert_eq!(
+            observe_bound(ticket.candidate, Some(&ticket), &cancel),
+            Err(LiveError::ProcessChanged)
+        );
+        assert_eq!(
+            crate::refresh_observation(&ticket, &cancel),
+            Admission::Rejected(LiveError::ProcessChanged)
+        );
     }
 
     #[test]

@@ -96,7 +96,10 @@ impl ClubIndex {
     }
 
     pub fn club(&self, uid: u32) -> Option<&ObservedClub> {
-        self.rows.binary_search_by_key(&uid, |row| row.club.uid()).ok().map(|i| &self.rows[i])
+        self.rows
+            .binary_search_by_key(&uid, |row| row.club.uid())
+            .ok()
+            .map(|i| &self.rows[i])
     }
 
     pub fn unknown_player_links(&self) -> usize {
@@ -124,7 +127,17 @@ impl ClubIndex {
         };
         let total = self.rows.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
-        let rows = self.rows.iter().filter(matches).skip(offset).take(limit).collect();
-        Some(ClubPage { rows, offset, total })
+        let rows = self
+            .rows
+            .iter()
+            .filter(matches)
+            .skip(offset)
+            .take(limit)
+            .collect();
+        Some(ClubPage {
+            rows,
+            offset,
+            total,
+        })
     }
 }

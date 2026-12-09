@@ -333,7 +333,9 @@ impl Workspace {
         self.live_ticket = None;
         match &result {
             Admission::Choose(candidates) => self.live_candidates.clone_from(candidates),
-            Admission::Observed(observation) => self.live_ticket = Some(observation.ticket().clone()),
+            Admission::Observed(observation) => {
+                self.live_ticket = Some(observation.ticket().clone())
+            }
             _ => {}
         }
         Response::LiveAdmission(result)
@@ -354,7 +356,8 @@ impl Workspace {
         // A changed date or age limit retains only the ticket for an explicit
         // refresh. Other failures require the user to select a process again.
         if matches!(result, ObservationCheck::Rejected(error)
-            if !matches!(error, LiveError::ChangingDate | LiveError::Cancelled)) {
+            if !matches!(error, LiveError::ChangingDate | LiveError::Cancelled))
+        {
             self.live_ticket = None;
         }
         result
@@ -432,9 +435,13 @@ impl Workspace {
             Request::ReadLiveStatsLayouts => Ok(Response::LiveStatsLayouts(
                 managerhub_save_session::live_stats::read(&self.preferences_root()?)?,
             )),
-            Request::WriteLiveStatsLayouts { expected, value } => Ok(Response::LiveStatsLayouts(Some(
-                managerhub_save_session::live_stats::write(&self.preferences_root()?, expected, value)?,
-            ))),
+            Request::WriteLiveStatsLayouts { expected, value } => Ok(Response::LiveStatsLayouts(
+                Some(managerhub_save_session::live_stats::write(
+                    &self.preferences_root()?,
+                    expected,
+                    value,
+                )?),
+            )),
             Request::ReadPreferences => Ok(Response::Preferences(
                 managerhub_save_session::preferences::read(&self.preferences_root()?)?,
             )),
@@ -4984,25 +4991,56 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("artifacts-v1");
         let cancel = AtomicBool::new(false);
-        let mut first = Workspace { artifact_root: Some(root.clone()), ..Default::default() };
-        let mut second = Workspace { artifact_root: Some(root.clone()), ..Default::default() };
-        assert!(matches!(first.execute(Request::ReadLiveStatsLayouts, &cancel).unwrap(),
-            Response::LiveStatsLayouts(None)));
+        let mut first = Workspace {
+            artifact_root: Some(root.clone()),
+            ..Default::default()
+        };
+        let mut second = Workspace {
+            artifact_root: Some(root.clone()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            first
+                .execute(Request::ReadLiveStatsLayouts, &cancel)
+                .unwrap(),
+            Response::LiveStatsLayouts(None)
+        ));
         let mut value = Layouts::default();
-        value.replace(StatKind::Player, vec![Metric::Assists, Metric::Goals]).unwrap();
-        assert!(matches!(first.execute(Request::WriteLiveStatsLayouts { expected: None, value: value.clone() }, &cancel).unwrap(),
-            Response::LiveStatsLayouts(Some(saved)) if saved == value));
-        assert!(matches!(second.execute(Request::WriteLiveStatsLayouts { expected: None, value: Layouts::default() }, &cancel),
-            Err(SessionError::StorageConflict)));
-        assert!(matches!(second.execute(Request::ReadLiveStatsLayouts, &cancel).unwrap(),
-            Response::LiveStatsLayouts(Some(saved)) if saved == value));
-        assert!(matches!(second.execute(Request::ReadPreferences, &cancel).unwrap(), Response::Preferences(None)));
+        value
+            .replace(StatKind::Player, vec![Metric::Assists, Metric::Goals])
+            .unwrap();
+        assert!(
+            matches!(first.execute(Request::WriteLiveStatsLayouts { expected: None, value: value.clone() }, &cancel).unwrap(),
+            Response::LiveStatsLayouts(Some(saved)) if saved == value)
+        );
+        assert!(matches!(
+            second.execute(
+                Request::WriteLiveStatsLayouts {
+                    expected: None,
+                    value: Layouts::default()
+                },
+                &cancel
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            matches!(second.execute(Request::ReadLiveStatsLayouts, &cancel).unwrap(),
+            Response::LiveStatsLayouts(Some(saved)) if saved == value)
+        );
+        assert!(matches!(
+            second.execute(Request::ReadPreferences, &cancel).unwrap(),
+            Response::Preferences(None)
+        ));
         assert!(first.session.selected().is_none());
         assert!(second.session.selected().is_none());
         assert!(first.live_ticket.is_none());
         assert!(second.live_ticket.is_none());
         assert!(!root.exists());
-        assert!(dir.path().join("settings-v1/live-stats-layouts.json").is_file());
+        assert!(
+            dir.path()
+                .join("settings-v1/live-stats-layouts.json")
+                .is_file()
+        );
     }
 
     #[cfg(not(windows))]
@@ -5011,7 +5049,12 @@ mod tests {
         let mut workspace = Workspace::default();
         let cancel = AtomicBool::new(false);
         assert!(matches!(
-            workspace.execute(Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public), &cancel).unwrap(),
+            workspace
+                .execute(
+                    Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public),
+                    &cancel
+                )
+                .unwrap(),
             Response::LiveAdmission(managerhub_fm_live::Admission::Rejected(
                 managerhub_fm_live::LiveError::UnsupportedPlatform
             ))
@@ -5019,10 +5062,16 @@ mod tests {
         assert!(workspace.session.selected().is_none());
         assert!(workspace.live_candidates.is_empty());
         assert!(workspace.live_ticket.is_none());
-        assert!(matches!(workspace.execute(Request::ForgetLive, &cancel), Ok(Response::LiveCleared)));
+        assert!(matches!(
+            workspace.execute(Request::ForgetLive, &cancel),
+            Ok(Response::LiveCleared)
+        ));
         cancel.store(true, Ordering::Release);
         assert!(matches!(
-            workspace.execute(Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public), &cancel),
+            workspace.execute(
+                Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public),
+                &cancel
+            ),
             Err(SessionError::Cancelled)
         ));
     }

@@ -16,10 +16,10 @@ pub use reports::{ReportArtifact, ReportRequest};
 pub mod historical_library;
 mod historical_validation;
 pub mod inspection_library;
+pub mod live_stats;
 pub mod player_library;
 mod portable_json;
 pub mod preferences;
-pub mod live_stats;
 pub mod recovery_inventory;
 pub use artifacts::{
     ArtifactArchiveContent, ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind,

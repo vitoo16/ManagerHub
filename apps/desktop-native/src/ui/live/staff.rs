@@ -16,21 +16,43 @@ impl AppView {
     }
 
     fn staff_unknown(&self, labels: &[&'static str], cx: &App) -> Div {
-        div().flex().flex_col().gap_1()
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
-                "Staff-specific fields have not been decoded from this build.",
-                "Chưa giải mã các trường riêng của nhân sự trong build này.")))
-            .children(labels.iter().map(|label| property((*label).into(), self.missing_live().into(), cx)))
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Staff-specific fields have not been decoded from this build.",
+                        "Chưa giải mã các trường riêng của nhân sự trong build này.",
+                    )),
+            )
+            .children(
+                labels
+                    .iter()
+                    .map(|label| property((*label).into(), self.missing_live().into(), cx)),
+            )
     }
 
-    fn live_staff_detail(&self, observation: &Observation, staff: StaffFacet<'_>, cx: &mut Context<Self>) -> Div {
+    fn live_staff_detail(
+        &self,
+        observation: &Observation,
+        staff: StaffFacet<'_>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let uid = staff.uid();
         let roster = observation.roster();
         let editor = roster.mode() == ObservationMode::EditorPreview;
         let selected_tab = if self.live.staff_tab == StaffTab::Editor && !editor {
             StaffTab::Overview
-        } else { self.live.staff_tab };
-        let club_text = staff.club().map(|link| format!("{} · UID {}", link.club().name(), link.club().uid()))
+        } else {
+            self.live.staff_tab
+        };
+        let club_text = staff
+            .club()
+            .map(|link| format!("{} · UID {}", link.club().name(), link.club().uid()))
             .unwrap_or_else(|| self.missing_live().into());
         let content = match selected_tab {
             StaffTab::Overview => {
@@ -121,25 +143,74 @@ impl AppView {
                     self.t("Reputation", "Danh tiếng"),
                 ], cx)),
         };
-        div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(staff.name().to_owned()))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!(
-                "UID {uid} · {}", self.t("Dual staff facet · Provisional · Read-only", "Hồ sơ nhân sự kép · Tạm thời · Chỉ đọc")
-            )))
-            .child(div().flex().flex_wrap().gap_1().children([
-                StaffTab::Overview, StaffTab::Coaching, StaffTab::Contract, StaffTab::Career,
-                StaffTab::Season, StaffTab::Tactics, StaffTab::Editor,
-            ].into_iter().filter(|tab| *tab != StaffTab::Editor || editor).enumerate().map(|(i, tab)| {
-                let button = Button::new(("live-staff-tab", i)).small().label(self.live_staff_tab_label(tab))
-                    .disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.stats.cancel();
-                        this.live.staff_tab = tab;
-                        if tab == StaffTab::Season { this.ensure_live_layouts(cx); }
-                        cx.notify();
-                    }));
-                if selected_tab == tab { button.primary() } else { button.ghost() }
-            })))
-            .child(div().id("live-staff-detail-scroll").flex_1().min_h_0().overflow_y_scroll().child(content))
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(staff.name().to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "UID {uid} · {}",
+                        self.t(
+                            "Dual staff facet · Provisional · Read-only",
+                            "Hồ sơ nhân sự kép · Tạm thời · Chỉ đọc"
+                        )
+                    )),
+            )
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    [
+                        StaffTab::Overview,
+                        StaffTab::Coaching,
+                        StaffTab::Contract,
+                        StaffTab::Career,
+                        StaffTab::Season,
+                        StaffTab::Tactics,
+                        StaffTab::Editor,
+                    ]
+                    .into_iter()
+                    .filter(|tab| *tab != StaffTab::Editor || editor)
+                    .enumerate()
+                    .map(|(i, tab)| {
+                        let button = Button::new(("live-staff-tab", i))
+                            .small()
+                            .label(self.live_staff_tab_label(tab))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.stats.cancel();
+                                this.live.staff_tab = tab;
+                                if tab == StaffTab::Season {
+                                    this.ensure_live_layouts(cx);
+                                }
+                                cx.notify();
+                            }));
+                        if selected_tab == tab {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        }
+                    }),
+                ),
+            )
+            .child(
+                div()
+                    .id("live-staff-detail-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
     }
 
     pub(super) fn live_staff(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
@@ -154,29 +225,92 @@ impl AppView {
         if let Some(page) = roster.browse_staff(&search, self.live.staff_offset, LIVE_PAGE_SIZE) {
             let total = page.total;
             let offset = page.offset;
-            list = list.child(div().text_sm().child(format!("{}–{} / {total}", if total == 0 { 0 } else { offset + 1 }, (offset + LIVE_PAGE_SIZE).min(total))))
-                .child(div().id("live-staff-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1()
-                    .children(page.rows.into_iter().map(|staff| {
-                        let uid = staff.uid();
-                        let button = Button::new(("live-staff-row", uid as usize)).small()
-                            .label(format!("{} · {uid}", staff.name())).disabled(self.busy)
-                            .on_click(cx.listener(move |this, _, _, cx| { this.live.open_staff(uid); cx.notify(); }));
-                        if self.live.staff_selected == Some(uid) { button.primary() } else { button.ghost() }
-                    })))
-                .child(div().flex().gap_2()
-                    .child(Button::new("live-staff-prev").small().label(self.t("Previous", "Trước"))
-                        .disabled(self.busy || offset == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| { this.live.staff_offset = offset.saturating_sub(LIVE_PAGE_SIZE); cx.notify(); })))
-                    .child(Button::new("live-staff-next").small().label(self.t("Next", "Sau"))
-                        .disabled(self.busy || offset + LIVE_PAGE_SIZE >= total)
-                        .on_click(cx.listener(move |this, _, _, cx| { this.live.staff_offset = offset + LIVE_PAGE_SIZE; cx.notify(); }))));
+            list = list
+                .child(div().text_sm().child(format!(
+                    "{}–{} / {total}",
+                    if total == 0 { 0 } else { offset + 1 },
+                    (offset + LIVE_PAGE_SIZE).min(total)
+                )))
+                .child(
+                    div()
+                        .id("live-staff-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(page.rows.into_iter().map(|staff| {
+                            let uid = staff.uid();
+                            let button = Button::new(("live-staff-row", uid as usize))
+                                .small()
+                                .label(format!("{} · {uid}", staff.name()))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_staff(uid);
+                                    cx.notify();
+                                }));
+                            if self.live.staff_selected == Some(uid) {
+                                button.primary()
+                            } else {
+                                button.ghost()
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("live-staff-prev")
+                                .small()
+                                .label(self.t("Previous", "Trước"))
+                                .disabled(self.busy || offset == 0)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.staff_offset = offset.saturating_sub(LIVE_PAGE_SIZE);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("live-staff-next")
+                                .small()
+                                .label(self.t("Next", "Sau"))
+                                .disabled(self.busy || offset + LIVE_PAGE_SIZE >= total)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.staff_offset = offset + LIVE_PAGE_SIZE;
+                                    cx.notify();
+                                })),
+                        ),
+                );
         } else {
             list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
         }
-        let detail = self.live.staff_selected.and_then(|uid| roster.staff(uid)).map_or_else(
-            || div().flex_1().min_w_0().child(self.t("Select a dual person to inspect the staff facet.", "Chọn một danh tính kép để xem hồ sơ nhân sự.")).into_any_element(),
-            |staff| self.live_staff_detail(observation, staff, cx).into_any_element(),
-        );
-        div().flex_1().min_h_0().flex().gap_4().child(list).child(detail)
+        let detail = self
+            .live
+            .staff_selected
+            .and_then(|uid| roster.staff(uid))
+            .map_or_else(
+                || {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.t(
+                            "Select a dual person to inspect the staff facet.",
+                            "Chọn một danh tính kép để xem hồ sơ nhân sự.",
+                        ))
+                        .into_any_element()
+                },
+                |staff| {
+                    self.live_staff_detail(observation, staff, cx)
+                        .into_any_element()
+                },
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_4()
+            .child(list)
+            .child(detail)
     }
 }

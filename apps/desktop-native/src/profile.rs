@@ -47,8 +47,12 @@ fn section_for(kind: &str, key: &str) -> ProfileSection {
         ("club", "playerCount" | "staffCount") => Roster,
         (
             "club",
-            "financeType" | "balanceGbp" | "transferBudgetGbp" | "transferBudgetSeasonGbp"
-            | "weeklyWageBillGbp" | "weeklyWageBudgetGbp",
+            "financeType"
+            | "balanceGbp"
+            | "transferBudgetGbp"
+            | "transferBudgetSeasonGbp"
+            | "weeklyWageBillGbp"
+            | "weeklyWageBudgetGbp",
         ) => Finance,
         (
             "club",
@@ -99,9 +103,14 @@ impl PropertyRow {
             "financeType" => Some(("Finance coverage type", "Loại dữ liệu tài chính")),
             "balanceGbp" => Some(("Balance (GBP)", "Số dư (GBP)")),
             "transferBudgetGbp" => Some(("Transfer budget (GBP)", "Ngân sách chuyển nhượng (GBP)")),
-            "transferBudgetSeasonGbp" => Some(("Season transfer budget (GBP)", "Ngân sách chuyển nhượng mùa (GBP)")),
+            "transferBudgetSeasonGbp" => Some((
+                "Season transfer budget (GBP)",
+                "Ngân sách chuyển nhượng mùa (GBP)",
+            )),
             "weeklyWageBillGbp" => Some(("Weekly wages (GBP)", "Tổng lương tuần (GBP)")),
-            "weeklyWageBudgetGbp" => Some(("Weekly wage budget (GBP)", "Ngân sách lương tuần (GBP)")),
+            "weeklyWageBudgetGbp" => {
+                Some(("Weekly wage budget (GBP)", "Ngân sách lương tuần (GBP)"))
+            }
             "trainingFacilities" => Some(("Training facilities", "Cơ sở tập luyện")),
             "youthFacilities" => Some(("Youth facilities", "Cơ sở đào tạo trẻ")),
             "youthCoaching" => Some(("Youth coaching", "Huấn luyện trẻ")),
@@ -123,7 +132,12 @@ impl PropertyRow {
 
     pub(crate) fn value(&self, vietnamese: bool) -> String {
         self.value.clone().unwrap_or_else(|| {
-            (if vietnamese { "Chưa xác định" } else { "Unknown" }).into()
+            (if vietnamese {
+                "Chưa xác định"
+            } else {
+                "Unknown"
+            })
+            .into()
         })
     }
 }
@@ -157,10 +171,7 @@ impl DetailRows {
     }
 
     pub(crate) fn rows(&self, section: ProfileSection) -> &[PropertyRow] {
-        self.groups
-            .get(&section)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.groups.get(&section).map(Vec::as_slice).unwrap_or(&[])
     }
 }
 
@@ -245,40 +256,68 @@ mod tests {
         assert_eq!(view.rows(ProfileSection::Attributes)[0].tier, Some(4));
         assert_eq!(view.rows(ProfileSection::Positions).len(), 3);
         assert_eq!(view.rows(ProfileSection::Contract).len(), 3);
-        assert_eq!(view.rows(ProfileSection::International)[0].label(false), "International caps");
-        assert_eq!(view.rows(ProfileSection::International)[0].value(false), "0");
-        assert_eq!(view.rows(ProfileSection::International)[1].label(true), "Bàn thắng đội tuyển");
+        assert_eq!(
+            view.rows(ProfileSection::International)[0].label(false),
+            "International caps"
+        );
+        assert_eq!(
+            view.rows(ProfileSection::International)[0].value(false),
+            "0"
+        );
+        assert_eq!(
+            view.rows(ProfileSection::International)[1].label(true),
+            "Bàn thắng đội tuyển"
+        );
         assert!(view.rows(ProfileSection::Restricted).is_empty());
-        let wage = view.rows(ProfileSection::Contract).iter().find(|r| r.key == "contract.weeklyWageGbp").unwrap();
+        let wage = view
+            .rows(ProfileSection::Contract)
+            .iter()
+            .find(|r| r.key == "contract.weeklyWageGbp")
+            .unwrap();
         assert_eq!(wage.label(true), "Lương tuần (GBP)");
         assert_eq!(wage.value(true), "Chưa xác định");
         let editor = DetailRows::from_projected(&data, ReadMode::Editor);
         assert_eq!(editor.rows(ProfileSection::Restricted).len(), 1);
-        assert_eq!(editor.rows(ProfileSection::Restricted)[0].value(false), "150");
+        assert_eq!(
+            editor.rows(ProfileSection::Restricted)[0].value(false),
+            "150"
+        );
     }
 
     #[test]
     fn staff_club_and_stadium_offer_only_relevant_groups() {
-        let staff = DetailRows::from_projected(&json!({"kind":"staff","record":{
-            "identity":{"uid":1},"attributes":{"motivating":12},"contract":null,"isHuman":false
-        }}), ReadMode::Realism);
+        let staff = DetailRows::from_projected(
+            &json!({"kind":"staff","record":{
+                "identity":{"uid":1},"attributes":{"motivating":12},"contract":null,"isHuman":false
+            }}),
+            ReadMode::Realism,
+        );
         assert_eq!(staff.rows(ProfileSection::Attributes).len(), 1);
-        assert_eq!(staff.rows(ProfileSection::Contract)[0].value(false), "Unknown");
+        assert_eq!(
+            staff.rows(ProfileSection::Contract)[0].value(false),
+            "Unknown"
+        );
         assert!(staff.rows(ProfileSection::Positions).is_empty());
         assert!(staff.rows(ProfileSection::International).is_empty());
-        let club = DetailRows::from_projected(&json!({"kind":"club","record":{
-            "identity":{"uid":2},"yearFounded":1900,"playerCount":0,"staffCount":1,
-            "balanceGbp":0,"weeklyWageBudgetGbp":null,"trainingFacilities":15
-        }}), ReadMode::Realism);
+        let club = DetailRows::from_projected(
+            &json!({"kind":"club","record":{
+                "identity":{"uid":2},"yearFounded":1900,"playerCount":0,"staffCount":1,
+                "balanceGbp":0,"weeklyWageBudgetGbp":null,"trainingFacilities":15
+            }}),
+            ReadMode::Realism,
+        );
         assert_eq!(club.rows(ProfileSection::Finance).len(), 2);
         assert_eq!(club.rows(ProfileSection::Finance)[0].value(false), "0");
         assert_eq!(club.rows(ProfileSection::Facilities).len(), 1);
         assert_eq!(club.rows(ProfileSection::Roster).len(), 2);
         assert!(club.rows(ProfileSection::Contract).is_empty());
-        let stadium = DetailRows::from_projected(&json!({"kind":"stadium","record":{
-            "identity":{"uid":3},"capacity":10000,"seatingCapacity":9000,"expansionCapacity":12000,
-            "cityName":"Fixture city","latitude":null,"ownerClubName":"Fixture club"
-        }}), ReadMode::Realism);
+        let stadium = DetailRows::from_projected(
+            &json!({"kind":"stadium","record":{
+                "identity":{"uid":3},"capacity":10000,"seatingCapacity":9000,"expansionCapacity":12000,
+                "cityName":"Fixture city","latitude":null,"ownerClubName":"Fixture club"
+            }}),
+            ReadMode::Realism,
+        );
         assert_eq!(stadium.rows(ProfileSection::Capacity).len(), 3);
         assert_eq!(stadium.rows(ProfileSection::Location).len(), 2);
         assert_eq!(stadium.rows(ProfileSection::Overview).len(), 1);

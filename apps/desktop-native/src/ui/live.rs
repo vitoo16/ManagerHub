@@ -1,11 +1,11 @@
 //! Address-free read-only inspection of one bounded observation. Never an active career.
 use super::*;
-use managerhub_save_session::live_stats::StatKind;
 use managerhub_fm_live::{
-    Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation, ContractObservation,
-    ObservedClub, LiveError,
-    Observation, ObservationCheck, ObservationMode, ObservationTicket, ScanStop,
+    Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
+    ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
+    ObservationTicket, ObservedClub, ScanStop,
 };
+use managerhub_save_session::live_stats::StatKind;
 
 mod staff;
 
@@ -79,7 +79,8 @@ impl LiveControls {
         Self {
             search: cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID")),
             club_search: cx.new(|cx| InputState::new(window, cx).placeholder("Club / UID")),
-            staff_search: cx.new(|cx| InputState::new(window, cx).placeholder("Staff / Nhân sự / UID")),
+            staff_search: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Staff / Nhân sự / UID")),
             staff_offset: 0,
             staff_selected: None,
             staff_tab: StaffTab::Overview,
@@ -162,7 +163,6 @@ impl LiveControls {
     }
 }
 
-
 impl AppView {
     /// One watcher per observation; weak view, cancellation, no roster scan and
     /// no waiting on a busy Workspace. The ticket equality check rejects late
@@ -184,25 +184,32 @@ impl AppView {
                 let worker_ticket = current_ticket.clone();
                 let worker_cancel = cancel.clone();
                 let worker_workspace = workspace.clone();
-                let result = cx.background_spawn(async move {
-                    if worker_cancel.load(Ordering::Acquire) {
-                        return None;
-                    }
-                    if worker_ticket.expired() {
-                        return Some(ObservationCheck::Expired);
-                    }
-                    let lock = worker_workspace.try_lock();
-                    match lock {
-                        Ok(mut workspace) => Some(workspace.check_live(&worker_ticket, &worker_cancel)),
-                        Err(std::sync::TryLockError::WouldBlock) => None,
-                        Err(std::sync::TryLockError::Poisoned(_)) =>
-                            Some(ObservationCheck::Rejected(LiveError::OsFailure)),
-                    }
-                }).await;
+                let result = cx
+                    .background_spawn(async move {
+                        if worker_cancel.load(Ordering::Acquire) {
+                            return None;
+                        }
+                        if worker_ticket.expired() {
+                            return Some(ObservationCheck::Expired);
+                        }
+                        let lock = worker_workspace.try_lock();
+                        match lock {
+                            Ok(mut workspace) => {
+                                Some(workspace.check_live(&worker_ticket, &worker_cancel))
+                            }
+                            Err(std::sync::TryLockError::WouldBlock) => None,
+                            Err(std::sync::TryLockError::Poisoned(_)) => {
+                                Some(ObservationCheck::Rejected(LiveError::OsFailure))
+                            }
+                        }
+                    })
+                    .await;
                 if cancel.load(Ordering::Acquire) {
                     break;
                 }
-                let Some(result) = result else { continue; };
+                let Some(result) = result else {
+                    continue;
+                };
                 let keep_watching = view.update(cx, |this, cx| {
                     let same = matches!(&this.live_admission, Some(Admission::Observed(observation))
                         if observation.ticket() == &current_ticket);
@@ -228,26 +235,42 @@ impl AppView {
                     break;
                 }
             }
-        }).detach();
+        })
+        .detach();
     }
 
     fn live_refresh_allowed(check: ObservationCheck) -> bool {
-        matches!(check, ObservationCheck::DateChanged(_) | ObservationCheck::Expired
-            | ObservationCheck::Rejected(LiveError::ChangingDate))
+        matches!(
+            check,
+            ObservationCheck::DateChanged(_)
+                | ObservationCheck::Expired
+                | ObservationCheck::Rejected(LiveError::ChangingDate)
+        )
     }
 
     fn live_stale_status(&self, check: ObservationCheck) -> String {
         match check {
-            ObservationCheck::DateChanged(date) => format!("{}: {date}. {}",
+            ObservationCheck::DateChanged(date) => format!(
+                "{}: {date}. {}",
                 self.t("Game date changed", "Ngày trong game đã thay đổi"),
-                self.t("Refresh to observe the selected process again.", "Hãy làm mới để quan sát lại tiến trình đã chọn.")),
-            ObservationCheck::Expired => self.t(
-                "Observation expired. The old object data is no longer displayed.",
-                "Quan sát đã hết hạn. Dữ liệu đối tượng cũ không còn được hiển thị.").into(),
+                self.t(
+                    "Refresh to observe the selected process again.",
+                    "Hãy làm mới để quan sát lại tiến trình đã chọn."
+                )
+            ),
+            ObservationCheck::Expired => self
+                .t(
+                    "Observation expired. The old object data is no longer displayed.",
+                    "Quan sát đã hết hạn. Dữ liệu đối tượng cũ không còn được hiển thị.",
+                )
+                .into(),
             ObservationCheck::Rejected(error) => self.live_error(error).into(),
-            ObservationCheck::ProcessAndDateMatched => self.t(
-                "Process and date matched; career still unverified.",
-                "Tiến trình và ngày khớp; chưa xác minh career.").into(),
+            ObservationCheck::ProcessAndDateMatched => self
+                .t(
+                    "Process and date matched; career still unverified.",
+                    "Tiến trình và ngày khớp; chưa xác minh career.",
+                )
+                .into(),
         }
     }
 
@@ -329,7 +352,11 @@ impl AppView {
             _ => {
                 let path = format!("attributes.{key}");
                 let label = self.field_label(DraftEntity::Player, &path);
-                if label == path { source_name.into() } else { label }
+                if label == path {
+                    source_name.into()
+                } else {
+                    label
+                }
             }
         }
     }
@@ -338,23 +365,43 @@ impl AppView {
         self.t("Not decoded", "Chưa giải mã")
     }
 
-    fn live_rating(&self, label: String, value: u8, allow_zero: bool, cx: &App) -> impl IntoElement {
+    fn live_rating(
+        &self,
+        label: String,
+        value: u8,
+        allow_zero: bool,
+        cx: &App,
+    ) -> impl IntoElement {
         let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
-        let color = attribute_tier(i64::from(value), allow_zero).map(|tier| rgb(palette[tier]).into());
+        let color =
+            attribute_tier(i64::from(value), allow_zero).map(|tier| rgb(palette[tier]).into());
         colored_property(label, value.to_string(), color, cx)
     }
 
     fn live_club_text(&self, player: &CandidatePlayer) -> String {
-        player.club().map_or_else(|| self.missing_live().into(), |link| {
-            format!("{} · UID {}", link.club().name(), link.club().uid())
-        })
+        player.club().map_or_else(
+            || self.missing_live().into(),
+            |link| format!("{} · UID {}", link.club().name(), link.club().uid()),
+        )
     }
 
     fn live_link_description(&self, player: &CandidatePlayer) -> String {
-        player.club().map_or_else(|| self.missing_live().into(), |link| match link.relation() {
-            ClubRelation::PlayerTeam => self.t("Observed team → club link", "Liên kết đội → CLB quan sát được"),
-            ClubRelation::FirstContractTeam => self.t("First contract's team → club (role not verified)", "Đội từ hợp đồng đầu tiên → CLB (chưa xác minh vai trò)"),
-        }.into())
+        player.club().map_or_else(
+            || self.missing_live().into(),
+            |link| {
+                match link.relation() {
+                    ClubRelation::PlayerTeam => self.t(
+                        "Observed team → club link",
+                        "Liên kết đội → CLB quan sát được",
+                    ),
+                    ClubRelation::FirstContractTeam => self.t(
+                        "First contract's team → club (role not verified)",
+                        "Đội từ hợp đồng đầu tiên → CLB (chưa xác minh vai trò)",
+                    ),
+                }
+                .into()
+            },
+        )
     }
 
     fn live_contract_slots(&self, contracts: Option<&ContractObservation>, cx: &App) -> Div {
@@ -364,27 +411,66 @@ impl AppView {
                 "Vị trí bản ghi hợp đồng không chứng minh quan hệ lao động, cho mượn hay tình trạng hết hạn. Chưa xác minh đơn vị lương và vai trò.")));
         match contracts {
             None => {
-                panel = panel.child(self.t("No editor contract observation in this view.", "Không có quan sát hợp đồng Editor trong chế độ này."));
+                panel = panel.child(self.t(
+                    "No editor contract observation in this view.",
+                    "Không có quan sát hợp đồng Editor trong chế độ này.",
+                ));
             }
             Some(ContractObservation::Unavailable) => {
                 panel = panel.child(self.t("Contract vector unreadable, invalid or changed. No contract conclusion.", "Vector hợp đồng không đọc được, không hợp lệ hoặc thay đổi. Không kết luận tình trạng hợp đồng."));
             }
             Some(ContractObservation::EmptyVector) => {
-                panel = panel.child(self.t("Observed empty vector; not proof of employment status.", "Quan sát thấy vector rỗng; không chứng minh tình trạng lao động."));
+                panel = panel.child(self.t(
+                    "Observed empty vector; not proof of employment status.",
+                    "Quan sát thấy vector rỗng; không chứng minh tình trạng lao động.",
+                ));
             }
             Some(ContractObservation::Observed(records)) => {
-                panel = panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!(
-                    "{}: {}", self.t("Observed native slots", "Số vị trí quan sát được"), records.len()
-                )));
+                panel = panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
+                    format!(
+                        "{}: {}",
+                        self.t("Observed native slots", "Số vị trí quan sát được"),
+                        records.len()
+                    ),
+                ));
                 for (i, contract) in records.iter().enumerate() {
-                    panel = panel.child(div().flex().flex_col().gap_1()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("{} {}", self.t("Contract slot", "Bản ghi hợp đồng"), i + 1)))
-                        .child(property(self.t("Team → club link", "Liên kết đội → CLB").into(),
-                            contract.club().map(|club| format!("{} · UID {}", club.name(), club.uid())).unwrap_or_else(|| self.missing_live().into()), cx))
-                        .child(property(self.t("Start date (candidate)", "Ngày bắt đầu (tạm thời)").into(),
-                            contract.start_date().map(|date| date.to_string()).unwrap_or_else(|| self.missing_live().into()), cx))
-                        .child(property(self.t("Expiry date (candidate)", "Ngày hết hạn (tạm thời)").into(),
-                            contract.expiry_date().map(|date| date.to_string()).unwrap_or_else(|| self.missing_live().into()), cx)));
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                                "{} {}",
+                                self.t("Contract slot", "Bản ghi hợp đồng"),
+                                i + 1
+                            )))
+                            .child(property(
+                                self.t("Team → club link", "Liên kết đội → CLB").into(),
+                                contract
+                                    .club()
+                                    .map(|club| format!("{} · UID {}", club.name(), club.uid()))
+                                    .unwrap_or_else(|| self.missing_live().into()),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Start date (candidate)", "Ngày bắt đầu (tạm thời)")
+                                    .into(),
+                                contract
+                                    .start_date()
+                                    .map(|date| date.to_string())
+                                    .unwrap_or_else(|| self.missing_live().into()),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Expiry date (candidate)", "Ngày hết hạn (tạm thời)")
+                                    .into(),
+                                contract
+                                    .expiry_date()
+                                    .map(|date| date.to_string())
+                                    .unwrap_or_else(|| self.missing_live().into()),
+                                cx,
+                            )),
+                    );
                 }
             }
         }
@@ -392,48 +478,116 @@ impl AppView {
     }
 
     fn live_player_contracts(&self, player: &CandidatePlayer, cx: &App) -> Div {
-        div().flex().flex_col().gap_3()
-            .child(property(self.t("Observed club link", "Liên kết CLB quan sát được").into(), self.live_club_text(player), cx))
-            .child(self.live_contract_slots(player.editor_values().map(|value| value.contracts()), cx))
-            .children([
-            self.t("Employer / parent club", "Đơn vị ký / CLB chủ quản"),
-            self.t("Contract / loan type", "Loại hợp đồng / cho mượn"),
-            self.t("Role / status", "Vai trò / trạng thái"),
-            self.t("Wage / currency / frequency", "Lương / tiền tệ / kỳ trả"),
-            self.t("Bonuses / clauses / options", "Thưởng / điều khoản / tùy chọn"),
-        ].into_iter().map(|label| property(label.into(), self.missing_live().into(), cx)))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(property(
+                self.t("Observed club link", "Liên kết CLB quan sát được")
+                    .into(),
+                self.live_club_text(player),
+                cx,
+            ))
+            .child(
+                self.live_contract_slots(player.editor_values().map(|value| value.contracts()), cx),
+            )
+            .children(
+                [
+                    self.t("Employer / parent club", "Đơn vị ký / CLB chủ quản"),
+                    self.t("Contract / loan type", "Loại hợp đồng / cho mượn"),
+                    self.t("Role / status", "Vai trò / trạng thái"),
+                    self.t("Wage / currency / frequency", "Lương / tiền tệ / kỳ trả"),
+                    self.t(
+                        "Bonuses / clauses / options",
+                        "Thưởng / điều khoản / tùy chọn",
+                    ),
+                ]
+                .into_iter()
+                .map(|label| property(label.into(), self.missing_live().into(), cx)),
+            )
     }
 
     fn live_player_detail(
-        &self, observation: &Observation, player: &CandidatePlayer, cx: &mut Context<Self>,
+        &self,
+        observation: &Observation,
+        player: &CandidatePlayer,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
         let editor = player.editor_values();
-        let tabs = [LiveTab::Overview, LiveTab::Attributes, LiveTab::Positions, LiveTab::Season, LiveTab::Contract];
+        let tabs = [
+            LiveTab::Overview,
+            LiveTab::Attributes,
+            LiveTab::Positions,
+            LiveTab::Season,
+            LiveTab::Contract,
+        ];
         let content = match self.live.tab {
             LiveTab::Overview => {
-                let mut overview = div().flex().flex_col().gap_1()
+                let mut overview = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
                     .child(property("UID".into(), player.uid().to_string(), cx))
-                    .child(property(self.t("Club link", "Liên kết CLB").into(), self.live_club_text(player), cx))
-                    .child(property(self.t("Relation", "Quan hệ").into(), self.live_link_description(player), cx));
-                if let Some(link) = player.club() {
-                    if roster.clubs().club(link.club().uid()).is_some_and(|club| club.club() == link.club()) {
-                        let uid = link.club().uid();
-                        overview = overview.child(Button::new("live-open-linked-club").small().outline()
+                    .child(property(
+                        self.t("Club link", "Liên kết CLB").into(),
+                        self.live_club_text(player),
+                        cx,
+                    ))
+                    .child(property(
+                        self.t("Relation", "Quan hệ").into(),
+                        self.live_link_description(player),
+                        cx,
+                    ));
+                if let Some(link) = player.club()
+                    && roster
+                        .clubs()
+                        .club(link.club().uid())
+                        .is_some_and(|club| club.club() == link.club())
+                {
+                    let uid = link.club().uid();
+                    overview = overview.child(
+                        Button::new("live-open-linked-club")
+                            .small()
+                            .outline()
                             .label(self.t("Open linked club", "Mở CLB liên kết"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.open_club(uid); cx.notify();
-                            })));
-                    }
+                                this.live.open_club(uid);
+                                cx.notify();
+                            })),
+                    );
                 }
                 if let Some(values) = editor {
                     overview = overview
-                        .child(property(self.t("Birth date", "Ngày sinh").into(),
-                            values.birth_date().map(|date| date.to_string()).unwrap_or_else(|| self.missing_live().into()), cx))
-                        .child(property(self.t("Age (calendar, observed date)", "Tuổi (lịch, ngày quan sát)").into(),
-                            values.calendar_age(observation.candidate_game_date()).map(|age| age.to_string()).unwrap_or_else(|| self.missing_live().into()), cx))
-                        .child(property(self.t("Primary nation link", "Liên kết quốc gia chính").into(),
-                            values.primary_nation().map(|nation| format!("{} · UID {}", nation.name(), nation.uid())).unwrap_or_else(|| self.missing_live().into()), cx));
+                        .child(property(
+                            self.t("Birth date", "Ngày sinh").into(),
+                            values
+                                .birth_date()
+                                .map(|date| date.to_string())
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t(
+                                "Age (calendar, observed date)",
+                                "Tuổi (lịch, ngày quan sát)",
+                            )
+                            .into(),
+                            values
+                                .calendar_age(observation.candidate_game_date())
+                                .map(|age| age.to_string())
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Primary nation link", "Liên kết quốc gia chính")
+                                .into(),
+                            values
+                                .primary_nation()
+                                .map(|nation| format!("{} · UID {}", nation.name(), nation.uid()))
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ));
                 } else {
                     overview = overview.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                         self.t("Exact biography and ratings are withheld in public inspection until manager visibility is verified.",
@@ -462,15 +616,45 @@ impl AppView {
                     panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                         self.t("Provisional reference scale 1–20 · exact data, not scouting knowledge or write capability.",
                             "Thang điểm tham chiếu tạm thời 1–20 · dữ liệu chính xác theo mẫu đọc, không phải báo cáo scouting hay quyền ghi.")));
-                    for category in [AttributeCategory::Technical, AttributeCategory::Mental, AttributeCategory::Physical, AttributeCategory::Goalkeeping] {
-                        panel = panel.child(div().flex().flex_col().gap_1()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.live_category_label(category)))
-                            .children(ratings.iter().filter(|(field, _)| field.category() == category).map(|(field, value)| {
-                                self.live_rating(self.live_attribute_label(field.key(), field.source_name()), *value, false, cx)
-                            })));
+                    for category in [
+                        AttributeCategory::Technical,
+                        AttributeCategory::Mental,
+                        AttributeCategory::Physical,
+                        AttributeCategory::Goalkeeping,
+                    ] {
+                        panel = panel.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(self.live_category_label(category)),
+                                )
+                                .children(
+                                    ratings
+                                        .iter()
+                                        .filter(|(field, _)| field.category() == category)
+                                        .map(|(field, value)| {
+                                            self.live_rating(
+                                                self.live_attribute_label(
+                                                    field.key(),
+                                                    field.source_name(),
+                                                ),
+                                                *value,
+                                                false,
+                                                cx,
+                                            )
+                                        }),
+                                ),
+                        );
                     }
                 } else {
-                    panel = panel.child(self.t("Exact ratings are not included in this public observation.", "Không có chỉ số chính xác trong quan sát công khai này."));
+                    panel = panel.child(self.t(
+                        "Exact ratings are not included in this public observation.",
+                        "Không có chỉ số chính xác trong quan sát công khai này.",
+                    ));
                 }
                 panel.into_any_element()
             }
@@ -481,75 +665,191 @@ impl AppView {
                         self.t("Observed familiarity · 0–20 · no eligibility inference.", "Độ quen thuộc quan sát được · 0–20 · không suy ra điều kiện thi đấu.")))
                         .children(positions.map(|(field, value)| self.live_rating(field.native_code().into(), value, true, cx)));
                 } else {
-                    panel = panel.child(self.t("Exact positions are withheld in public inspection.", "Chỉ số vị trí chính xác được ẩn trong quan sát công khai."));
+                    panel = panel.child(self.t(
+                        "Exact positions are withheld in public inspection.",
+                        "Chỉ số vị trí chính xác được ẩn trong quan sát công khai.",
+                    ));
                 }
                 panel.into_any_element()
             }
-            LiveTab::Season => self.live_season_stats(StatKind::Player, cx).into_any_element(),
+            LiveTab::Season => self
+                .live_season_stats(StatKind::Player, cx)
+                .into_any_element(),
             LiveTab::Contract => self.live_player_contracts(player, cx).into_any_element(),
         };
-        div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(player.name().to_owned()))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!(
-                "UID {} · {} · {}", player.uid(),
-                if player.kind() == CandidateKind::PlayerStaff { "PlayerStaff" } else { "Player" },
-                self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
-            )))
-            .child(div().flex().flex_wrap().gap_1().children(tabs.into_iter().enumerate().map(|(i, tab)| {
-                let button = Button::new(("live-profile-tab", i)).small().label(self.live_tab_label(tab))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.stats.cancel();
-                        this.live.tab = tab;
-                        if tab == LiveTab::Season { this.ensure_live_layouts(cx); }
-                        cx.notify();
-                    }));
-                if self.live.tab == tab { button.primary() } else { button.ghost() }
-            })))
-            .child(div().id("live-profile-scroll").flex_1().min_h_0().overflow_y_scroll().child(content))
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(player.name().to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "UID {} · {} · {}",
+                        player.uid(),
+                        if player.kind() == CandidateKind::PlayerStaff {
+                            "PlayerStaff"
+                        } else {
+                            "Player"
+                        },
+                        self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(tabs.into_iter().enumerate().map(|(i, tab)| {
+                        let button = Button::new(("live-profile-tab", i))
+                            .small()
+                            .label(self.live_tab_label(tab))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.stats.cancel();
+                                this.live.tab = tab;
+                                if tab == LiveTab::Season {
+                                    this.ensure_live_layouts(cx);
+                                }
+                                cx.notify();
+                            }));
+                        if self.live.tab == tab {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .id("live-profile-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
     }
 
     fn live_roster(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
         let roster = observation.roster();
         let search = self.live.search.read(cx).value().to_string();
         let page = roster.browse(&search, self.live.offset, LIVE_PAGE_SIZE);
-        let mut list = div().w(px(380.)).min_h_0().flex().flex_col().gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed players", "Cầu thủ quan sát được")))
+        let mut list = div()
+            .w(px(380.))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.t("Observed players", "Cầu thủ quan sát được")),
+            )
             .child(Input::new(&self.live.search).disabled(self.busy));
         if let Some(page) = page {
             let total = page.total;
             let offset = page.offset;
             list = list
-                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                    format!("{}–{} / {total}", if total == 0 { 0 } else { offset + 1 }, (offset + LIVE_PAGE_SIZE).min(total))))
-                .child(div().id("live-player-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1()
-                    .children(page.rows.into_iter().map(|player| {
-                        let uid = player.uid();
-                        let button = Button::new(("live-player", uid as usize)).small()
-                            .label(format!("{} · {}", player.name(), uid))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.open_player(uid);
-                                cx.notify();
-                            }));
-                        if self.live.selected == Some(uid) { button.primary() } else { button.ghost() }
-                    })))
-                .child(div().flex().gap_2()
-                    .child(Button::new("live-prev").small().label(self.t("Previous", "Trước"))
-                        .disabled(offset == 0).on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.offset = offset.saturating_sub(LIVE_PAGE_SIZE); cx.notify();
-                        })))
-                    .child(Button::new("live-next").small().label(self.t("Next", "Sau"))
-                        .disabled(offset + LIVE_PAGE_SIZE >= total).on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.offset = offset + LIVE_PAGE_SIZE; cx.notify();
-                        }))));
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!(
+                            "{}–{} / {total}",
+                            if total == 0 { 0 } else { offset + 1 },
+                            (offset + LIVE_PAGE_SIZE).min(total)
+                        )),
+                )
+                .child(
+                    div()
+                        .id("live-player-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(page.rows.into_iter().map(|player| {
+                            let uid = player.uid();
+                            let button = Button::new(("live-player", uid as usize))
+                                .small()
+                                .label(format!("{} · {}", player.name(), uid))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(uid);
+                                    cx.notify();
+                                }));
+                            if self.live.selected == Some(uid) {
+                                button.primary()
+                            } else {
+                                button.ghost()
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("live-prev")
+                                .small()
+                                .label(self.t("Previous", "Trước"))
+                                .disabled(offset == 0)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.offset = offset.saturating_sub(LIVE_PAGE_SIZE);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("live-next")
+                                .small()
+                                .label(self.t("Next", "Sau"))
+                                .disabled(offset + LIVE_PAGE_SIZE >= total)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.offset = offset + LIVE_PAGE_SIZE;
+                                    cx.notify();
+                                })),
+                        ),
+                );
         } else {
             list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
         }
-        let detail = self.live.selected.and_then(|uid| roster.player(uid)).map_or_else(
-            || div().flex_1().min_w_0().child(self.t("Select an observed player to inspect.", "Chọn một cầu thủ quan sát được để xem hồ sơ.")).into_any_element(),
-            |player| self.live_player_detail(observation, player, cx).into_any_element(),
-        );
-        div().flex_1().min_h_0().flex().gap_4().child(list).child(detail)
+        let detail = self
+            .live
+            .selected
+            .and_then(|uid| roster.player(uid))
+            .map_or_else(
+                || {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.t(
+                            "Select an observed player to inspect.",
+                            "Chọn một cầu thủ quan sát được để xem hồ sơ.",
+                        ))
+                        .into_any_element()
+                },
+                |player| {
+                    self.live_player_detail(observation, player, cx)
+                        .into_any_element()
+                },
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_4()
+            .child(list)
+            .child(detail)
     }
 
     fn live_club_tab_label(&self, tab: ClubTab) -> &'static str {
@@ -563,14 +863,33 @@ impl AppView {
         }
     }
 
-    fn live_club_detail(&self, observation: &Observation, club: &ObservedClub, cx: &mut Context<Self>) -> impl IntoElement {
+    fn live_club_detail(
+        &self,
+        observation: &Observation,
+        club: &ObservedClub,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let uid = club.club().uid();
         let roster = observation.roster();
         let unavailable = |labels: &[&'static str], cx: &App| {
-            div().flex().flex_col().gap_1()
-                .child(div().text_sm().text_color(cx.theme().muted_foreground)
-                    .child(self.t("Not decoded from the game. No inferred values.", "Chưa giải mã từ game. Không suy diễn giá trị.")))
-                .children(labels.iter().map(|label| property((*label).into(), self.missing_live().into(), cx)))
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Not decoded from the game. No inferred values.",
+                            "Chưa giải mã từ game. Không suy diễn giá trị.",
+                        )),
+                )
+                .children(
+                    labels
+                        .iter()
+                        .map(|label| property((*label).into(), self.missing_live().into(), cx)),
+                )
                 .into_any_element()
         };
         let content = match self.live.club_tab {
@@ -643,76 +962,209 @@ impl AppView {
                 self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
             ], cx),
         };
-        div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(club.club().name().to_owned()))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(format!("UID {uid} · {}", self.t("Linked club · Provisional", "CLB liên kết · Tạm thời"))))
-            .child(div().flex().flex_wrap().gap_1().children([
-                ClubTab::Overview, ClubTab::LinkedPlayers, ClubTab::Season, ClubTab::Contracts, ClubTab::Finance, ClubTab::Facilities,
-            ].into_iter().enumerate().map(|(i, tab)| {
-                let button = Button::new(("live-club-tab", i)).small().label(self.live_club_tab_label(tab))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.stats.cancel();
-                        this.live.club_tab = tab;
-                        if tab == ClubTab::Season { this.ensure_live_layouts(cx); }
-                        cx.notify();
-                    }));
-                if self.live.club_tab == tab { button.primary() } else { button.ghost() }
-            })))
-            .child(div().id("live-club-detail-scroll").flex_1().min_h_0().overflow_y_scroll().child(content))
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(club.club().name().to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "UID {uid} · {}",
+                        self.t("Linked club · Provisional", "CLB liên kết · Tạm thời")
+                    )),
+            )
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    [
+                        ClubTab::Overview,
+                        ClubTab::LinkedPlayers,
+                        ClubTab::Season,
+                        ClubTab::Contracts,
+                        ClubTab::Finance,
+                        ClubTab::Facilities,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, tab)| {
+                        let button = Button::new(("live-club-tab", i))
+                            .small()
+                            .label(self.live_club_tab_label(tab))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.stats.cancel();
+                                this.live.club_tab = tab;
+                                if tab == ClubTab::Season {
+                                    this.ensure_live_layouts(cx);
+                                }
+                                cx.notify();
+                            }));
+                        if self.live.club_tab == tab {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        }
+                    }),
+                ),
+            )
+            .child(
+                div()
+                    .id("live-club-detail-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(content),
+            )
     }
 
     fn live_clubs(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
         let index = observation.roster().clubs();
         let search = self.live.club_search.read(cx).value().to_string();
-        let mut list = div().w(px(380.)).min_h_0().flex().flex_col().gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Linked clubs", "CLB liên kết")))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
-                "{}: {} · {}: {}",
-                self.t("Unknown player links", "Liên kết cầu thủ chưa rõ"), index.unknown_player_links(),
-                self.t("Conflicting player links", "Liên kết mâu thuẫn"), index.conflicted_player_links(),
-            )))
+        let mut list = div()
+            .w(px(380.))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.t("Linked clubs", "CLB liên kết")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "{}: {} · {}: {}",
+                        self.t("Unknown player links", "Liên kết cầu thủ chưa rõ"),
+                        index.unknown_player_links(),
+                        self.t("Conflicting player links", "Liên kết mâu thuẫn"),
+                        index.conflicted_player_links(),
+                    )),
+            )
             .child(Input::new(&self.live.club_search).disabled(self.busy));
         if let Some(page) = index.browse(&search, self.live.club_offset, LIVE_PAGE_SIZE) {
             let total = page.total;
             let offset = page.offset;
-            list = list.child(div().text_sm().child(format!("{}–{} / {total}", if total == 0 { 0 } else { offset + 1 }, (offset + LIVE_PAGE_SIZE).min(total))))
-                .child(div().id("live-club-rows").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_1()
-                    .children(page.rows.into_iter().map(|club| {
-                        let uid = club.club().uid();
-                        let button = Button::new(("live-club", uid as usize)).small()
-                            .label(format!("{} · {} · {}", club.club().name(), uid, club.observed_links()))
-                            .on_click(cx.listener(move |this, _, _, cx| { this.live.open_club(uid); cx.notify(); }));
-                        if self.live.club_selected == Some(uid) { button.primary() } else { button.ghost() }
-                    })))
-                .child(div().flex().gap_2()
-                    .child(Button::new("live-club-prev").small().label(self.t("Previous", "Trước"))
-                        .disabled(offset == 0).on_click(cx.listener(move |this, _, _, cx| { this.live.club_offset = offset.saturating_sub(LIVE_PAGE_SIZE); cx.notify(); })))
-                    .child(Button::new("live-club-next").small().label(self.t("Next", "Sau"))
-                        .disabled(offset + LIVE_PAGE_SIZE >= total).on_click(cx.listener(move |this, _, _, cx| { this.live.club_offset = offset + LIVE_PAGE_SIZE; cx.notify(); }))));
+            list = list
+                .child(div().text_sm().child(format!(
+                    "{}–{} / {total}",
+                    if total == 0 { 0 } else { offset + 1 },
+                    (offset + LIVE_PAGE_SIZE).min(total)
+                )))
+                .child(
+                    div()
+                        .id("live-club-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(page.rows.into_iter().map(|club| {
+                            let uid = club.club().uid();
+                            let button = Button::new(("live-club", uid as usize))
+                                .small()
+                                .label(format!(
+                                    "{} · {} · {}",
+                                    club.club().name(),
+                                    uid,
+                                    club.observed_links()
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_club(uid);
+                                    cx.notify();
+                                }));
+                            if self.live.club_selected == Some(uid) {
+                                button.primary()
+                            } else {
+                                button.ghost()
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("live-club-prev")
+                                .small()
+                                .label(self.t("Previous", "Trước"))
+                                .disabled(offset == 0)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.club_offset = offset.saturating_sub(LIVE_PAGE_SIZE);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("live-club-next")
+                                .small()
+                                .label(self.t("Next", "Sau"))
+                                .disabled(offset + LIVE_PAGE_SIZE >= total)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.club_offset = offset + LIVE_PAGE_SIZE;
+                                    cx.notify();
+                                })),
+                        ),
+                );
         } else {
             list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
         }
-        let detail = self.live.club_selected.and_then(|uid| index.club(uid)).map_or_else(
-            || div().flex_1().min_w_0().child(self.t("Select a linked club.", "Chọn CLB liên kết.")).into_any_element(),
-            |club| self.live_club_detail(observation, club, cx).into_any_element(),
-        );
-        div().flex_1().min_h_0().flex().gap_4().child(list).child(detail)
+        let detail = self
+            .live
+            .club_selected
+            .and_then(|uid| index.club(uid))
+            .map_or_else(
+                || {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.t("Select a linked club.", "Chọn CLB liên kết."))
+                        .into_any_element()
+                },
+                |club| {
+                    self.live_club_detail(observation, club, cx)
+                        .into_any_element()
+                },
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_4()
+            .child(list)
+            .child(detail)
     }
 
     pub(super) fn live_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let observed = match &self.live_admission {
-            Some(Admission::Observed(observation)) => Some(observation),
+            Some(Admission::Observed(observation)) => Some(observation.as_ref()),
             _ => None,
         };
         let expired = observed.is_some_and(|observation| observation.ticket().expired());
         let refresh_ticket = observed.map(Observation::ticket).or_else(|| {
-            self.live.stale.as_ref().and_then(|(ticket, check)| {
-                Self::live_refresh_allowed(*check).then_some(ticket)
-            })
+            self.live
+                .stale
+                .as_ref()
+                .and_then(|(ticket, check)| Self::live_refresh_allowed(*check).then_some(ticket))
         });
         let status: String = if self.live_request {
-            self.t("Checking running FM2013…", "Đang kiểm tra FM2013 đang chạy…").into()
+            self.t(
+                "Checking running FM2013…",
+                "Đang kiểm tra FM2013 đang chạy…",
+            )
+            .into()
         } else if expired {
             self.live_stale_status(ObservationCheck::Expired)
         } else if let Some((_, check)) = &self.live.stale {
@@ -769,23 +1221,33 @@ impl AppView {
                     .disabled(self.busy || candidate.error().is_some())
                     .on_click(cx.listener(move |this, _, _, cx| this.start(Request::ObserveLive(candidate), cx)))
             })));
-        if let Some((ticket, check)) = &self.live.stale {
-            if Self::live_refresh_allowed(*check) {
-                let mode = if ticket.mode() == ObservationMode::EditorPreview {
-                    self.t("Editor preview", "Xem trước Editor")
-                } else {
-                    self.t("Public inspection", "Quan sát công khai")
-                };
-                panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground)
-                    .child(format!("PID {} · {mode}", ticket.pid())));
-            }
+        if let Some((ticket, check)) = &self.live.stale
+            && Self::live_refresh_allowed(*check)
+        {
+            let mode = if ticket.mode() == ObservationMode::EditorPreview {
+                self.t("Editor preview", "Xem trước Editor")
+            } else {
+                self.t("Public inspection", "Quan sát công khai")
+            };
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("PID {} · {mode}", ticket.pid())),
+            );
         }
         if let Some(observation) = observed.filter(|_| !expired) {
             let roster = observation.roster();
-            let players = roster.players().iter().filter(|p| p.kind() == CandidateKind::Player).count();
+            let players = roster
+                .players()
+                .iter()
+                .filter(|p| p.kind() == CandidateKind::Player)
+                .count();
             let dual = roster.players().len() - players;
             let stop = match roster.stop() {
-                ScanStop::SelectedMappingsExhausted => self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn"),
+                ScanStop::SelectedMappingsExhausted => {
+                    self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")
+                }
                 ScanStop::ByteLimit => self.t("Byte limit", "Giới hạn dung lượng"),
                 ScanStop::TimeLimit => self.t("Time limit", "Giới hạn thời gian"),
                 ScanStop::RecordLimit => self.t("Record limit", "Giới hạn số bản ghi"),

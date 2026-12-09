@@ -52,9 +52,7 @@ fn verified_marker(
     layout: &players::NativeKind,
 ) -> Option<u32> {
     let marker = u32::try_from(base.checked_add(rva as usize)?).ok()?;
-    let mut read = |address, bytes: &mut [u8]| {
-        in_image(process, base, size, address, bytes, false)
-    };
+    let mut read = |address, bytes: &mut [u8]| in_image(process, base, size, address, bytes, false);
     let locator = players::pointer(players::word(&mut read, marker.checked_sub(4)?)?)?;
     if players::word(&mut read, locator)? != 0
         || players::word(&mut read, locator.checked_add(4)?)? != layout.person_offset
@@ -94,8 +92,16 @@ pub(super) fn scan(
     cancel: &AtomicBool,
 ) -> Result<RosterObservation, LiveError> {
     let types = [
-        (CandidateKind::Player, &profile.native_kinds.player, PLAYER_MARKER_RVA),
-        (CandidateKind::PlayerStaff, &profile.native_kinds.player_staff, DUAL_MARKER_RVA),
+        (
+            CandidateKind::Player,
+            &profile.native_kinds.player,
+            PLAYER_MARKER_RVA,
+        ),
+        (
+            CandidateKind::PlayerStaff,
+            &profile.native_kinds.player_staff,
+            DUAL_MARKER_RVA,
+        ),
     ];
     let mut markers = [0; 2];
     for (i, (_, layout, rva)) in types.iter().enumerate() {
@@ -111,8 +117,16 @@ pub(super) fn scan(
         players: Vec::new(),
         clubs: ClubIndex::default(),
         mode,
-        attributes: if mode == ObservationMode::EditorPreview { profile.attributes.clone() } else { Vec::new() },
-        positions: if mode == ObservationMode::EditorPreview { profile.positions.clone() } else { Vec::new() },
+        attributes: if mode == ObservationMode::EditorPreview {
+            profile.attributes.clone()
+        } else {
+            Vec::new()
+        },
+        positions: if mode == ObservationMode::EditorPreview {
+            profile.positions.clone()
+        } else {
+            Vec::new()
+        },
         attempted_bytes: 0,
         matches: 0,
         rejected: 0,
@@ -141,12 +155,17 @@ pub(super) fn scan(
             break;
         };
         let region_start = region.BaseAddress as u64;
-        let region_end = region_start.saturating_add(region.RegionSize as u64).min(END);
+        let region_end = region_start
+            .saturating_add(region.RegionSize as u64)
+            .min(END);
         if region_start > cursor || region_end <= cursor {
             result.stop = ScanStop::QueryFailed;
             break;
         }
-        if region.State != MEM_COMMIT || region.Type != MEM_PRIVATE || region.Protect != PAGE_READWRITE {
+        if region.State != MEM_COMMIT
+            || region.Type != MEM_PRIVATE
+            || region.Protect != PAGE_READWRITE
+        {
             cursor = region_end;
             continue;
         }
@@ -171,7 +190,8 @@ pub(super) fn scan(
             // The region may have been remapped while processing a previous chunk.
             let fresh = query_region(process, cursor as usize);
             let readable = fresh.as_ref().is_some_and(|current| {
-                current.State == MEM_COMMIT && current.Type == MEM_PRIVATE
+                current.State == MEM_COMMIT
+                    && current.Type == MEM_PRIVATE
                     && current.Protect == PAGE_READWRITE
                     && read_in_region(process, cursor as usize, &mut buffer[..len], current)
             });
@@ -180,8 +200,8 @@ pub(super) fn scan(
                 cursor += len as u64;
                 continue;
             }
-            for (index, bytes) in buffer[..len].chunks_exact(4).enumerate() {
-                let value = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            for (index, bytes) in buffer[..len].as_chunks::<4>().0.iter().enumerate() {
+                let value = u32::from_le_bytes(*bytes);
                 let Some(i) = markers.iter().position(|marker| *marker == value) else {
                     continue;
                 };
