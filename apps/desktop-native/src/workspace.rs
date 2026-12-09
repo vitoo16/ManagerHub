@@ -327,10 +327,17 @@ impl Workspace {
         }
         Ok(())
     }
-    fn accept_live(&mut self, result: managerhub_fm_live::Admission) -> Response {
-        use managerhub_fm_live::Admission;
+    fn accept_live(
+        &mut self,
+        result: managerhub_fm_live::Admission,
+        cancelled: &AtomicBool,
+    ) -> Response {
+        use managerhub_fm_live::{Admission, LiveError};
         self.live_candidates.clear();
         self.live_ticket = None;
+        if cancelled.load(Ordering::Acquire) {
+            return Response::LiveAdmission(Admission::Rejected(LiveError::Cancelled));
+        }
         match &result {
             Admission::Choose(candidates) => self.live_candidates.clone_from(candidates),
             Admission::Observed(observation) => {
@@ -402,7 +409,7 @@ impl Workspace {
                     return Err(SessionError::InvalidQuery);
                 }
                 let result = managerhub_fm_live::discover_with_mode(mode, cancelled);
-                Ok(self.accept_live(result))
+                Ok(self.accept_live(result, cancelled))
             }
             Request::ObserveLive(candidate) => {
                 let candidates = std::mem::take(&mut self.live_candidates);
@@ -411,7 +418,7 @@ impl Workspace {
                 }
                 self.live_ticket = None;
                 let result = managerhub_fm_live::observe(candidate, cancelled);
-                Ok(self.accept_live(result))
+                Ok(self.accept_live(result, cancelled))
             }
             Request::RefreshLive(ticket) => {
                 if self.session.selected().is_some() || self.live_ticket.as_ref() != Some(&ticket) {
@@ -419,7 +426,7 @@ impl Workspace {
                 }
                 self.live_ticket = None;
                 let result = managerhub_fm_live::refresh_observation(&ticket, cancelled);
-                Ok(self.accept_live(result))
+                Ok(self.accept_live(result, cancelled))
             }
             Request::ForgetLive => {
                 self.live_candidates.clear();
@@ -5041,6 +5048,31 @@ mod tests {
                 .join("settings-v1/live-stats-layouts.json")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn late_cancel_rejects_live_admission_at_workspace_boundary() {
+        use managerhub_fm_live::{Admission, LiveError};
+        let mut workspace = Workspace::default();
+        let cancelled = AtomicBool::new(false);
+        assert!(matches!(
+            workspace.accept_live(Admission::NoProcess, &cancelled),
+            Response::LiveAdmission(Admission::NoProcess)
+        ));
+        cancelled.store(true, Ordering::Release);
+        for result in [Admission::NoProcess, Admission::Choose(Vec::new())] {
+            assert!(matches!(
+                workspace.accept_live(result, &cancelled),
+                Response::LiveAdmission(Admission::Rejected(LiveError::Cancelled))
+            ));
+            assert!(workspace.live_candidates.is_empty());
+            assert!(workspace.live_ticket.is_none());
+            assert!(workspace.session.selected().is_none());
+        }
+        assert!(matches!(
+            workspace.execute(Request::ForgetLive, &AtomicBool::new(false)),
+            Ok(Response::LiveCleared)
+        ));
     }
 
     #[cfg(not(windows))]

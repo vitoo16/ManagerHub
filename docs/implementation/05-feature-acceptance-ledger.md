@@ -1,5 +1,7 @@
 # ManagerHub — 27-module implementation and acceptance ledger
 
+**2026-12-09 — Native cancellation handoff (MH-01/03/05):** Workspace rejects late-cancelled live admission; GPUI checks exact request ownership and discards a cancelled completion before serializing ForgetLive. One synthetic Workspace regression added, not run; real Windows async/lifecycle verification remains open. No new native read/write capability, module or gate promotion. A → A remains FAIL. [Lifecycle details](49-native-live-observation-lifecycle.md#late-cancellation-and-request-ownership-p0-follow-up).
+
 **2026-12-09 — P0 independent UID QA (MH-01/03/05):** Added a test-only exact UID/class comparator and Windows opt-in independent reference procedure. Synthetic and native checks not run in this authoring environment; A → A remains FAIL, full A/B UID/field comparison NOT TESTED, load generation and L5 BLOCKED. No runtime reader/writer, module or gate promoted. [QA protocol and limitations](../research/fmrte/26-fm2013-live-career-marker.md#p0-independent-uid-comparison-qa).
 
 **2026-12-09 — FM2013 same-date career changes (MH-01/03/05):** A read-only marker guard invalidated old GPUI observations when two careers on the same in-game date were loaded A → B → A in one process. New captures matched FMRTE totals of 4,058 and 5,087 players. The Passing transaction passed eight synthetic cases. Per-load identity, full UID-set comparison and real-game write certification remain open. [Windows lifecycle evidence](../research/fmrte/26-fm2013-live-career-marker.md).

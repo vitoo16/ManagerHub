@@ -565,15 +565,25 @@ impl AppView {
         self.notice = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
+            let worker_cancel = cancel.clone();
             let result = cx
                 .background_spawn(async move {
                     workspace
                         .lock()
                         .map_err(|_| SessionError::Io)?
-                        .execute(request, &cancel)
+                        .execute(request, &worker_cancel)
                 })
                 .await;
-            _ = view.update(cx, |this, cx| this.complete(result, cx));
+            _ = view.update(cx, |this, cx| {
+                // Only the request that still owns this view may publish.
+                if this
+                    .cancel
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &cancel))
+                {
+                    this.complete(result, cx);
+                }
+            });
         })
         .detach();
     }
@@ -598,6 +608,11 @@ impl AppView {
     }
 
     fn complete(&mut self, result: Result<Response, SessionError>, cx: &mut Context<Self>) {
+        let cancelled_live = self.live_request
+            && self
+                .cancel
+                .as_ref()
+                .is_some_and(|cancel| cancel.load(Ordering::Acquire));
         self.busy = false;
         self.cancel = None;
         self.cancellable = false;
@@ -605,6 +620,22 @@ impl AppView {
         let appearance_request = std::mem::take(&mut self.appearance_request);
         let stats_request = std::mem::take(&mut self.live.stats.request);
         self.live_request = false;
+        if cancelled_live {
+            // Cancel may arrive after the worker returned but before GPUI
+            // receives its result. Never publish that observation. Serialize
+            // cleanup through Workspace before another request can start.
+            drop(result);
+            self.start(Request::ForgetLive, cx);
+            self.notice = Some(
+                self.t(
+                    "Live observation cancelled.",
+                    "Đã hủy quan sát trực tiếp.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
         match result {
             Err(error) if stats_request => {
                 self.live.stats.failed();
