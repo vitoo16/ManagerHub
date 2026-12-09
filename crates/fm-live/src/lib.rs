@@ -7,7 +7,11 @@ use serde::Deserialize;
 #[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
 #[cfg(any(windows, test))]
-use std::{num::NonZeroU32, path::PathBuf, sync::atomic::AtomicU64};
+use std::{
+    num::NonZeroU32,
+    path::PathBuf,
+    sync::{OnceLock, atomic::AtomicU64},
+};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -21,9 +25,10 @@ mod players;
 mod transaction;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
-    AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink, ClubRelation,
-    ContractObservation, EditorValues, LinkedObject, ObservedContract, PlayerPage,
-    PositionDefinition, RosterObservation, ScanStop, StaffFacet, StaffPage,
+    AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
+    ClubLink, ClubRelation, ContractObservation, EditorValues, HiddenAttributes, LinkedObject,
+    ObservedContract, PersonalityAttributes, PlayerPage, PlayerVitals, PositionDefinition,
+    RosterObservation, ScanStop, StaffFacet, StaffPage,
 };
 
 #[cfg(any(windows, test))]
@@ -83,9 +88,44 @@ impl Candidate {
 /// A point-in-time development observation is never valid indefinitely.
 pub const MAX_OBSERVATION_AGE: Duration = Duration::from_secs(120);
 
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ObjectAnchor {
+    pub(crate) person: u32,
+    pub(crate) base: u32,
+    pub(crate) marker: u32,
+    pub(crate) uid: u32,
+    pub(crate) sid: u32,
+    pub(crate) attr: u32,
+    pub(crate) first_name: u32,
+    pub(crate) last_name: u32,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct RootIncarnation {
+    pub(crate) game_vtable: u32,
+    pub(crate) database_ptr: u32,
+    pub(crate) database_names_begin: u32,
+    pub(crate) database_names_end: u32,
+    pub(crate) database_summary_ptr: u32,
+    pub(crate) comp_manager_ptr: u32,
+    pub(crate) load_utility_ptr: u32,
+}
+
+/// Private, bounded incarnation fingerprint of the observed game/database
+/// singletons and a deterministic sample of native player objects.
+/// Never exposed through the public API, Debug, or persisted storage.
+#[cfg(any(windows, test))]
+#[derive(Clone, PartialEq, Eq, Default)]
+pub(crate) struct IncarnationSnapshot {
+    pub(crate) roots: RootIncarnation,
+    pub(crate) anchors: Vec<ObjectAnchor>,
+}
+
 /// Opaque, process-local ticket. It cannot admit a career, retarget a PID,
-/// authorize a write or contain a heap address. No native coordinates or path
-/// are exposed through the public API or Debug.
+/// authorize a write or contain an exposed heap address. No native coordinates
+/// or path are exposed through the public API or Debug.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ObservationTicket {
     generation: u64,
@@ -98,6 +138,8 @@ pub struct ObservationTicket {
     image_base: usize,
     #[cfg(any(windows, test))]
     career_marker: NonZeroU32,
+    #[cfg(any(windows, test))]
+    incarnation: IncarnationSnapshot,
 }
 
 impl std::fmt::Debug for ObservationTicket {
@@ -222,7 +264,16 @@ struct CareerMarkerLocation {
 }
 
 #[cfg(any(windows, test))]
-fn profile() -> Result<Profile, LiveError> {
+fn profile() -> Result<&'static Profile, LiveError> {
+    static CACHED: OnceLock<Result<Profile, LiveError>> = OnceLock::new();
+    CACHED
+        .get_or_init(load_profile)
+        .as_ref()
+        .map_err(|error| *error)
+}
+
+#[cfg(any(windows, test))]
+fn load_profile() -> Result<Profile, LiveError> {
     let value: Profile = serde_json::from_str(include_str!(
         "../../../packages/domain/src/fm2013-live-profile.json"
     ))
@@ -275,6 +326,102 @@ fn require_same_career(expected: NonZeroU32, actual: NonZeroU32) -> Result<(), L
     } else {
         Err(LiveError::CareerChanged)
     }
+}
+
+#[cfg(any(windows, test))]
+pub(crate) const MAX_OBJECT_ANCHORS: usize = 16;
+
+#[cfg(any(windows, test))]
+pub(crate) fn select_object_anchors(anchors: &[ObjectAnchor]) -> Vec<ObjectAnchor> {
+    let total = anchors.len();
+    if total <= MAX_OBJECT_ANCHORS {
+        return anchors.to_vec();
+    }
+    let mut selected = Vec::with_capacity(MAX_OBJECT_ANCHORS);
+    for i in 0..MAX_OBJECT_ANCHORS {
+        let index = i * (total - 1) / (MAX_OBJECT_ANCHORS - 1);
+        selected.push(anchors[index]);
+    }
+    selected
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn verify_object_anchor(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    anchor: &ObjectAnchor,
+) -> bool {
+    let Some(marker) = players::word(read, anchor.person) else {
+        return false;
+    };
+    let Some(uid) = anchor
+        .person
+        .checked_add(20)
+        .and_then(|addr| players::word(read, addr))
+    else {
+        return false;
+    };
+    let Some(sid) = anchor
+        .person
+        .checked_add(24)
+        .and_then(|addr| players::word(read, addr))
+    else {
+        return false;
+    };
+    let Some(uid2) = anchor
+        .person
+        .checked_add(28)
+        .and_then(|addr| players::word(read, addr))
+    else {
+        return false;
+    };
+    let Some(first_name) = anchor
+        .person
+        .checked_add(92)
+        .and_then(|addr| players::word(read, addr))
+    else {
+        return false;
+    };
+    let Some(last_name) = anchor
+        .person
+        .checked_add(96)
+        .and_then(|addr| players::word(read, addr))
+    else {
+        return false;
+    };
+    let Some(attr) = anchor
+        .base
+        .checked_add(228)
+        .and_then(|addr| players::word(read, addr))
+    else {
+        return false;
+    };
+    marker == anchor.marker
+        && uid == anchor.uid
+        && uid2 == anchor.uid
+        && sid == anchor.sid
+        && first_name == anchor.first_name
+        && last_name == anchor.last_name
+        && attr == anchor.attr
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn require_same_incarnation(
+    expected: &IncarnationSnapshot,
+    actual_roots: &RootIncarnation,
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+) -> Result<(), LiveError> {
+    if expected.roots != *actual_roots {
+        return Err(LiveError::CareerChanged);
+    }
+    if expected.anchors.is_empty()
+        || !expected
+            .anchors
+            .iter()
+            .all(|anchor| verify_object_anchor(read, anchor))
+    {
+        return Err(LiveError::CareerChanged);
+    }
+    Ok(())
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), LiveError> {
@@ -476,6 +623,7 @@ mod tests {
             image_path: PathBuf::from("synthetic"),
             image_base: 0x10000,
             career_marker: NonZeroU32::MIN,
+            incarnation: IncarnationSnapshot::default(),
         };
         assert!(!ticket.expired_at(now));
         assert!(ticket.expired_at(now + MAX_OBSERVATION_AGE));
@@ -566,6 +714,117 @@ mod tests {
             stable_date(leap, bytes(0, 2013)),
             Err(LiveError::ChangingDate)
         );
+    }
+
+    #[test]
+    fn incarnation_check_rejects_replaced_roots_or_reallocated_sentinel_anchors() {
+        use std::collections::BTreeMap;
+
+        let mut memory = BTreeMap::new();
+        let mut put_word = |addr: u32, val: u32| {
+            for (i, byte) in val.to_le_bytes().iter().enumerate() {
+                memory.insert(addr + i as u32, *byte);
+            }
+        };
+        let anchor = ObjectAnchor {
+            person: 0x20164,
+            base: 0x20000,
+            marker: 0x50000,
+            uid: 1001,
+            sid: 7,
+            attr: 0x40000,
+            first_name: 0x30000,
+            last_name: 0x31000,
+        };
+        put_word(anchor.person, anchor.marker);
+        put_word(anchor.person + 20, anchor.uid);
+        put_word(anchor.person + 24, anchor.sid);
+        put_word(anchor.person + 28, anchor.uid);
+        put_word(anchor.person + 92, anchor.first_name);
+        put_word(anchor.person + 96, anchor.last_name);
+        put_word(anchor.base + 228, anchor.attr);
+
+        let roots = RootIncarnation {
+            game_vtable: 0x020B_7794,
+            database_ptr: 0x063A_21A8,
+            database_names_begin: 0x113D_5020,
+            database_names_end: 0x1146_CAF8,
+            database_summary_ptr: 0x0F90_FC60,
+            comp_manager_ptr: 0x424C_6010,
+            load_utility_ptr: 0x069C_2FF0,
+        };
+        let snapshot = IncarnationSnapshot {
+            roots,
+            anchors: vec![anchor],
+        };
+        let mut read = |addr: u32, out: &mut [u8]| {
+            for (i, byte) in out.iter_mut().enumerate() {
+                let Some(value) = memory.get(&(addr + i as u32)) else {
+                    return false;
+                };
+                *byte = *value;
+            }
+            true
+        };
+        assert_eq!(
+            require_same_incarnation(&snapshot, &roots, &mut read),
+            Ok(())
+        );
+
+        // Simulate same-career reload where DATABASE* or COMP_MANAGER* changes.
+        let mut changed_roots = roots;
+        changed_roots.comp_manager_ptr = 0x4300_0010;
+        assert_eq!(
+            require_same_incarnation(&snapshot, &changed_roots, &mut read),
+            Err(LiveError::CareerChanged)
+        );
+
+        // Simulate same-career reload where roots somehow matched but a sentinel object's attr pointer moved.
+        memory.insert(anchor.base + 228, 0xFF);
+        let mut read_moved = |addr: u32, out: &mut [u8]| {
+            for (i, byte) in out.iter_mut().enumerate() {
+                let Some(value) = memory.get(&(addr + i as u32)) else {
+                    return false;
+                };
+                *byte = *value;
+            }
+            true
+        };
+        assert_eq!(
+            require_same_incarnation(&snapshot, &roots, &mut read_moved),
+            Err(LiveError::CareerChanged)
+        );
+
+        // Anchor selection stays bounded at MAX_OBJECT_ANCHORS and spans first..last.
+        let many: Vec<_> = (0..100u32)
+            .map(|i| ObjectAnchor {
+                uid: i + 1,
+                ..anchor
+            })
+            .collect();
+        let selected = select_object_anchors(&many);
+        assert_eq!(selected.len(), MAX_OBJECT_ANCHORS);
+        assert_eq!(selected.first().unwrap().uid, 1);
+        assert_eq!(selected.last().unwrap().uid, 100);
+
+        // Debug output must never leak native root or anchor coordinates.
+        let ticket = ObservationTicket {
+            generation: next_observation_generation().unwrap(),
+            candidate: Candidate {
+                pid: 1,
+                mode: ObservationMode::Public,
+                creation_ticks: Ok(42),
+            },
+            date: NaiveDate::from_ymd_opt(2012, 7, 17).unwrap(),
+            observed_at: Instant::now(),
+            image_path: PathBuf::from("synthetic"),
+            image_base: 0x000E_0000,
+            career_marker: NonZeroU32::MIN,
+            incarnation: snapshot,
+        };
+        let debug = format!("{ticket:?}");
+        assert!(!debug.contains("063a21a8"));
+        assert!(!debug.contains("20164"));
     }
 
     #[cfg(not(windows))]

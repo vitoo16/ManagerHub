@@ -402,6 +402,71 @@ fn read_image_word(process: &OwnedHandle, base: usize, rva: u32) -> Result<[u8; 
         .ok_or(LiveError::MemoryUnavailable)
 }
 
+// Exact-build 13.3.3f359652 global singleton RVAs corroborated against fm.exe RTTI.
+const GAME_SINGLETON_RVA: u32 = 0x0248_8E98;
+const GAME_VTABLE_RVA: u32 = 0x01FD_7794;
+const GAME_LOAD_UTILITY_RVA: u32 = 0x0248_8EF8;
+const GAME_COMP_MANAGER_RVA: u32 = 0x0248_69A4;
+const DATABASE_PTR_RVA: u32 = 0x0269_0188;
+const DATABASE_SUMMARY_PTR_RVA: u32 = 0x0269_1E08;
+const DATABASE_PERSON_NAMES_OFFSET: u32 = 0x010C;
+
+fn read_remote(process: &OwnedHandle, address: u32, bytes: &mut [u8]) -> bool {
+    query_region(process, address as usize)
+        .is_some_and(|region| read_in_region(process, address as usize, bytes, &region))
+}
+
+fn read_root_incarnation(process: &OwnedHandle, base: usize) -> Result<RootIncarnation, LiveError> {
+    let expected_game_vtable = u32::try_from(
+        base.checked_add(GAME_VTABLE_RVA as usize)
+            .ok_or(LiveError::MemoryUnavailable)?,
+    )
+    .map_err(|_| LiveError::MemoryUnavailable)?;
+    let game_vtable = u32::from_le_bytes(read_image_word(process, base, GAME_SINGLETON_RVA)?);
+    if game_vtable != expected_game_vtable {
+        return Err(LiveError::MemoryUnavailable);
+    }
+    let database_ptr = u32::from_le_bytes(read_image_word(process, base, DATABASE_PTR_RVA)?);
+    let database_summary_ptr =
+        u32::from_le_bytes(read_image_word(process, base, DATABASE_SUMMARY_PTR_RVA)?);
+    let comp_manager_ptr =
+        u32::from_le_bytes(read_image_word(process, base, GAME_COMP_MANAGER_RVA)?);
+    let load_utility_ptr =
+        u32::from_le_bytes(read_image_word(process, base, GAME_LOAD_UTILITY_RVA)?);
+    let (database_names_begin, database_names_end) =
+        if let Some(db) = players::pointer(database_ptr) {
+            let mut read = |addr, bytes: &mut [u8]| read_remote(process, addr, bytes);
+            let begin = db
+                .checked_add(DATABASE_PERSON_NAMES_OFFSET)
+                .and_then(|addr| players::word(&mut read, addr))
+                .unwrap_or(0);
+            let end = db
+                .checked_add(DATABASE_PERSON_NAMES_OFFSET + 4)
+                .and_then(|addr| players::word(&mut read, addr))
+                .unwrap_or(0);
+            (begin, end)
+        } else {
+            (0, 0)
+        };
+    Ok(RootIncarnation {
+        game_vtable,
+        database_ptr,
+        database_names_begin,
+        database_names_end,
+        database_summary_ptr,
+        comp_manager_ptr,
+        load_utility_ptr,
+    })
+}
+
+fn verify_mapped_image_base(process: &OwnedHandle, base: usize) -> Result<(), LiveError> {
+    let region = query_region(process, base).ok_or(LiveError::ProcessChanged)?;
+    if region.Type != MEM_IMAGE || region.AllocationBase as usize != base {
+        return Err(LiveError::ProcessChanged);
+    }
+    Ok(())
+}
+
 fn read_career_marker(
     process: &OwnedHandle,
     base: usize,
@@ -436,8 +501,8 @@ pub(super) fn observe_bound(
     }
     require_x86_on_x64(&process)?;
     let path = canonical_image(&image_path(&process)?)?;
-    let _file = verified_file(&path, &profile, cancel)?;
-    let base = image_base(&process, candidate, &path, &profile, cancel)?;
+    let _file = verified_file(&path, profile, cancel)?;
+    let base = image_base(&process, candidate, &path, profile, cancel)?;
     if prior.is_some_and(|ticket| {
         ticket.candidate != candidate || ticket.image_path != path || ticket.image_base != base
     }) {
@@ -445,19 +510,34 @@ pub(super) fn observe_bound(
     }
     check_cancel(cancel)?;
     let observed_at = Instant::now();
-    let career_marker = read_career_marker(&process, base, &profile)?;
+    let career_marker = read_career_marker(&process, base, profile)?;
+    let roots_before = read_root_incarnation(&process, base)?;
     if let Some(ticket) = prior {
         require_same_career(ticket.career_marker, career_marker)?;
+        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        require_same_incarnation(&ticket.incarnation, &roots_before, &mut read)?;
     }
     let first = read_image_word(&process, base, profile.game_date.rva)?;
     let second = read_image_word(&process, base, profile.game_date.rva)?;
     let candidate_game_date = stable_date(first, second)?;
-    let roster = roster::scan(&process, base, &profile, candidate.mode, cancel)?;
+    let (roster, anchors) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
     stable_date(
         second,
         read_image_word(&process, base, profile.game_date.rva)?,
     )?;
-    require_same_career(career_marker, read_career_marker(&process, base, &profile)?)?;
+    require_same_career(career_marker, read_career_marker(&process, base, profile)?)?;
+    let roots_after = read_root_incarnation(&process, base)?;
+    if roots_before != roots_after {
+        return Err(LiveError::CareerChanged);
+    }
+    let incarnation = IncarnationSnapshot {
+        roots: roots_after,
+        anchors,
+    };
+    if !incarnation.anchors.is_empty() {
+        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        require_same_incarnation(&incarnation, &roots_after, &mut read)?;
+    }
     if creation_ticks(&process)? != expected || canonical_image(&image_path(&process)?)? != path {
         return Err(LiveError::ProcessChanged);
     }
@@ -471,14 +551,16 @@ pub(super) fn observe_bound(
             image_path: path,
             image_base: base,
             career_marker,
+            incarnation,
         },
-        build: profile.build,
+        build: profile.build.clone(),
         roster,
     })
 }
 
-/// Check the originally selected process and the fixed image fields.
-/// The full file hash and roster are read on explicit observation or refresh.
+/// Check the originally selected process, fixed image fields, global database
+/// roots and bounded sentinel object anchors. No module snapshot, file hash or
+/// roster scan runs on a heartbeat.
 pub(super) fn check_observation(
     ticket: &ObservationTicket,
     cancel: &AtomicBool,
@@ -492,26 +574,28 @@ pub(super) fn check_observation(
         return Err(LiveError::ProcessChanged);
     }
     require_x86_on_x64(&process)?;
-    let path = canonical_image(&image_path(&process)?)?;
-    if path != ticket.image_path {
-        return Err(LiveError::ProcessChanged);
-    }
-    let base = image_base(&process, candidate, &path, &profile, cancel)?;
-    if base != ticket.image_base {
-        return Err(LiveError::ProcessChanged);
-    }
+    let base = ticket.image_base;
+    verify_mapped_image_base(&process, base)?;
     check_cancel(cancel)?;
     require_same_career(
         ticket.career_marker,
-        read_career_marker(&process, base, &profile)?,
+        read_career_marker(&process, base, profile)?,
     )?;
+    let roots = read_root_incarnation(&process, base)?;
+    {
+        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        require_same_incarnation(&ticket.incarnation, &roots, &mut read)?;
+    }
     let first = read_image_word(&process, base, profile.game_date.rva)?;
     let second = read_image_word(&process, base, profile.game_date.rva)?;
     require_same_career(
         ticket.career_marker,
-        read_career_marker(&process, base, &profile)?,
+        read_career_marker(&process, base, profile)?,
     )?;
-    if creation_ticks(&process)? != expected || canonical_image(&image_path(&process)?)? != path {
+    if read_root_incarnation(&process, base)? != roots {
+        return Err(LiveError::CareerChanged);
+    }
+    if creation_ticks(&process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
@@ -552,6 +636,7 @@ mod tests {
             image_path: PathBuf::from("synthetic"),
             image_base: 0x10000,
             career_marker: NonZeroU32::MIN,
+            incarnation: IncarnationSnapshot::default(),
         };
         let cancel = AtomicBool::new(false);
         assert_eq!(

@@ -201,3 +201,54 @@ test passed against B and A. The initial opt-in B UID comparison against
 one bulk export failed with 44 native-only UIDs, then passed against
 the completed reference. Both opt-in UID checks preserved unknown
 reference class for every row.
+
+## Windows P0/P1 follow-up — native incarnation roots and Editor Preview fields
+
+Static `.text` xref inspection and live read-only inspection on FM2013 retail x86
+`13.3.3f359652` (`ImageBase = 0x000E0000`, Career A at `2012-07-17`) resolved the
+global singleton owning `activeRva` (`+0x34`) and `gameDate` (`+0x80`):
+
+- `RVA 0x02488E98` (`38,309,528`): direct `.?AVGAME@@` singleton (`vtable RVA 0x01FD7794`),
+  with `.?AVLOAD_UTILITY@SIOS@@` pointer at `+0x60` (`RVA 0x02488EF8`) and
+  `.?AVSAVE_UTILITY@SIOS@@` pointer at `+0x64` (`RVA 0x02488EFC`).
+- `RVA 0x02690188` (`40,436,104`): heap pointer to `.?AVDATABASE@@` (`vtable RVA 0x02074834`),
+  with `.?AVPERSON_NAME@@` vector `(begin, end)` at `+0x010C`.
+- `RVA 0x02691E08` (`40,443,400`): heap pointer to `.?AVDATABASE_SUMMARY@@` (`vtable RVA 0x01FC85E8`).
+- `RVA 0x024869A4` (`38,300,068`): heap pointer to `.?AVGAME_COMP_MANAGER@@` (`vtable RVA 0x01FC99C4`).
+
+### P0 incarnation and heartbeat optimization
+
+`ObservationTicket` now privately captures a bounded `IncarnationSnapshot` (the
+global `GAME` / `DATABASE` / `DATABASE_SUMMARY` / `GAME_COMP_MANAGER` / `LOAD_UTILITY`
+roots plus up to 16 evenly distributed native `ObjectAnchor` records from the captured
+roster). No native address or path is exposed via public API or `Debug`. Both
+`observe_bound` and `check_observation` reject changes to any global root or sentinel
+object anchor with `LiveError::CareerChanged`.
+
+To reduce attached-idle heartbeat overhead, `profile()` is cached in `OnceLock` and
+`check_observation` uses O(1) `VirtualQueryEx` image-base verification instead of
+`CreateToolhelp32Snapshot(TH32CS_SNAPMODULE)` and repeated `fs::canonicalize` calls.
+On the live Career A process, `check_observation` completed in **812–828 µs** (~0.82 ms).
+Live `A → A` and `B → B` same-career reload retests in FM2013 remain required before
+promoting P0 lifecycle acceptance; synthetic unit tests cover replaced roots and
+reallocated sentinel anchors.
+
+### P1 Editor Preview player fields (Career A independent verification)
+
+Against the completed Career A FMRTE XML union (4,058 unique UIDs: 4,036 `Player` +
+22 `PlayerStaff`), independent read-only correlation matched **100%** with zero
+discrepancies across both `Player` and `PlayerStaff`:
+
+| Field group | Native location (exact build `13.3.3f359652`) | Career A match |
+| --- | --- | ---: |
+| `CA` / `PA` | `base + 336` / `base + 338` (`u16` Mode-3 transform → `i16`) | 4,058 / 4,058 |
+| `Home` / `Current` / `WorldReputation` | `base + 330` / `+332` / `+334` (`i16`) | 4,058 / 4,058 |
+| `Weight` / `Height` | `base + 340` / `+342` (`i16`, kg / cm) | 4,058 / 4,058 |
+| `IntCaps` / `U21Caps` / `IntGoals` / `U21Goals` | `person + 328..332` (`u8`) | 4,058 / 4,058 |
+| 5 Hidden attributes (`Dirtiness`, `Consistency`, `ImportantMatches`, `InjuryProneness`, `Versatility`) | `attr + 88, 91, 94, 95, 96` (`(raw + 2) / 5`, `raw <= 100`) | 4,058 / 4,058 |
+| 8 Personality attributes (`Adaptability`..`Controversy`) | `*(person + 112) + 32..40` (`u8`, `1..=20`) | 4,058 / 4,058 |
+
+All newly decoded fields are strictly gated to `ObservationMode::EditorPreview`;
+`ObservationMode::Public` never reads those offsets. Career B independent XML
+parity for these new fields, standalone Staff/Stadium/Competition discovery,
+public season statistics and L5 native writes remain open.

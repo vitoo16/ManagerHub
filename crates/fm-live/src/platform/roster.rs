@@ -9,6 +9,47 @@ use windows_sys::Win32::System::Memory::MEM_PRIVATE;
 
 const CHUNK: usize = 64 * 1024;
 const END: u64 = 1u64 << 32;
+const REGION_CACHE_SIZE: usize = 8;
+
+/// Small scan-local cache of VirtualQueryEx results. Always validates exact
+/// range bounds and falls back to a fresh VirtualQueryEx on miss or read fault.
+struct RegionCache {
+    entries: [Option<MEMORY_BASIC_INFORMATION>; REGION_CACHE_SIZE],
+    next: usize,
+}
+
+impl RegionCache {
+    fn new() -> Self {
+        Self {
+            entries: [None; REGION_CACHE_SIZE],
+            next: 0,
+        }
+    }
+
+    fn read(&mut self, process: &OwnedHandle, address: usize, bytes: &mut [u8]) -> bool {
+        let Some(end) = address.checked_add(bytes.len()) else {
+            return false;
+        };
+        for slot in &self.entries {
+            if let Some(region) = slot {
+                let start = region.BaseAddress as usize;
+                let limit = start.saturating_add(region.RegionSize);
+                if address >= start && end <= limit {
+                    if read_in_region(process, address, bytes, region) {
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
+        let Some(region) = query_region(process, address) else {
+            return false;
+        };
+        self.entries[self.next] = Some(region);
+        self.next = (self.next + 1) % REGION_CACHE_SIZE;
+        read_in_region(process, address, bytes, &region)
+    }
+}
 
 fn in_image(
     process: &OwnedHandle,
@@ -90,7 +131,7 @@ pub(super) fn scan(
     profile: &Profile,
     mode: ObservationMode,
     cancel: &AtomicBool,
-) -> Result<RosterObservation, LiveError> {
+) -> Result<(RosterObservation, Vec<ObjectAnchor>), LiveError> {
     let types = [
         (
             CandidateKind::Player,
@@ -136,6 +177,7 @@ pub(super) fn scan(
     };
     let mut records = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
+    let mut region_cache = RegionCache::new();
     let mut buffer = vec![0; CHUNK];
     let mut cursor = 0x10000u64;
 
@@ -217,15 +259,13 @@ pub(super) fn scan(
                 result.matches += 1;
                 let person = (cursor + index as u64 * 4) as u32;
                 let (kind, _, _) = types[i];
-                let record = players::candidate(
+                let record = players::candidate_with_anchor(
                     &mut |address, bytes| {
                         if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                             return false;
                         }
-                        query_region(process, address as usize).is_some_and(|region| {
-                            // No local dereference or guard/noaccess region reads.
-                            read_in_region(process, address as usize, bytes, &region)
-                        })
+                        // No local dereference or guard/noaccess region reads.
+                        region_cache.read(process, address as usize, bytes)
                     },
                     person,
                     value,
@@ -239,7 +279,7 @@ pub(super) fn scan(
                     result.stop = ScanStop::TimeLimit;
                     break 'regions;
                 }
-                let Some(record) = record else {
+                let Some((record, anchor)) = record else {
                     result.rejected += 1;
                     continue;
                 };
@@ -251,7 +291,7 @@ pub(super) fn scan(
                     duplicates.insert(uid);
                     result.duplicate_records += 2;
                 } else {
-                    records.insert(uid, record);
+                    records.insert(uid, (record, anchor));
                 }
                 if records.len() >= limits.max_records {
                     result.stop = ScanStop::RecordLimit;
@@ -264,7 +304,13 @@ pub(super) fn scan(
     }
     check_cancel(cancel)?;
     require_running(process)?;
-    result.players = records.into_values().collect();
+    let mut all_anchors = Vec::with_capacity(records.len());
+    result.players = Vec::with_capacity(records.len());
+    for (player, anchor) in records.into_values() {
+        result.players.push(player);
+        all_anchors.push(anchor);
+    }
+    let anchors = select_object_anchors(&all_anchors);
     result.clubs = ClubIndex::build(&result.players);
-    Ok(result)
+    Ok((result, anchors))
 }

@@ -595,6 +595,72 @@ impl AppView {
                                 .map(|nation| format!("{} · UID {}", nation.name(), nation.uid()))
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
+                        ))
+                        .child(property(
+                            self.t(
+                                "Current / Potential Ability (CA / PA)",
+                                "Năng lực hiện tại / Tiềm năng (CA / PA)",
+                            )
+                            .into(),
+                            values
+                                .ability()
+                                .map(|ability| {
+                                    format!(
+                                        "{} / {}",
+                                        ability.current_ability, ability.potential_ability
+                                    )
+                                })
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Height / Weight", "Chiều cao / Cân nặng").into(),
+                            values
+                                .vitals()
+                                .map(|vitals| {
+                                    format!("{} cm / {} kg", vitals.height_cm, vitals.weight_kg)
+                                })
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t(
+                                "Reputation (Current / Home / World)",
+                                "Danh tiếng (Hiện tại / Quốc nội / Thế giới)",
+                            )
+                            .into(),
+                            values
+                                .vitals()
+                                .map(|vitals| {
+                                    format!(
+                                        "{} / {} / {}",
+                                        vitals.current_reputation,
+                                        vitals.home_reputation,
+                                        vitals.world_reputation
+                                    )
+                                })
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t(
+                                "International Caps / Goals (Senior · U21)",
+                                "Trận / Bàn ĐTQG (ĐTQG · U21)",
+                            )
+                            .into(),
+                            values
+                                .vitals()
+                                .map(|vitals| {
+                                    format!(
+                                        "{} / {} · U21 {} / {}",
+                                        vitals.int_caps,
+                                        vitals.int_goals,
+                                        vitals.u21_caps,
+                                        vitals.u21_goals
+                                    )
+                                })
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
                         ));
                 } else {
                     overview = overview.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
@@ -656,6 +722,71 @@ impl AppView {
                                             )
                                         }),
                                 ),
+                        );
+                    }
+                    if let Some(hidden) = editor.and_then(|values| values.hidden()) {
+                        let rows = [
+                            (self.t("Consistency", "Ổn định"), hidden.consistency),
+                            (self.t("Dirtiness", "Chơi tiểu xảo"), hidden.dirtiness),
+                            (
+                                self.t("Important Matches", "Trận đấu lớn"),
+                                hidden.important_matches,
+                            ),
+                            (
+                                self.t("Injury Proneness", "Dễ chấn thương"),
+                                hidden.injury_proneness,
+                            ),
+                            (self.t("Versatility", "Đa năng"), hidden.versatility),
+                        ];
+                        panel = panel.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                                    "Hidden Attributes (Editor Preview)",
+                                    "Chỉ số ẩn (Xem trước Editor)",
+                                )))
+                                .children(rows.into_iter().map(|(label, value)| {
+                                    self.live_rating(label.into(), value, false, cx)
+                                })),
+                        );
+                    }
+                    if let Some(personality) = editor.and_then(|values| values.personality()) {
+                        let rows = [
+                            (
+                                self.t("Adaptability", "Thích nghi"),
+                                personality.adaptability,
+                            ),
+                            (self.t("Ambition", "Tham vọng"), personality.ambition),
+                            (self.t("Loyalty", "Trung thành"), personality.loyalty),
+                            (self.t("Pressure", "Chịu áp lực"), personality.pressure),
+                            (
+                                self.t("Professionalism", "Chuyên nghiệp"),
+                                personality.professionalism,
+                            ),
+                            (
+                                self.t("Sportsmanship", "Tinh thần thể thao"),
+                                personality.sportsmanship,
+                            ),
+                            (self.t("Temperament", "Kiềm chế"), personality.temperament),
+                            (
+                                self.t("Controversy", "Gây tranh cãi"),
+                                personality.controversy,
+                            ),
+                        ];
+                        panel = panel.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                                    "Personality (Editor Preview)",
+                                    "Tính cách (Xem trước Editor)",
+                                )))
+                                .children(rows.into_iter().map(|(label, value)| {
+                                    self.live_rating(label.into(), value, false, cx)
+                                })),
                         );
                     }
                 } else {

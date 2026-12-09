@@ -130,12 +130,56 @@ impl ObservedContract {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbilitySummary {
+    pub current_ability: i16,
+    pub potential_ability: i16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HiddenAttributes {
+    pub consistency: u8,
+    pub dirtiness: u8,
+    pub important_matches: u8,
+    pub injury_proneness: u8,
+    pub versatility: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersonalityAttributes {
+    pub adaptability: u8,
+    pub ambition: u8,
+    pub loyalty: u8,
+    pub pressure: u8,
+    pub professionalism: u8,
+    pub sportsmanship: u8,
+    pub temperament: u8,
+    pub controversy: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerVitals {
+    pub height_cm: i16,
+    pub weight_kg: i16,
+    pub home_reputation: i16,
+    pub current_reputation: i16,
+    pub world_reputation: i16,
+    pub int_caps: u8,
+    pub int_goals: u8,
+    pub u21_caps: u8,
+    pub u21_goals: u8,
+}
+
 /// Fields are provisional, not an inferred manager-visible scouting profile.
-/// No hidden ability, raw bytes, or native addresses are retained.
+/// No raw bytes or native addresses are retained.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EditorValues {
     ratings: [u8; 49],
     positions: [u8; 15],
+    ability: Option<AbilitySummary>,
+    hidden: Option<HiddenAttributes>,
+    personality: Option<PersonalityAttributes>,
+    vitals: Option<PlayerVitals>,
     birth_date: Option<NaiveDate>,
     primary_nation: Option<LinkedObject>,
     contracts: ContractObservation,
@@ -148,6 +192,18 @@ impl std::fmt::Debug for EditorValues {
 }
 
 impl EditorValues {
+    pub fn ability(&self) -> Option<AbilitySummary> {
+        self.ability
+    }
+    pub fn hidden(&self) -> Option<HiddenAttributes> {
+        self.hidden
+    }
+    pub fn personality(&self) -> Option<PersonalityAttributes> {
+        self.personality
+    }
+    pub fn vitals(&self) -> Option<PlayerVitals> {
+        self.vitals
+    }
     pub fn birth_date(&self) -> Option<NaiveDate> {
         self.birth_date
     }
@@ -787,6 +843,129 @@ mod decode {
         })
     }
 
+    const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
+
+    fn decode_ca_mode3(raw: u16, eff_addr: u32) -> i16 {
+        let shift = eff_addr & 15;
+        let step1 = !raw.rotate_left(shift);
+        let step2 = step1.rotate_right(12) ^ 47_114;
+        step2.rotate_left(shift) as i16
+    }
+
+    fn decode_pa_mode3(raw: u16, eff_addr: u32) -> i16 {
+        let shift = eff_addr & 15;
+        let step1 = !(raw ^ 51_768);
+        let step2 = step1.rotate_right(14) ^ 20_102;
+        step2.rotate_left(shift) as i16
+    }
+
+    fn ability_and_vitals(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        base: u32,
+        person: u32,
+    ) -> (Option<AbilitySummary>, Option<PlayerVitals>) {
+        let Some(block_addr) = base.checked_add(330) else {
+            return (None, None);
+        };
+        let mut before = [0u8; 14];
+        let mut after = [0u8; 14];
+        if !read(block_addr, &mut before) || !read(block_addr, &mut after) || before != after {
+            return (None, None);
+        }
+        let home_reputation = i16::from_le_bytes([before[0], before[1]]);
+        let current_reputation = i16::from_le_bytes([before[2], before[3]]);
+        let world_reputation = i16::from_le_bytes([before[4], before[5]]);
+        let ca_raw = u16::from_le_bytes([before[6], before[7]]);
+        let pa_raw = u16::from_le_bytes([before[8], before[9]]);
+        let weight_kg = i16::from_le_bytes([before[10], before[11]]);
+        let height_cm = i16::from_le_bytes([before[12], before[13]]);
+
+        let ability =
+            base.checked_add(336)
+                .zip(base.checked_add(338))
+                .and_then(|(ca_addr, pa_addr)| {
+                    let ca = decode_ca_mode3(ca_raw, ca_addr);
+                    let pa = decode_pa_mode3(pa_raw, pa_addr);
+                    let ca_ok = (0..=200).contains(&ca);
+                    let pa_ok = (0..=200).contains(&pa) || (-10..=-1).contains(&pa);
+                    (ca_ok && pa_ok).then_some(AbilitySummary {
+                        current_ability: ca,
+                        potential_ability: pa,
+                    })
+                });
+
+        let caps = person.checked_add(328).and_then(|caps_addr| {
+            let mut c1 = [0u8; 4];
+            let mut c2 = [0u8; 4];
+            (read(caps_addr, &mut c1) && read(caps_addr, &mut c2) && c1 == c2).then_some(c1)
+        });
+        let vitals = caps.and_then(|c| {
+            let reps_ok = (0..=10_000).contains(&home_reputation)
+                && (0..=10_000).contains(&current_reputation)
+                && (0..=10_000).contains(&world_reputation);
+            let body_ok = (0..=250).contains(&height_cm) && (0..=200).contains(&weight_kg);
+            (reps_ok && body_ok).then_some(PlayerVitals {
+                height_cm,
+                weight_kg,
+                home_reputation,
+                current_reputation,
+                world_reputation,
+                int_caps: c[0],
+                u21_caps: c[1],
+                int_goals: c[2],
+                u21_goals: c[3],
+            })
+        });
+        (ability, vitals)
+    }
+
+    fn hidden_attributes(first: &[u8; 69]) -> Option<HiddenAttributes> {
+        let mut decoded = [0u8; 5];
+        for (i, &offset) in HIDDEN_OFFSETS.iter().enumerate() {
+            let raw = first[(offset - 32) as usize];
+            if raw > 100 {
+                return None;
+            }
+            decoded[i] = ((raw + 2) / 5).max(1);
+        }
+        Some(HiddenAttributes {
+            dirtiness: decoded[0],
+            consistency: decoded[1],
+            important_matches: decoded[2],
+            injury_proneness: decoded[3],
+            versatility: decoded[4],
+        })
+    }
+
+    fn personality(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        person: u32,
+    ) -> Option<PersonalityAttributes> {
+        let slot = person.checked_add(112)?;
+        let ptr = pointer(word(read, slot)?)?;
+        let start = ptr.checked_add(32)?;
+        let mut before = [0u8; 8];
+        let mut after = [0u8; 8];
+        if !read(start, &mut before)
+            || !read(start, &mut after)
+            || before != after
+            || word(read, slot)? != ptr
+            || !before.iter().all(|&v| (1..=20).contains(&v))
+        {
+            return None;
+        }
+        Some(PersonalityAttributes {
+            adaptability: before[0],
+            ambition: before[1],
+            loyalty: before[2],
+            pressure: before[3],
+            professionalism: before[4],
+            sportsmanship: before[5],
+            temperament: before[6],
+            controversy: before[7],
+        })
+    }
+
     fn birth_date(
         read: &mut impl FnMut(u32, &mut [u8]) -> bool,
         person: u32,
@@ -819,6 +998,7 @@ mod decode {
 
     /// Identity and field stability checks precede projection. In public mode
     /// restricted exact ratings, biography and nation never enter the output.
+    #[cfg(test)]
     pub(crate) fn candidate(
         read: &mut impl FnMut(u32, &mut [u8]) -> bool,
         person: u32,
@@ -827,6 +1007,17 @@ mod decode {
         profile: &crate::Profile,
         mode: ObservationMode,
     ) -> Option<CandidatePlayer> {
+        candidate_with_anchor(read, person, marker, kind, profile, mode).map(|(player, _)| player)
+    }
+
+    pub(crate) fn candidate_with_anchor(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        person: u32,
+        marker: u32,
+        kind: CandidateKind,
+        profile: &crate::Profile,
+        mode: ObservationMode,
+    ) -> Option<(CandidatePlayer, crate::ObjectAnchor)> {
         let layout = match kind {
             CandidateKind::Player => &profile.native_kinds.player,
             CandidateKind::PlayerStaff => &profile.native_kinds.player_staff,
@@ -836,6 +1027,8 @@ mod decode {
         if word(read, person)? != marker {
             return None;
         }
+        let first_name_ptr = pointer(word(read, person.checked_add(92)?)?)?;
+        let last_name_ptr = pointer(word(read, person.checked_add(96)?)?)?;
         let before = identity(read, person)?;
         let attr_slot = base.checked_add(228)?;
         let attr = pointer(word(read, attr_slot)?)?;
@@ -864,9 +1057,16 @@ mod decode {
                 }
                 positions[i] = raw;
             }
+            let (ability, vitals) = ability_and_vitals(read, base, person);
+            let hidden = hidden_attributes(&first);
+            let personality = personality(read, person);
             Some(EditorValues {
                 ratings,
                 positions,
+                ability,
+                hidden,
+                personality,
+                vitals,
                 birth_date: birth_date(read, person, &profile.biography),
                 primary_nation: nation(read, person, &profile.biography),
                 contracts: observed_contracts(read, base, person, kind)
@@ -884,19 +1084,39 @@ mod decode {
                 let index = (f.offset - 32) as usize;
                 first[index] == second[index] && first[index] <= 20
             })
+            || (mode == ObservationMode::EditorPreview
+                && !HIDDEN_OFFSETS.iter().all(|&offset| {
+                    let index = (offset - 32) as usize;
+                    first[index] == second[index] && first[index] <= 100
+                }))
             || before != identity(read, person)?
+            || word(read, person.checked_add(92)?)? != first_name_ptr
+            || word(read, person.checked_add(96)?)? != last_name_ptr
             || word(read, attr_slot)? != attr
             || word(read, person)? != marker
         {
             return None;
         }
-        Some(CandidatePlayer {
+        let anchor = crate::ObjectAnchor {
+            person,
+            base,
+            marker,
             uid: before.uid,
-            name: format!("{} {}", before.first, before.last),
-            kind,
-            club,
-            editor,
-        })
+            sid: before.sid,
+            attr,
+            first_name: first_name_ptr,
+            last_name: last_name_ptr,
+        };
+        Some((
+            CandidatePlayer {
+                uid: before.uid,
+                name: format!("{} {}", before.first, before.last),
+                kind,
+                club,
+                editor,
+            },
+            anchor,
+        ))
     }
 
     #[cfg(test)]
@@ -1278,6 +1498,10 @@ mod decode {
             let editor = EditorValues {
                 ratings: [9; 49],
                 positions: [10; 15],
+                ability: None,
+                hidden: None,
+                personality: None,
+                vitals: None,
                 birth_date: NaiveDate::from_ymd_opt(1980, 1, 1),
                 primary_nation: Some(LinkedObject {
                     uid: 123,
@@ -1358,6 +1582,152 @@ mod decode {
             for address in [0, 0xffff, 0x10001, u32::MAX] {
                 assert!(pointer(address).is_none());
             }
+        }
+
+        #[test]
+        fn editor_preview_decodes_ca_pa_hidden_personality_and_vitals_with_public_isolation() {
+            let profile = crate::profile().unwrap();
+            let encode_ca_mode3 = |ca: i16, eff_addr: u32| -> u16 {
+                let shift = eff_addr & 15;
+                let step1 = (ca as u16).rotate_right(shift) ^ 47_114;
+                let step2 = !step1.rotate_left(12);
+                step2.rotate_right(shift)
+            };
+            let encode_pa_mode3 = |pa: i16, eff_addr: u32| -> u16 {
+                let shift = eff_addr & 15;
+                let step1 = (pa as u16).rotate_right(shift) ^ 20_102;
+                let step2 = !step1.rotate_left(14);
+                step2 ^ 51_768
+            };
+            let mut memory = BTreeMap::new();
+            let base = 0x20000u32;
+            let person = base + profile.native_kinds.player.person_offset;
+            let marker = 0x50000u32;
+            for (address, value) in [
+                (person, marker),
+                (person + 20, 777),
+                (person + 24, 3),
+                (person + 28, 777),
+                (person + 92, 0x30000),
+                (person + 96, 0x31000),
+                (person + 112, 0x70000),
+                (0x30000 + 40, 0x32000),
+                (0x31000 + 40, 0x33000),
+                (base + 228, 0x40000),
+            ] {
+                put_word(&mut memory, address, value);
+            }
+            put(&mut memory, 0x32000, &[1, 1, 0, 0, b'A', 0]);
+            put(&mut memory, 0x33000, &[1, 1, 0, 0, b'B', 0]);
+            put(&mut memory, 0x40000 + 32, &[0; 69]);
+            put(&mut memory, 0x40000 + 88, &[45]); // dirtiness -> 9
+            put(&mut memory, 0x40000 + 91, &[75]); // consistency -> 15
+            put(&mut memory, 0x40000 + 94, &[85]); // important_matches -> 17
+            put(&mut memory, 0x40000 + 95, &[30]); // injury_proneness -> 6
+            put(&mut memory, 0x40000 + 96, &[65]); // versatility -> 13
+            put(&mut memory, 0x70000 + 32, &[11, 16, 14, 15, 18, 12, 13, 5]);
+            put(&mut memory, base + 330, &7200i16.to_le_bytes()); // home_rep
+            put(&mut memory, base + 332, &7800i16.to_le_bytes()); // current_rep
+            put(&mut memory, base + 334, &6900i16.to_le_bytes()); // world_rep
+            put(
+                &mut memory,
+                base + 336,
+                &encode_ca_mode3(162, base + 336).to_le_bytes(),
+            );
+            put(
+                &mut memory,
+                base + 338,
+                &encode_pa_mode3(184, base + 338).to_le_bytes(),
+            );
+            put(&mut memory, base + 340, &74i16.to_le_bytes()); // weight_kg
+            put(&mut memory, base + 342, &181i16.to_le_bytes()); // height_cm
+            put(&mut memory, person + 328, &[42, 11, 14, 3]); // caps/goals
+
+            let public = candidate(
+                &mut |address, out| {
+                    assert!(
+                        address != base + 330 && address != person + 112 && address != person + 328,
+                        "Public mode must not read restricted ability/personality/vitals slots"
+                    );
+                    for (i, byte) in out.iter_mut().enumerate() {
+                        let Some(value) = memory.get(&(address + i as u32)) else {
+                            return false;
+                        };
+                        *byte = *value;
+                    }
+                    true
+                },
+                person,
+                marker,
+                CandidateKind::Player,
+                profile,
+                ObservationMode::Public,
+            )
+            .unwrap();
+            assert!(public.editor_values().is_none());
+
+            let editor = candidate(
+                &mut |address, out| {
+                    for (i, byte) in out.iter_mut().enumerate() {
+                        let Some(value) = memory.get(&(address + i as u32)) else {
+                            return false;
+                        };
+                        *byte = *value;
+                    }
+                    true
+                },
+                person,
+                marker,
+                CandidateKind::Player,
+                profile,
+                ObservationMode::EditorPreview,
+            )
+            .unwrap();
+            let values = editor.editor_values().unwrap();
+            assert_eq!(
+                values.ability(),
+                Some(AbilitySummary {
+                    current_ability: 162,
+                    potential_ability: 184,
+                })
+            );
+            assert_eq!(
+                values.hidden(),
+                Some(HiddenAttributes {
+                    consistency: 15,
+                    dirtiness: 9,
+                    important_matches: 17,
+                    injury_proneness: 6,
+                    versatility: 13,
+                })
+            );
+            assert_eq!(
+                values.personality(),
+                Some(PersonalityAttributes {
+                    adaptability: 11,
+                    ambition: 16,
+                    loyalty: 14,
+                    pressure: 15,
+                    professionalism: 18,
+                    sportsmanship: 12,
+                    temperament: 13,
+                    controversy: 5,
+                })
+            );
+            assert_eq!(
+                values.vitals(),
+                Some(PlayerVitals {
+                    height_cm: 181,
+                    weight_kg: 74,
+                    home_reputation: 7200,
+                    current_reputation: 7800,
+                    world_reputation: 6900,
+                    int_caps: 42,
+                    int_goals: 14,
+                    u21_caps: 11,
+                    u21_goals: 3,
+                })
+            );
         }
     }
 }
