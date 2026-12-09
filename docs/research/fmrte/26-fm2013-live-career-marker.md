@@ -93,3 +93,111 @@ cargo test --locked -p managerhub-fm-live --test uid_reference_comparison compar
 ```
 
 Repeat on B and after independent fresh reloads. Report actual unique/missing/unexpected/duplicate/invalid/class counts and separately compare ordinary/hidden ratings, CA/PA, feet, positions, links and contract fields with units and missingness. No new field is admitted by UID equality. Exact UID equality and field-wide discrepancies remain **NOT TESTED**. A → A remains **FAIL**; strong generation and safe editing state remain **BLOCKED**; L5 native Passing remains **BLOCKED**, no authorization or write attempted. No current release performance measurements; previous 706/713 MiB are target bytes examined, not app RAM. No promotion of any gate.
+
+## Windows P0 follow-up on 2026-12-09
+
+The same two disposable copies were read on FM2013 retail x86
+`13.3.3f359652` with FMRTE 13.3.3 Beta build 62, both at 2012-07-17.
+The read-only adapter from `64c3052` admitted the restarted game with an
+image base of `0xe0000` (previously `0x220000`). GPUI discarded the A
+roster when FM loaded B in the same process. When FM loaded B again,
+ManagerHub still showed the previously selected B player profile after
+its heartbeat. The two marker words again contained B's value. In a
+separate B → B attempt, a 16-second two-word sample around the load
+recorded 514 observations, a maximum observed gap of 35.8 ms and no
+distinct word pair. The sample does not exclude a shorter transition.
+These observations rule out using a stable pair of these words as an
+identifier for each load. The ManagerHub ticket still identifies only
+its own capture. Object incarnation, game revision and a mutation-safe
+state remain unverified.
+
+After B → B, sorting the previous FMRTE search tab exposed implausible
+ages, ratings and names. Reloading FMRTE's own game data and rerunning
+the search restored normal values. The reference exports were taken
+after fresh FMRTE admissions and that stale grid was excluded.
+
+### Independent player data comparison
+
+In FMRTE select **Players**, leave other filter fields at their defaults,
+set age to 0–100, run the search and record both the result count and
+the active save marker. Select all and export to XML in a fresh private
+directory. Read each `Player/General/UID/@Value`, preserve the raw file
+count and compare by UID with a same-career Editor Preview capture.
+Parse the XML `GameDate` as day/month/year and `Born` as month/day/year
+for this export. Join the exact attribute and positional names
+case-insensitively. Count compared cells only for keys in both sources.
+
+| Metric | A | B |
+| --- | ---: | ---: |
+| ManagerHub unique UIDs | 4,058 | 5,087 |
+| ManagerHub Player / PlayerStaff | 4,036 / 22 | 5,063 / 24 |
+| Native rejected / duplicate / read-fault counts | 0 / 0 / 0 | 0 / 0 / 0 |
+| FMRTE Players search results | 4,058 | 5,087 |
+| First XML files / unique reference UIDs | 4,029 / 4,029 | 5,043 / 5,043 |
+| Invalid / duplicate XML rows in first export | 0 / 0 | 0 / 0 |
+| Unique reference UIDs across fresh exports | 4,058 | 5,087 |
+| Reference UIDs missing from ManagerHub | 0 | 0 |
+| Native UIDs without a retained reference XML | 0 | 0 |
+| Shared UID field cells compared | 263,770 | 330,655 |
+| Field-value discrepancies on shared UIDs | 0 | 0 |
+
+Each shared UID contributed 47 ordinary ratings, both foot ratings,
+15 positional values and birth date. FMRTE names each XML by display
+name. Repeating the export in ascending and descending CA order
+recovered the 29 missing A UIDs and 43 of the 44 missing B UIDs. The
+final B UID came from an individual profile export, with all 65 values
+also matching. Each of the three bulk exports per career contained
+4,029 (A) or 5,043 (B) distinct UIDs. For the union, repeated exports
+of the same UID in different directories are counted once. Exact UID
+equality is **PASS** for A and B, including separate fresh native
+captures with the repository's opt-in UID comparator (5.08 s on A and
+5.17 s on B). FMRTE XML supplies no
+independent Player/PlayerStaff class, linked-club UID or contract dates.
+Native CA/PA, hidden and personality attributes are unavailable in this
+live projection. Class comparison is **NOT TESTED**. In one independent
+loan sample on B (UID 141933), FMRTE's player header and two contract
+sections matched the native club labels for Santos FC and São Paulo FC
+and the four start/expiry dates. The FMRTE search grid listed São Paulo
+for that player while the profile header listed Santos. Full club/team
+comparison and contract roles, wages, clauses and bonuses remain open.
+Standalone staff, stadium, competition
+and season rows still lack adequate evidence for admission. Both
+disposable save file hashes matched their original audit fixture
+copies after the run.
+
+### Release process measurements
+
+This single Windows run used the direct GPUI release executable built
+from `64c3052`. Startup measures time from process launch to a nonzero
+window handle. Memory counters are from ManagerHub's process.
+
+| Measurement | Result |
+| --- | --- |
+| Startup to native window handle | 332 ms |
+| Cold no-FM peak private memory | 73.59 MiB in an 8 s sample |
+| No-FM idle | 72.16 MiB private / 91.55 MiB working set / 1.98% of one logical core over 6 s |
+| A capture and settle | 78.15 MiB sampled peak private, 76.29 MiB private and 98.65 MiB working set at the end of the 8 s window |
+| Optimized adapter acquisition | A 1,246 ms and B 1,445 ms, timed in a separate local harness |
+| Bytes examined by that adapter | A 740,110,336 and B 746,143,744 bytes of game mappings |
+
+CPU during the A capture and settle window averaged 22.21% of one
+logical core. In the release build with the `a8aff25` cancellation fix,
+six seconds of attached B idle showed 77.00 MiB private, 99.26 MiB working
+set and 9.57% CPU on one logical core. After Clear observation the next
+six-second sample showed 74.93 MiB private, 97.20 MiB working set and 4.66%
+CPU. Repeated installed-release startup, full process-tree budgets,
+profiler-based interaction timing and long-run resource growth remain
+open. The point samples are below the no-save ADR memory thresholds
+of 200 MiB stable and 350 MiB peak. PERF-01/02 remain open.
+
+The Windows checkout incorporated the cancellation and UID test commits
+through `a8aff25` and formatted their Rust sources. On that code,
+`cargo fmt --all -- --check`,
+`cargo clippy --workspace --all-targets --locked -j 6 -- -D warnings`,
+`cargo build --release --locked -j 6 -p managerhub-desktop-native` and
+`cargo test --workspace --locked -j 6` passed (261 passed, four opt-in
+tests ignored). The separate `local_windows_observation` integration
+test passed against B and A. The initial opt-in B UID comparison against
+one bulk export failed with 44 native-only UIDs, then passed against
+the completed reference. Both opt-in UID checks preserved unknown
+reference class for every row.

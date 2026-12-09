@@ -123,10 +123,9 @@ fn compare(
 
 #[test]
 fn equal_counts_are_not_equal_uid_sets() {
-    let reference = parse_reference(
-        "build\tfixture\ndate\t2012-07-17\nuid\tkind\n1\tPlayer\n2\tPlayerStaff\n",
-    )
-    .unwrap();
+    let reference =
+        parse_reference("build\tfixture\ndate\t2012-07-17\nuid\tkind\n1\tPlayer\n2\tPlayerStaff\n")
+            .unwrap();
     let result = compare(
         &reference,
         [(1, CandidateKind::Player), (3, CandidateKind::PlayerStaff)],
@@ -161,10 +160,9 @@ fn duplicates_invalid_rows_and_empty_reference_cannot_pass() {
 
 #[test]
 fn uid_equality_does_not_establish_classification() {
-    let reference = parse_reference(
-        "build\tfixture\ndate\t2012-07-17\nuid\tkind\n1\tPlayer\n2\tUnknown\n",
-    )
-    .unwrap();
+    let reference =
+        parse_reference("build\tfixture\ndate\t2012-07-17\nuid\tkind\n1\tPlayer\n2\tUnknown\n")
+            .unwrap();
     let result = compare(
         &reference,
         [(1, CandidateKind::PlayerStaff), (2, CandidateKind::Player)],
@@ -271,5 +269,7 @@ fn compares_running_fm2013_with_independent_reference() {
     if result.class_unknown > 0 {
         println!("CLASSIFICATION: NOT TESTED for unknown reference rows");
     }
-    println!("UID SET: MATCH for supplied reference only; independent scope and load stability must be verified manually");
+    println!(
+        "UID SET: MATCH for supplied reference only; independent scope and load stability must be verified manually"
+    );
 }

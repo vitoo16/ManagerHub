@@ -627,11 +627,8 @@ impl AppView {
             drop(result);
             self.start(Request::ForgetLive, cx);
             self.notice = Some(
-                self.t(
-                    "Live observation cancelled.",
-                    "Đã hủy quan sát trực tiếp.",
-                )
-                .into(),
+                self.t("Live observation cancelled.", "Đã hủy quan sát trực tiếp.")
+                    .into(),
             );
             cx.notify();
             return;

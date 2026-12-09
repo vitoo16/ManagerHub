@@ -25,8 +25,8 @@ the earlier implementation. A reliable per-load generation remains open.
   player selection; UID equality is not continuity evidence.
 - After an observation, the GPUI watcher schedules a check every five seconds
   on the background executor. It uses the existing read-only OS adapter:
-  creation time, architecture, canonical path, image base/size and two
-  stable date reads. It does not re-hash the file or scan player memory on
+  creation time, architecture, canonical path, image base/size, stable
+  date reads and a sampled save marker. It does not re-hash the file or scan player memory on
   a heartbeat. Full hash and scan happen only on explicit connection or
   refresh. No persistent process handle, background full scan or write.
 - A changed date, unreadable or changed process, expired observation or
@@ -91,3 +91,23 @@ Historical Windows evidence: A → A **FAIL**, sampled A → B → A, exit/menu/
 ## Late cancellation and request ownership (P0 follow-up)
 
 Static review found a completion race: the native adapter may finish successfully before the user clicks Cancel, while GPUI has not yet received the result. The Workspace now rejects cancelled live admissions before retaining candidates/tickets. GPUI retains the exact request cancellation token across the worker handoff, ignores completions that no longer own the active request, and checks cancellation again at receipt. A cancelled live result is discarded and ForgetLive is serialized through the existing busy gate to clear Workspace candidates/ticket before another request can start. No additional scan, native offsets, write operation, or dependency is introduced. The new portable Workspace regression exercises cancellation at admission with synthetic responses; GPUI completion timing and real-game cancellation still require Windows testing. Native compilation/tests were not run in this authoring environment. This protects request ownership only: same-career A → A remains FAIL and actual game load generation remains unverified.
+
+## Windows P0 lifecycle matrix
+
+| Case | Result on FM2013 |
+| --- | --- |
+| A → A | **FAIL** in the prior Windows trial. The old observation survived a same-save reload. |
+| B → B with a Player profile displayed | **FAIL** on follow-up. FM reloaded and GPUI retained the roster and selected player through a heartbeat. |
+| A → B → A on the same date | **PASS** in the historical trial and the follow-up under a restarted process with a relocated image base. The B → A switch discarded an open B player profile. |
+| Reload with pending native draft and transaction authorization | **N/A** for the read-only GPUI path, which issues neither. L5 stays **BLOCKED**. |
+| Reload during acquisition / refresh | **NOT TESTED** with verified overlap. |
+| Multiple reloads between two heartbeats | **NOT TESTED**. The sampled values can recur between checks. |
+| Exit to menu and process exit / restart | **PASS** for prior observed attempts. Fresh admission under a new PID and relocated base also passed on follow-up. |
+| Actual OS PID reuse | **NOT TESTED**. Creation-time rejection is covered by a controlled test. |
+| Same-day time progression | **PASS** for the prior two-hour sample. |
+| Calendar-day rollover | **NOT TESTED** on the marker build. |
+| Cancel initial Load Game and explicit refresh | **PASS** for one attempt each on the release build with `a8aff25`. GPUI displayed the cancellation, left no roster and admitted B again on a fresh Load Game. |
+| Disconnect and reconnect | **PASS** for the observed operations. Clear removed the roster and the selected-process refresh action. Fresh Load Game returned all 5,087 B candidates after both cancellation and Clear. |
+| Cancellation after result handoff / stale worker after a new session | **NOT TESTED** at those Windows scheduling boundaries. Synthetic cancellation coverage remains separate. |
+
+See the [Windows P0 evidence](../research/fmrte/26-fm2013-live-career-marker.md#windows-p0-follow-up-on-2026-12-09) for the native baseline, comparison scope and release measurements. Same-career invalidation, independently identified per-load generation and certified game mutation remain open.

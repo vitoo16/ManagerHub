@@ -51,3 +51,13 @@ Implementation in progress: [native process observation (L1 candidate)](46-nativ
 ## P0 hold — 2026-12-09
 
 ATT-05/L1/L3/L6 remain open: same-file reload can retain the marker; sampled agreement is not load-generation identity. DATA-01 requires independent exact UID sets for both careers and class/field comparisons, not just counts. A QA-only comparator is described in [research 26](../research/fmrte/26-fm2013-live-career-marker.md#p0-independent-uid-comparison-qa); no new real-game results are claimed. L5 and L7 remain blocked; all native writes disabled, no production readiness claim. Keep PR #194 draft. Windows release resource gates remain no-save stable 200 MiB / peak 350 MiB. Prior measurements are not exact-head installed release certification.
+
+The Windows follow-up reproduced the same-career defect on B with a
+profile open. Fresh native observations and independent FMRTE exports
+matched exactly all 4,058 A UIDs and all 5,087 B UIDs, with zero
+discrepancies in 65 fields per UID. The UID comparisons passed as opt-in
+Windows tests. DATA-01 remains open pending independent class and
+remaining field comparisons.
+L5 native Passing, Apply Changes, FM Save Game persistence and separate
+Undo certification remain **BLOCKED**. PERF-01/02 and RELEASE-01 remain
+open. [Windows P0 evidence](../research/fmrte/26-fm2013-live-career-marker.md#windows-p0-follow-up-on-2026-12-09).
