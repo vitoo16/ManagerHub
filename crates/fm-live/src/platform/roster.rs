@@ -563,28 +563,14 @@ pub(super) fn scan(
                     }
                     continue;
                 };
-                let uid = record.uid();
-                if duplicates.contains(&uid) {
-                    result.duplicate_records += 1;
-                    match kind {
-                        CandidateKind::Player => result.diagnostics.player.duplicates += 1,
-                        CandidateKind::PlayerStaff => {
-                            result.diagnostics.player_staff.duplicates += 1;
-                        }
-                    }
-                } else if records.remove(&uid).is_some() {
-                    // Do not silently prefer one of two ambiguous native objects.
-                    duplicates.insert(uid);
-                    result.duplicate_records += 2;
-                    match kind {
-                        CandidateKind::Player => result.diagnostics.player.duplicates += 2,
-                        CandidateKind::PlayerStaff => {
-                            result.diagnostics.player_staff.duplicates += 2;
-                        }
-                    }
-                } else {
-                    records.insert(uid, (record, anchor));
-                }
+                players::insert_player_with_dedup(
+                    &mut records,
+                    &mut duplicates,
+                    &mut result.diagnostics,
+                    &mut result.duplicate_records,
+                    record,
+                    anchor,
+                );
                 if records.len() >= limits.max_records {
                     result.diagnostics.player.limit_reached = true;
                     result.diagnostics.player_staff.limit_reached = true;
@@ -636,5 +622,25 @@ pub(super) fn scan(
         .filter(|c| c.nation_uid().is_none())
         .count();
     result.clubs = ClubIndex::build(&result.players);
+    result.diagnostics.clubs_indexed = result.clubs.rows().len();
+    result.diagnostics.clubs_conflicted = result.clubs.conflicted_club_uids();
+    result.diagnostics.player_links_unknown = result.clubs.unknown_player_links();
+    result.diagnostics.player_links_conflicted = result.clubs.conflicted_player_links();
+    result.diagnostics.comp_nation_targets_missing = result
+        .competitions
+        .iter()
+        .filter_map(|c| c.nation_uid())
+        .filter(|&n_uid| {
+            result
+                .nations
+                .binary_search_by_key(&n_uid, ObservedNation::uid)
+                .is_err()
+        })
+        .count();
+    result.diagnostics.team_club_targets_missing = result
+        .teams
+        .iter()
+        .filter(|team| result.clubs.club(team.club_uid()).is_none())
+        .count();
     Ok((result, anchors))
 }

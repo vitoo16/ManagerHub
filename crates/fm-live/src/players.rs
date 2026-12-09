@@ -137,10 +137,13 @@ pub struct AbilitySummary {
 }
 
 impl AbilitySummary {
-    /// Positive or zero remaining potential when PA is a fixed non-negative value.
-    /// Negative dynamic PA templates (-1..-10) return None.
+    /// Canonical remaining potential matching `managerhub_domain::rca::remaining_potential`:
+    /// requires both CA and PA in `1..=200`. Zero PA, negative dynamic PA templates
+    /// (`-1..-10`), zero CA, or out-of-range values return `None`.
+    /// When `CA > PA` (both in `1..=200`), returns the exact negative delta `PA - CA`.
     pub fn remaining_potential(self) -> Option<i16> {
-        (self.potential_ability >= 0).then(|| self.potential_ability - self.current_ability)
+        ((1..=200).contains(&self.current_ability) && (1..=200).contains(&self.potential_ability))
+            .then(|| self.potential_ability - self.current_ability)
     }
 }
 
@@ -414,9 +417,44 @@ pub struct GraphDiagnostics {
     pub stadium: FamilyDiagnostics,
     pub nation: FamilyDiagnostics,
     pub competition: FamilyDiagnostics,
+    pub clubs_indexed: usize,
+    pub clubs_conflicted: usize,
+    pub player_links_unknown: usize,
+    pub player_links_conflicted: usize,
     pub unresolved_player_clubs: usize,
     pub unresolved_staff_clubs: usize,
     pub unresolved_comp_nations: usize,
+    pub comp_nation_targets_missing: usize,
+    pub team_club_targets_missing: usize,
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn insert_player_with_dedup<T>(
+    records: &mut std::collections::BTreeMap<u32, (CandidatePlayer, T)>,
+    duplicates: &mut std::collections::BTreeSet<u32>,
+    diagnostics: &mut GraphDiagnostics,
+    duplicate_total: &mut usize,
+    record: CandidatePlayer,
+    aux: T,
+) {
+    let uid = record.uid();
+    let kind = record.kind();
+    let bump = |diag: &mut GraphDiagnostics, k: CandidateKind| match k {
+        CandidateKind::Player => diag.player.duplicates += 1,
+        CandidateKind::PlayerStaff => diag.player_staff.duplicates += 1,
+    };
+    if duplicates.contains(&uid) {
+        *duplicate_total += 1;
+        bump(diagnostics, kind);
+    } else if let Some((removed, _)) = records.remove(&uid) {
+        // Attribute each colliding record to its own original family.
+        duplicates.insert(uid);
+        *duplicate_total += 2;
+        bump(diagnostics, removed.kind());
+        bump(diagnostics, kind);
+    } else {
+        records.insert(uid, (record, aux));
+    }
 }
 
 impl GraphDiagnostics {
@@ -2543,6 +2581,203 @@ mod decode {
             .unwrap();
             assert_eq!(stad.uid(), 888);
             assert_eq!(stad.name(), "AR");
+        }
+
+        #[test]
+        fn cross_class_duplicate_attribution_and_remaining_potential_semantics() {
+            use std::collections::{BTreeMap, BTreeSet};
+
+            // 1. Cross-class Player / PlayerStaff duplicate attribution.
+            let mut records = BTreeMap::new();
+            let mut duplicates = BTreeSet::new();
+            let mut diag = GraphDiagnostics::default();
+            let mut dup_total = 0usize;
+            let make = |uid: u32, kind: CandidateKind| CandidatePlayer {
+                uid,
+                name: format!("P{uid}"),
+                kind,
+                club: None,
+                editor: None,
+            };
+            insert_player_with_dedup(
+                &mut records,
+                &mut duplicates,
+                &mut diag,
+                &mut dup_total,
+                make(10, CandidateKind::Player),
+                (),
+            );
+            // Second record with same UID but PlayerStaff: 1 duplicate for Player, 1 for PlayerStaff.
+            insert_player_with_dedup(
+                &mut records,
+                &mut duplicates,
+                &mut diag,
+                &mut dup_total,
+                make(10, CandidateKind::PlayerStaff),
+                (),
+            );
+            assert!(records.is_empty());
+            assert_eq!(dup_total, 2);
+            assert_eq!(diag.player.duplicates, 1);
+            assert_eq!(diag.player_staff.duplicates, 1);
+            // Third repeated collision as Player: +1 only to Player.
+            insert_player_with_dedup(
+                &mut records,
+                &mut duplicates,
+                &mut diag,
+                &mut dup_total,
+                make(10, CandidateKind::Player),
+                (),
+            );
+            assert_eq!(dup_total, 3);
+            assert_eq!(diag.player.duplicates, 2);
+            assert_eq!(diag.player_staff.duplicates, 1);
+
+            // 2. Remaining Potential semantics matching crates/domain/src/rca.rs.
+            assert_eq!(
+                AbilitySummary {
+                    current_ability: 140,
+                    potential_ability: 175
+                }
+                .remaining_potential(),
+                Some(35)
+            );
+            assert_eq!(
+                AbilitySummary {
+                    current_ability: 150,
+                    potential_ability: 150
+                }
+                .remaining_potential(),
+                Some(0)
+            );
+            assert_eq!(
+                AbilitySummary {
+                    current_ability: 160,
+                    potential_ability: 150
+                }
+                .remaining_potential(),
+                Some(-10)
+            );
+            for invalid in [
+                AbilitySummary {
+                    current_ability: 120,
+                    potential_ability: 0,
+                },
+                AbilitySummary {
+                    current_ability: 120,
+                    potential_ability: -9,
+                },
+                AbilitySummary {
+                    current_ability: 0,
+                    potential_ability: 150,
+                },
+                AbilitySummary {
+                    current_ability: 201,
+                    potential_ability: 200,
+                },
+                AbilitySummary {
+                    current_ability: 150,
+                    potential_ability: 201,
+                },
+            ] {
+                assert_eq!(invalid.remaining_potential(), None);
+            }
+        }
+
+        #[test]
+        fn unicode_search_and_pagination_match_reference_semantics() {
+            let roster = RosterObservation {
+                mode: ObservationMode::Public,
+                players: vec![
+                    CandidatePlayer {
+                        uid: 1,
+                        name: "Nguyễn Công Phượng".into(),
+                        kind: CandidateKind::Player,
+                        club: None,
+                        editor: None,
+                    },
+                    CandidatePlayer {
+                        uid: 2,
+                        name: "Łukasz Piszczek".into(),
+                        kind: CandidateKind::PlayerStaff,
+                        club: None,
+                        editor: None,
+                    },
+                ],
+                standalone_staff: vec![ObservedStaff {
+                    uid: 3,
+                    name: "Đặng Văn Lâm".into(),
+                    club: None,
+                    editor: None,
+                }],
+                stadiums: vec![
+                    ObservedStadium {
+                        uid: 10,
+                        name: "Allianz Arena München".into(),
+                    },
+                    ObservedStadium {
+                        uid: 20,
+                        name: "Estádio do Morumbi São Paulo".into(),
+                    },
+                ],
+                nations: vec![ObservedNation {
+                    uid: 100,
+                    name: "Việt Nam".into(),
+                }],
+                competitions: vec![ObservedCompetition {
+                    uid: 200,
+                    name: "Campeonato Brasileiro".into(),
+                    short_name: Some("Série A".into()),
+                    nation_uid: Some(100),
+                }],
+                teams: vec![
+                    ObservedTeam {
+                        uid: 300,
+                        club_uid: 55,
+                    },
+                    ObservedTeam {
+                        uid: 301,
+                        club_uid: 55,
+                    },
+                ],
+                clubs: ClubIndex::default(),
+                diagnostics: GraphDiagnostics::default(),
+                attributes: Vec::new(),
+                positions: Vec::new(),
+                attempted_bytes: 0,
+                matches: 2,
+                rejected: 0,
+                duplicate_records: 0,
+                read_faults: 0,
+                stop: ScanStop::SelectedMappingsExhausted,
+            };
+
+            // Unicode case-folding search
+            assert_eq!(roster.browse("nguyễn", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse("łukasz", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse_staff("đặng", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse_staff("łukasz", 0, 25).unwrap().total, 1);
+            // Merged staff order by UID: 2 (Dual) then 3 (Standalone)
+            let staff_all = roster.browse_staff("", 0, 25).unwrap();
+            assert_eq!(
+                staff_all.rows.iter().map(|s| s.uid()).collect::<Vec<_>>(),
+                vec![2, 3]
+            );
+            assert_eq!(roster.browse_stadiums("münchen", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse_stadiums("ARENA", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse_nations("việt", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse_competitions("série", 0, 25).unwrap().total, 1);
+            assert_eq!(roster.browse_teams("301", 0, 25).unwrap().total, 1);
+
+            // Pagination bounds and rejections
+            assert!(roster.browse("", 0, 0).is_none());
+            assert!(roster.browse("", 0, 101).is_none());
+            assert!(roster.browse(&"x".repeat(513), 0, 10).is_none());
+            let clamped = roster.browse("", usize::MAX, 1).unwrap();
+            assert_eq!(
+                (clamped.total, clamped.offset, clamped.rows[0].uid()),
+                (2, 1, 2)
+            );
         }
     }
 }

@@ -19,6 +19,7 @@ enum LiveTab {
     Overview,
     Attributes,
     Positions,
+    Roles,
     Season,
     Contract,
 }
@@ -399,9 +400,52 @@ impl AppView {
             LiveTab::Overview => self.t("Overview", "Tổng quan"),
             LiveTab::Attributes => self.t("Attributes", "Thuộc tính"),
             LiveTab::Positions => self.t("Positions", "Vị trí"),
+            LiveTab::Roles => self.t("Role Fit", "Vai trò"),
             LiveTab::Season => self.t("Season Stats", "Thống kê mùa"),
             LiveTab::Contract => self.t("Contract", "Hợp đồng"),
         }
+    }
+
+    fn live_rca_input(
+        roster: &managerhub_fm_live::RosterObservation,
+        player: &CandidatePlayer,
+    ) -> Option<managerhub_domain::rca::RcaPlayerInput> {
+        let values = player.editor_values()?;
+        let ratings = roster.ratings(player.uid())?;
+        let familiarity = roster.familiarity(player.uid())?;
+        let mut attributes = std::collections::BTreeMap::new();
+        let mut left_foot = None;
+        let mut right_foot = None;
+        for (def, val) in ratings {
+            match def.key() {
+                "leftFoot" => left_foot = Some(f64::from(val)),
+                "rightFoot" => right_foot = Some(f64::from(val)),
+                key => {
+                    attributes.insert(key.to_owned(), f64::from(val));
+                }
+            }
+        }
+        let mut positions = std::collections::BTreeMap::new();
+        for (def, val) in familiarity {
+            positions.insert(def.native_code().to_owned(), f64::from(val));
+        }
+        let (actual_ca, potential_ability) = values
+            .ability()
+            .map(|a| {
+                (
+                    Some(f64::from(a.current_ability)),
+                    Some(f64::from(a.potential_ability)),
+                )
+            })
+            .unwrap_or((None, None));
+        Some(managerhub_domain::rca::RcaPlayerInput {
+            attributes,
+            positions,
+            left_foot,
+            right_foot,
+            actual_ca,
+            potential_ability,
+        })
     }
 
     fn live_category_label(&self, category: AttributeCategory) -> &'static str {
@@ -593,6 +637,7 @@ impl AppView {
             LiveTab::Overview,
             LiveTab::Attributes,
             LiveTab::Positions,
+            LiveTab::Roles,
             LiveTab::Season,
             LiveTab::Contract,
         ];
@@ -632,6 +677,13 @@ impl AppView {
                     );
                 }
                 if let Some(values) = editor {
+                    let rca_snapshot = Self::live_rca_input(roster, player).map(|input| {
+                        managerhub_domain::rca::inspect_ability(
+                            &input,
+                            Some("FM2013"),
+                            Some(observation.build()),
+                        )
+                    });
                     overview = overview
                         .child(property(
                             self.t("Birth date", "Ngày sinh").into(),
@@ -679,6 +731,32 @@ impl AppView {
                                         "{} / {}{rem}",
                                         ability.current_ability, ability.potential_ability
                                     )
+                                })
+                                .unwrap_or_else(|| self.missing_live().into()),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t(
+                                "Advisory Recommended CA (FM2013 RCA)",
+                                "CA khuyến nghị tham khảo (FM2013 RCA)",
+                            )
+                            .into(),
+                            rca_snapshot
+                                .as_ref()
+                                .and_then(|snap| {
+                                    snap.advisory_rca.map(|rca| {
+                                        let pos =
+                                            snap.rca_diagnostics.selected_position.unwrap_or("—");
+                                        let cov = (snap.rca_diagnostics.observed_weight_coverage
+                                            * 100.0)
+                                            .round()
+                                            as u32;
+                                        let delta = snap
+                                            .ca_minus_advisory_rca
+                                            .map(|d| format!(" · CA−RCA {:+}", d))
+                                            .unwrap_or_default();
+                                        format!("{rca} ({pos}, {cov}%{delta})")
+                                    })
                                 })
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
@@ -877,6 +955,36 @@ impl AppView {
                     panel = panel.child(self.t(
                         "Exact positions are withheld in public inspection.",
                         "Chỉ số vị trí chính xác được ẩn trong quan sát công khai.",
+                    ));
+                }
+                panel.into_any_element()
+            }
+            LiveTab::Roles => {
+                let mut panel = div().flex().flex_col().gap_2();
+                if let Some(ratings) = roster.ratings(player.uid()) {
+                    let attr_map: std::collections::BTreeMap<&str, u8> =
+                        ratings.map(|(def, val)| (def.key(), val)).collect();
+                    let ranked = managerhub_domain::roles::analyze_roles("FM2013", |key| {
+                        attr_map.get(key).copied()
+                    });
+                    panel = panel
+                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
+                            self.t(
+                                "FM2013 weighted attribute-fit roles (read-only advisory, Auto Match CA disabled).",
+                                "Xếp hạng vai trò theo trọng số FM2013 (chỉ đọc tham khảo, khóa Auto Match CA).",
+                            ),
+                        ))
+                        .children(ranked.into_iter().take(12).map(|role| {
+                            let score_text = role
+                                .score
+                                .map(|s| format!("{s}/100 ({:.0}%)", role.coverage * 100.0))
+                                .unwrap_or_else(|| self.missing_live().into());
+                            property(role.title.into(), score_text, cx)
+                        }));
+                } else {
+                    panel = panel.child(self.t(
+                        "Role analysis requires exact attributes (withheld in public Realism mode).",
+                        "Phân tích vai trò cần chỉ số chính xác (được ẩn trong chế độ Realism công khai).",
                     ));
                 }
                 panel.into_any_element()
