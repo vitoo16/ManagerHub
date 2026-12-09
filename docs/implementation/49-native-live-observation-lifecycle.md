@@ -81,3 +81,9 @@ cancel/reconnect during a check, expired timer while busy, sustained
 attached/idle resource budgets and no stale selected rows. The same-day
 career case remains blocked by the missing independent career identity
 signal. No L1/L3 or production gate is promoted. PR #193 stays unchanged.
+
+## P0 follow-up — identity and acceptance boundary (2026-12-09)
+
+Static review at `64c305228a32980fd7f33aab8e095f19951eaca1`: the observation ticket's incrementing generation is ManagerHub-local, not an FM load event. Process creation time distinguishes process instances; the sampled nonzero marker distinguishes some careers but not repeated loads. Date changes invalidate observations but are neither career changes nor revision proof. Object UID/class, cached address and equal values do not prove object incarnation. Actual game load generation, object incarnation, native revision and safe mutation state remain unverified. A matching heartbeat cannot resolve ABA transitions between checks. The existing two-minute expiry limits display duration, not stale-data correctness. No reliable A → A remediation is claimed; native writes stay disabled and no extra full scans are introduced.
+
+Historical Windows evidence: A → A **FAIL**, sampled A → B → A, exit/menu/restart and same-date progression **PASS only for observed attempts**. B → B, rapid between-heartbeat reloads, reload during roster/refresh/open editor/pending draft, actual PID reuse, day rollover, disconnect/reconnect, cancellation and stale worker completion require repeated Windows evidence (**NOT TESTED** here). Pending native drafts/writer are not certified; no real write performed. Keep PR #194 draft. See the [QA reference comparison and evidence instructions](../research/fmrte/26-fm2013-live-career-marker.md#p0-independent-uid-comparison-qa).

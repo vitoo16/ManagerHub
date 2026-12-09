@@ -1,5 +1,7 @@
 # ManagerHub — 27-module implementation and acceptance ledger
 
+**2026-12-09 — P0 independent UID QA (MH-01/03/05):** Added a test-only exact UID/class comparator and Windows opt-in independent reference procedure. Synthetic and native checks not run in this authoring environment; A → A remains FAIL, full A/B UID/field comparison NOT TESTED, load generation and L5 BLOCKED. No runtime reader/writer, module or gate promoted. [QA protocol and limitations](../research/fmrte/26-fm2013-live-career-marker.md#p0-independent-uid-comparison-qa).
+
 **2026-12-09 — FM2013 same-date career changes (MH-01/03/05):** A read-only marker guard invalidated old GPUI observations when two careers on the same in-game date were loaded A → B → A in one process. New captures matched FMRTE totals of 4,058 and 5,087 players. The Passing transaction passed eight synthetic cases. Per-load identity, full UID-set comparison and real-game write certification remain open. [Windows lifecycle evidence](../research/fmrte/26-fm2013-live-career-marker.md).
 
 **2026-12-09 — Windows native live observation (MH-01/02/05):** On draft PR #194's base plus a local Toolhelp fix, GPUI built and read 4,058 Player/PlayerStaff candidates from one running FM2013 career. The count matched FMRTE, and a sampled player identity, club and attributes matched the reference views. Native tests passed 36/36 and the opt-in live Windows test passed. Loaded-career identity, database coverage and writer certification remain open. [Windows retest](46-native-live-process-reader.md#windows-retest-on-2026-12-09).

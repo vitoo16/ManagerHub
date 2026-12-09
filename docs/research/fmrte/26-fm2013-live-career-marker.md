@@ -71,3 +71,25 @@ confirmed compensation. L5 remains open for the actual field codec and
 game-side mutation, independent readback, unrelated-record checks and FM
 Save Game persistence. The audit run only advanced the disposable B career
 in the normal game flow and did not save that progression.
+
+## P0 independent UID comparison QA
+
+Added a QA-only integration test in `crates/fm-live/tests/uid_reference_comparison.rs`, with portable synthetic comparator tests. This does not change the native reader, offsets, process privileges or runtime dependencies. It has not been compiled or run in the current Linux authoring environment (Rust and Windows/FM2013 unavailable). The previous A/B observations remain historical, not a new acceptance run.
+
+On Windows, use a disposable copy of each career separately. Pause game progression and do not reload between independent FMRTE enumeration and native capture. Use the same population and filters (include PlayerStaff, no paging omissions); record build, date, career fixture hash, filter settings, reference method, capture times and reference SHA-256 locally. Transcribe or export independently collected UID rows into a private UTF-8 TSV (no BOM); do not generate the reference from ManagerHub. Format:
+
+```text
+build	13.3.3f359652
+date	2012-07-17
+uid	kind
+```
+
+Append one row per reference object: decimal nonzero UID, tab, `Player`, `PlayerStaff` or `Unknown` if the independent reference cannot establish the native class. Do not silently deduplicate, omit or coerce records. The header alone must fail. The test compares exact sorted UID sets, detects duplicate/invalid input and output rows, reports missing/unexpected IDs, class mismatches and unknown classes, requires exhausted mappings and zero scan rejections/duplicates/faults, and checks the sampled observation after capture. Matching metadata and heartbeat do not prove load generation or correct reference scope; the operator must independently verify both collections correspond to the same unchanged game state. A matching UID test does not certify field coverage or classification of Unknown rows. Keep raw inputs and outputs private; never commit career data.
+
+```powershell
+$env:MANAGERHUB_QA_UID_REFERENCE = 'C:\\private-qa\\career-a.tsv'
+cargo test --locked -p managerhub-fm-live --test uid_reference_comparison
+cargo test --locked -p managerhub-fm-live --test uid_reference_comparison compares_running_fm2013_with_independent_reference -- --ignored --nocapture
+```
+
+Repeat on B and after independent fresh reloads. Report actual unique/missing/unexpected/duplicate/invalid/class counts and separately compare ordinary/hidden ratings, CA/PA, feet, positions, links and contract fields with units and missingness. No new field is admitted by UID equality. Exact UID equality and field-wide discrepancies remain **NOT TESTED**. A → A remains **FAIL**; strong generation and safe editing state remain **BLOCKED**; L5 native Passing remains **BLOCKED**, no authorization or write attempted. No current release performance measurements; previous 706/713 MiB are target bytes examined, not app RAM. No promotion of any gate.
