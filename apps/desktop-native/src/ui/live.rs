@@ -216,7 +216,7 @@ impl AppView {
                     if !same || cancel.load(Ordering::Acquire) {
                         return false;
                     }
-                    if result == ObservationCheck::ProcessAndDateMatched {
+                    if result == ObservationCheck::Matched {
                         // A heartbeat never renews capture age or asserts career identity.
                         if !this.live.check_matched {
                             this.live.check_matched = true;
@@ -265,10 +265,10 @@ impl AppView {
                 )
                 .into(),
             ObservationCheck::Rejected(error) => self.live_error(error).into(),
-            ObservationCheck::ProcessAndDateMatched => self
+            ObservationCheck::Matched => self
                 .t(
-                    "Process and date matched; career still unverified.",
-                    "Tiến trình và ngày khớp; chưa xác minh career.",
+                    "Process, date and save marker matched.",
+                    "Tiến trình, ngày và dấu hiệu nhận diện save đều khớp.",
                 )
                 .into(),
         }
@@ -304,6 +304,14 @@ impl AppView {
             LiveError::MemoryUnavailable => self.t(
                 "FM's date or player layout could not be read safely. Wait for the game to finish loading.",
                 "Không thể đọc an toàn ngày hoặc cấu trúc cầu thủ trong FM. Hãy chờ game tải xong.",
+            ),
+            LiveError::NoStableCareer => self.t(
+                "No stable save marker. Load a career in FM2013 or wait for loading to finish.",
+                "Chưa có dấu hiệu nhận diện save ổn định. Hãy tải career trong FM2013 hoặc đợi game tải xong.",
+            ),
+            LiveError::CareerChanged => self.t(
+                "The save marker changed. Use Load Game to inspect the current career.",
+                "Dấu hiệu nhận diện save đã thay đổi. Bấm Kết nối game để kiểm tra career hiện tại.",
             ),
             LiveError::ChangingDate => self.t(
                 "The observed date changed during reading. Pause game progress and retry.",
@@ -1175,8 +1183,8 @@ impl AppView {
                 Some(Admission::NoProcess) => self.t("No running fm.exe found.", "Không tìm thấy fm.exe đang chạy."),
                 Some(Admission::Choose(_)) => self.t("Multiple FM processes found. Choose an instance.", "Tìm thấy nhiều tiến trình FM. Hãy chọn phiên cần kiểm tra."),
                 Some(Admission::Observed(_)) if self.live.check_matched => self.t(
-                    "Process/date heartbeat matched. Player values are point-in-time; career unverified, writing disabled.",
-                    "Tiến trình/ngày khớp khi kiểm tra. Dữ liệu cầu thủ tại thời điểm đọc; chưa xác minh career, khóa quyền ghi."),
+                    "Process, date and save marker matched. Read-only snapshot.",
+                    "Tiến trình, ngày và dấu hiệu nhận diện save đều khớp. Dữ liệu chỉ đọc tại thời điểm quan sát."),
                 Some(Admission::Observed(_)) => self.t("Point-in-time observation. Loaded career is not verified; writing disabled.",
                     "Quan sát tại một thời điểm. Chưa xác minh career đang tải; khóa quyền ghi."),
                 Some(Admission::Rejected(error)) => self.live_error(*error),
@@ -1264,8 +1272,8 @@ impl AppView {
                     roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()
                 )))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                    "5-second process/date checks; 2-minute capture limit. Same-day career reloads are not detectable yet.",
-                    "Kiểm tra tiến trình/ngày mỗi 5 giây; giới hạn quan sát 2 phút. Chưa phát hiện được tải career khác cùng ngày.")))
+                    "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
+                    "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save.")))
                 .child(div().flex().gap_2()
                     .children([LiveObject::Player, LiveObject::Staff, LiveObject::Club].into_iter().enumerate().map(|(i, object)| {
                         let label = match object {

@@ -389,66 +389,33 @@ fn read_in_region(
     success != 0 && read == bytes.len()
 }
 
-#[allow(unsafe_code)]
-fn read_game_date(
+fn read_image_word(process: &OwnedHandle, base: usize, rva: u32) -> Result<[u8; 4], LiveError> {
+    let address = base
+        .checked_add(rva as usize)
+        .ok_or(LiveError::MemoryUnavailable)?;
+    let region = query_region(process, address)
+        .filter(|region| region.Type == MEM_IMAGE && region.AllocationBase as usize == base)
+        .ok_or(LiveError::MemoryUnavailable)?;
+    let mut bytes = [0; 4];
+    read_in_region(process, address, &mut bytes, &region)
+        .then_some(bytes)
+        .ok_or(LiveError::MemoryUnavailable)
+}
+
+fn read_career_marker(
     process: &OwnedHandle,
     base: usize,
     profile: &Profile,
-) -> Result<[u8; 4], LiveError> {
-    let address = base
-        .checked_add(profile.game_date.rva as usize)
-        .ok_or(LiveError::MemoryUnavailable)?;
-    let end = address.checked_add(4).ok_or(LiveError::MemoryUnavailable)?;
-    let mut region = MEMORY_BASIC_INFORMATION::default();
-    // SAFETY: remote address is passed as a numeric address, never dereferenced
-    // locally; output points to initialized storage exactly as large as requested.
-    let size = unsafe {
-        VirtualQueryEx(
-            process.as_raw_handle(),
-            address as *const _,
-            &mut region,
-            std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
-        )
-    };
-    let start = region.BaseAddress as usize;
-    if size != std::mem::size_of::<MEMORY_BASIC_INFORMATION>()
-        || region.State != MEM_COMMIT
-        || region.Type != MEM_IMAGE
-        || region.AllocationBase as usize != base
-        || !matches!(
-            region.Protect,
-            PAGE_READONLY
-                | PAGE_READWRITE
-                | PAGE_WRITECOPY
-                | PAGE_EXECUTE_READ
-                | PAGE_EXECUTE_READWRITE
-                | PAGE_EXECUTE_WRITECOPY
-        )
-        || address < start
-        || start
-            .checked_add(region.RegionSize)
-            .is_none_or(|limit| end > limit)
-    {
-        return Err(LiveError::MemoryUnavailable);
-    }
-    let mut bytes = [0u8; 4];
-    let mut read = 0usize;
-    // SAFETY: only four bytes at the admitted profile RVA in the observed image;
-    // the local array is exactly four writable bytes, and the actual byte count
-    // is checked. The OS may reject a region changed since VirtualQueryEx.
-    let success = unsafe {
-        ReadProcessMemory(
-            process.as_raw_handle(),
-            address as *const _,
-            bytes.as_mut_ptr().cast(),
-            bytes.len(),
-            &mut read,
-        )
-    };
-    if success == 0 || read != bytes.len() {
-        return Err(LiveError::MemoryUnavailable);
-    }
-    Ok(bytes)
+) -> Result<NonZeroU32, LiveError> {
+    let marker = &profile.career_marker;
+    let active = read_image_word(process, base, marker.active_rva)?;
+    let mirror = read_image_word(process, base, marker.mirror_rva)?;
+    let repeat = read_image_word(process, base, marker.active_rva)?;
+    stable_career_marker(
+        u32::from_le_bytes(active),
+        u32::from_le_bytes(mirror),
+        u32::from_le_bytes(repeat),
+    )
 }
 
 pub(super) fn observe(candidate: Candidate, cancel: &AtomicBool) -> Result<Observation, LiveError> {
@@ -478,12 +445,19 @@ pub(super) fn observe_bound(
     }
     check_cancel(cancel)?;
     let observed_at = Instant::now();
-    let first = read_game_date(&process, base, &profile)?;
-    let second = read_game_date(&process, base, &profile)?;
+    let career_marker = read_career_marker(&process, base, &profile)?;
+    if let Some(ticket) = prior {
+        require_same_career(ticket.career_marker, career_marker)?;
+    }
+    let first = read_image_word(&process, base, profile.game_date.rva)?;
+    let second = read_image_word(&process, base, profile.game_date.rva)?;
     let candidate_game_date = stable_date(first, second)?;
     let roster = roster::scan(&process, base, &profile, candidate.mode, cancel)?;
-    // A date change during scanning invalidates the complete observation.
-    stable_date(second, read_game_date(&process, base, &profile)?)?;
+    stable_date(
+        second,
+        read_image_word(&process, base, profile.game_date.rva)?,
+    )?;
+    require_same_career(career_marker, read_career_marker(&process, base, &profile)?)?;
     if creation_ticks(&process)? != expected || canonical_image(&image_path(&process)?)? != path {
         return Err(LiveError::ProcessChanged);
     }
@@ -496,15 +470,15 @@ pub(super) fn observe_bound(
             observed_at,
             image_path: path,
             image_base: base,
+            career_marker,
         },
         build: profile.build,
         roster,
     })
 }
 
-/// Check only the originally selected process and two date reads. No heap
-/// scan or file hash on the heartbeat: the full hash is rechecked on refresh.
-/// The mapped image coordinates and process identity are not career identity.
+/// Check the originally selected process and the fixed image fields.
+/// The full file hash and roster are read on explicit observation or refresh.
 pub(super) fn check_observation(
     ticket: &ObservationTicket,
     cancel: &AtomicBool,
@@ -527,8 +501,16 @@ pub(super) fn check_observation(
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
-    let first = read_game_date(&process, base, &profile)?;
-    let second = read_game_date(&process, base, &profile)?;
+    require_same_career(
+        ticket.career_marker,
+        read_career_marker(&process, base, &profile)?,
+    )?;
+    let first = read_image_word(&process, base, profile.game_date.rva)?;
+    let second = read_image_word(&process, base, profile.game_date.rva)?;
+    require_same_career(
+        ticket.career_marker,
+        read_career_marker(&process, base, &profile)?,
+    )?;
     if creation_ticks(&process)? != expected || canonical_image(&image_path(&process)?)? != path {
         return Err(LiveError::ProcessChanged);
     }
@@ -569,6 +551,7 @@ mod tests {
             observed_at: Instant::now(),
             image_path: PathBuf::from("synthetic"),
             image_base: 0x10000,
+            career_marker: NonZeroU32::MIN,
         };
         let cancel = AtomicBool::new(false);
         assert_eq!(

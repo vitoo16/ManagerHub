@@ -3,6 +3,12 @@
 Extends [48](48-native-live-player-inspection.md). The UI still exposes a
 point-in-time observation, never an admitted career or a writer.
 
+The [Windows follow-up](../research/fmrte/26-fm2013-live-career-marker.md)
+adds a provisional nonzero save marker to connect, refresh and heartbeat.
+It records two same-date careers and rejects changed or unresolved markers
+before showing a new observation. The original behavior below describes
+the earlier implementation. A reliable per-load generation remains open.
+
 ## Connection, refresh and invalidation
 
 - The read-only adapter issues an opaque process-local ticket after a

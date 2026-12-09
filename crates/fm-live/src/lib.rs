@@ -7,7 +7,7 @@ use serde::Deserialize;
 #[cfg(any(windows, test))]
 use sha2::{Digest, Sha256};
 #[cfg(any(windows, test))]
-use std::{path::PathBuf, sync::atomic::AtomicU64};
+use std::{num::NonZeroU32, path::PathBuf, sync::atomic::AtomicU64};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
@@ -17,6 +17,8 @@ mod clubs;
 #[cfg(windows)]
 mod platform;
 mod players;
+#[cfg(test)]
+mod transaction;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
     AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer, ClubLink, ClubRelation,
@@ -42,6 +44,8 @@ pub enum LiveError {
     UnsupportedBuild,
     ImageUnavailable,
     MemoryUnavailable,
+    NoStableCareer,
+    CareerChanged,
     ChangingDate,
     InvalidDate,
     OsFailure,
@@ -92,6 +96,8 @@ pub struct ObservationTicket {
     image_path: PathBuf,
     #[cfg(any(windows, test))]
     image_base: usize,
+    #[cfg(any(windows, test))]
+    career_marker: NonZeroU32,
 }
 
 impl std::fmt::Debug for ObservationTicket {
@@ -139,9 +145,9 @@ fn next_observation_generation() -> Result<u64, LiveError> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObservationCheck {
-    /// Only the original process, mapped image coordinates and date matched.
-    /// This does not prove a loaded or unchanged career or current player values.
-    ProcessAndDateMatched,
+    /// The process, image, date and sampled career marker matched.
+    /// A match cannot prove a load generation or the freshness of player values.
+    Matched,
     DateChanged(NaiveDate),
     Expired,
     Rejected(LiveError),
@@ -191,6 +197,7 @@ struct Profile {
     build: String,
     binary_sha256: String,
     game_date: DateLocation,
+    career_marker: CareerMarkerLocation,
     native_kinds: players::NativeKinds,
     limits: players::ScanLimits,
     attributes: Vec<AttributeDefinition>,
@@ -207,11 +214,24 @@ struct DateLocation {
 }
 
 #[cfg(any(windows, test))]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CareerMarkerLocation {
+    active_rva: u32,
+    mirror_rva: u32,
+}
+
+#[cfg(any(windows, test))]
 fn profile() -> Result<Profile, LiveError> {
     let value: Profile = serde_json::from_str(include_str!(
         "../../../packages/domain/src/fm2013-live-profile.json"
     ))
     .map_err(|_| LiveError::UnsupportedBuild)?;
+    let image_words = [
+        value.game_date.rva,
+        value.career_marker.active_rva,
+        value.career_marker.mirror_rva,
+    ];
     if !value.biography.valid()
         || !players::valid_layout(
             &value.native_kinds,
@@ -226,15 +246,35 @@ fn profile() -> Result<Profile, LiveError> {
             .binary_sha256
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit())
-        || value
-            .game_date
-            .rva
-            .checked_add(4)
-            .is_none_or(|end| end > value.game_date.image_size)
+        || image_words.iter().enumerate().any(|(index, rva)| {
+            *rva == 0
+                || !rva.is_multiple_of(4)
+                || rva
+                    .checked_add(4)
+                    .is_none_or(|end| end > value.game_date.image_size)
+                || image_words[..index].contains(rva)
+        })
     {
         return Err(LiveError::UnsupportedBuild);
     }
     Ok(value)
+}
+
+#[cfg(any(windows, test))]
+fn stable_career_marker(active: u32, mirror: u32, repeat: u32) -> Result<NonZeroU32, LiveError> {
+    if active != mirror || active != repeat {
+        return Err(LiveError::NoStableCareer);
+    }
+    NonZeroU32::new(active).ok_or(LiveError::NoStableCareer)
+}
+
+#[cfg(any(windows, test))]
+fn require_same_career(expected: NonZeroU32, actual: NonZeroU32) -> Result<(), LiveError> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(LiveError::CareerChanged)
+    }
 }
 
 fn check_cancel(cancel: &AtomicBool) -> Result<(), LiveError> {
@@ -375,7 +415,7 @@ pub fn check_observation(ticket: &ObservationTicket, cancel: &AtomicBool) -> Obs
 #[cfg(any(windows, test))]
 fn classify_observation_date(previous: NaiveDate, observed: NaiveDate) -> ObservationCheck {
     if previous == observed {
-        ObservationCheck::ProcessAndDateMatched
+        ObservationCheck::Matched
     } else {
         ObservationCheck::DateChanged(observed)
     }
@@ -407,6 +447,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn career_marker_requires_matching_nonzero_words_and_rejects_a_changed_save() {
+        let a = stable_career_marker(7, 7, 7).unwrap();
+        let b = stable_career_marker(19, 19, 19).unwrap();
+        assert_eq!(require_same_career(a, a), Ok(()));
+        assert_eq!(require_same_career(a, b), Err(LiveError::CareerChanged));
+        for (active, mirror, repeat) in [(0, 0, 0), (0, 7, 0), (7, 19, 7), (7, 7, 19)] {
+            assert_eq!(
+                stable_career_marker(active, mirror, repeat),
+                Err(LiveError::NoStableCareer)
+            );
+        }
+    }
+
+    #[test]
     fn observation_tickets_expire_without_extension_and_dates_are_not_careers() {
         let now = Instant::now();
         let date = NaiveDate::from_ymd_opt(2013, 1, 1).unwrap();
@@ -421,6 +475,7 @@ mod tests {
             observed_at: now,
             image_path: PathBuf::from("synthetic"),
             image_base: 0x10000,
+            career_marker: NonZeroU32::MIN,
         };
         assert!(!ticket.expired_at(now));
         assert!(ticket.expired_at(now + MAX_OBSERVATION_AGE));
@@ -433,7 +488,7 @@ mod tests {
         assert_ne!(ticket, different_generation);
         assert_eq!(
             classify_observation_date(date, date),
-            ObservationCheck::ProcessAndDateMatched
+            ObservationCheck::Matched
         );
         let next = date.succ_opt().unwrap();
         assert_eq!(
