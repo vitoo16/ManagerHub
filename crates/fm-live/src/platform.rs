@@ -402,77 +402,17 @@ fn read_image_word(process: &OwnedHandle, base: usize, rva: u32) -> Result<[u8; 
         .ok_or(LiveError::MemoryUnavailable)
 }
 
-// Exact-build 13.3.3f359652 global singleton RVAs corroborated against fm.exe RTTI.
-const GAME_SINGLETON_RVA: u32 = 0x0248_8E98;
-const GAME_VTABLE_RVA: u32 = 0x01FD_7794;
-const GAME_LOAD_UTILITY_RVA: u32 = 0x0248_8EF8;
-const GAME_SAVE_UTILITY_RVA: u32 = 0x0248_8EFC;
-const UTILITY_STATE_TAG_OFFSET: u32 = 0x30;
-const UTILITY_STATE_NONE: u32 = 0x4E4F_4E45; // "NONE"
-const GAME_COMP_MANAGER_RVA: u32 = 0x0248_69A4;
-const DATABASE_PTR_RVA: u32 = 0x0269_0188;
-const DATABASE_SUMMARY_PTR_RVA: u32 = 0x0269_1E08;
-const DATABASE_PERSON_NAMES_OFFSET: u32 = 0x010C;
-
 fn read_remote(process: &OwnedHandle, address: u32, bytes: &mut [u8]) -> bool {
     query_region(process, address as usize)
         .is_some_and(|region| read_in_region(process, address as usize, bytes, &region))
 }
 
 fn read_root_incarnation(process: &OwnedHandle, base: usize) -> Result<RootIncarnation, LiveError> {
-    let expected_game_vtable = u32::try_from(
-        base.checked_add(GAME_VTABLE_RVA as usize)
-            .ok_or(LiveError::MemoryUnavailable)?,
+    validate_root_incarnation(
+        base,
+        &mut |rva| read_image_word(process, base, rva).map(u32::from_le_bytes),
+        &mut |addr, bytes| read_remote(process, addr, bytes),
     )
-    .map_err(|_| LiveError::MemoryUnavailable)?;
-    let game_vtable = u32::from_le_bytes(read_image_word(process, base, GAME_SINGLETON_RVA)?);
-    if game_vtable != expected_game_vtable {
-        return Err(LiveError::MemoryUnavailable);
-    }
-    let database_ptr = u32::from_le_bytes(read_image_word(process, base, DATABASE_PTR_RVA)?);
-    let database_summary_ptr =
-        u32::from_le_bytes(read_image_word(process, base, DATABASE_SUMMARY_PTR_RVA)?);
-    let comp_manager_ptr =
-        u32::from_le_bytes(read_image_word(process, base, GAME_COMP_MANAGER_RVA)?);
-    let load_utility_ptr =
-        u32::from_le_bytes(read_image_word(process, base, GAME_LOAD_UTILITY_RVA)?);
-    let save_utility_ptr =
-        u32::from_le_bytes(read_image_word(process, base, GAME_SAVE_UTILITY_RVA)?);
-    let mut read = |addr, bytes: &mut [u8]| read_remote(process, addr, bytes);
-    for util_ptr in [load_utility_ptr, save_utility_ptr] {
-        if let Some(ptr) = players::pointer(util_ptr) {
-            let state = ptr
-                .checked_add(UTILITY_STATE_TAG_OFFSET)
-                .and_then(|addr| players::word(&mut read, addr))
-                .ok_or(LiveError::NoStableCareer)?;
-            if state != UTILITY_STATE_NONE {
-                return Err(LiveError::NoStableCareer);
-            }
-        }
-    }
-    let (database_names_begin, database_names_end) =
-        if let Some(db) = players::pointer(database_ptr) {
-            let begin = db
-                .checked_add(DATABASE_PERSON_NAMES_OFFSET)
-                .and_then(|addr| players::word(&mut read, addr))
-                .unwrap_or(0);
-            let end = db
-                .checked_add(DATABASE_PERSON_NAMES_OFFSET + 4)
-                .and_then(|addr| players::word(&mut read, addr))
-                .unwrap_or(0);
-            (begin, end)
-        } else {
-            (0, 0)
-        };
-    Ok(RootIncarnation {
-        game_vtable,
-        database_ptr,
-        database_names_begin,
-        database_names_end,
-        database_summary_ptr,
-        comp_manager_ptr,
-        load_utility_ptr,
-    })
 }
 
 fn verify_mapped_image_base(process: &OwnedHandle, base: usize) -> Result<(), LiveError> {

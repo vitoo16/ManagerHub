@@ -664,15 +664,19 @@ impl AppView {
                         ))
                         .child(property(
                             self.t(
-                                "Current / Potential Ability (CA / PA)",
-                                "Năng lực hiện tại / Tiềm năng (CA / PA)",
+                                "Current / Potential Ability (CA / PA · Remaining)",
+                                "Năng lực hiện tại / Tiềm năng (CA / PA · Còn lại)",
                             )
                             .into(),
                             values
                                 .ability()
                                 .map(|ability| {
+                                    let rem = ability
+                                        .remaining_potential()
+                                        .map(|r| format!(" · {:+}", r))
+                                        .unwrap_or_default();
                                     format!(
-                                        "{} / {}",
+                                        "{} / {}{rem}",
                                         ability.current_ability, ability.potential_ability
                                     )
                                 })

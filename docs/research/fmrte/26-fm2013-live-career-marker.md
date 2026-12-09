@@ -299,6 +299,42 @@ release `managerhub-fm-live` test harness against live Career A (`2012-07-17`):
 | Release `fm-live` EditorPreview full 7-family capture | 1,860 ms (all 4,058 with CA/PA, 5 hidden, 8 personality, vitals) |
 | Release O(1) heartbeat (`check_observation` with roots + 16 anchors) | 553–773 µs |
 
+### Hardened P0 RootIncarnation, Per-Family Diagnostics & Search Benchmarks
+
+Static review findings on `RootIncarnation` were remediated in `validate_root_incarnation`:
+all five required singleton/root pointers (`LOAD_UTILITY@SIOS`, `SAVE_UTILITY@SIOS`,
+`DATABASE`, `DATABASE_SUMMARY`, `GAME_COMP_MANAGER`) are now mandatory, type-checked
+against their exact-build RTTI vtables, and fail closed (`LiveError::NoStableCareer`) on
+null, invalid, unreadable or mismatched pointers. `save_utility_ptr` is bound inside
+`RootIncarnation`, and `DATABASE + 0x010C` (`PERSON_NAME` vector) rejects unreadable,
+empty, inverted or unaligned ranges without any `(0, 0)` fallback.
+
+Per-family `GraphDiagnostics` on Career A (`2012-07-17`) reconciles every encountered
+marker with zero silent drops (`unique_persons = 5,726`, no double-counting of `PlayerStaff`):
+
+| Family | Encountered | Accepted | Duplicates | Rejected | Limit reached |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `Player` | 4,036 | 4,036 | 0 | 0 | false |
+| `PlayerStaff` | 22 | 22 | 0 | 0 | false |
+| `Standalone Staff` | 1,670 | 1,668 | 0 | 2 | false |
+| `Team` | 86,774 | 86,774 | 0 | 0 | false |
+| `Stadium` | 26,211 | 26,210 | 0 | 1 | false |
+| `Nation` | 237 | 237 | 0 | 0 | false |
+| `Competition` | 2,880 | 2,872 | 0 | 8 | false |
+
+Unresolved links explicitly tracked: `unresolved_player_clubs = 328`,
+`unresolved_staff_clubs = 421`, `unresolved_comp_nations = 183`.
+
+Release query benchmarks (50 samples each, zero-allocation ASCII fast-path and sorted
+two-way Staff merge, Career A 121,841-object graph):
+
+| Query workload (page size 25) | Matches | Median | p95 | Max |
+| --- | ---: | ---: | ---: | ---: |
+| `browse("a")` (4,058 Players) | 3,403 | 91 µs | 142 µs | 298 µs |
+| `browse_staff("a")` (1,690 Staff) | 1,345 | 40 µs | 55 µs | 122 µs |
+| `browse_stadiums("arena")` (26,210 Stadiums) | 295 | 1,183 µs | 1,371 µs | 1,509 µs |
+| `browse_teams("fc")` (86,774 Teams) | 118 | 1,076 µs | 1,252 µs | 1,262 µs |
+
 Career B independent XML parity for the new player fields, standalone Staff coaching/CA/PA,
 Stadium capacity/facilities, Club/Team hierarchy enrichment, public season statistics
 (requires a mid/end-of-season career, not preseason `2012-07-17`), attached-idle UI CPU

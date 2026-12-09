@@ -230,6 +230,7 @@ pub(super) fn scan(
         competitions: Vec::new(),
         teams: Vec::new(),
         clubs: ClubIndex::default(),
+        diagnostics: GraphDiagnostics::default(),
         mode,
         attributes: if mode == ObservationMode::EditorPreview {
             profile.attributes.clone()
@@ -328,155 +329,185 @@ pub(super) fn scan(
             for (index, bytes) in buffer[..len].as_chunks::<4>().0.iter().enumerate() {
                 let value = u32::from_le_bytes(*bytes);
                 if staff_marker == Some(value) {
-                    if staff_records.len() < MAX_STAFF_RECORDS {
-                        check_cancel(cancel)?;
-                        if started.elapsed() >= duration {
-                            result.stop = ScanStop::TimeLimit;
-                            break 'regions;
-                        }
-                        let person = (cursor + index as u64 * 4) as u32;
-                        if let Some(staff) = players::standalone_staff(
-                            &mut |address, bytes| {
-                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
-                                    return false;
-                                }
-                                region_cache.read(process, address as usize, bytes)
-                            },
-                            person,
-                            value,
-                            profile,
-                            mode,
-                        ) {
-                            let uid = staff.uid();
-                            if staff_duplicates.contains(&uid) {
-                                // Skip ambiguous duplicate standalone staff UID.
-                            } else if staff_records.remove(&uid).is_some() {
-                                staff_duplicates.insert(uid);
-                            } else {
-                                staff_records.insert(uid, staff);
+                    result.diagnostics.standalone_staff.encountered += 1;
+                    if staff_records.len() >= MAX_STAFF_RECORDS {
+                        result.diagnostics.standalone_staff.limit_reached = true;
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let person = (cursor + index as u64 * 4) as u32;
+                    if let Some(staff) = players::standalone_staff(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
                             }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        person,
+                        value,
+                        profile,
+                        mode,
+                    ) {
+                        let uid = staff.uid();
+                        if staff_duplicates.contains(&uid) {
+                            result.diagnostics.standalone_staff.duplicates += 1;
+                        } else if staff_records.remove(&uid).is_some() {
+                            staff_duplicates.insert(uid);
+                            result.diagnostics.standalone_staff.duplicates += 2;
+                        } else {
+                            staff_records.insert(uid, staff);
                         }
+                    } else {
+                        result.diagnostics.standalone_staff.rejected += 1;
                     }
                     continue;
                 }
                 if stadium_marker == Some(value) {
-                    if stadium_records.len() < MAX_STADIUM_RECORDS {
-                        check_cancel(cancel)?;
-                        if started.elapsed() >= duration {
-                            result.stop = ScanStop::TimeLimit;
-                            break 'regions;
-                        }
-                        let object = (cursor + index as u64 * 4) as u32;
-                        if let Some(stadium) = players::stadium(
-                            &mut |address, bytes| {
-                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
-                                    return false;
-                                }
-                                region_cache.read(process, address as usize, bytes)
-                            },
-                            object,
-                            value,
-                        ) {
-                            let uid = stadium.uid();
-                            if stadium_duplicates.contains(&uid) {
-                                // Skip ambiguous duplicate stadium UID.
-                            } else if stadium_records.remove(&uid).is_some() {
-                                stadium_duplicates.insert(uid);
-                            } else {
-                                stadium_records.insert(uid, stadium);
+                    result.diagnostics.stadium.encountered += 1;
+                    if stadium_records.len() >= MAX_STADIUM_RECORDS {
+                        result.diagnostics.stadium.limit_reached = true;
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let object = (cursor + index as u64 * 4) as u32;
+                    if let Some(stadium) = players::stadium(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
                             }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        object,
+                        value,
+                    ) {
+                        let uid = stadium.uid();
+                        if stadium_duplicates.contains(&uid) {
+                            result.diagnostics.stadium.duplicates += 1;
+                        } else if stadium_records.remove(&uid).is_some() {
+                            stadium_duplicates.insert(uid);
+                            result.diagnostics.stadium.duplicates += 2;
+                        } else {
+                            stadium_records.insert(uid, stadium);
                         }
+                    } else {
+                        result.diagnostics.stadium.rejected += 1;
                     }
                     continue;
                 }
                 if nation_marker == Some(value) {
-                    if nation_records.len() < MAX_NATION_RECORDS {
-                        check_cancel(cancel)?;
-                        if started.elapsed() >= duration {
-                            result.stop = ScanStop::TimeLimit;
-                            break 'regions;
-                        }
-                        let object = (cursor + index as u64 * 4) as u32;
-                        if let Some(nation) = players::nation_record(
-                            &mut |address, bytes| {
-                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
-                                    return false;
-                                }
-                                region_cache.read(process, address as usize, bytes)
-                            },
-                            object,
-                            value,
-                        ) {
-                            let uid = nation.uid();
-                            if nation_duplicates.contains(&uid) {
-                                // Skip ambiguous duplicate nation UID.
-                            } else if nation_records.remove(&uid).is_some() {
-                                nation_duplicates.insert(uid);
-                            } else {
-                                nation_records.insert(uid, nation);
+                    result.diagnostics.nation.encountered += 1;
+                    if nation_records.len() >= MAX_NATION_RECORDS {
+                        result.diagnostics.nation.limit_reached = true;
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let object = (cursor + index as u64 * 4) as u32;
+                    if let Some(nation) = players::nation_record(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
                             }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        object,
+                        value,
+                    ) {
+                        let uid = nation.uid();
+                        if nation_duplicates.contains(&uid) {
+                            result.diagnostics.nation.duplicates += 1;
+                        } else if nation_records.remove(&uid).is_some() {
+                            nation_duplicates.insert(uid);
+                            result.diagnostics.nation.duplicates += 2;
+                        } else {
+                            nation_records.insert(uid, nation);
                         }
+                    } else {
+                        result.diagnostics.nation.rejected += 1;
                     }
                     continue;
                 }
                 if comp_marker == Some(value) {
-                    if comp_records.len() < MAX_COMP_RECORDS {
-                        check_cancel(cancel)?;
-                        if started.elapsed() >= duration {
-                            result.stop = ScanStop::TimeLimit;
-                            break 'regions;
-                        }
-                        let object = (cursor + index as u64 * 4) as u32;
-                        if let Some(comp) = players::competition_record(
-                            &mut |address, bytes| {
-                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
-                                    return false;
-                                }
-                                region_cache.read(process, address as usize, bytes)
-                            },
-                            object,
-                            value,
-                            nation_marker,
-                        ) {
-                            let uid = comp.uid();
-                            if comp_duplicates.contains(&uid) {
-                                // Skip ambiguous duplicate competition UID.
-                            } else if comp_records.remove(&uid).is_some() {
-                                comp_duplicates.insert(uid);
-                            } else {
-                                comp_records.insert(uid, comp);
+                    result.diagnostics.competition.encountered += 1;
+                    if comp_records.len() >= MAX_COMP_RECORDS {
+                        result.diagnostics.competition.limit_reached = true;
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let object = (cursor + index as u64 * 4) as u32;
+                    if let Some(comp) = players::competition_record(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
                             }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        object,
+                        value,
+                        nation_marker,
+                    ) {
+                        let uid = comp.uid();
+                        if comp_duplicates.contains(&uid) {
+                            result.diagnostics.competition.duplicates += 1;
+                        } else if comp_records.remove(&uid).is_some() {
+                            comp_duplicates.insert(uid);
+                            result.diagnostics.competition.duplicates += 2;
+                        } else {
+                            comp_records.insert(uid, comp);
                         }
+                    } else {
+                        result.diagnostics.competition.rejected += 1;
                     }
                     continue;
                 }
                 if team_marker == Some(value) {
-                    if team_records.len() < MAX_TEAM_RECORDS {
-                        check_cancel(cancel)?;
-                        if started.elapsed() >= duration {
-                            result.stop = ScanStop::TimeLimit;
-                            break 'regions;
-                        }
-                        let object = (cursor + index as u64 * 4) as u32;
-                        if let Some(team) = players::team_record(
-                            &mut |address, bytes| {
-                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
-                                    return false;
-                                }
-                                region_cache.read(process, address as usize, bytes)
-                            },
-                            object,
-                            value,
-                        ) {
-                            let uid = team.uid();
-                            if team_duplicates.contains(&uid) {
-                                // Skip ambiguous duplicate team UID.
-                            } else if team_records.remove(&uid).is_some() {
-                                team_duplicates.insert(uid);
-                            } else {
-                                team_records.insert(uid, team);
+                    result.diagnostics.team.encountered += 1;
+                    if team_records.len() >= MAX_TEAM_RECORDS {
+                        result.diagnostics.team.limit_reached = true;
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let object = (cursor + index as u64 * 4) as u32;
+                    if let Some(team) = players::team_record(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
                             }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        object,
+                        value,
+                    ) {
+                        let uid = team.uid();
+                        if team_duplicates.contains(&uid) {
+                            result.diagnostics.team.duplicates += 1;
+                        } else if team_records.remove(&uid).is_some() {
+                            team_duplicates.insert(uid);
+                            result.diagnostics.team.duplicates += 2;
+                        } else {
+                            team_records.insert(uid, team);
                         }
+                    } else {
+                        result.diagnostics.team.rejected += 1;
                     }
                     continue;
                 }
@@ -495,6 +526,11 @@ pub(super) fn scan(
                 result.matches += 1;
                 let person = (cursor + index as u64 * 4) as u32;
                 let (kind, _, _) = types[i];
+                let fam = match kind {
+                    CandidateKind::Player => &mut result.diagnostics.player,
+                    CandidateKind::PlayerStaff => &mut result.diagnostics.player_staff,
+                };
+                fam.encountered += 1;
                 let record = players::candidate_with_anchor(
                     &mut |address, bytes| {
                         if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
@@ -512,24 +548,46 @@ pub(super) fn scan(
                 check_cancel(cancel)?;
                 if started.elapsed() >= duration {
                     result.rejected += 1;
+                    match kind {
+                        CandidateKind::Player => result.diagnostics.player.rejected += 1,
+                        CandidateKind::PlayerStaff => result.diagnostics.player_staff.rejected += 1,
+                    }
                     result.stop = ScanStop::TimeLimit;
                     break 'regions;
                 }
                 let Some((record, anchor)) = record else {
                     result.rejected += 1;
+                    match kind {
+                        CandidateKind::Player => result.diagnostics.player.rejected += 1,
+                        CandidateKind::PlayerStaff => result.diagnostics.player_staff.rejected += 1,
+                    }
                     continue;
                 };
                 let uid = record.uid();
                 if duplicates.contains(&uid) {
                     result.duplicate_records += 1;
+                    match kind {
+                        CandidateKind::Player => result.diagnostics.player.duplicates += 1,
+                        CandidateKind::PlayerStaff => {
+                            result.diagnostics.player_staff.duplicates += 1;
+                        }
+                    }
                 } else if records.remove(&uid).is_some() {
                     // Do not silently prefer one of two ambiguous native objects.
                     duplicates.insert(uid);
                     result.duplicate_records += 2;
+                    match kind {
+                        CandidateKind::Player => result.diagnostics.player.duplicates += 2,
+                        CandidateKind::PlayerStaff => {
+                            result.diagnostics.player_staff.duplicates += 2;
+                        }
+                    }
                 } else {
                     records.insert(uid, (record, anchor));
                 }
                 if records.len() >= limits.max_records {
+                    result.diagnostics.player.limit_reached = true;
+                    result.diagnostics.player_staff.limit_reached = true;
                     result.stop = ScanStop::RecordLimit;
                     break 'regions;
                 }
@@ -543,7 +601,16 @@ pub(super) fn scan(
     let mut all_anchors = Vec::with_capacity(records.len());
     result.players = Vec::with_capacity(records.len());
     for (player, anchor) in records.into_values() {
-        staff_records.remove(&player.uid());
+        if staff_records.remove(&player.uid()).is_some() {
+            result.diagnostics.standalone_staff.duplicates += 1;
+        }
+        match player.kind() {
+            CandidateKind::Player => result.diagnostics.player.accepted += 1,
+            CandidateKind::PlayerStaff => result.diagnostics.player_staff.accepted += 1,
+        }
+        if player.club().is_none() {
+            result.diagnostics.unresolved_player_clubs += 1;
+        }
         result.players.push(player);
         all_anchors.push(anchor);
     }
@@ -553,6 +620,21 @@ pub(super) fn scan(
     result.nations = nation_records.into_values().collect();
     result.competitions = comp_records.into_values().collect();
     result.teams = team_records.into_values().collect();
+    result.diagnostics.standalone_staff.accepted = result.standalone_staff.len();
+    result.diagnostics.stadium.accepted = result.stadiums.len();
+    result.diagnostics.nation.accepted = result.nations.len();
+    result.diagnostics.competition.accepted = result.competitions.len();
+    result.diagnostics.team.accepted = result.teams.len();
+    result.diagnostics.unresolved_staff_clubs = result
+        .standalone_staff
+        .iter()
+        .filter(|s| s.club().is_none())
+        .count();
+    result.diagnostics.unresolved_comp_nations = result
+        .competitions
+        .iter()
+        .filter(|c| c.nation_uid().is_none())
+        .count();
     result.clubs = ClubIndex::build(&result.players);
     Ok((result, anchors))
 }

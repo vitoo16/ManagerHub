@@ -25,8 +25,13 @@ fn reads_the_running_fm2013_candidate() {
             let check = check_observation(observation.ticket(), &AtomicBool::new(false));
             let hb_us = hb_start.elapsed().as_micros();
             assert_eq!(check, ObservationCheck::Matched);
+            let d = roster.diagnostics();
+            assert_eq!(
+                d.unique_persons(),
+                roster.players().len() + d.standalone_staff.accepted
+            );
             println!(
-                "build={} date={} players={} staff={} stadiums={} nations={} comps={} teams={} scan_stop={:?} heartbeat_us={}",
+                "build={} date={} players={} staff={} stadiums={} nations={} comps={} teams={} unique_persons={} scan_stop={:?} heartbeat_us={}",
                 observation.build(),
                 observation.candidate_game_date(),
                 roster.players().len(),
@@ -35,8 +40,52 @@ fn reads_the_running_fm2013_candidate() {
                 roster.nations().len(),
                 roster.competitions().len(),
                 roster.teams().len(),
+                d.unique_persons(),
                 roster.stop(),
                 hb_us,
+            );
+            println!(
+                "diag player={:?} dual={:?} staff={:?} team={:?} stadium={:?} nation={:?} comp={:?} unresolved_clubs=({},{}) unresolved_comp_nations={}",
+                d.player,
+                d.player_staff,
+                d.standalone_staff,
+                d.team,
+                d.stadium,
+                d.nation,
+                d.competition,
+                d.unresolved_player_clubs,
+                d.unresolved_staff_clubs,
+                d.unresolved_comp_nations,
+            );
+            let bench = |name: &str, mut f: Box<dyn FnMut() -> usize>| {
+                let mut samples = Vec::with_capacity(50);
+                let mut total = 0usize;
+                for _ in 0..50 {
+                    let t = Instant::now();
+                    total = f();
+                    samples.push(t.elapsed().as_micros());
+                }
+                samples.sort_unstable();
+                println!(
+                    "bench {name}: matches={total} median_us={} p95_us={} max_us={}",
+                    samples[25], samples[47], samples[49]
+                );
+            };
+            bench(
+                "browse_players(\"a\")",
+                Box::new(|| roster.browse("a", 0, 25).unwrap().total),
+            );
+            bench(
+                "browse_staff(\"a\")",
+                Box::new(|| roster.browse_staff("a", 0, 25).unwrap().total),
+            );
+            bench(
+                "browse_stadiums(\"arena\")",
+                Box::new(|| roster.browse_stadiums("arena", 0, 25).unwrap().total),
+            );
+            bench(
+                "browse_teams(\"fc\")",
+                Box::new(|| roster.browse_teams("fc", 0, 25).unwrap().total),
             );
         }
         Admission::Rejected(error) => panic!("Load Game rejected: {error:?}"),

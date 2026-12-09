@@ -136,6 +136,14 @@ pub struct AbilitySummary {
     pub potential_ability: i16,
 }
 
+impl AbilitySummary {
+    /// Positive or zero remaining potential when PA is a fixed non-negative value.
+    /// Negative dynamic PA templates (-1..-10) return None.
+    pub fn remaining_potential(self) -> Option<i16> {
+        (self.potential_ability >= 0).then(|| self.potential_ability - self.current_ability)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HiddenAttributes {
     pub consistency: u8,
@@ -388,6 +396,58 @@ pub struct TeamPage<'a> {
     pub offset: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FamilyDiagnostics {
+    pub encountered: usize,
+    pub accepted: usize,
+    pub duplicates: usize,
+    pub rejected: usize,
+    pub limit_reached: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GraphDiagnostics {
+    pub player: FamilyDiagnostics,
+    pub player_staff: FamilyDiagnostics,
+    pub standalone_staff: FamilyDiagnostics,
+    pub team: FamilyDiagnostics,
+    pub stadium: FamilyDiagnostics,
+    pub nation: FamilyDiagnostics,
+    pub competition: FamilyDiagnostics,
+    pub unresolved_player_clubs: usize,
+    pub unresolved_staff_clubs: usize,
+    pub unresolved_comp_nations: usize,
+}
+
+impl GraphDiagnostics {
+    /// Total unique person identities without double-counting dual PlayerStaff.
+    pub fn unique_persons(&self) -> usize {
+        self.player.accepted + self.player_staff.accepted + self.standalone_staff.accepted
+    }
+
+    pub fn any_limit_reached(&self) -> bool {
+        self.player.limit_reached
+            || self.player_staff.limit_reached
+            || self.standalone_staff.limit_reached
+            || self.team.limit_reached
+            || self.stadium.limit_reached
+            || self.nation.limit_reached
+            || self.competition.limit_reached
+    }
+}
+
+fn contains_ci(haystack: &str, needle_lower: &str, ascii_needle: bool) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if ascii_needle {
+        let nb = needle_lower.as_bytes();
+        let hb = haystack.as_bytes();
+        return hb.len() >= nb.len() && hb.windows(nb.len()).any(|w| w.eq_ignore_ascii_case(nb));
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterObservation {
     pub(crate) players: Vec<CandidatePlayer>,
@@ -397,6 +457,7 @@ pub struct RosterObservation {
     pub(crate) competitions: Vec<ObservedCompetition>,
     pub(crate) teams: Vec<ObservedTeam>,
     pub(crate) clubs: ClubIndex,
+    pub(crate) diagnostics: GraphDiagnostics,
     pub(crate) mode: ObservationMode,
     pub(crate) attributes: Vec<AttributeDefinition>,
     pub(crate) positions: Vec<PositionDefinition>,
@@ -535,6 +596,10 @@ impl RosterObservation {
         self.mode
     }
 
+    pub fn diagnostics(&self) -> &GraphDiagnostics {
+        &self.diagnostics
+    }
+
     pub fn player(&self, uid: u32) -> Option<&CandidatePlayer> {
         self.players
             .binary_search_by_key(&uid, CandidatePlayer::uid)
@@ -548,11 +613,12 @@ impl RosterObservation {
             return None;
         }
         let query = query.trim().to_lowercase();
+        let ascii = query.is_ascii();
         let uid = query.parse::<u32>().ok();
         let matches = |player: &&CandidatePlayer| {
             query.is_empty()
                 || uid == Some(player.uid())
-                || player.name().to_lowercase().contains(&query)
+                || contains_ci(player.name(), &query, ascii)
         };
         let total = self.players.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
@@ -591,32 +657,62 @@ impl RosterObservation {
                 .count()
     }
 
-    /// Paginate retained standalone Staff and dual PlayerStaff records sorted by UID.
+    /// Paginate retained standalone Staff and dual PlayerStaff records in UID order
+    /// via a sorted two-way merge without sorting on every call.
     pub fn browse_staff(&self, query: &str, offset: usize, limit: usize) -> Option<StaffPage<'_>> {
         if query.len() > 512 || limit == 0 || limit > 100 {
             return None;
         }
         let query = query.trim().to_lowercase();
+        let ascii = query.is_ascii();
         let uid = query.parse::<u32>().ok();
-        let mut all: Vec<StaffFacet<'_>> = self
+        let matches = |staff: StaffFacet<'_>| {
+            query.is_empty() || uid == Some(staff.uid()) || contains_ci(staff.name(), &query, ascii)
+        };
+        let mut total = 0usize;
+        for player in &self.players {
+            if let Some(staff) = StaffFacet::from_player(player, self.mode)
+                && matches(staff)
+            {
+                total += 1;
+            }
+        }
+        for staff in &self.standalone_staff {
+            if matches(StaffFacet::from_standalone(staff, self.mode)) {
+                total += 1;
+            }
+        }
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let mut dual_iter = self
             .players
             .iter()
-            .filter_map(|player| StaffFacet::from_player(player, self.mode))
-            .chain(
-                self.standalone_staff
-                    .iter()
-                    .map(|staff| StaffFacet::from_standalone(staff, self.mode)),
-            )
-            .filter(|staff| {
-                query.is_empty()
-                    || uid == Some(staff.uid())
-                    || staff.name().to_lowercase().contains(&query)
-            })
-            .collect();
-        all.sort_unstable_by_key(|staff| staff.uid());
-        let total = all.len();
-        let offset = offset.min(total.saturating_sub(1) / limit * limit);
-        let rows = all.into_iter().skip(offset).take(limit).collect();
+            .filter_map(|p| StaffFacet::from_player(p, self.mode))
+            .filter(|&s| matches(s))
+            .peekable();
+        let mut stand_iter = self
+            .standalone_staff
+            .iter()
+            .map(|s| StaffFacet::from_standalone(s, self.mode))
+            .filter(|&s| matches(s))
+            .peekable();
+        let mut rows = Vec::with_capacity(limit.min(total.saturating_sub(offset)));
+        let mut seen = 0usize;
+        while rows.len() < limit {
+            let next = match (dual_iter.peek(), stand_iter.peek()) {
+                (Some(d), Some(s)) if d.uid() <= s.uid() => dual_iter.next(),
+                (Some(_), Some(_)) => stand_iter.next(),
+                (Some(_), None) => dual_iter.next(),
+                (None, Some(_)) => stand_iter.next(),
+                (None, None) => None,
+            };
+            let Some(item) = next else {
+                break;
+            };
+            if seen >= offset {
+                rows.push(item);
+            }
+            seen += 1;
+        }
         Some(StaffPage {
             rows,
             total,
@@ -645,11 +741,12 @@ impl RosterObservation {
             return None;
         }
         let query = query.trim().to_lowercase();
+        let ascii = query.is_ascii();
         let uid = query.parse::<u32>().ok();
         let matches = |stadium: &&ObservedStadium| {
             query.is_empty()
                 || uid == Some(stadium.uid())
-                || stadium.name().to_lowercase().contains(&query)
+                || contains_ci(stadium.name(), &query, ascii)
         };
         let total = self.stadiums.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
@@ -688,11 +785,12 @@ impl RosterObservation {
             return None;
         }
         let query = query.trim().to_lowercase();
+        let ascii = query.is_ascii();
         let uid = query.parse::<u32>().ok();
         let matches = |nation: &&ObservedNation| {
             query.is_empty()
                 || uid == Some(nation.uid())
-                || nation.name().to_lowercase().contains(&query)
+                || contains_ci(nation.name(), &query, ascii)
         };
         let total = self.nations.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
@@ -731,14 +829,15 @@ impl RosterObservation {
             return None;
         }
         let query = query.trim().to_lowercase();
+        let ascii = query.is_ascii();
         let uid = query.parse::<u32>().ok();
         let matches = |comp: &&ObservedCompetition| {
             query.is_empty()
                 || uid == Some(comp.uid())
-                || comp.name().to_lowercase().contains(&query)
+                || contains_ci(comp.name(), &query, ascii)
                 || comp
                     .short_name()
-                    .is_some_and(|s| s.to_lowercase().contains(&query))
+                    .is_some_and(|s| contains_ci(s, &query, ascii))
         };
         let total = self.competitions.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
@@ -780,6 +879,7 @@ impl RosterObservation {
             return None;
         }
         let query = query.trim().to_lowercase();
+        let ascii = query.is_ascii();
         let uid = query.parse::<u32>().ok();
         let matches = |team: &&ObservedTeam| {
             query.is_empty()
@@ -788,7 +888,7 @@ impl RosterObservation {
                 || self
                     .clubs
                     .club(team.club_uid())
-                    .is_some_and(|club| club.club().name().to_lowercase().contains(&query))
+                    .is_some_and(|club| contains_ci(club.club().name(), &query, ascii))
         };
         let total = self.teams.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
@@ -1924,6 +2024,7 @@ mod decode {
                     })
                     .collect(),
                 clubs: ClubIndex::default(),
+                diagnostics: GraphDiagnostics::default(),
                 standalone_staff: Vec::new(),
                 stadiums: Vec::new(),
                 nations: Vec::new(),
@@ -2081,6 +2182,7 @@ mod decode {
                 mode: ObservationMode::Public,
                 players: roster_players,
                 clubs: index,
+                diagnostics: GraphDiagnostics::default(),
                 standalone_staff: Vec::new(),
                 stadiums: Vec::new(),
                 nations: Vec::new(),
@@ -2132,6 +2234,7 @@ mod decode {
                     })
                     .collect(),
                 clubs: ClubIndex::default(),
+                diagnostics: GraphDiagnostics::default(),
                 standalone_staff: Vec::new(),
                 stadiums: Vec::new(),
                 nations: Vec::new(),

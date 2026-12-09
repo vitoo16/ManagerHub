@@ -26,11 +26,11 @@ mod transaction;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
-    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, HiddenAttributes,
-    LinkedObject, NationPage, ObservedCompetition, ObservedContract, ObservedNation,
-    ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes, PlayerPage, PlayerVitals,
-    PositionDefinition, RosterObservation, ScanStop, StadiumPage, StaffEditorValues, StaffFacet,
-    StaffKind, StaffPage, TeamPage,
+    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyDiagnostics,
+    GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObservedCompetition,
+    ObservedContract, ObservedNation, ObservedStadium, ObservedStaff, ObservedTeam,
+    PersonalityAttributes, PlayerPage, PlayerVitals, PositionDefinition, RosterObservation,
+    ScanStop, StadiumPage, StaffEditorValues, StaffFacet, StaffKind, StaffPage, TeamPage,
 };
 
 #[cfg(any(windows, test))]
@@ -113,6 +113,141 @@ pub(crate) struct RootIncarnation {
     pub(crate) database_summary_ptr: u32,
     pub(crate) comp_manager_ptr: u32,
     pub(crate) load_utility_ptr: u32,
+    pub(crate) save_utility_ptr: u32,
+}
+
+// Exact-build 13.3.3f359652 global singleton RVAs and RTTI vtable RVAs.
+#[cfg(any(windows, test))]
+pub(crate) const GAME_SINGLETON_RVA: u32 = 0x0248_8E98;
+#[cfg(any(windows, test))]
+pub(crate) const GAME_VTABLE_RVA: u32 = 0x01FD_7794;
+#[cfg(any(windows, test))]
+pub(crate) const GAME_LOAD_UTILITY_RVA: u32 = 0x0248_8EF8;
+#[cfg(any(windows, test))]
+pub(crate) const LOAD_UTILITY_VTABLE_RVA: u32 = 0x020E_6D40;
+#[cfg(any(windows, test))]
+pub(crate) const GAME_SAVE_UTILITY_RVA: u32 = 0x0248_8EFC;
+#[cfg(any(windows, test))]
+pub(crate) const SAVE_UTILITY_VTABLE_RVA: u32 = 0x020E_6D30;
+#[cfg(any(windows, test))]
+pub(crate) const UTILITY_STATE_TAG_OFFSET: u32 = 0x30;
+#[cfg(any(windows, test))]
+pub(crate) const UTILITY_STATE_NONE: u32 = 0x4E4F_4E45; // "NONE"
+#[cfg(any(windows, test))]
+pub(crate) const GAME_COMP_MANAGER_RVA: u32 = 0x0248_69A4;
+#[cfg(any(windows, test))]
+pub(crate) const COMP_MANAGER_VTABLE_RVA: u32 = 0x01FC_99C4;
+#[cfg(any(windows, test))]
+pub(crate) const DATABASE_PTR_RVA: u32 = 0x0269_0188;
+#[cfg(any(windows, test))]
+pub(crate) const DATABASE_VTABLE_RVA: u32 = 0x0207_4834;
+#[cfg(any(windows, test))]
+pub(crate) const DATABASE_SUMMARY_PTR_RVA: u32 = 0x0269_1E08;
+#[cfg(any(windows, test))]
+pub(crate) const DATABASE_SUMMARY_VTABLE_RVA: u32 = 0x01FC_85E8;
+#[cfg(any(windows, test))]
+pub(crate) const DATABASE_PERSON_NAMES_OFFSET: u32 = 0x010C;
+
+#[cfg(any(windows, test))]
+pub(crate) fn validate_root_incarnation(
+    base: usize,
+    read_image_u32: &mut impl FnMut(u32) -> Result<u32, LiveError>,
+    read_remote: &mut impl FnMut(u32, &mut [u8]) -> bool,
+) -> Result<RootIncarnation, LiveError> {
+    let rebased = |rva: u32| -> Result<u32, LiveError> {
+        base.checked_add(rva as usize)
+            .and_then(|addr| u32::try_from(addr).ok())
+            .ok_or(LiveError::MemoryUnavailable)
+    };
+    let expected_game_vtable = rebased(GAME_VTABLE_RVA)?;
+    let game_vtable = read_image_u32(GAME_SINGLETON_RVA)?;
+    if game_vtable != expected_game_vtable {
+        return Err(LiveError::MemoryUnavailable);
+    }
+
+    let require_typed_root = |slot_rva: u32,
+                              expected_vt_rva: u32,
+                              read_img: &mut dyn FnMut(u32) -> Result<u32, LiveError>,
+                              read_mem: &mut dyn FnMut(u32, &mut [u8]) -> bool|
+     -> Result<u32, LiveError> {
+        let ptr = players::pointer(read_img(slot_rva)?).ok_or(LiveError::NoStableCareer)?;
+        let expected_vt = rebased(expected_vt_rva)?;
+        let observed_vt = players::word(&mut |addr, out| read_mem(addr, out), ptr)
+            .ok_or(LiveError::NoStableCareer)?;
+        if observed_vt != expected_vt {
+            return Err(LiveError::NoStableCareer);
+        }
+        Ok(ptr)
+    };
+
+    let load_utility_ptr = require_typed_root(
+        GAME_LOAD_UTILITY_RVA,
+        LOAD_UTILITY_VTABLE_RVA,
+        read_image_u32,
+        read_remote,
+    )?;
+    let save_utility_ptr = require_typed_root(
+        GAME_SAVE_UTILITY_RVA,
+        SAVE_UTILITY_VTABLE_RVA,
+        read_image_u32,
+        read_remote,
+    )?;
+    for util_ptr in [load_utility_ptr, save_utility_ptr] {
+        let state = util_ptr
+            .checked_add(UTILITY_STATE_TAG_OFFSET)
+            .and_then(|addr| players::word(read_remote, addr))
+            .ok_or(LiveError::NoStableCareer)?;
+        if state != UTILITY_STATE_NONE {
+            return Err(LiveError::NoStableCareer);
+        }
+    }
+
+    let database_ptr = require_typed_root(
+        DATABASE_PTR_RVA,
+        DATABASE_VTABLE_RVA,
+        read_image_u32,
+        read_remote,
+    )?;
+    let database_names_begin = database_ptr
+        .checked_add(DATABASE_PERSON_NAMES_OFFSET)
+        .and_then(|addr| players::word(read_remote, addr))
+        .and_then(players::pointer)
+        .ok_or(LiveError::NoStableCareer)?;
+    let database_names_end = database_ptr
+        .checked_add(DATABASE_PERSON_NAMES_OFFSET + 4)
+        .and_then(|addr| players::word(read_remote, addr))
+        .and_then(players::pointer)
+        .ok_or(LiveError::NoStableCareer)?;
+    let names_span = database_names_end
+        .checked_sub(database_names_begin)
+        .ok_or(LiveError::NoStableCareer)?;
+    if names_span == 0 || !names_span.is_multiple_of(4) {
+        return Err(LiveError::NoStableCareer);
+    }
+
+    let database_summary_ptr = require_typed_root(
+        DATABASE_SUMMARY_PTR_RVA,
+        DATABASE_SUMMARY_VTABLE_RVA,
+        read_image_u32,
+        read_remote,
+    )?;
+    let comp_manager_ptr = require_typed_root(
+        GAME_COMP_MANAGER_RVA,
+        COMP_MANAGER_VTABLE_RVA,
+        read_image_u32,
+        read_remote,
+    )?;
+
+    Ok(RootIncarnation {
+        game_vtable,
+        database_ptr,
+        database_names_begin,
+        database_names_end,
+        database_summary_ptr,
+        comp_manager_ptr,
+        load_utility_ptr,
+        save_utility_ptr,
+    })
 }
 
 /// Private, bounded incarnation fingerprint of the observed game/database
@@ -754,6 +889,7 @@ mod tests {
             database_summary_ptr: 0x0F90_FC60,
             comp_manager_ptr: 0x424C_6010,
             load_utility_ptr: 0x069C_2FF0,
+            save_utility_ptr: 0x06A5_9920,
         };
         let snapshot = IncarnationSnapshot {
             roots,
@@ -827,6 +963,105 @@ mod tests {
         let debug = format!("{ticket:?}");
         assert!(!debug.contains("063a21a8"));
         assert!(!debug.contains("20164"));
+    }
+
+    #[test]
+    fn root_incarnation_rejects_null_unreadable_wrong_vtable_busy_or_invalid_vectors() {
+        use std::collections::BTreeMap;
+
+        let base: usize = 0x000E_0000;
+        let base_u32 = base as u32;
+        let make_env = || {
+            let mut img = BTreeMap::<u32, u32>::new();
+            let mut mem = BTreeMap::<u32, u8>::new();
+            let mut put_w = |addr: u32, val: u32| {
+                for (i, b) in val.to_le_bytes().iter().enumerate() {
+                    mem.insert(addr + i as u32, *b);
+                }
+            };
+            img.insert(GAME_SINGLETON_RVA, base_u32 + GAME_VTABLE_RVA);
+            img.insert(GAME_LOAD_UTILITY_RVA, 0x069C_2FF0);
+            img.insert(GAME_SAVE_UTILITY_RVA, 0x06A5_9920);
+            img.insert(DATABASE_PTR_RVA, 0x063A_21A8);
+            img.insert(DATABASE_SUMMARY_PTR_RVA, 0x0F90_FC60);
+            img.insert(GAME_COMP_MANAGER_RVA, 0x424C_6010);
+
+            put_w(0x069C_2FF0, base_u32 + LOAD_UTILITY_VTABLE_RVA);
+            put_w(0x069C_2FF0 + UTILITY_STATE_TAG_OFFSET, UTILITY_STATE_NONE);
+            put_w(0x06A5_9920, base_u32 + SAVE_UTILITY_VTABLE_RVA);
+            put_w(0x06A5_9920 + UTILITY_STATE_TAG_OFFSET, UTILITY_STATE_NONE);
+            put_w(0x063A_21A8, base_u32 + DATABASE_VTABLE_RVA);
+            put_w(0x063A_21A8 + DATABASE_PERSON_NAMES_OFFSET, 0x113D_5020);
+            put_w(0x063A_21A8 + DATABASE_PERSON_NAMES_OFFSET + 4, 0x1146_CAF8);
+            put_w(0x0F90_FC60, base_u32 + DATABASE_SUMMARY_VTABLE_RVA);
+            put_w(0x424C_6010, base_u32 + COMP_MANAGER_VTABLE_RVA);
+            (img, mem)
+        };
+        let run = |img: &BTreeMap<u32, u32>, mem: &BTreeMap<u32, u8>| {
+            validate_root_incarnation(
+                base,
+                &mut |rva| img.get(&rva).copied().ok_or(LiveError::MemoryUnavailable),
+                &mut |addr, out| {
+                    for (i, b) in out.iter_mut().enumerate() {
+                        let Some(v) = mem.get(&(addr + i as u32)) else {
+                            return false;
+                        };
+                        *b = *v;
+                    }
+                    true
+                },
+            )
+        };
+
+        // 1. Complete valid roots pass and bind save_utility_ptr.
+        let (img, mem) = make_env();
+        let valid = run(&img, &mem).ok().unwrap();
+        assert_eq!(valid.save_utility_ptr, 0x06A5_9920);
+        assert_eq!(valid.load_utility_ptr, 0x069C_2FF0);
+
+        // 2. Null load_utility_ptr or save_utility_ptr fails closed (never skipped!).
+        for slot in [
+            GAME_LOAD_UTILITY_RVA,
+            GAME_SAVE_UTILITY_RVA,
+            DATABASE_PTR_RVA,
+            DATABASE_SUMMARY_PTR_RVA,
+            GAME_COMP_MANAGER_RVA,
+        ] {
+            let (mut img, mem) = make_env();
+            img.insert(slot, 0);
+            assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
+        }
+
+        // 3. Active load/save state (non-"NONE") fails closed.
+        for util in [0x069C_2FF0u32, 0x06A5_9920u32] {
+            let (img, mut mem) = make_env();
+            for (i, b) in 0x4C4F_4144u32.to_le_bytes().iter().enumerate() {
+                mem.insert(util + UTILITY_STATE_TAG_OFFSET + i as u32, *b);
+            }
+            assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
+        }
+
+        // 4. Unreadable or invalid DATABASE person_names vector fails closed (no (0, 0) fallback!).
+        let (img, mut mem) = make_env();
+        mem.remove(&(0x063A_21A8 + DATABASE_PERSON_NAMES_OFFSET));
+        assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
+
+        let (img, mut mem) = make_env();
+        // Inverted vector (end < begin) must fail closed.
+        for (i, b) in 0x113D_5000u32.to_le_bytes().iter().enumerate() {
+            mem.insert(
+                0x063A_21A8 + DATABASE_PERSON_NAMES_OFFSET + 4 + i as u32,
+                *b,
+            );
+        }
+        assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
+
+        // 5. Wrong vtable on DATABASE or LOAD_UTILITY fails closed.
+        let (img, mut mem) = make_env();
+        for (i, b) in 0xDEAD_BEEFu32.to_le_bytes().iter().enumerate() {
+            mem.insert(0x063A_21A8 + i as u32, *b);
+        }
+        assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
     }
 
     #[cfg(not(windows))]
