@@ -13,15 +13,19 @@ fn reads_the_running_fm2013_candidate() {
         Admission::Observed(observation) => {
             let roster = observation.roster();
             assert!(!roster.players().is_empty(), "no player candidates read");
+            assert!(roster.staff_count() > 0, "no staff candidates read");
+            assert!(!roster.stadiums().is_empty(), "no stadium candidates read");
             let hb_start = Instant::now();
             let check = check_observation(observation.ticket(), &AtomicBool::new(false));
             let hb_us = hb_start.elapsed().as_micros();
             assert_eq!(check, ObservationCheck::Matched);
             println!(
-                "build={} date={} players={} scan_stop={:?} heartbeat_us={}",
+                "build={} date={} players={} staff={} stadiums={} scan_stop={:?} heartbeat_us={}",
                 observation.build(),
                 observation.candidate_game_date(),
                 roster.players().len(),
+                roster.staff_count(),
+                roster.stadiums().len(),
                 roster.stop(),
                 hb_us,
             );

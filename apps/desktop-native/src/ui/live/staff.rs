@@ -1,6 +1,6 @@
-//! Staff facets of the retained PlayerStaff candidates, not a staff database.
+//! Observed Staff (standalone ACTUAL_NON_PLAYER + dual PlayerStaff).
 use super::*;
-use managerhub_fm_live::StaffFacet;
+use managerhub_fm_live::{StaffFacet, StaffKind};
 
 impl AppView {
     fn live_staff_tab_label(&self, tab: StaffTab) -> &'static str {
@@ -54,18 +54,29 @@ impl AppView {
             .club()
             .map(|link| format!("{} · UID {}", link.club().name(), link.club().uid()))
             .unwrap_or_else(|| self.missing_live().into());
+        let is_dual = staff.kind() == StaffKind::PlayerStaff;
         let content = match selected_tab {
             StaffTab::Overview => {
                 let mut panel = div().flex().flex_col().gap_2()
                     .child(property("UID".into(), uid.to_string(), cx))
-                    .child(property(self.t("Shared person identity", "Danh tính dùng chung").into(), "PlayerStaff".into(), cx))
+                    .child(property(
+                        self.t("Native class", "Lớp native").into(),
+                        if is_dual {
+                            "PlayerStaff (Dual)".into()
+                        } else {
+                            self.t("Standalone Staff", "Nhân sự độc lập").into()
+                        },
+                        cx,
+                    ))
                     .child(property(self.t("First contract's team → club", "Đội từ hợp đồng đầu tiên → CLB").into(), club_text, cx))
                     .child(div().text_sm().child(self.t(
                         "This club link is not a verified staff employer or current coaching appointment.",
                         "Liên kết CLB này không xác minh nơi làm việc hay chức vụ huấn luyện hiện tại.")))
-                    .child(Button::new("staff-open-player").small().outline().label(self.t("Open player facet", "Mở hồ sơ cầu thủ"))
-                        .disabled(self.busy)
-                        .on_click(cx.listener(move |this, _, _, cx| { this.live.open_player(uid); cx.notify(); })));
+                    .when(is_dual, |panel| {
+                        panel.child(Button::new("staff-open-player").small().outline().label(self.t("Open player facet", "Mở hồ sơ cầu thủ"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| { this.live.open_player(uid); cx.notify(); })))
+                    });
                 if let Some(link) = staff.club() {
                     let club_uid = link.club().uid();
                     if roster.clubs().club(club_uid).is_some_and(|club| club.club() == link.club()) {
@@ -128,13 +139,46 @@ impl AppView {
                 self.t("Career record", "Thành tích sự nghiệp"),
             ], cx),
             StaffTab::Season => self.live_season_stats(StatKind::Staff, cx),
-            StaffTab::Tactics => self.staff_unknown(&[
-                self.t("Preferred formation", "Sơ đồ ưa thích"),
-                self.t("Playing style", "Phong cách thi đấu"),
-                self.t("Tactical tendencies", "Xu hướng chiến thuật"),
-                self.t("Training preferences", "Ưu tiên huấn luyện"),
-                self.t("Personality / relationships", "Tính cách / quan hệ"),
-            ], cx),
+            StaffTab::Tactics => {
+                let mut panel = div().flex().flex_col().gap_3();
+                if let Some(personality) = staff.personality() {
+                    let rows = [
+                        (self.t("Adaptability", "Thích nghi"), personality.adaptability),
+                        (self.t("Ambition", "Tham vọng"), personality.ambition),
+                        (self.t("Loyalty", "Trung thành"), personality.loyalty),
+                        (self.t("Pressure", "Chịu áp lực"), personality.pressure),
+                        (
+                            self.t("Professionalism", "Chuyên nghiệp"),
+                            personality.professionalism,
+                        ),
+                        (
+                            self.t("Sportsmanship", "Tinh thần thể thao"),
+                            personality.sportsmanship,
+                        ),
+                        (self.t("Temperament", "Kiềm chế"), personality.temperament),
+                        (self.t("Controversy", "Gây tranh cãi"), personality.controversy),
+                    ];
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                                "Personality (Editor Preview)",
+                                "Tính cách (Xem trước Editor)",
+                            )))
+                            .children(rows.into_iter().map(|(label, value)| {
+                                self.live_rating(label.into(), value, false, cx)
+                            })),
+                    );
+                }
+                panel.child(self.staff_unknown(&[
+                    self.t("Preferred formation", "Sơ đồ ưa thích"),
+                    self.t("Playing style", "Phong cách thi đấu"),
+                    self.t("Tactical tendencies", "Xu hướng chiến thuật"),
+                    self.t("Training preferences", "Ưu tiên huấn luyện"),
+                ], cx))
+            }
             StaffTab::Editor => div().flex().flex_col().gap_2()
                 .child(div().text_sm().child(self.t("No certified staff fields or live apply operation.", "Chưa chứng nhận trường nhân sự hay thao tác ghi trực tiếp.")))
                 .child(self.staff_unknown(&[
@@ -162,10 +206,17 @@ impl AppView {
                     .text_color(cx.theme().muted_foreground)
                     .child(format!(
                         "UID {uid} · {}",
-                        self.t(
-                            "Dual staff facet · Provisional · Read-only",
-                            "Hồ sơ nhân sự kép · Tạm thời · Chỉ đọc"
-                        )
+                        if is_dual {
+                            self.t(
+                                "Dual PlayerStaff · Provisional · Read-only",
+                                "Nhân sự kép PlayerStaff · Tạm thời · Chỉ đọc",
+                            )
+                        } else {
+                            self.t(
+                                "Standalone Staff · Provisional · Read-only",
+                                "Nhân sự độc lập · Tạm thời · Chỉ đọc",
+                            )
+                        }
                     )),
             )
             .child(
@@ -217,10 +268,10 @@ impl AppView {
         let roster = observation.roster();
         let search = self.live.staff_search.read(cx).value().to_string();
         let mut list = div().w(px(380.)).min_h_0().flex().flex_col().gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed dual person facets", "Hồ sơ nhân sự kép quan sát được")))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed staff", "Nhân sự quan sát được")))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                "Only PlayerStaff records found in this capture. Standalone staff have not been decoded.",
-                "Chỉ các bản ghi PlayerStaff tìm thấy trong lượt quan sát. Chưa giải mã nhân sự độc lập.")))
+                "Standalone ACTUAL_NON_PLAYER and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
+                "Gồm nhân sự độc lập ACTUAL_NON_PLAYER và nhân sự kép PlayerStaff trong lượt quan sát. Chưa giải mã chỉ số huấn luyện và CA/PA nhân sự.")))
             .child(Input::new(&self.live.staff_search).disabled(self.busy));
         if let Some(page) = roster.browse_staff(&search, self.live.staff_offset, LIVE_PAGE_SIZE) {
             let total = page.total;
@@ -242,9 +293,14 @@ impl AppView {
                         .gap_1()
                         .children(page.rows.into_iter().map(|staff| {
                             let uid = staff.uid();
+                            let tag = if staff.kind() == StaffKind::PlayerStaff {
+                                "Dual"
+                            } else {
+                                "Staff"
+                            };
                             let button = Button::new(("live-staff-row", uid as usize))
                                 .small()
-                                .label(format!("{} · {uid}", staff.name()))
+                                .label(format!("{} · {uid} · {tag}", staff.name()))
                                 .disabled(self.busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.live.open_staff(uid);
@@ -295,8 +351,8 @@ impl AppView {
                         .flex_1()
                         .min_w_0()
                         .child(self.t(
-                            "Select a dual person to inspect the staff facet.",
-                            "Chọn một danh tính kép để xem hồ sơ nhân sự.",
+                            "Select an observed staff member to inspect.",
+                            "Chọn một nhân sự quan sát được để xem hồ sơ.",
                         ))
                         .into_any_element()
                 },

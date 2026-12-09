@@ -268,6 +268,13 @@ impl AppView {
                     cx.notify();
                 }
             });
+        let live_stadium_search_subscription =
+            cx.subscribe(&live.stadium_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_stadium();
+                    cx.notify();
+                }
+            });
         let live_stats_search_subscription = cx.subscribe(&live.stats.search, |_, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -358,6 +365,7 @@ impl AppView {
                 live_search_subscription,
                 live_club_search_subscription,
                 live_staff_search_subscription,
+                live_stadium_search_subscription,
                 live_stats_search_subscription,
             ],
         }

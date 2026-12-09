@@ -1,6 +1,9 @@
 //! Bounded candidate scan of the selected FM process. Never opens another handle.
 use super::*;
-use crate::players::{self, DUAL_MARKER_RVA, PLAYER_MARKER_RVA};
+use crate::players::{
+    self, DUAL_MARKER_RVA, PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA,
+    STAFF_DECORATED_NAME, STAFF_MARKER_RVA, STAFF_PERSON_OFFSET,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -10,6 +13,8 @@ use windows_sys::Win32::System::Memory::MEM_PRIVATE;
 const CHUNK: usize = 64 * 1024;
 const END: u64 = 1u64 << 32;
 const REGION_CACHE_SIZE: usize = 8;
+const MAX_STAFF_RECORDS: usize = 16_384;
+const MAX_STADIUM_RECORDS: usize = 32_768;
 
 /// Small scan-local cache of VirtualQueryEx results. Always validates exact
 /// range bounds and falls back to a fresh VirtualQueryEx on miss or read fault.
@@ -30,16 +35,14 @@ impl RegionCache {
         let Some(end) = address.checked_add(bytes.len()) else {
             return false;
         };
-        for slot in &self.entries {
-            if let Some(region) = slot {
-                let start = region.BaseAddress as usize;
-                let limit = start.saturating_add(region.RegionSize);
-                if address >= start && end <= limit {
-                    if read_in_region(process, address, bytes, region) {
-                        return true;
-                    }
-                    break;
+        for region in self.entries.iter().flatten() {
+            let start = region.BaseAddress as usize;
+            let limit = start.saturating_add(region.RegionSize);
+            if address >= start && end <= limit {
+                if read_in_region(process, address, bytes, region) {
+                    return true;
                 }
+                break;
             }
         }
         let Some(region) = query_region(process, address) else {
@@ -90,14 +93,16 @@ fn verified_marker(
     base: usize,
     size: u32,
     rva: u32,
-    layout: &players::NativeKind,
+    subobject_offset: u32,
+    ctor_disp: u32,
+    decorated_name: &str,
 ) -> Option<u32> {
     let marker = u32::try_from(base.checked_add(rva as usize)?).ok()?;
     let mut read = |address, bytes: &mut [u8]| in_image(process, base, size, address, bytes, false);
     let locator = players::pointer(players::word(&mut read, marker.checked_sub(4)?)?)?;
     if players::word(&mut read, locator)? != 0
-        || players::word(&mut read, locator.checked_add(4)?)? != layout.person_offset
-        || players::word(&mut read, locator.checked_add(8)?)? != 4
+        || players::word(&mut read, locator.checked_add(4)?)? != subobject_offset
+        || players::word(&mut read, locator.checked_add(8)?)? != ctor_disp
     {
         return None;
     }
@@ -107,11 +112,11 @@ fn verified_marker(
     if !read(hierarchy, &mut header) {
         return None;
     }
-    let len = layout.decorated_name.len() + 1;
+    let len = decorated_name.len() + 1;
     let mut name = [0; 64];
     if len > name.len()
         || !read(descriptor.checked_add(8)?, &mut name[..len])
-        || &name[..len - 1] != layout.decorated_name.as_bytes()
+        || &name[..len - 1] != decorated_name.as_bytes()
         || name[len - 1] != 0
     {
         return None;
@@ -147,15 +152,45 @@ pub(super) fn scan(
     let mut markers = [0; 2];
     for (i, (_, layout, rva)) in types.iter().enumerate() {
         check_cancel(cancel)?;
-        markers[i] = verified_marker(process, base, profile.game_date.image_size, *rva, layout)
-            .ok_or(LiveError::MemoryUnavailable)?;
+        markers[i] = verified_marker(
+            process,
+            base,
+            profile.game_date.image_size,
+            *rva,
+            layout.person_offset,
+            4,
+            &layout.decorated_name,
+        )
+        .ok_or(LiveError::MemoryUnavailable)?;
     }
+    check_cancel(cancel)?;
+    let staff_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        STAFF_MARKER_RVA,
+        STAFF_PERSON_OFFSET,
+        4,
+        STAFF_DECORATED_NAME,
+    );
+    check_cancel(cancel)?;
+    let stadium_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        STADIUM_MARKER_RVA,
+        0,
+        0,
+        STADIUM_DECORATED_NAME,
+    );
 
     let limits = &profile.limits;
     let started = Instant::now();
     let duration = Duration::from_millis(limits.max_duration_ms);
     let mut result = RosterObservation {
         players: Vec::new(),
+        standalone_staff: Vec::new(),
+        stadiums: Vec::new(),
         clubs: ClubIndex::default(),
         mode,
         attributes: if mode == ObservationMode::EditorPreview {
@@ -177,6 +212,10 @@ pub(super) fn scan(
     };
     let mut records = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
+    let mut staff_records = BTreeMap::new();
+    let mut staff_duplicates = BTreeSet::new();
+    let mut stadium_records = BTreeMap::new();
+    let mut stadium_duplicates = BTreeSet::new();
     let mut region_cache = RegionCache::new();
     let mut buffer = vec![0; CHUNK];
     let mut cursor = 0x10000u64;
@@ -244,6 +283,68 @@ pub(super) fn scan(
             }
             for (index, bytes) in buffer[..len].as_chunks::<4>().0.iter().enumerate() {
                 let value = u32::from_le_bytes(*bytes);
+                if staff_marker == Some(value) {
+                    if staff_records.len() < MAX_STAFF_RECORDS {
+                        check_cancel(cancel)?;
+                        if started.elapsed() >= duration {
+                            result.stop = ScanStop::TimeLimit;
+                            break 'regions;
+                        }
+                        let person = (cursor + index as u64 * 4) as u32;
+                        if let Some(staff) = players::standalone_staff(
+                            &mut |address, bytes| {
+                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                    return false;
+                                }
+                                region_cache.read(process, address as usize, bytes)
+                            },
+                            person,
+                            value,
+                            profile,
+                            mode,
+                        ) {
+                            let uid = staff.uid();
+                            if staff_duplicates.contains(&uid) {
+                                // Skip ambiguous duplicate standalone staff UID.
+                            } else if staff_records.remove(&uid).is_some() {
+                                staff_duplicates.insert(uid);
+                            } else {
+                                staff_records.insert(uid, staff);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if stadium_marker == Some(value) {
+                    if stadium_records.len() < MAX_STADIUM_RECORDS {
+                        check_cancel(cancel)?;
+                        if started.elapsed() >= duration {
+                            result.stop = ScanStop::TimeLimit;
+                            break 'regions;
+                        }
+                        let object = (cursor + index as u64 * 4) as u32;
+                        if let Some(stadium) = players::stadium(
+                            &mut |address, bytes| {
+                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                    return false;
+                                }
+                                region_cache.read(process, address as usize, bytes)
+                            },
+                            object,
+                            value,
+                        ) {
+                            let uid = stadium.uid();
+                            if stadium_duplicates.contains(&uid) {
+                                // Skip ambiguous duplicate stadium UID.
+                            } else if stadium_records.remove(&uid).is_some() {
+                                stadium_duplicates.insert(uid);
+                            } else {
+                                stadium_records.insert(uid, stadium);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let Some(i) = markers.iter().position(|marker| *marker == value) else {
                     continue;
                 };
@@ -307,10 +408,13 @@ pub(super) fn scan(
     let mut all_anchors = Vec::with_capacity(records.len());
     result.players = Vec::with_capacity(records.len());
     for (player, anchor) in records.into_values() {
+        staff_records.remove(&player.uid());
         result.players.push(player);
         all_anchors.push(anchor);
     }
     let anchors = select_object_anchors(&all_anchors);
+    result.standalone_staff = staff_records.into_values().collect();
+    result.stadiums = stadium_records.into_values().collect();
     result.clubs = ClubIndex::build(&result.players);
     Ok((result, anchors))
 }

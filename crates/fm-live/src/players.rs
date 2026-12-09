@@ -256,9 +256,72 @@ pub enum ScanStop {
     QueryFailed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaffKind {
+    Standalone,
+    PlayerStaff,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct StaffEditorValues {
+    birth_date: Option<NaiveDate>,
+    primary_nation: Option<LinkedObject>,
+    contracts: ContractObservation,
+    personality: Option<PersonalityAttributes>,
+}
+
+impl std::fmt::Debug for StaffEditorValues {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StaffEditorValues (restricted)")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedStaff {
+    uid: u32,
+    name: String,
+    club: Option<ClubLink>,
+    editor: Option<StaffEditorValues>,
+}
+
+impl ObservedStaff {
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn club(&self) -> Option<&ClubLink> {
+        self.club.as_ref()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedStadium {
+    uid: u32,
+    name: String,
+}
+
+impl ObservedStadium {
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+pub struct StadiumPage<'a> {
+    pub rows: Vec<&'a ObservedStadium>,
+    pub total: usize,
+    pub offset: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterObservation {
     pub(crate) players: Vec<CandidatePlayer>,
+    pub(crate) standalone_staff: Vec<ObservedStaff>,
+    pub(crate) stadiums: Vec<ObservedStadium>,
     pub(crate) clubs: ClubIndex,
     pub(crate) mode: ObservationMode,
     pub(crate) attributes: Vec<AttributeDefinition>,
@@ -277,50 +340,113 @@ pub struct PlayerPage<'a> {
     pub offset: usize,
 }
 
-/// The staff facet of an already observed PlayerStaff person. No independent
-/// Staff discovery or job, coaching, staff CA/PA or employment inference.
+#[derive(Clone, Copy)]
+enum StaffSource<'a> {
+    Dual(&'a CandidatePlayer),
+    Standalone(&'a ObservedStaff),
+}
+
+/// Staff projection for either a standalone ACTUAL_NON_PLAYER or the staff
+/// facet of a dual PlayerStaff person. No job, coaching, or staff CA/PA
+/// inference is performed.
 #[derive(Clone, Copy)]
 pub struct StaffFacet<'a> {
-    person: &'a CandidatePlayer,
+    source: StaffSource<'a>,
     mode: ObservationMode,
 }
 
 impl<'a> StaffFacet<'a> {
     fn from_player(person: &'a CandidatePlayer, mode: ObservationMode) -> Option<Self> {
-        (person.kind() == CandidateKind::PlayerStaff).then_some(Self { person, mode })
+        (person.kind() == CandidateKind::PlayerStaff).then_some(Self {
+            source: StaffSource::Dual(person),
+            mode,
+        })
+    }
+
+    fn from_standalone(staff: &'a ObservedStaff, mode: ObservationMode) -> Self {
+        Self {
+            source: StaffSource::Standalone(staff),
+            mode,
+        }
+    }
+
+    pub fn kind(self) -> StaffKind {
+        match self.source {
+            StaffSource::Dual(_) => StaffKind::PlayerStaff,
+            StaffSource::Standalone(_) => StaffKind::Standalone,
+        }
     }
 
     pub fn uid(self) -> u32 {
-        self.person.uid()
-    }
-    pub fn name(self) -> &'a str {
-        self.person.name()
-    }
-
-    /// This link originates in the first contract vector slot of a dual
-    /// person; it has not been classified as a staff employer.
-    pub fn club(self) -> Option<&'a ClubLink> {
-        self.person.club()
-    }
-
-    fn editor(self) -> Option<&'a EditorValues> {
-        if self.mode != ObservationMode::EditorPreview {
-            return None;
+        match self.source {
+            StaffSource::Dual(p) => p.uid(),
+            StaffSource::Standalone(s) => s.uid(),
         }
-        self.person.editor_values()
+    }
+
+    pub fn name(self) -> &'a str {
+        match self.source {
+            StaffSource::Dual(p) => p.name(),
+            StaffSource::Standalone(s) => s.name(),
+        }
+    }
+
+    /// This link originates in the first contract vector slot; it has not been
+    /// classified as a verified staff employer.
+    pub fn club(self) -> Option<&'a ClubLink> {
+        match self.source {
+            StaffSource::Dual(p) => p.club(),
+            StaffSource::Standalone(s) => s.club(),
+        }
     }
 
     pub fn birth_date(self) -> Option<NaiveDate> {
-        self.editor()?.birth_date()
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values()?.birth_date(),
+            StaffSource::Standalone(s) => s.editor.as_ref()?.birth_date,
+        }
     }
+
     pub fn calendar_age(self, as_of: NaiveDate) -> Option<u32> {
-        self.editor()?.calendar_age(as_of)
+        let birth = self.birth_date()?;
+        if as_of < birth {
+            return None;
+        }
+        let before = (as_of.month(), as_of.day()) < (birth.month(), birth.day());
+        u32::try_from(as_of.year() - birth.year() - if before { 1 } else { 0 }).ok()
     }
+
     pub fn primary_nation(self) -> Option<&'a LinkedObject> {
-        self.editor()?.primary_nation()
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values()?.primary_nation(),
+            StaffSource::Standalone(s) => s.editor.as_ref()?.primary_nation.as_ref(),
+        }
     }
+
     pub fn contracts(self) -> Option<&'a ContractObservation> {
-        Some(self.editor()?.contracts())
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        match self.source {
+            StaffSource::Dual(p) => Some(p.editor_values()?.contracts()),
+            StaffSource::Standalone(s) => Some(&s.editor.as_ref()?.contracts),
+        }
+    }
+
+    pub fn personality(self) -> Option<PersonalityAttributes> {
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values()?.personality(),
+            StaffSource::Standalone(s) => s.editor.as_ref()?.personality,
+        }
     }
 }
 
@@ -371,34 +497,96 @@ impl RosterObservation {
     }
 
     pub fn staff(&self, uid: u32) -> Option<StaffFacet<'_>> {
-        StaffFacet::from_player(self.player(uid)?, self.mode)
+        if let Some(player) = self.player(uid)
+            && let Some(facet) = StaffFacet::from_player(player, self.mode)
+        {
+            return Some(facet);
+        }
+        self.standalone_staff
+            .binary_search_by_key(&uid, ObservedStaff::uid)
+            .ok()
+            .map(|i| StaffFacet::from_standalone(&self.standalone_staff[i], self.mode))
     }
 
-    /// Paginate only retained dual-class records. One identity, no duplicate
-    /// stored person or process read. Empty/partial does not mean no staff.
+    pub fn staff_count(&self) -> usize {
+        self.standalone_staff.len()
+            + self
+                .players
+                .iter()
+                .filter(|player| player.kind() == CandidateKind::PlayerStaff)
+                .count()
+    }
+
+    /// Paginate retained standalone Staff and dual PlayerStaff records sorted by UID.
     pub fn browse_staff(&self, query: &str, offset: usize, limit: usize) -> Option<StaffPage<'_>> {
         if query.len() > 512 || limit == 0 || limit > 100 {
             return None;
         }
         let query = query.trim().to_lowercase();
         let uid = query.parse::<u32>().ok();
-        let matches = |player: &&CandidatePlayer| {
-            player.kind() == CandidateKind::PlayerStaff
-                && (query.is_empty()
-                    || uid == Some(player.uid())
-                    || player.name().to_lowercase().contains(&query))
+        let mut all: Vec<StaffFacet<'_>> = self
+            .players
+            .iter()
+            .filter_map(|player| StaffFacet::from_player(player, self.mode))
+            .chain(
+                self.standalone_staff
+                    .iter()
+                    .map(|staff| StaffFacet::from_standalone(staff, self.mode)),
+            )
+            .filter(|staff| {
+                query.is_empty()
+                    || uid == Some(staff.uid())
+                    || staff.name().to_lowercase().contains(&query)
+            })
+            .collect();
+        all.sort_unstable_by_key(|staff| staff.uid());
+        let total = all.len();
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let rows = all.into_iter().skip(offset).take(limit).collect();
+        Some(StaffPage {
+            rows,
+            total,
+            offset,
+        })
+    }
+
+    pub fn stadiums(&self) -> &[ObservedStadium] {
+        &self.stadiums
+    }
+
+    pub fn stadium(&self, uid: u32) -> Option<&ObservedStadium> {
+        self.stadiums
+            .binary_search_by_key(&uid, ObservedStadium::uid)
+            .ok()
+            .map(|i| &self.stadiums[i])
+    }
+
+    pub fn browse_stadiums(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Option<StadiumPage<'_>> {
+        if query.len() > 512 || limit == 0 || limit > 100 {
+            return None;
+        }
+        let query = query.trim().to_lowercase();
+        let uid = query.parse::<u32>().ok();
+        let matches = |stadium: &&ObservedStadium| {
+            query.is_empty()
+                || uid == Some(stadium.uid())
+                || stadium.name().to_lowercase().contains(&query)
         };
-        let total = self.players.iter().filter(matches).count();
+        let total = self.stadiums.iter().filter(matches).count();
         let offset = offset.min(total.saturating_sub(1) / limit * limit);
         let rows = self
-            .players
+            .stadiums
             .iter()
             .filter(matches)
             .skip(offset)
             .take(limit)
-            .filter_map(|player| StaffFacet::from_player(player, self.mode))
             .collect();
-        Some(StaffPage {
+        Some(StadiumPage {
             rows,
             total,
             offset,
@@ -484,6 +672,11 @@ mod decode {
     // Exact-build coordinates corroborated by the prior file-derived RTTI discovery.
     pub(crate) const PLAYER_MARKER_RVA: u32 = 34_118_796;
     pub(crate) const DUAL_MARKER_RVA: u32 = 34_449_828;
+    pub(crate) const STAFF_MARKER_RVA: u32 = 34_078_900;
+    pub(crate) const STAFF_PERSON_OFFSET: u32 = 100;
+    pub(crate) const STAFF_DECORATED_NAME: &str = ".?AVACTUAL_NON_PLAYER@@";
+    pub(crate) const STADIUM_MARKER_RVA: u32 = 34_368_020;
+    pub(crate) const STADIUM_DECORATED_NAME: &str = ".?AVSTADIUM@@";
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -742,16 +935,10 @@ mod decode {
         slots: Vec<u32>,
     }
 
-    fn contract_vector(
+    fn contract_vector_at(
         read: &mut impl FnMut(u32, &mut [u8]) -> bool,
-        base: u32,
-        kind: CandidateKind,
+        slot: u32,
     ) -> Option<ContractVector> {
-        let offset = match kind {
-            CandidateKind::Player => 512,
-            CandidateKind::PlayerStaff => 608,
-        };
-        let slot = base.checked_add(offset)?;
         let begin = word(read, slot)?;
         let end = word(read, slot.checked_add(4)?)?;
         let count = if begin == 0 && end == 0 {
@@ -805,13 +992,12 @@ mod decode {
         })
     }
 
-    fn observed_contracts(
+    fn observed_contracts_at(
         read: &mut impl FnMut(u32, &mut [u8]) -> bool,
-        base: u32,
+        slot: u32,
         person: u32,
-        kind: CandidateKind,
     ) -> Option<ContractObservation> {
-        let vector = contract_vector(read, base, kind)?;
+        let vector = contract_vector_at(read, slot)?;
         let mut rows = Vec::with_capacity(vector.slots.len());
         for &address in &vector.slots {
             let before = contract_fields(read, address)?;
@@ -833,7 +1019,7 @@ mod decode {
                     .and_then(|bytes| crate::decode_date(bytes).ok()),
             });
         }
-        if vector != contract_vector(read, base, kind)? {
+        if vector != contract_vector_at(read, slot)? {
             return None;
         }
         Some(if rows.is_empty() {
@@ -841,6 +1027,96 @@ mod decode {
         } else {
             ContractObservation::Observed(rows)
         })
+    }
+
+    fn observed_contracts(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        base: u32,
+        person: u32,
+        kind: CandidateKind,
+    ) -> Option<ContractObservation> {
+        let offset = match kind {
+            CandidateKind::Player => 512,
+            CandidateKind::PlayerStaff => 608,
+        };
+        observed_contracts_at(read, base.checked_add(offset)?, person)
+    }
+
+    pub(crate) fn standalone_staff(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        person: u32,
+        marker: u32,
+        profile: &crate::Profile,
+        mode: ObservationMode,
+    ) -> Option<ObservedStaff> {
+        let person = pointer(person)?;
+        let _base = pointer(person.checked_sub(STAFF_PERSON_OFFSET)?)?;
+        if word(read, person)? != marker {
+            return None;
+        }
+        let before = identity(read, person)?;
+        let contract_slot = person.checked_add(156)?;
+        let club = contract_vector_at(read, contract_slot).and_then(|vector| {
+            let first = *vector.slots.first()?;
+            let fields = contract_fields(read, first)?;
+            if fields.person != person {
+                return None;
+            }
+            let team = pointer(fields.team)?;
+            let club = club_from_team(read, team)?;
+            (contract_fields(read, first)? == fields).then_some(ClubLink {
+                club,
+                relation: ClubRelation::FirstContractTeam,
+            })
+        });
+        let editor = if mode == ObservationMode::EditorPreview {
+            Some(StaffEditorValues {
+                birth_date: birth_date(read, person, &profile.biography),
+                primary_nation: nation(read, person, &profile.biography),
+                contracts: observed_contracts_at(read, contract_slot, person)
+                    .unwrap_or(ContractObservation::Unavailable),
+                personality: personality(read, person),
+            })
+        } else {
+            None
+        };
+        if before != identity(read, person)? || word(read, person)? != marker {
+            return None;
+        }
+        Some(ObservedStaff {
+            uid: before.uid,
+            name: format!("{} {}", before.first, before.last),
+            club,
+            editor,
+        })
+    }
+
+    pub(crate) fn stadium(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        object: u32,
+        marker: u32,
+    ) -> Option<ObservedStadium> {
+        let object = pointer(object)?;
+        if word(read, object)? != marker {
+            return None;
+        }
+        let uid = word(read, object.checked_add(20)?)?;
+        let uid2 = word(read, object.checked_add(28)?)?;
+        if uid == 0 || uid > i32::MAX as u32 || uid != uid2 {
+            return None;
+        }
+        let name_slot = object.checked_add(32)?;
+        let header = pointer(word(read, name_slot)?)?;
+        let name = header_name(read, header, 128)?;
+        if word(read, object)? != marker
+            || word(read, object.checked_add(20)?)? != uid
+            || word(read, object.checked_add(28)?)? != uid
+            || word(read, name_slot)? != header
+            || header_name(read, header, 128)? != name
+        {
+            return None;
+        }
+        Some(ObservedStadium { uid, name })
     }
 
     const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
@@ -1223,7 +1499,7 @@ mod decode {
                         person,
                         marker,
                         kind,
-                        &profile,
+                        profile,
                         mode,
                     )
                 };
@@ -1327,6 +1603,8 @@ mod decode {
                     })
                     .collect(),
                 clubs: ClubIndex::default(),
+                standalone_staff: Vec::new(),
+                stadiums: Vec::new(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,
@@ -1479,6 +1757,8 @@ mod decode {
                 mode: ObservationMode::Public,
                 players: roster_players,
                 clubs: index,
+                standalone_staff: Vec::new(),
+                stadiums: Vec::new(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,
@@ -1525,6 +1805,8 @@ mod decode {
                     })
                     .collect(),
                 clubs: ClubIndex::default(),
+                standalone_staff: Vec::new(),
+                stadiums: Vec::new(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,
@@ -1728,6 +2010,106 @@ mod decode {
                     u21_goals: 3,
                 })
             );
+        }
+
+        #[test]
+        fn standalone_staff_and_stadium_decode_with_mode_isolation() {
+            let profile = crate::profile().unwrap();
+            let mut memory = BTreeMap::new();
+            let base = 0x20000u32;
+            let person = base + STAFF_PERSON_OFFSET;
+            let staff_marker = 0x51000u32;
+            for (address, value) in [
+                (person, staff_marker),
+                (person + 20, 5001),
+                (person + 24, 9),
+                (person + 28, 5001),
+                (person + 92, 0x30000),
+                (person + 96, 0x31000),
+                (person + 112, 0x70000),
+                (person + 156, 0x66000),
+                (person + 160, 0x66004),
+                (0x30000 + 40, 0x32000),
+                (0x31000 + 40, 0x33000),
+                (0x66000, 0x67000),
+                (0x67000 + 4, person),
+                (0x67000 + 8, 0x63000),
+                (0x63000 + 32, 0x64000),
+                (0x64000 + 20, 99),
+                (0x64000 + 32, 0x65000),
+            ] {
+                put_word(&mut memory, address, value);
+            }
+            put(&mut memory, 0x32000, &[1, 1, 0, 0, b'S', 0]);
+            put(&mut memory, 0x33000, &[1, 1, 0, 0, b'T', 0]);
+            put(&mut memory, 0x65000, &[1, 1, 0, 0, b'C', 0]);
+            put(&mut memory, person + 80, &[0, 0, 200, 7]); // 1992-01-01
+            put(&mut memory, 0x70000 + 32, &[10, 11, 12, 13, 14, 15, 16, 17]);
+
+            let stadium_addr = 0x80000u32;
+            let stadium_marker = 0x52000u32;
+            put_word(&mut memory, stadium_addr, stadium_marker);
+            put_word(&mut memory, stadium_addr + 20, 888);
+            put_word(&mut memory, stadium_addr + 28, 888);
+            put_word(&mut memory, stadium_addr + 32, 0x81000);
+            put(&mut memory, 0x81000, &[1, 2, 0, 0, b'A', 0, b'R', 0]);
+
+            let read_mem = |memory: &BTreeMap<u32, u8>, addr: u32, out: &mut [u8]| {
+                for (i, byte) in out.iter_mut().enumerate() {
+                    let Some(value) = memory.get(&(addr + i as u32)) else {
+                        return false;
+                    };
+                    *byte = *value;
+                }
+                true
+            };
+
+            let public_staff = standalone_staff(
+                &mut |addr, out| {
+                    assert!(
+                        addr != person + 80 && addr != person + 112,
+                        "Public mode must not read restricted staff biography/personality"
+                    );
+                    read_mem(&memory, addr, out)
+                },
+                person,
+                staff_marker,
+                profile,
+                ObservationMode::Public,
+            )
+            .unwrap();
+            assert_eq!(public_staff.uid(), 5001);
+            assert_eq!(public_staff.name(), "S T");
+            assert_eq!(public_staff.club().unwrap().club().uid(), 99);
+            assert!(public_staff.editor.is_none());
+
+            let editor_staff = standalone_staff(
+                &mut |addr, out| read_mem(&memory, addr, out),
+                person,
+                staff_marker,
+                profile,
+                ObservationMode::EditorPreview,
+            )
+            .unwrap();
+            assert_eq!(
+                editor_staff
+                    .editor
+                    .as_ref()
+                    .unwrap()
+                    .personality
+                    .unwrap()
+                    .professionalism,
+                14
+            );
+
+            let stad = stadium(
+                &mut |addr, out| read_mem(&memory, addr, out),
+                stadium_addr,
+                stadium_marker,
+            )
+            .unwrap();
+            assert_eq!(stad.uid(), 888);
+            assert_eq!(stad.name(), "AR");
         }
     }
 }

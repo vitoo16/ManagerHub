@@ -249,6 +249,27 @@ discrepancies across both `Player` and `PlayerStaff`:
 | 8 Personality attributes (`Adaptability`..`Controversy`) | `*(person + 112) + 32..40` (`u8`, `1..=20`) | 4,058 / 4,058 |
 
 All newly decoded fields are strictly gated to `ObservationMode::EditorPreview`;
-`ObservationMode::Public` never reads those offsets. Career B independent XML
-parity for these new fields, standalone Staff/Stadium/Competition discovery,
-public season statistics and L5 native writes remain open.
+`ObservationMode::Public` never reads those offsets.
+
+### P1 Native Object Graph — Standalone Staff and Stadium (Career A)
+
+File-derived RTTI (`pe32-rtti-vtables.mjs`) and live read-only scanning on Career A
+(`13.3.3f359652`) verified two additional native object families in the same single
+bounded scan pass (without competing with Player `max_records` or introducing extra
+memory scans):
+
+- **Standalone Staff (`.?AVACTUAL_NON_PLAYER@@`)**: `personOffset = 100`, `ctorDisp = 4`,
+  `markerRva = 34,078,900` (`0x020800B4`). Career A returned **1,668** unique standalone
+  staff (total **1,690** including 22 dual `PlayerStaff`). All 1,668 matched valid `Person`
+  identity (`uid@+20 == uid2@+28`), UTF-16 first/last names, birth date (`+80`), primary
+  nation (`+108`), personality (`*(+112)+32..40`), and contract vector at `person + 156`
+  (1,247 valid club-linked contracts, 421 empty vectors, 0 malformed vectors). Coaching
+  attributes, job roles and staff CA/PA remain unread.
+- **Stadium (`.?AVSTADIUM@@`)**: `subobjectOffset = 0`, `ctorDisp = 0`,
+  `markerRva = 34,368,020` (`0x020C6A14`). Career A returned **26,211** unique stadiums,
+  all matching `uid@+20 == uid2@+28` and UTF-16 `name@*(+32)`. Capacity, seating, pitch
+  and facilities remain explicitly unread until independently verified.
+
+Career B independent XML parity for the new player fields, standalone Staff coaching/CA/PA,
+Stadium capacity/facilities, Competition/Team/Nation graphs, public season statistics
+and L5 native writes remain open.

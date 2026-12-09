@@ -28,6 +28,7 @@ enum LiveObject {
     Player,
     Staff,
     Club,
+    Stadium,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -57,9 +58,12 @@ pub(super) struct LiveControls {
     pub(super) search: Entity<InputState>,
     pub(super) club_search: Entity<InputState>,
     pub(super) staff_search: Entity<InputState>,
+    pub(super) stadium_search: Entity<InputState>,
     staff_offset: usize,
     staff_selected: Option<u32>,
     staff_tab: StaffTab,
+    stadium_offset: usize,
+    stadium_selected: Option<u32>,
     pub(super) stats: super::live_stats::StatsControls,
     object: LiveObject,
     club_offset: usize,
@@ -81,9 +85,13 @@ impl LiveControls {
             club_search: cx.new(|cx| InputState::new(window, cx).placeholder("Club / UID")),
             staff_search: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Staff / Nhân sự / UID")),
+            stadium_search: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Stadium / Sân vận động / UID")),
             staff_offset: 0,
             staff_selected: None,
             staff_tab: StaffTab::Overview,
+            stadium_offset: 0,
+            stadium_selected: None,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
             club_offset: 0,
@@ -120,10 +128,17 @@ impl LiveControls {
         self.staff_tab = StaffTab::Overview;
     }
 
+    pub(super) fn reset_stadium(&mut self) {
+        self.stats.cancel();
+        self.stadium_offset = 0;
+        self.stadium_selected = None;
+    }
+
     fn reset(&mut self) {
         self.reset_player();
         self.reset_club();
         self.reset_staff();
+        self.reset_stadium();
         self.object = LiveObject::Player;
     }
 
@@ -1286,6 +1301,162 @@ impl AppView {
             .child(detail)
     }
 
+    fn live_stadiums(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
+        let roster = observation.roster();
+        let search = self.live.stadium_search.read(cx).value().to_string();
+        let mut list = div()
+            .w(px(380.))
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.t("Observed stadiums", "Sân vận động quan sát được")),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Native STADIUM identity (UID and name). Capacity, seating, pitch and facilities are not yet decoded.",
+                        "Danh tính STADIUM native (UID và tên). Chưa giải mã sức chứa, ghế ngồi, mặt sân và cơ sở vật chất.",
+                    )),
+            )
+            .child(Input::new(&self.live.stadium_search).disabled(self.busy));
+        if let Some(page) =
+            roster.browse_stadiums(&search, self.live.stadium_offset, LIVE_PAGE_SIZE)
+        {
+            let total = page.total;
+            let offset = page.offset;
+            list = list
+                .child(div().text_sm().child(format!(
+                    "{}–{} / {total}",
+                    if total == 0 { 0 } else { offset + 1 },
+                    (offset + LIVE_PAGE_SIZE).min(total)
+                )))
+                .child(
+                    div()
+                        .id("live-stadium-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(page.rows.into_iter().map(|stadium| {
+                            let uid = stadium.uid();
+                            let button = Button::new(("live-stadium", uid as usize))
+                                .small()
+                                .label(format!("{} · {uid}", stadium.name()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.stadium_selected = Some(uid);
+                                    cx.notify();
+                                }));
+                            if self.live.stadium_selected == Some(uid) {
+                                button.primary()
+                            } else {
+                                button.ghost()
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("live-stadium-prev")
+                                .small()
+                                .label(self.t("Previous", "Trước"))
+                                .disabled(offset == 0)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.stadium_offset =
+                                        offset.saturating_sub(LIVE_PAGE_SIZE);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("live-stadium-next")
+                                .small()
+                                .label(self.t("Next", "Sau"))
+                                .disabled(offset + LIVE_PAGE_SIZE >= total)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.stadium_offset = offset + LIVE_PAGE_SIZE;
+                                    cx.notify();
+                                })),
+                        ),
+                );
+        } else {
+            list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
+        }
+        let detail = self
+            .live
+            .stadium_selected
+            .and_then(|uid| roster.stadium(uid))
+            .map_or_else(
+                || {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.t(
+                            "Select an observed stadium to inspect.",
+                            "Chọn một sân vận động quan sát được để xem hồ sơ.",
+                        ))
+                        .into_any_element()
+                },
+                |stadium| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(stadium.name().to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "UID {} · {}",
+                                    stadium.uid(),
+                                    self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
+                                )),
+                        )
+                        .child(property("UID".into(), stadium.uid().to_string(), cx))
+                        .child(property(
+                            self.t("Capacity / Seating", "Sức chứa / Ghế ngồi").into(),
+                            self.missing_live().into(),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Pitch / Condition", "Mặt sân / Tình trạng").into(),
+                            self.missing_live().into(),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Owner / City", "Chủ sở hữu / Thành phố").into(),
+                            self.missing_live().into(),
+                            cx,
+                        ))
+                        .into_any_element()
+                },
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_4()
+            .child(list)
+            .child(detail)
+    }
+
     pub(super) fn live_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let observed = match &self.live_admission {
             Some(Admission::Observed(observation)) => Some(observation.as_ref()),
@@ -1396,7 +1567,11 @@ impl AppView {
             panel = panel.child(div().flex().flex_wrap().gap_3().text_sm()
                 .child(format!("PID {} · {} · {}", observation.pid(), observation.build(), observation.candidate_game_date()))
                 .child(if roster.mode() == ObservationMode::EditorPreview { self.t("Editor preview", "Xem trước Editor") } else { self.t("Public inspection", "Quan sát công khai") })
-                .child(format!("{players} Player · {dual} PlayerStaff"))
+                .child(format!(
+                    "{players} Player · {dual} PlayerStaff · {} Staff · {} Stadium",
+                    roster.staff_count(),
+                    roster.stadiums().len()
+                ))
                 .child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
                     "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
@@ -1406,11 +1581,12 @@ impl AppView {
                     "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
                     "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save.")))
                 .child(div().flex().gap_2()
-                    .children([LiveObject::Player, LiveObject::Staff, LiveObject::Club].into_iter().enumerate().map(|(i, object)| {
+                    .children([LiveObject::Player, LiveObject::Staff, LiveObject::Club, LiveObject::Stadium].into_iter().enumerate().map(|(i, object)| {
                         let label = match object {
                             LiveObject::Player => self.t("Players", "Cầu thủ"),
-                            LiveObject::Staff => self.t("Staff (dual)", "Nhân sự (kép)"),
+                            LiveObject::Staff => self.t("Staff", "Nhân sự"),
                             LiveObject::Club => self.t("Linked Clubs", "CLB liên kết"),
+                            LiveObject::Stadium => self.t("Stadiums", "Sân vận động"),
                         };
                         let button = Button::new(("live-object", i)).small().label(label)
                             .disabled(self.busy)
@@ -1430,6 +1606,7 @@ impl AppView {
                     LiveObject::Player => self.live_roster(observation, cx).into_any_element(),
                     LiveObject::Staff => self.live_staff(observation, cx).into_any_element(),
                     LiveObject::Club => self.live_clubs(observation, cx).into_any_element(),
+                    LiveObject::Stadium => self.live_stadiums(observation, cx).into_any_element(),
                 });
         }
         panel
