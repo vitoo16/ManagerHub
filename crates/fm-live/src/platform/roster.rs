@@ -1,8 +1,10 @@
 //! Bounded candidate scan of the selected FM process. Never opens another handle.
 use super::*;
 use crate::players::{
-    self, DUAL_MARKER_RVA, PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA,
-    STAFF_DECORATED_NAME, STAFF_MARKER_RVA, STAFF_PERSON_OFFSET,
+    self, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, NATION_DECORATED_NAME,
+    NATION_MARKER_RVA, PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA,
+    STAFF_DECORATED_NAME, STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, TEAM_DECORATED_NAME,
+    TEAM_MARKER_RVA,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,6 +17,9 @@ const END: u64 = 1u64 << 32;
 const REGION_CACHE_SIZE: usize = 8;
 const MAX_STAFF_RECORDS: usize = 16_384;
 const MAX_STADIUM_RECORDS: usize = 32_768;
+const MAX_NATION_RECORDS: usize = 1_024;
+const MAX_COMP_RECORDS: usize = 8_192;
+const MAX_TEAM_RECORDS: usize = 131_072;
 
 /// Small scan-local cache of VirtualQueryEx results. Always validates exact
 /// range bounds and falls back to a fresh VirtualQueryEx on miss or read fault.
@@ -183,6 +188,36 @@ pub(super) fn scan(
         0,
         STADIUM_DECORATED_NAME,
     );
+    check_cancel(cancel)?;
+    let nation_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        NATION_MARKER_RVA,
+        0,
+        0,
+        NATION_DECORATED_NAME,
+    );
+    check_cancel(cancel)?;
+    let comp_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        COMP_MARKER_RVA,
+        0,
+        0,
+        COMP_DECORATED_NAME,
+    );
+    check_cancel(cancel)?;
+    let team_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        TEAM_MARKER_RVA,
+        0,
+        0,
+        TEAM_DECORATED_NAME,
+    );
 
     let limits = &profile.limits;
     let started = Instant::now();
@@ -191,6 +226,9 @@ pub(super) fn scan(
         players: Vec::new(),
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
+        nations: Vec::new(),
+        competitions: Vec::new(),
+        teams: Vec::new(),
         clubs: ClubIndex::default(),
         mode,
         attributes: if mode == ObservationMode::EditorPreview {
@@ -216,6 +254,12 @@ pub(super) fn scan(
     let mut staff_duplicates = BTreeSet::new();
     let mut stadium_records = BTreeMap::new();
     let mut stadium_duplicates = BTreeSet::new();
+    let mut nation_records = BTreeMap::new();
+    let mut nation_duplicates = BTreeSet::new();
+    let mut comp_records = BTreeMap::new();
+    let mut comp_duplicates = BTreeSet::new();
+    let mut team_records = BTreeMap::new();
+    let mut team_duplicates = BTreeSet::new();
     let mut region_cache = RegionCache::new();
     let mut buffer = vec![0; CHUNK];
     let mut cursor = 0x10000u64;
@@ -345,6 +389,97 @@ pub(super) fn scan(
                     }
                     continue;
                 }
+                if nation_marker == Some(value) {
+                    if nation_records.len() < MAX_NATION_RECORDS {
+                        check_cancel(cancel)?;
+                        if started.elapsed() >= duration {
+                            result.stop = ScanStop::TimeLimit;
+                            break 'regions;
+                        }
+                        let object = (cursor + index as u64 * 4) as u32;
+                        if let Some(nation) = players::nation_record(
+                            &mut |address, bytes| {
+                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                    return false;
+                                }
+                                region_cache.read(process, address as usize, bytes)
+                            },
+                            object,
+                            value,
+                        ) {
+                            let uid = nation.uid();
+                            if nation_duplicates.contains(&uid) {
+                                // Skip ambiguous duplicate nation UID.
+                            } else if nation_records.remove(&uid).is_some() {
+                                nation_duplicates.insert(uid);
+                            } else {
+                                nation_records.insert(uid, nation);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if comp_marker == Some(value) {
+                    if comp_records.len() < MAX_COMP_RECORDS {
+                        check_cancel(cancel)?;
+                        if started.elapsed() >= duration {
+                            result.stop = ScanStop::TimeLimit;
+                            break 'regions;
+                        }
+                        let object = (cursor + index as u64 * 4) as u32;
+                        if let Some(comp) = players::competition_record(
+                            &mut |address, bytes| {
+                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                    return false;
+                                }
+                                region_cache.read(process, address as usize, bytes)
+                            },
+                            object,
+                            value,
+                            nation_marker,
+                        ) {
+                            let uid = comp.uid();
+                            if comp_duplicates.contains(&uid) {
+                                // Skip ambiguous duplicate competition UID.
+                            } else if comp_records.remove(&uid).is_some() {
+                                comp_duplicates.insert(uid);
+                            } else {
+                                comp_records.insert(uid, comp);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if team_marker == Some(value) {
+                    if team_records.len() < MAX_TEAM_RECORDS {
+                        check_cancel(cancel)?;
+                        if started.elapsed() >= duration {
+                            result.stop = ScanStop::TimeLimit;
+                            break 'regions;
+                        }
+                        let object = (cursor + index as u64 * 4) as u32;
+                        if let Some(team) = players::team_record(
+                            &mut |address, bytes| {
+                                if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                    return false;
+                                }
+                                region_cache.read(process, address as usize, bytes)
+                            },
+                            object,
+                            value,
+                        ) {
+                            let uid = team.uid();
+                            if team_duplicates.contains(&uid) {
+                                // Skip ambiguous duplicate team UID.
+                            } else if team_records.remove(&uid).is_some() {
+                                team_duplicates.insert(uid);
+                            } else {
+                                team_records.insert(uid, team);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 let Some(i) = markers.iter().position(|marker| *marker == value) else {
                     continue;
                 };
@@ -415,6 +550,9 @@ pub(super) fn scan(
     let anchors = select_object_anchors(&all_anchors);
     result.standalone_staff = staff_records.into_values().collect();
     result.stadiums = stadium_records.into_values().collect();
+    result.nations = nation_records.into_values().collect();
+    result.competitions = comp_records.into_values().collect();
+    result.teams = team_records.into_values().collect();
     result.clubs = ClubIndex::build(&result.players);
     Ok((result, anchors))
 }

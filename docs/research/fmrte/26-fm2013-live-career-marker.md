@@ -269,7 +269,21 @@ memory scans):
   `markerRva = 34,368,020` (`0x020C6A14`). Career A returned **26,211** unique stadiums,
   all matching `uid@+20 == uid2@+28` and UTF-16 `name@*(+32)`. Capacity, seating, pitch
   and facilities remain explicitly unread until independently verified.
+- **Nation (`.?AVNATION@@`)**: `subobjectOffset = 0`, `ctorDisp = 0`,
+  `markerRva = 34,123,580` (`0x0208AF3C`). Career A returned **237** unique nations,
+  all matching `uid@+20 == uid2@+28` and UTF-16 `name@*(+32)`.
+- **Competition (`.?AVCOMP@@`)**: `subobjectOffset = 0`, `ctorDisp = 0`,
+  `markerRva = 33,348,804` (`0x01FCDCC4`). Career A returned **2,880** unique competitions
+  (`full_name@*(+88)` 2,872/2,880, `short_name@*(+96)` 2,867/2,880, `NATION*@+112` 2,696/2,880).
+- **Team (`.?AVTEAM@@`)**: `subobjectOffset = 0`, `ctorDisp = 0`,
+  `markerRva = 34,116,580` (`0x020893E4`). Career A returned **86,774** compact team records
+  (`uid@+20 == uid2@+28`, `club_uid@*(+32)+20`, 8 bytes/record).
+- **Load/Save Idle State Guard**: Both `.?AVLOAD_UTILITY@SIOS@@` (`*(GAME + 0x60)`) and
+  `.?AVSAVE_UTILITY@SIOS@@` (`*(GAME + 0x64)`) hold the 4CC tag `0x4E4F4E45` (`"NONE"`)
+  at `+0x30` when idle. `read_root_incarnation` now fails closed (`LiveError::NoStableCareer`)
+  if either utility reports a non-`"NONE"` state. Live operator-driven `A → A` / `B → B`
+  reload observation of this tag remains required to close P0.
 
 Career B independent XML parity for the new player fields, standalone Staff coaching/CA/PA,
-Stadium capacity/facilities, Competition/Team/Nation graphs, public season statistics
+Stadium capacity/facilities, Club/Team hierarchy enrichment, public season statistics
 and L5 native writes remain open.

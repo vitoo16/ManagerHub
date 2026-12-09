@@ -7,6 +7,7 @@ use managerhub_fm_live::{
 };
 use managerhub_save_session::live_stats::StatKind;
 
+mod graph;
 mod staff;
 
 const LIVE_PAGE_SIZE: usize = 25;
@@ -28,7 +29,10 @@ enum LiveObject {
     Player,
     Staff,
     Club,
+    Team,
     Stadium,
+    Nation,
+    Competition,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -59,11 +63,20 @@ pub(super) struct LiveControls {
     pub(super) club_search: Entity<InputState>,
     pub(super) staff_search: Entity<InputState>,
     pub(super) stadium_search: Entity<InputState>,
+    pub(super) nation_search: Entity<InputState>,
+    pub(super) comp_search: Entity<InputState>,
+    pub(super) team_search: Entity<InputState>,
     staff_offset: usize,
     staff_selected: Option<u32>,
     staff_tab: StaffTab,
     stadium_offset: usize,
     stadium_selected: Option<u32>,
+    nation_offset: usize,
+    nation_selected: Option<u32>,
+    comp_offset: usize,
+    comp_selected: Option<u32>,
+    team_offset: usize,
+    team_selected: Option<u32>,
     pub(super) stats: super::live_stats::StatsControls,
     object: LiveObject,
     club_offset: usize,
@@ -87,11 +100,22 @@ impl LiveControls {
                 .new(|cx| InputState::new(window, cx).placeholder("Staff / Nhân sự / UID")),
             stadium_search: cx
                 .new(|cx| InputState::new(window, cx).placeholder("Stadium / Sân vận động / UID")),
+            nation_search: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Nation / Quốc gia / UID")),
+            comp_search: cx
+                .new(|cx| InputState::new(window, cx).placeholder("Competition / Giải đấu / UID")),
+            team_search: cx.new(|cx| InputState::new(window, cx).placeholder("Team / Club / UID")),
             staff_offset: 0,
             staff_selected: None,
             staff_tab: StaffTab::Overview,
             stadium_offset: 0,
             stadium_selected: None,
+            nation_offset: 0,
+            nation_selected: None,
+            comp_offset: 0,
+            comp_selected: None,
+            team_offset: 0,
+            team_selected: None,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
             club_offset: 0,
@@ -134,11 +158,38 @@ impl LiveControls {
         self.stadium_selected = None;
     }
 
+    pub(super) fn reset_nation(&mut self) {
+        self.stats.cancel();
+        self.nation_offset = 0;
+        self.nation_selected = None;
+    }
+
+    pub(super) fn reset_comp(&mut self) {
+        self.stats.cancel();
+        self.comp_offset = 0;
+        self.comp_selected = None;
+    }
+
+    pub(super) fn reset_team(&mut self) {
+        self.stats.cancel();
+        self.team_offset = 0;
+        self.team_selected = None;
+    }
+
+    fn open_nation(&mut self, uid: u32) {
+        self.stats.cancel();
+        self.object = LiveObject::Nation;
+        self.nation_selected = Some(uid);
+    }
+
     fn reset(&mut self) {
         self.reset_player();
         self.reset_club();
         self.reset_staff();
         self.reset_stadium();
+        self.reset_nation();
+        self.reset_comp();
+        self.reset_team();
         self.object = LiveObject::Player;
     }
 
@@ -1568,9 +1619,12 @@ impl AppView {
                 .child(format!("PID {} · {} · {}", observation.pid(), observation.build(), observation.candidate_game_date()))
                 .child(if roster.mode() == ObservationMode::EditorPreview { self.t("Editor preview", "Xem trước Editor") } else { self.t("Public inspection", "Quan sát công khai") })
                 .child(format!(
-                    "{players} Player · {dual} PlayerStaff · {} Staff · {} Stadium",
+                    "{players} Player · {dual} PlayerStaff · {} Staff · {} Team · {} Stadium · {} Nation · {} Comp",
                     roster.staff_count(),
-                    roster.stadiums().len()
+                    roster.teams().len(),
+                    roster.stadiums().len(),
+                    roster.nations().len(),
+                    roster.competitions().len()
                 ))
                 .child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
@@ -1580,13 +1634,24 @@ impl AppView {
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                     "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
                     "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save.")))
-                .child(div().flex().gap_2()
-                    .children([LiveObject::Player, LiveObject::Staff, LiveObject::Club, LiveObject::Stadium].into_iter().enumerate().map(|(i, object)| {
+                .child(div().flex().flex_wrap().gap_2()
+                    .children([
+                        LiveObject::Player,
+                        LiveObject::Staff,
+                        LiveObject::Club,
+                        LiveObject::Team,
+                        LiveObject::Stadium,
+                        LiveObject::Nation,
+                        LiveObject::Competition,
+                    ].into_iter().enumerate().map(|(i, object)| {
                         let label = match object {
                             LiveObject::Player => self.t("Players", "Cầu thủ"),
                             LiveObject::Staff => self.t("Staff", "Nhân sự"),
                             LiveObject::Club => self.t("Linked Clubs", "CLB liên kết"),
+                            LiveObject::Team => self.t("Teams", "Đội bóng"),
                             LiveObject::Stadium => self.t("Stadiums", "Sân vận động"),
+                            LiveObject::Nation => self.t("Nations", "Quốc gia"),
+                            LiveObject::Competition => self.t("Competitions", "Giải đấu"),
                         };
                         let button = Button::new(("live-object", i)).small().label(label)
                             .disabled(self.busy)
@@ -1606,7 +1671,10 @@ impl AppView {
                     LiveObject::Player => self.live_roster(observation, cx).into_any_element(),
                     LiveObject::Staff => self.live_staff(observation, cx).into_any_element(),
                     LiveObject::Club => self.live_clubs(observation, cx).into_any_element(),
+                    LiveObject::Team => self.live_teams(observation, cx).into_any_element(),
                     LiveObject::Stadium => self.live_stadiums(observation, cx).into_any_element(),
+                    LiveObject::Nation => self.live_nations(observation, cx).into_any_element(),
+                    LiveObject::Competition => self.live_competitions(observation, cx).into_any_element(),
                 });
         }
         panel

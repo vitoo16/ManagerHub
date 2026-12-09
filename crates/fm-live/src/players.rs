@@ -318,10 +318,84 @@ pub struct StadiumPage<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedNation {
+    uid: u32,
+    name: String,
+}
+
+impl ObservedNation {
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+pub struct NationPage<'a> {
+    pub rows: Vec<&'a ObservedNation>,
+    pub total: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedCompetition {
+    uid: u32,
+    name: String,
+    short_name: Option<String>,
+    nation_uid: Option<u32>,
+}
+
+impl ObservedCompetition {
+    pub fn uid(&self) -> u32 {
+        self.uid
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn short_name(&self) -> Option<&str> {
+        self.short_name.as_deref()
+    }
+    pub fn nation_uid(&self) -> Option<u32> {
+        self.nation_uid
+    }
+}
+
+pub struct CompetitionPage<'a> {
+    pub rows: Vec<&'a ObservedCompetition>,
+    pub total: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservedTeam {
+    uid: u32,
+    club_uid: u32,
+}
+
+impl ObservedTeam {
+    pub fn uid(self) -> u32 {
+        self.uid
+    }
+    pub fn club_uid(self) -> u32 {
+        self.club_uid
+    }
+}
+
+pub struct TeamPage<'a> {
+    pub rows: Vec<&'a ObservedTeam>,
+    pub total: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterObservation {
     pub(crate) players: Vec<CandidatePlayer>,
     pub(crate) standalone_staff: Vec<ObservedStaff>,
     pub(crate) stadiums: Vec<ObservedStadium>,
+    pub(crate) nations: Vec<ObservedNation>,
+    pub(crate) competitions: Vec<ObservedCompetition>,
+    pub(crate) teams: Vec<ObservedTeam>,
     pub(crate) clubs: ClubIndex,
     pub(crate) mode: ObservationMode,
     pub(crate) attributes: Vec<AttributeDefinition>,
@@ -593,6 +667,145 @@ impl RosterObservation {
         })
     }
 
+    pub fn nations(&self) -> &[ObservedNation] {
+        &self.nations
+    }
+
+    pub fn nation(&self, uid: u32) -> Option<&ObservedNation> {
+        self.nations
+            .binary_search_by_key(&uid, ObservedNation::uid)
+            .ok()
+            .map(|i| &self.nations[i])
+    }
+
+    pub fn browse_nations(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Option<NationPage<'_>> {
+        if query.len() > 512 || limit == 0 || limit > 100 {
+            return None;
+        }
+        let query = query.trim().to_lowercase();
+        let uid = query.parse::<u32>().ok();
+        let matches = |nation: &&ObservedNation| {
+            query.is_empty()
+                || uid == Some(nation.uid())
+                || nation.name().to_lowercase().contains(&query)
+        };
+        let total = self.nations.iter().filter(matches).count();
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let rows = self
+            .nations
+            .iter()
+            .filter(matches)
+            .skip(offset)
+            .take(limit)
+            .collect();
+        Some(NationPage {
+            rows,
+            total,
+            offset,
+        })
+    }
+
+    pub fn competitions(&self) -> &[ObservedCompetition] {
+        &self.competitions
+    }
+
+    pub fn competition(&self, uid: u32) -> Option<&ObservedCompetition> {
+        self.competitions
+            .binary_search_by_key(&uid, ObservedCompetition::uid)
+            .ok()
+            .map(|i| &self.competitions[i])
+    }
+
+    pub fn browse_competitions(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Option<CompetitionPage<'_>> {
+        if query.len() > 512 || limit == 0 || limit > 100 {
+            return None;
+        }
+        let query = query.trim().to_lowercase();
+        let uid = query.parse::<u32>().ok();
+        let matches = |comp: &&ObservedCompetition| {
+            query.is_empty()
+                || uid == Some(comp.uid())
+                || comp.name().to_lowercase().contains(&query)
+                || comp
+                    .short_name()
+                    .is_some_and(|s| s.to_lowercase().contains(&query))
+        };
+        let total = self.competitions.iter().filter(matches).count();
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let rows = self
+            .competitions
+            .iter()
+            .filter(matches)
+            .skip(offset)
+            .take(limit)
+            .collect();
+        Some(CompetitionPage {
+            rows,
+            total,
+            offset,
+        })
+    }
+
+    pub fn teams(&self) -> &[ObservedTeam] {
+        &self.teams
+    }
+
+    pub fn team(&self, uid: u32) -> Option<&ObservedTeam> {
+        self.teams
+            .binary_search_by_key(&uid, |team| team.uid())
+            .ok()
+            .map(|i| &self.teams[i])
+    }
+
+    pub fn club_teams(&self, club_uid: u32) -> Vec<ObservedTeam> {
+        self.teams
+            .iter()
+            .copied()
+            .filter(|team| team.club_uid() == club_uid)
+            .collect()
+    }
+
+    pub fn browse_teams(&self, query: &str, offset: usize, limit: usize) -> Option<TeamPage<'_>> {
+        if query.len() > 512 || limit == 0 || limit > 100 {
+            return None;
+        }
+        let query = query.trim().to_lowercase();
+        let uid = query.parse::<u32>().ok();
+        let matches = |team: &&ObservedTeam| {
+            query.is_empty()
+                || uid == Some(team.uid())
+                || uid == Some(team.club_uid())
+                || self
+                    .clubs
+                    .club(team.club_uid())
+                    .is_some_and(|club| club.club().name().to_lowercase().contains(&query))
+        };
+        let total = self.teams.iter().filter(matches).count();
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let rows = self
+            .teams
+            .iter()
+            .filter(matches)
+            .skip(offset)
+            .take(limit)
+            .collect();
+        Some(TeamPage {
+            rows,
+            total,
+            offset,
+        })
+    }
+
     pub fn ratings(&self, uid: u32) -> Option<impl Iterator<Item = (&AttributeDefinition, u8)>> {
         if self.mode != ObservationMode::EditorPreview {
             return None;
@@ -677,6 +890,12 @@ mod decode {
     pub(crate) const STAFF_DECORATED_NAME: &str = ".?AVACTUAL_NON_PLAYER@@";
     pub(crate) const STADIUM_MARKER_RVA: u32 = 34_368_020;
     pub(crate) const STADIUM_DECORATED_NAME: &str = ".?AVSTADIUM@@";
+    pub(crate) const NATION_MARKER_RVA: u32 = 34_123_580;
+    pub(crate) const NATION_DECORATED_NAME: &str = ".?AVNATION@@";
+    pub(crate) const COMP_MARKER_RVA: u32 = 33_348_804;
+    pub(crate) const COMP_DECORATED_NAME: &str = ".?AVCOMP@@";
+    pub(crate) const TEAM_MARKER_RVA: u32 = 34_116_580;
+    pub(crate) const TEAM_DECORATED_NAME: &str = ".?AVTEAM@@";
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -1117,6 +1336,108 @@ mod decode {
             return None;
         }
         Some(ObservedStadium { uid, name })
+    }
+
+    pub(crate) fn nation_record(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        object: u32,
+        marker: u32,
+    ) -> Option<ObservedNation> {
+        let object = pointer(object)?;
+        if word(read, object)? != marker {
+            return None;
+        }
+        let uid = word(read, object.checked_add(20)?)?;
+        let uid2 = word(read, object.checked_add(28)?)?;
+        if uid == 0 || uid > i32::MAX as u32 || uid != uid2 {
+            return None;
+        }
+        let name_slot = object.checked_add(32)?;
+        let header = pointer(word(read, name_slot)?)?;
+        let name = header_name(read, header, 128)?;
+        if word(read, object)? != marker
+            || word(read, object.checked_add(20)?)? != uid
+            || word(read, object.checked_add(28)?)? != uid
+            || word(read, name_slot)? != header
+            || header_name(read, header, 128)? != name
+        {
+            return None;
+        }
+        Some(ObservedNation { uid, name })
+    }
+
+    pub(crate) fn competition_record(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        object: u32,
+        marker: u32,
+        nation_marker: Option<u32>,
+    ) -> Option<ObservedCompetition> {
+        let object = pointer(object)?;
+        if word(read, object)? != marker {
+            return None;
+        }
+        let uid = word(read, object.checked_add(20)?)?;
+        let uid2 = word(read, object.checked_add(28)?)?;
+        if uid == 0 || uid > i32::MAX as u32 || uid != uid2 {
+            return None;
+        }
+        let full_hdr = pointer(word(read, object.checked_add(88)?)?);
+        let short_hdr = pointer(word(read, object.checked_add(96)?)?);
+        let full_name = full_hdr.and_then(|hdr| header_name(read, hdr, 128));
+        let short_name = short_hdr.and_then(|hdr| header_name(read, hdr, 128));
+        let name = full_name.or_else(|| short_name.clone())?;
+        let nation_uid = nation_marker.and_then(|nm| {
+            let ptr = pointer(word(read, object.checked_add(112)?)?)?;
+            if word(read, ptr)? != nm {
+                return None;
+            }
+            let n_uid = word(read, ptr.checked_add(20)?)?;
+            (n_uid > 0 && n_uid <= i32::MAX as u32 && word(read, ptr.checked_add(28)?)? == n_uid)
+                .then_some(n_uid)
+        });
+        if word(read, object)? != marker
+            || word(read, object.checked_add(20)?)? != uid
+            || word(read, object.checked_add(28)?)? != uid
+        {
+            return None;
+        }
+        Some(ObservedCompetition {
+            uid,
+            name,
+            short_name,
+            nation_uid,
+        })
+    }
+
+    pub(crate) fn team_record(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        object: u32,
+        marker: u32,
+    ) -> Option<ObservedTeam> {
+        let object = pointer(object)?;
+        let mut header = [0u8; 36];
+        if !read(object, &mut header) {
+            return None;
+        }
+        let observed_marker = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
+        let uid = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
+        let uid2 = u32::from_le_bytes([header[28], header[29], header[30], header[31]]);
+        let club_ptr = pointer(u32::from_le_bytes([
+            header[32], header[33], header[34], header[35],
+        ]))?;
+        if observed_marker != marker || uid == 0 || uid > i32::MAX as u32 || uid != uid2 {
+            return None;
+        }
+        let club_uid = word(read, club_ptr.checked_add(20)?)?;
+        let mut repeat = [0u8; 36];
+        if club_uid == 0
+            || club_uid > i32::MAX as u32
+            || !read(object, &mut repeat)
+            || repeat != header
+        {
+            return None;
+        }
+        Some(ObservedTeam { uid, club_uid })
     }
 
     const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
@@ -1605,6 +1926,9 @@ mod decode {
                 clubs: ClubIndex::default(),
                 standalone_staff: Vec::new(),
                 stadiums: Vec::new(),
+                nations: Vec::new(),
+                competitions: Vec::new(),
+                teams: Vec::new(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,
@@ -1759,6 +2083,9 @@ mod decode {
                 clubs: index,
                 standalone_staff: Vec::new(),
                 stadiums: Vec::new(),
+                nations: Vec::new(),
+                competitions: Vec::new(),
+                teams: Vec::new(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,
@@ -1807,6 +2134,9 @@ mod decode {
                 clubs: ClubIndex::default(),
                 standalone_staff: Vec::new(),
                 stadiums: Vec::new(),
+                nations: Vec::new(),
+                competitions: Vec::new(),
+                teams: Vec::new(),
                 attributes: Vec::new(),
                 positions: Vec::new(),
                 attempted_bytes: 0,

@@ -406,6 +406,9 @@ fn read_image_word(process: &OwnedHandle, base: usize, rva: u32) -> Result<[u8; 
 const GAME_SINGLETON_RVA: u32 = 0x0248_8E98;
 const GAME_VTABLE_RVA: u32 = 0x01FD_7794;
 const GAME_LOAD_UTILITY_RVA: u32 = 0x0248_8EF8;
+const GAME_SAVE_UTILITY_RVA: u32 = 0x0248_8EFC;
+const UTILITY_STATE_TAG_OFFSET: u32 = 0x30;
+const UTILITY_STATE_NONE: u32 = 0x4E4F_4E45; // "NONE"
 const GAME_COMP_MANAGER_RVA: u32 = 0x0248_69A4;
 const DATABASE_PTR_RVA: u32 = 0x0269_0188;
 const DATABASE_SUMMARY_PTR_RVA: u32 = 0x0269_1E08;
@@ -433,9 +436,22 @@ fn read_root_incarnation(process: &OwnedHandle, base: usize) -> Result<RootIncar
         u32::from_le_bytes(read_image_word(process, base, GAME_COMP_MANAGER_RVA)?);
     let load_utility_ptr =
         u32::from_le_bytes(read_image_word(process, base, GAME_LOAD_UTILITY_RVA)?);
+    let save_utility_ptr =
+        u32::from_le_bytes(read_image_word(process, base, GAME_SAVE_UTILITY_RVA)?);
+    let mut read = |addr, bytes: &mut [u8]| read_remote(process, addr, bytes);
+    for util_ptr in [load_utility_ptr, save_utility_ptr] {
+        if let Some(ptr) = players::pointer(util_ptr) {
+            let state = ptr
+                .checked_add(UTILITY_STATE_TAG_OFFSET)
+                .and_then(|addr| players::word(&mut read, addr))
+                .ok_or(LiveError::NoStableCareer)?;
+            if state != UTILITY_STATE_NONE {
+                return Err(LiveError::NoStableCareer);
+            }
+        }
+    }
     let (database_names_begin, database_names_end) =
         if let Some(db) = players::pointer(database_ptr) {
-            let mut read = |addr, bytes: &mut [u8]| read_remote(process, addr, bytes);
             let begin = db
                 .checked_add(DATABASE_PERSON_NAMES_OFFSET)
                 .and_then(|addr| players::word(&mut read, addr))

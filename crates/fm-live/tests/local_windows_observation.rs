@@ -15,17 +15,26 @@ fn reads_the_running_fm2013_candidate() {
             assert!(!roster.players().is_empty(), "no player candidates read");
             assert!(roster.staff_count() > 0, "no staff candidates read");
             assert!(!roster.stadiums().is_empty(), "no stadium candidates read");
+            assert!(!roster.nations().is_empty(), "no nation candidates read");
+            assert!(
+                !roster.competitions().is_empty(),
+                "no competition candidates read"
+            );
+            assert!(!roster.teams().is_empty(), "no team candidates read");
             let hb_start = Instant::now();
             let check = check_observation(observation.ticket(), &AtomicBool::new(false));
             let hb_us = hb_start.elapsed().as_micros();
             assert_eq!(check, ObservationCheck::Matched);
             println!(
-                "build={} date={} players={} staff={} stadiums={} scan_stop={:?} heartbeat_us={}",
+                "build={} date={} players={} staff={} stadiums={} nations={} comps={} teams={} scan_stop={:?} heartbeat_us={}",
                 observation.build(),
                 observation.candidate_game_date(),
                 roster.players().len(),
                 roster.staff_count(),
                 roster.stadiums().len(),
+                roster.nations().len(),
+                roster.competitions().len(),
+                roster.teams().len(),
                 roster.stop(),
                 hb_us,
             );

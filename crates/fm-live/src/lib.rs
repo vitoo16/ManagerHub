@@ -26,10 +26,11 @@ mod transaction;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
-    ClubLink, ClubRelation, ContractObservation, EditorValues, HiddenAttributes, LinkedObject,
-    ObservedContract, ObservedStadium, ObservedStaff, PersonalityAttributes, PlayerPage,
-    PlayerVitals, PositionDefinition, RosterObservation, ScanStop, StadiumPage, StaffEditorValues,
-    StaffFacet, StaffKind, StaffPage,
+    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, HiddenAttributes,
+    LinkedObject, NationPage, ObservedCompetition, ObservedContract, ObservedNation,
+    ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes, PlayerPage, PlayerVitals,
+    PositionDefinition, RosterObservation, ScanStop, StadiumPage, StaffEditorValues, StaffFacet,
+    StaffKind, StaffPage, TeamPage,
 };
 
 #[cfg(any(windows, test))]

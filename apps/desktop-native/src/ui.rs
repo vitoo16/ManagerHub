@@ -275,6 +275,27 @@ impl AppView {
                     cx.notify();
                 }
             });
+        let live_nation_search_subscription =
+            cx.subscribe(&live.nation_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_nation();
+                    cx.notify();
+                }
+            });
+        let live_comp_search_subscription =
+            cx.subscribe(&live.comp_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_comp();
+                    cx.notify();
+                }
+            });
+        let live_team_search_subscription =
+            cx.subscribe(&live.team_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_team();
+                    cx.notify();
+                }
+            });
         let live_stats_search_subscription = cx.subscribe(&live.stats.search, |_, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -366,6 +387,9 @@ impl AppView {
                 live_club_search_subscription,
                 live_staff_search_subscription,
                 live_stadium_search_subscription,
+                live_nation_search_subscription,
+                live_comp_search_subscription,
+                live_team_search_subscription,
                 live_stats_search_subscription,
             ],
         }
