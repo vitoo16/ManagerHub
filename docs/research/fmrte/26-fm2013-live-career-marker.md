@@ -284,6 +284,23 @@ memory scans):
   if either utility reports a non-`"NONE"` state. Live operator-driven `A → A` / `B → B`
   reload observation of this tag remains required to close P0.
 
+### Release benchmark on expanded 7-family object graph (`4aec7c9`)
+
+Measured on the Windows direct GPUI release executable built from `4aec7c9`
+(`cargo build --release --locked -j 6 -p managerhub-desktop-native`) and the
+release `managerhub-fm-live` test harness against live Career A (`2012-07-17`):
+
+| Measurement | Result (`4aec7c9`) |
+| --- | --- |
+| Startup to native window handle | 547 ms |
+| Cold 8 s peak private memory | 81.96 MiB (ADR peak gate: 350 MiB) |
+| No-FM idle 6 s private / working set / CPU | 75.12 MiB / 73.07 MiB / 2.08% of one logical core (ADR stable gate: 200 MiB) |
+| Release `fm-live` Public full 7-family capture (121,841 objects) | ~1.75 s (`4,058` Players, `1,690` Staff, `26,210` Stadiums, `237` Nations, `2,872` Comps, `86,774` Teams) |
+| Release `fm-live` EditorPreview full 7-family capture | 1,860 ms (all 4,058 with CA/PA, 5 hidden, 8 personality, vitals) |
+| Release O(1) heartbeat (`check_observation` with roots + 16 anchors) | 553–773 µs |
+
 Career B independent XML parity for the new player fields, standalone Staff coaching/CA/PA,
 Stadium capacity/facilities, Club/Team hierarchy enrichment, public season statistics
-and L5 native writes remain open.
+(requires a mid/end-of-season career, not preseason `2012-07-17`), attached-idle UI CPU
+profiling after live Load Game, live `A → A` / `B → B` reload retests, and L5 native writes
+remain open. PR #194 stays Draft; no production gate is promoted.
