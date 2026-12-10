@@ -68,8 +68,8 @@ pub enum ClubRelation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedObject {
-    uid: u32,
-    name: String,
+    pub(crate) uid: u32,
+    pub(crate) name: String,
 }
 
 impl LinkedObject {

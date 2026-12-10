@@ -32,8 +32,22 @@ impl ObservedClub {
         self.first_contract_links
     }
 
-    pub(crate) fn player_uids(&self) -> &[u32] {
+    pub fn player_uids(&self) -> &[u32] {
         &self.player_uids
+    }
+
+    #[cfg(feature = "test-fixtures")]
+    pub fn synthetic_for_tests(uid: u32, name: &str, player_uids: Vec<u32>) -> Self {
+        let len = player_uids.len();
+        Self {
+            club: LinkedObject {
+                uid,
+                name: name.to_owned(),
+            },
+            player_uids,
+            direct_team_links: len,
+            first_contract_links: 0,
+        }
     }
 }
 

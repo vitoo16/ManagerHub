@@ -8,6 +8,7 @@ use managerhub_fm_live::{
 use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
+mod club_modules;
 mod graph;
 mod staff;
 
@@ -45,6 +46,7 @@ enum ClubTab {
     #[default]
     Overview,
     LinkedPlayers,
+    Squad,
     Season,
     Contracts,
     Finance,
@@ -87,6 +89,7 @@ pub(super) struct LiveControls {
     club_offset: usize,
     club_selected: Option<u32>,
     club_tab: ClubTab,
+    club_formation: managerhub_domain::squad::Formation,
     club_players_offset: usize,
     offset: usize,
     selected: Option<u32>,
@@ -127,6 +130,7 @@ impl LiveControls {
             club_offset: 0,
             club_selected: None,
             club_tab: ClubTab::Overview,
+            club_formation: managerhub_domain::squad::Formation::FourThreeThree,
             club_players_offset: 0,
             offset: 0,
             selected: None,
@@ -1250,6 +1254,7 @@ impl AppView {
         match tab {
             ClubTab::Overview => self.t("Overview", "Tổng quan"),
             ClubTab::LinkedPlayers => self.t("Linked Players", "Cầu thủ liên kết"),
+            ClubTab::Squad => self.t("Squad & Set Pieces", "Đội hình & Cố định"),
             ClubTab::Season => self.t("Season Stats", "Thống kê mùa"),
             ClubTab::Contracts => self.t("Transfers & contracts", "Chuyển nhượng & HĐ"),
             ClubTab::Finance => self.t("Finance", "Tài chính"),
@@ -1339,17 +1344,37 @@ impl AppView {
                 }
                 panel.into_any_element()
             }
-            ClubTab::Season => self.live_season_stats(StatKind::Club, cx).into_any_element(),
-            ClubTab::Contracts => unavailable(&[
-                self.t("Player and staff employment", "Hợp đồng cầu thủ và nhân sự"),
-                self.t("Transfers / loans", "Chuyển nhượng / cho mượn"), self.t("Fees / wage commitments", "Phí / cam kết lương"),
-                self.t("Clauses / expiry", "Điều khoản / hết hạn"),
-            ], cx),
-            ClubTab::Finance => unavailable(&[
-                self.t("Balance", "Số dư"), self.t("Transfer budget", "Ngân sách chuyển nhượng"),
-                self.t("Wage budget", "Ngân sách lương"), self.t("Income / expenditure", "Thu / chi"),
-                self.t("Debt / sponsorship", "Nợ / tài trợ"),
-            ], cx),
+            ClubTab::Squad => self.live_club_squad_tab(observation, club, cx).into_any_element(),
+            ClubTab::Season => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.live_club_season_summary(roster, club, cx))
+                .child(self.live_season_stats(StatKind::Club, cx))
+                .into_any_element(),
+            ClubTab::Contracts => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.live_club_contracts_and_finance(observation, club, false, cx))
+                .child(unavailable(&[
+                    self.t("Transfers / loans", "Chuyển nhượng / cho mượn"),
+                    self.t("Clauses / bonuses", "Điều khoản / thưởng"),
+                ], cx))
+                .into_any_element(),
+            ClubTab::Finance => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.live_club_contracts_and_finance(observation, club, true, cx))
+                .child(unavailable(&[
+                    self.t("Balance", "Số dư"),
+                    self.t("Transfer budget", "Ngân sách chuyển nhượng"),
+                    self.t("Wage budget", "Ngân sách lương"),
+                    self.t("Income / expenditure", "Thu / chi"),
+                    self.t("Debt / sponsorship", "Nợ / tài trợ"),
+                ], cx))
+                .into_any_element(),
             ClubTab::Facilities => unavailable(&[
                 self.t("Stadium / capacity", "Sân vận động / sức chứa"),
                 self.t("Training facilities", "Cơ sở tập luyện"), self.t("Youth facilities", "Cơ sở đào tạo trẻ"),
@@ -1383,6 +1408,7 @@ impl AppView {
                     [
                         ClubTab::Overview,
                         ClubTab::LinkedPlayers,
+                        ClubTab::Squad,
                         ClubTab::Season,
                         ClubTab::Contracts,
                         ClubTab::Finance,
