@@ -387,3 +387,17 @@ remain open. PR #194 stays Draft; no production gate is promoted.
      `244` GKs with nonzero clean sheets (`0` non-GK clean sheets, `0` penalty invariant
      violations), full 7-family + EditorPreview + Season Stats + Contract Wage (`3,768`
      players, `K+16` native GBP/week) scan in `1,690 ms`, heartbeat `444–696 µs`.
+3. **Live `A → A`, `A → B` Reload Evidence & Career B Independent Parity (2026-12-10, PID `29496`)**:
+   - **`A → A` same-career reload** (`FM2013 audit A.fm`, `2012-11-14` → `2012-11-14`):
+     - `COMP_MANAGER`: `0x3B0E32F8` → `0x34133008` (detected by `RootIncarnation`)
+     - `careerMarker.mirror`: `0xB089722D` → `0x5796FA9C` (detected by `CareerMarker` pair)
+     - `SAVE_UTILITY + 0x30`: `'SAVE'` → `'NONE'`
+     - Post-reload re-acquisition succeeded in `1,675 ms` (`4,064` players, `4,064/4,064` season stats).
+   - **`A → B` career switch** (`FM2013 audit A.fm` → `FM2013 lifecycle audit B.fm`, `2012-07-17`):
+     - `COMP_MANAGER`: `0x34133008` → `0x5A47D010`
+     - `careerMarker`: `(0x0062098D, 0x5796FA9C)` → `(0x004A60BF, 0x004A60BF)`
+     - Career B acquisition: `5,087` players, `2,508` staff, `25,523` stadiums, `237` nations, `2,812` comps, `81,064` teams, `7,571` unique persons (`1,664 ms`, heartbeat `418–492 µs`).
+   - **Independent Career B Expanded Field Parity** (`compares_expanded_editor_preview_fields_against_fmrte_pxml_dir` against `fmrte-b`):
+     - **`5,087 / 5,087` unique UIDs matched**
+     - **`111,914 / 111,914` field comparisons matched, `0` mismatches** (CA, PA, 5 Hidden, 8 Personality, Height/Weight, 3 Reputations, Int/U21 Caps & Goals).
+   - Note: Observed `A → A` and `A → B` detections prove `RootIncarnation` + `CareerMarker` catch those sampled reloads; native writes remain **BLOCKED** pending full L5 certification.
