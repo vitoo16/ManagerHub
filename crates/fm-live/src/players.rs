@@ -8,12 +8,55 @@ pub enum CandidateKind {
     PlayerStaff,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SeasonStatLine {
+    pub starts: u16,
+    pub subs: u16,
+    pub goals: u16,
+    pub assists: u16,
+    pub goals_conceded: u16,
+    pub clean_sheets: u16,
+    pub penalties_taken: u16,
+    pub penalties_scored: u16,
+    pub yellow_cards: u16,
+    pub red_cards: u16,
+    pub player_of_match: u16,
+    pub minutes: u16,
+    pub rating_sum_x10: u16,
+    pub rated_appearances: u16,
+}
+
+impl SeasonStatLine {
+    pub fn appearances(self) -> u16 {
+        self.starts.saturating_add(self.subs)
+    }
+
+    pub fn average_rating(self) -> Option<f64> {
+        (self.rated_appearances > 0 && self.rating_sum_x10 > 0)
+            .then(|| f64::from(self.rating_sum_x10) / (f64::from(self.rated_appearances) * 10.0))
+    }
+}
+
+/// Public current-season statistics from native `PLAYER_STATS_INFO` (not career totals).
+/// Distinct from `None` (unavailable/unreadable): `Some(all None scopes)` indicates
+/// a verified stats container with zero recorded matches in the current season.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PlayerSeasonStats {
+    pub competitive: Option<SeasonStatLine>,
+    pub league: Option<SeasonStatLine>,
+    pub cup: Option<SeasonStatLine>,
+    pub continental: Option<SeasonStatLine>,
+    pub international: Option<SeasonStatLine>,
+    pub friendlies: Option<SeasonStatLine>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidatePlayer {
     uid: u32,
     name: String,
     kind: CandidateKind,
     club: Option<ClubLink>,
+    season_stats: Option<PlayerSeasonStats>,
     editor: Option<EditorValues>,
 }
 
@@ -116,6 +159,7 @@ pub struct ObservedContract {
     club: Option<LinkedObject>,
     start_date: Option<NaiveDate>,
     expiry_date: Option<NaiveDate>,
+    weekly_wage_gbp: Option<i32>,
 }
 
 impl ObservedContract {
@@ -127,6 +171,10 @@ impl ObservedContract {
     }
     pub fn expiry_date(&self) -> Option<NaiveDate> {
         self.expiry_date
+    }
+    /// Native integer weekly wage in FM2013's internal GBP/week unit (`K+16`).
+    pub fn weekly_wage_gbp(&self) -> Option<i32> {
+        self.weekly_wage_gbp
     }
 }
 
@@ -250,6 +298,10 @@ impl CandidatePlayer {
 
     pub fn club(&self) -> Option<&ClubLink> {
         self.club.as_ref()
+    }
+
+    pub fn season_stats(&self) -> Option<&PlayerSeasonStats> {
+        self.season_stats.as_ref()
     }
 
     pub fn editor_values(&self) -> Option<&EditorValues> {
@@ -1090,6 +1142,7 @@ impl RosterObservation {
                     name: f.name,
                     kind: f.kind,
                     club: None,
+                    season_stats: None,
                     editor,
                 }
             })
@@ -1147,6 +1200,8 @@ mod decode {
     pub(crate) const COMP_DECORATED_NAME: &str = ".?AVCOMP@@";
     pub(crate) const TEAM_MARKER_RVA: u32 = 34_116_580;
     pub(crate) const TEAM_DECORATED_NAME: &str = ".?AVTEAM@@";
+    const PLAYER_STATS_INFO_VTABLE_RVA: u32 = 0x01FC_DBB8;
+    const PLAYER_STATS_VTABLE_RVA: u32 = 0x01FC_DBA0;
 
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -1440,6 +1495,7 @@ mod decode {
     struct ContractFields {
         person: u32,
         team: u32,
+        weekly_wage_gbp: Option<i32>,
         start: Option<[u8; 4]>,
         expiry: Option<[u8; 4]>,
     }
@@ -1450,6 +1506,8 @@ mod decode {
     ) -> Option<ContractFields> {
         let person = word(read, address.checked_add(4)?)?;
         let team = word(read, address.checked_add(8)?)?;
+        let raw_wage = word(read, address.checked_add(16)?).map(|w| w as i32);
+        let weekly_wage_gbp = raw_wage.filter(|w| (0..=5_000_000).contains(w));
         let mut date = |offset| {
             let mut bytes = [0; 4];
             read(address.checked_add(offset)?, &mut bytes).then_some(bytes)
@@ -1457,6 +1515,7 @@ mod decode {
         Some(ContractFields {
             person,
             team,
+            weekly_wage_gbp,
             start: date(32),
             expiry: date(40),
         })
@@ -1487,6 +1546,7 @@ mod decode {
                 expiry_date: before
                     .expiry
                     .and_then(|bytes| crate::decode_date(bytes).ok()),
+                weekly_wage_gbp: before.weekly_wage_gbp,
             });
         }
         if vector != contract_vector_at(read, slot)? {
@@ -1844,6 +1904,87 @@ mod decode {
         (word(read, slot)? == object).then_some(value)
     }
 
+    fn decode_season_stat_line(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        ptr: u32,
+        stats_vtable: u32,
+    ) -> Option<SeasonStatLine> {
+        let ptr = pointer(ptr)?;
+        let mut first = [0u8; 0x68];
+        let mut second = [0u8; 0x68];
+        if !read(ptr, &mut first) || !read(ptr, &mut second) || first != second {
+            return None;
+        }
+        let vt = u32::from_le_bytes(first[0..4].try_into().ok()?);
+        if vt != stats_vtable {
+            return None;
+        }
+        let u16_at = |off: usize| u16::from_le_bytes([first[off], first[off + 1]]);
+        let penalties_taken = u16_at(0x14);
+        let penalties_scored = u16_at(0x16);
+        if penalties_scored > penalties_taken {
+            return None;
+        }
+        Some(SeasonStatLine {
+            starts: u16_at(0x0C),
+            subs: u16_at(0x0E),
+            goals: u16_at(0x10),
+            goals_conceded: u16_at(0x12),
+            penalties_taken,
+            penalties_scored,
+            assists: u16_at(0x18),
+            yellow_cards: u16_at(0x22),
+            red_cards: u16_at(0x24),
+            player_of_match: u16_at(0x26),
+            minutes: u16_at(0x3E),
+            rating_sum_x10: u16_at(0x40),
+            clean_sheets: u16_at(0x42),
+            rated_appearances: u16_at(0x54),
+        })
+    }
+
+    fn decode_season_stats(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        base: u32,
+        marker: u32,
+        kind: CandidateKind,
+    ) -> Option<PlayerSeasonStats> {
+        let marker_rva = match kind {
+            CandidateKind::Player => PLAYER_MARKER_RVA,
+            CandidateKind::PlayerStaff => DUAL_MARKER_RVA,
+        };
+        let image_base = marker.checked_sub(marker_rva)?;
+        let info_vt = image_base.checked_add(PLAYER_STATS_INFO_VTABLE_RVA)?;
+        let stats_vt = image_base.checked_add(PLAYER_STATS_VTABLE_RVA)?;
+        let info_slot = base.checked_add(252)?;
+        let info_ptr = pointer(word(read, info_slot)?)?;
+        let mut first = [0u8; 0x4C];
+        let mut second = [0u8; 0x4C];
+        if !read(info_ptr, &mut first) || !read(info_ptr, &mut second) || first != second {
+            return None;
+        }
+        let vt = u32::from_le_bytes(first[0..4].try_into().ok()?);
+        if vt != info_vt {
+            return None;
+        }
+        let scope = |read: &mut dyn FnMut(u32, &mut [u8]) -> bool, off: usize| {
+            let ptr = u32::from_le_bytes(first[off..off + 4].try_into().ok()?);
+            if ptr == 0 {
+                return None;
+            }
+            decode_season_stat_line(&mut |a, b| read(a, b), ptr, stats_vt)
+        };
+        let stats = PlayerSeasonStats {
+            friendlies: scope(read, 0x2C),
+            league: scope(read, 0x30),
+            cup: scope(read, 0x34),
+            continental: scope(read, 0x38),
+            international: scope(read, 0x3C),
+            competitive: scope(read, 0x40),
+        };
+        (word(read, info_slot)? == info_ptr).then_some(stats)
+    }
+
     /// Identity and field stability checks precede projection. In public mode
     /// restricted exact ratings, biography and nation never enter the output.
     #[cfg(test)]
@@ -1887,6 +2028,7 @@ mod decode {
             return None;
         }
         let club = club_link(read, base, person, kind);
+        let season_stats = decode_season_stats(read, base, marker, kind);
         let editor = if mode == ObservationMode::EditorPreview {
             let mut ratings = [0; 49];
             let mut positions = [0; 15];
@@ -1961,6 +2103,7 @@ mod decode {
                 name: format!("{} {}", before.first, before.last),
                 kind,
                 club,
+                season_stats,
                 editor,
             },
             anchor,
@@ -2171,6 +2314,7 @@ mod decode {
                         name: format!("Cầu thủ {uid}"),
                         kind: CandidateKind::Player,
                         club: None,
+                        season_stats: None,
                         editor: None,
                     })
                     .collect(),
@@ -2299,6 +2443,7 @@ mod decode {
                     },
                     relation,
                 }),
+                season_stats: None,
                 editor: None,
             })
             .collect::<Vec<_>>();
@@ -2381,6 +2526,7 @@ mod decode {
                             CandidateKind::PlayerStaff
                         },
                         club: None,
+                        season_stats: None,
                         editor: Some(editor.clone()),
                     })
                     .collect(),
@@ -2710,6 +2856,7 @@ mod decode {
                 name: format!("P{uid}"),
                 kind,
                 club: None,
+                season_stats: None,
                 editor: None,
             };
             insert_player_with_dedup(
@@ -2807,6 +2954,7 @@ mod decode {
                         name: "Nguyễn Công Phượng".into(),
                         kind: CandidateKind::Player,
                         club: None,
+                        season_stats: None,
                         editor: None,
                     },
                     CandidatePlayer {
@@ -2814,6 +2962,7 @@ mod decode {
                         name: "Łukasz Piszczek".into(),
                         kind: CandidateKind::PlayerStaff,
                         club: None,
+                        season_stats: None,
                         editor: None,
                     },
                 ],

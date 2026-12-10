@@ -364,3 +364,26 @@ remain open. PR #194 stays Draft; no production gate is promoted.
   Independent wage, currency, period, role, and clause verification therefore requires a
   running FM2013 session with live FM2013/FMRTE contract views; no unverified wage offsets
   have been admitted.
+
+## Mid-Season Career A Live Findings (2026-12-10, Game Date `2012-11-14`)
+
+1. **Two P0 post-save/progression false-positive rejections discovered and fixed**:
+   - After saving in-game, `SAVE_UTILITY + 0x30` retains `0x5341_5645` (`"SAVE"`) while idle
+     (`+0x34 == 0`), rather than resetting to `"NONE"`. `validate_root_incarnation` now accepts
+     `UTILITY_STATE_NONE` or `UTILITY_STATE_SAVE` on `SAVE_UTILITY` while still requiring
+     `UTILITY_STATE_NONE` on `LOAD_UTILITY` and rejecting active/unknown states.
+   - After advancing and saving in-game, `careerMarker.active` (`0x0062_098D`) and
+     `careerMarker.mirror` (`0xB089_722D`) diverge while both remain nonzero and stable across
+     repeated reads. `stable_career_marker` now binds the stable nonzero pair
+     `(active, mirror)` rather than requiring `active == mirror`.
+2. **Public Season Statistics (`PLAYER_STATS_INFO` / `PLAYER_STATS`)**:
+   - Verified on live FM2013 `13.3.3f359652` (`2012-11-14`): `base + 252` points to
+     `.?AVPLAYER_STATS_INFO@@` (vtable RVA `0x01FC_DBB8`), with 6 `.?AVPLAYER_STATS@@`
+     (vtable RVA `0x01FC_DBA0`) scope pointers: `+0x2C` Friendlies, `+0x30` League, `+0x34`
+     Domestic Cup, `+0x38` Continental, `+0x3C` International (current season), `+0x40`
+     Competitive Club Total.
+   - Across `4,058/4,058` players (`local_windows_observation --release -- --ignored`):
+     `2,977` with competitive apps, `1,426` with nonzero goals, `1,580` with nonzero assists,
+     `244` GKs with nonzero clean sheets (`0` non-GK clean sheets, `0` penalty invariant
+     violations), full 7-family + EditorPreview + Season Stats + Contract Wage (`3,768`
+     players, `K+16` native GBP/week) scan in `1,690 ms`, heartbeat `444–696 µs`.

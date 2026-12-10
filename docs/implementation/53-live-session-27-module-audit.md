@@ -8,7 +8,7 @@ disabled; offline and historical sources remain explicitly distinct.
 | ID | Module | Current Rust/GPUI source | Live data available now | Missing live fields / blockers | Realism restrictions | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | MH-01 | Live Game Manager & Reader | `crates/fm-live`, `ui/live.rs` | Single-pass 7-family read-only capture, hardened `RootIncarnation` + 16 sentinel anchors, O(1) heartbeat, cancel/refresh/clear | Operator live `A → A` / `B → B` reload & mid-load transition verification | Public mode excludes all EditorPreview fields | **PARTIAL / BLOCKED (P0 reload)** |
-| MH-02 | Object Database & Advanced Explorer | `ui/live.rs`, `ui/live/staff.rs`, `ui/live/graph.rs`, `ui/live_stats.rs` | Players (4,058), Staff (1,690), Linked Clubs, Teams (86,774), Stadiums (26,210), Nations (237), Comps (2,872), per-family `GraphDiagnostics`, custom stat column layouts | Public season stats (needs mid-season save), Staff coaching/CA/PA, Stadium capacity/facilities, Career B reference parity | Exact ratings/CA/PA/hidden/personality/bio/contracts gated to `EditorPreview` | **PARTIAL** |
+| MH-02 | Object Database & Advanced Explorer | `ui/live.rs`, `ui/live/staff.rs`, `ui/live/graph.rs`, `ui/live_stats.rs` | Players (4,058), **Public Season Statistics** (`4,058/4,058` containers: `2,977` with competitive apps, `1,426` goals>0, `1,580` assists>0, `244` clean sheets>0 across 6 scopes), Staff (1,690), Linked Clubs, Teams (86,774), Stadiums (26,210), Nations (237), Comps (2,872), per-family `GraphDiagnostics`, custom stat column layouts | Staff coaching/CA/PA, Stadium capacity/facilities, Career B reference parity | Exact ratings/CA/PA/hidden/personality/bio/contracts gated to `EditorPreview`; Season Statistics are Public | **PARTIAL** |
 | MH-03 | Advanced Live Editor | `crates/fm-live/src/transaction.rs` (synthetic test only), offline `draft_ui.rs` | Read-only `EditorPreview` values only | L5 certified field codec, live game-state proof, independent readback, undo/compensation | Live write disabled in both modes | **BLOCKED (L5)** |
 | MH-04 | Development History | `ui/historical_library.rs`, `crates/save-session/src/historical_library.rs` | Offline/historical snapshot timeline | Multi-capture live snapshot persistence & chronology binding | No hidden leak in Realism | **NOT CONNECTED (offline only)** |
 | MH-05 | Data Integrity & Compatibility | `crates/fm-live/src/lib.rs`, `platform.rs`, `roster.rs` | Exact SHA-256 + image size + RTTI vtables + `GraphDiagnostics` + `RootIncarnation` | Live reload-generation proof | Mode isolation enforced at decoder & UI | **PARTIAL** |
@@ -19,7 +19,7 @@ disabled; offline and historical sources remain explicitly distinct.
 | MH-10 | Set Piece Intelligence | `crates/domain/src/set_piece.rs`, `ui/squad/` | Offline/imported set-piece planner | Live squad subset + height/jumping/heading/corners/freekicks binding | Public mode hides exact ratings | **NOT CONNECTED (offline/imported)** |
 | MH-11 | Squad Planner 2.0 | `ui/squad.rs`, `crates/domain/src/squad.rs` | Offline/imported squad planner | Live club/team membership verification (first team vs reserve/U18) | No hidden/PA in Realism | **NOT CONNECTED (offline/imported)** |
 | MH-12 | Recruitment & Scouting Hub | `ui/scout.rs`, `ui/live/analysis.rs` | Live `EditorPreview` pinned side-by-side player comparison (CA/PA, Advisory RCA, attribute deltas), cleared on invalidation | Live shortlist persistence, wage/value/availability fields | Comparison gated to `EditorPreview`; no CA/PA/hidden in Realism | **PARTIAL (live comparison wired)** |
-| MH-13 | Transfer & Contract Planner | `ui/club_planning.rs`, `crates/domain/src/club_planning.rs` | Live contract start/expiry dates (`EditorPreview`) | Verified wage, currency, contract type, clauses, loan fees | Contracts gated to `EditorPreview` | **BLOCKED (contract fields)** |
+| MH-13 | Transfer & Contract Planner | `ui/club_planning.rs`, `crates/domain/src/club_planning.rs` | Live contract start/expiry dates and native GBP/week wage (`K+16`, `3,768/4,058` contracted players, `EditorPreview`) | Currency conversion, contract type, squad status, clauses, loan fees | Contracts gated to `EditorPreview` | **PARTIAL (dates + native GBP wage)** |
 | MH-14 | Youth Development Centre | `ui/development.rs`, `ui/live/analysis.rs` | Live `EditorPreview` CA/PA, Remaining Potential, Advisory RCA, full position/role/duty/target/lock/budget simulator (`development::{evaluate, allocate}`) with retraining hypotheses & feasibility warnings | Live minutes/training load & youth cohort pipeline | PA/hidden withheld in Realism | **PARTIAL (live simulator wired)** |
 | MH-15 | Training & Performance Centre | `crates/domain/src/training.rs`, `ui/matchday.rs` | Offline/imported training review | Live condition, match sharpness, injury/availability | No hidden injury proneness in Realism | **NOT CONNECTED (missing live fields)** |
 | MH-16 | Opposition Intelligence | `crates/domain/src/opposition.rs`, `ui/matchday.rs` | Offline/imported opposition trials | Live opponent club/team tactical & season stats | Observed public data only | **NOT CONNECTED (offline/imported)** |
@@ -35,12 +35,11 @@ disabled; offline and historical sources remain explicitly distinct.
 | MH-26 | Management Dashboard & Reports | `ui/reports.rs`, `ui/live/analysis.rs` | Live source-bound Snapshot & Graph Coverage Dashboard (`LiveObject::Dashboard`: PID/build/date/mode, all 7 family diagnostics, `unique_persons`, relationship integrity) | Live season review & financial dashboard | Source & mode provenance required | **PARTIAL (live coverage dashboard wired)** |
 | MH-27 | Integrations, Plugins & Personalization | `ui/appearance_backup.rs`, `ui/live_stats.rs`, `preferences.rs` | Live per-type stats column layouts persisted, VI/EN & Dark/Light preferences | Edition plugin registry beyond FM2013 `13.3.3f359652` | Local-first privacy preserved | **PARTIAL** |
 
-## Preseason Data Blocker (Section C)
+## Mid-Season Career A Evidence (2026-12-10, Game Date `2012-11-14`)
 
-Local fixture inventory (`C:\Users\viett\ManagerHubWindowsAuditFiles` and
-`C:\Users\viett\ManagerHub-QA-Local-029a9499`) contains only the two preseason `2012-07-17`
-audit saves (`FM2013 audit A.fm`, `FM2013 lifecycle audit B.fm`, and their QA copies).
-No mid-season or end-of-season FM2013 career exists in the local corpus. Public season
-statistics (Goals, Assists, Appearances, Minutes, Ratings, Cards, Clean Sheets) remain
-**BLOCKED** until a disposable mid-season/end-of-season FM2013 career and independent
-reference are supplied.
+The preseason data blocker for Public Season Statistics is **RESOLVED** using the mid-season
+`FM2013 audit A.fm` save (`2012-11-14`) running live in FM2013 `13.3.3f359652`. Native
+`PLAYER_STATS_INFO` (`base+252`, vtable RVA `0x01FC_DBB8`) and 6 `PLAYER_STATS` scopes
+(`vtable RVA 0x01FC_DBA0`) decode cleanly for `4,058/4,058` players in both `Public` and
+`EditorPreview` modes with zero penalty invariant violations and zero non-GK clean sheets.
+Independent FM2013 UI spot-checks and Career B parity remain open.

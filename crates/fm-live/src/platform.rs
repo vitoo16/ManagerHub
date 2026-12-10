@@ -427,15 +427,17 @@ fn read_career_marker(
     process: &OwnedHandle,
     base: usize,
     profile: &Profile,
-) -> Result<NonZeroU32, LiveError> {
+) -> Result<(NonZeroU32, NonZeroU32), LiveError> {
     let marker = &profile.career_marker;
     let active = read_image_word(process, base, marker.active_rva)?;
     let mirror = read_image_word(process, base, marker.mirror_rva)?;
-    let repeat = read_image_word(process, base, marker.active_rva)?;
+    let repeat_active = read_image_word(process, base, marker.active_rva)?;
+    let repeat_mirror = read_image_word(process, base, marker.mirror_rva)?;
     stable_career_marker(
         u32::from_le_bytes(active),
         u32::from_le_bytes(mirror),
-        u32::from_le_bytes(repeat),
+        u32::from_le_bytes(repeat_active),
+        u32::from_le_bytes(repeat_mirror),
     )
 }
 
@@ -591,7 +593,7 @@ mod tests {
             observed_at: Instant::now(),
             image_path: PathBuf::from("synthetic"),
             image_base: 0x10000,
-            career_marker: NonZeroU32::MIN,
+            career_marker: (NonZeroU32::MIN, NonZeroU32::MIN),
             incarnation: IncarnationSnapshot::default(),
         };
         let cancel = AtomicBool::new(false);

@@ -544,6 +544,15 @@ impl AppView {
                                 cx,
                             ))
                             .child(property(
+                                self.t("Weekly wage (native GBP)", "Lương tuần (GBP gốc)")
+                                    .into(),
+                                contract
+                                    .weekly_wage_gbp()
+                                    .map(|w| format!("£{w} / wk"))
+                                    .unwrap_or_else(|| self.missing_live().into()),
+                                cx,
+                            ))
+                            .child(property(
                                 self.t("Start date (candidate)", "Ngày bắt đầu (tạm thời)")
                                     .into(),
                                 contract
@@ -564,6 +573,89 @@ impl AppView {
                     );
                 }
             }
+        }
+        panel
+    }
+
+    fn live_player_season_stats(&self, player: &CandidatePlayer, cx: &App) -> Div {
+        let mut panel =
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                    "Observed Current-Season Statistics (Public)",
+                    "Thống kê mùa giải hiện tại quan sát được (Công khai)",
+                )));
+        let Some(stats) = player.season_stats() else {
+            return panel.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Current-season stats container unavailable in this snapshot.",
+                        "Không đọc được bảng thống kê mùa giải hiện tại trong bản chụp này.",
+                    )),
+            );
+        };
+        let scopes = [
+            (
+                self.t("Competitive Club Total", "Tổng CLB chính thức"),
+                stats.competitive,
+            ),
+            (self.t("League", "Giải VĐQG"), stats.league),
+            (self.t("Domestic Cup", "Cúp quốc nội"), stats.cup),
+            (self.t("Continental", "Cúp châu lục"), stats.continental),
+            (
+                self.t("International (Season)", "ĐTQG (Mùa này)"),
+                stats.international,
+            ),
+            (self.t("Friendlies", "Giao hữu"), stats.friendlies),
+        ];
+        let mut any = false;
+        for (label, line) in scopes {
+            let Some(s) = line else {
+                continue;
+            };
+            any = true;
+            let avg = s
+                .average_rating()
+                .map(|r| format!("{r:.2}"))
+                .unwrap_or_else(|| "—".into());
+            let apps = if s.subs > 0 {
+                format!("{} ({})", s.starts, s.subs)
+            } else {
+                format!("{}", s.starts)
+            };
+            let gk_part = if s.clean_sheets > 0 || s.goals_conceded > 0 {
+                format!(" · CS {} · Conc {}", s.clean_sheets, s.goals_conceded)
+            } else {
+                String::new()
+            };
+            panel = panel.child(property(
+                label.into(),
+                format!(
+                    "Apps {apps} · G {} · A {} · Min {} · Avg {avg} · YC {} · RC {} · PoM {}{gk_part}",
+                    s.goals,
+                    s.assists,
+                    s.minutes,
+                    s.yellow_cards,
+                    s.red_cards,
+                    s.player_of_match,
+                ),
+                cx,
+            ));
+        }
+        if !any {
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "0 appearances recorded across all current-season scopes.",
+                        "0 lần ra sân được ghi nhận ở các đấu trường mùa hiện tại.",
+                    )),
+            );
         }
         panel
     }
@@ -961,8 +1053,12 @@ impl AppView {
             LiveTab::Development => self
                 .live_player_development_tab(observation, player, cx)
                 .into_any_element(),
-            LiveTab::Season => self
-                .live_season_stats(StatKind::Player, cx)
+            LiveTab::Season => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.live_player_season_stats(player, cx))
+                .child(self.live_season_stats(StatKind::Player, cx))
                 .into_any_element(),
             LiveTab::Contract => self.live_player_contracts(player, cx).into_any_element(),
         };

@@ -108,6 +108,12 @@ fn reads_editor_preview_ability_hidden_personality_and_vitals() {
             let mut with_hidden = 0usize;
             let mut with_personality = 0usize;
             let mut with_vitals = 0usize;
+            let mut with_season_stats = 0usize;
+            let mut with_comp_apps = 0usize;
+            let mut with_goals = 0usize;
+            let mut with_assists = 0usize;
+            let mut with_clean_sheets = 0usize;
+            let mut with_wage = 0usize;
             for player in roster.players() {
                 let editor = player.editor_values().expect("editor values missing");
                 if editor.ability().is_some() {
@@ -122,6 +128,28 @@ fn reads_editor_preview_ability_hidden_personality_and_vitals() {
                 if editor.vitals().is_some() {
                     with_vitals += 1;
                 }
+                if let Some(stats) = player.season_stats() {
+                    with_season_stats += 1;
+                    if let Some(comp) = stats.competitive {
+                        if comp.appearances() > 0 {
+                            with_comp_apps += 1;
+                        }
+                        if comp.goals > 0 {
+                            with_goals += 1;
+                        }
+                        if comp.assists > 0 {
+                            with_assists += 1;
+                        }
+                        if comp.clean_sheets > 0 {
+                            with_clean_sheets += 1;
+                        }
+                    }
+                }
+                if let managerhub_fm_live::ContractObservation::Observed(rows) = editor.contracts()
+                    && rows.iter().any(|c| c.weekly_wage_gbp().is_some())
+                {
+                    with_wage += 1;
+                }
             }
             let hb_start = Instant::now();
             assert_eq!(
@@ -130,7 +158,7 @@ fn reads_editor_preview_ability_hidden_personality_and_vitals() {
             );
             let hb_us = hb_start.elapsed().as_micros();
             println!(
-                "total={total} ability={with_ability} hidden={with_hidden} personality={with_personality} vitals={with_vitals} elapsed_ms={elapsed_ms} heartbeat_us={hb_us}"
+                "total={total} ability={with_ability} hidden={with_hidden} personality={with_personality} vitals={with_vitals} season_stats={with_season_stats} comp_apps={with_comp_apps} goals_nz={with_goals} assists_nz={with_assists} cs_nz={with_clean_sheets} wage={with_wage} elapsed_ms={elapsed_ms} heartbeat_us={hb_us}"
             );
             assert_eq!(with_ability, total);
             assert_eq!(with_hidden, total);

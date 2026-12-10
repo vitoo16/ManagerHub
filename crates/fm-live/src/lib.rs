@@ -31,8 +31,9 @@ pub use players::{
     ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyDiagnostics,
     GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObservedCompetition,
     ObservedContract, ObservedNation, ObservedStadium, ObservedStaff, ObservedTeam,
-    PersonalityAttributes, PlayerPage, PlayerVitals, PositionDefinition, RosterObservation,
-    ScanStop, StadiumPage, StaffEditorValues, StaffFacet, StaffKind, StaffPage, TeamPage,
+    PersonalityAttributes, PlayerPage, PlayerSeasonStats, PlayerVitals, PositionDefinition,
+    RosterObservation, ScanStop, SeasonStatLine, StadiumPage, StaffEditorValues, StaffFacet,
+    StaffKind, StaffPage, TeamPage,
 };
 
 #[cfg(any(windows, test))]
@@ -136,6 +137,8 @@ pub(crate) const UTILITY_STATE_TAG_OFFSET: u32 = 0x30;
 #[cfg(any(windows, test))]
 pub(crate) const UTILITY_STATE_NONE: u32 = 0x4E4F_4E45; // "NONE"
 #[cfg(any(windows, test))]
+pub(crate) const UTILITY_STATE_SAVE: u32 = 0x5341_5645; // "SAVE" (retained post-save while idle)
+#[cfg(any(windows, test))]
 pub(crate) const GAME_COMP_MANAGER_RVA: u32 = 0x0248_69A4;
 #[cfg(any(windows, test))]
 pub(crate) const COMP_MANAGER_VTABLE_RVA: u32 = 0x01FC_99C4;
@@ -194,14 +197,19 @@ pub(crate) fn validate_root_incarnation(
         read_image_u32,
         read_remote,
     )?;
-    for util_ptr in [load_utility_ptr, save_utility_ptr] {
-        let state = util_ptr
-            .checked_add(UTILITY_STATE_TAG_OFFSET)
-            .and_then(|addr| players::word(read_remote, addr))
-            .ok_or(LiveError::NoStableCareer)?;
-        if state != UTILITY_STATE_NONE {
-            return Err(LiveError::NoStableCareer);
-        }
+    let load_state = load_utility_ptr
+        .checked_add(UTILITY_STATE_TAG_OFFSET)
+        .and_then(|addr| players::word(read_remote, addr))
+        .ok_or(LiveError::NoStableCareer)?;
+    if load_state != UTILITY_STATE_NONE {
+        return Err(LiveError::NoStableCareer);
+    }
+    let save_state = save_utility_ptr
+        .checked_add(UTILITY_STATE_TAG_OFFSET)
+        .and_then(|addr| players::word(read_remote, addr))
+        .ok_or(LiveError::NoStableCareer)?;
+    if save_state != UTILITY_STATE_NONE && save_state != UTILITY_STATE_SAVE {
+        return Err(LiveError::NoStableCareer);
     }
 
     let database_ptr = require_typed_root(
@@ -276,7 +284,7 @@ pub struct ObservationTicket {
     #[cfg(any(windows, test))]
     image_base: usize,
     #[cfg(any(windows, test))]
-    career_marker: NonZeroU32,
+    career_marker: (NonZeroU32, NonZeroU32),
     #[cfg(any(windows, test))]
     incarnation: IncarnationSnapshot,
 }
@@ -455,15 +463,25 @@ fn load_profile() -> Result<Profile, LiveError> {
 }
 
 #[cfg(any(windows, test))]
-fn stable_career_marker(active: u32, mirror: u32, repeat: u32) -> Result<NonZeroU32, LiveError> {
-    if active != mirror || active != repeat {
+fn stable_career_marker(
+    active: u32,
+    mirror: u32,
+    repeat_active: u32,
+    repeat_mirror: u32,
+) -> Result<(NonZeroU32, NonZeroU32), LiveError> {
+    if active != repeat_active || mirror != repeat_mirror {
         return Err(LiveError::NoStableCareer);
     }
-    NonZeroU32::new(active).ok_or(LiveError::NoStableCareer)
+    let a = NonZeroU32::new(active).ok_or(LiveError::NoStableCareer)?;
+    let m = NonZeroU32::new(mirror).ok_or(LiveError::NoStableCareer)?;
+    Ok((a, m))
 }
 
 #[cfg(any(windows, test))]
-fn require_same_career(expected: NonZeroU32, actual: NonZeroU32) -> Result<(), LiveError> {
+fn require_same_career(
+    expected: (NonZeroU32, NonZeroU32),
+    actual: (NonZeroU32, NonZeroU32),
+) -> Result<(), LiveError> {
     if expected == actual {
         Ok(())
     } else {
@@ -737,14 +755,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn career_marker_requires_matching_nonzero_words_and_rejects_a_changed_save() {
-        let a = stable_career_marker(7, 7, 7).unwrap();
-        let b = stable_career_marker(19, 19, 19).unwrap();
+    fn career_marker_requires_stable_nonzero_pair_and_rejects_a_changed_save() {
+        let a = stable_career_marker(7, 7, 7, 7).unwrap();
+        let post_save =
+            stable_career_marker(0x0062_098D, 0xB089_722D, 0x0062_098D, 0xB089_722D).unwrap();
+        let b = stable_career_marker(19, 19, 19, 19).unwrap();
         assert_eq!(require_same_career(a, a), Ok(()));
+        assert_eq!(require_same_career(post_save, post_save), Ok(()));
         assert_eq!(require_same_career(a, b), Err(LiveError::CareerChanged));
-        for (active, mirror, repeat) in [(0, 0, 0), (0, 7, 0), (7, 19, 7), (7, 7, 19)] {
+        assert_eq!(
+            require_same_career(a, post_save),
+            Err(LiveError::CareerChanged)
+        );
+        for (active, mirror, ra, rm) in [
+            (0, 0, 0, 0),
+            (0, 7, 0, 7),
+            (7, 0, 7, 0),
+            (7, 19, 8, 19),
+            (7, 19, 7, 20),
+        ] {
             assert_eq!(
-                stable_career_marker(active, mirror, repeat),
+                stable_career_marker(active, mirror, ra, rm),
                 Err(LiveError::NoStableCareer)
             );
         }
@@ -765,7 +796,7 @@ mod tests {
             observed_at: now,
             image_path: PathBuf::from("synthetic"),
             image_base: 0x10000,
-            career_marker: NonZeroU32::MIN,
+            career_marker: (NonZeroU32::MIN, NonZeroU32::MIN),
             incarnation: IncarnationSnapshot::default(),
         };
         assert!(!ticket.expired_at(now));
@@ -963,7 +994,7 @@ mod tests {
             observed_at: Instant::now(),
             image_path: PathBuf::from("synthetic"),
             image_base: 0x000E_0000,
-            career_marker: NonZeroU32::MIN,
+            career_marker: (NonZeroU32::MIN, NonZeroU32::MIN),
             incarnation: snapshot,
         };
         let debug = format!("{ticket:?}");
@@ -1038,7 +1069,14 @@ mod tests {
             assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
         }
 
-        // 3. Active load/save state (non-"NONE") fails closed.
+        // 3. Post-save idle SAVE_UTILITY ("SAVE") passes; active/unknown state fails closed.
+        {
+            let (img, mut mem) = make_env();
+            for (i, b) in UTILITY_STATE_SAVE.to_le_bytes().iter().enumerate() {
+                mem.insert(0x06A5_9920u32 + UTILITY_STATE_TAG_OFFSET + i as u32, *b);
+            }
+            assert!(run(&img, &mem).is_ok());
+        }
         for util in [0x069C_2FF0u32, 0x06A5_9920u32] {
             let (img, mut mem) = make_env();
             for (i, b) in 0x4C4F_4144u32.to_le_bytes().iter().enumerate() {
