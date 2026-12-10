@@ -1469,6 +1469,7 @@ mod tests {
                         current_ability: 140,
                         potential_ability: 175,
                     }),
+                    ..Default::default()
                 },
                 SyntheticPlayerFixture {
                     uid: 1002,
@@ -1480,6 +1481,7 @@ mod tests {
                         current_ability: 150,
                         potential_ability: 165,
                     }),
+                    ..Default::default()
                 },
                 SyntheticPlayerFixture {
                     uid: 1003,
@@ -1491,6 +1493,7 @@ mod tests {
                         current_ability: 110,
                         potential_ability: -9,
                     }),
+                    ..Default::default()
                 },
                 SyntheticPlayerFixture {
                     uid: 1004,
@@ -1499,6 +1502,7 @@ mod tests {
                     ratings: vec![("passing", 15), ("leftFoot", 12), ("rightFoot", 20)],
                     positions: vec![("MC", 20)],
                     ability: None,
+                    ..Default::default()
                 },
             ],
         )

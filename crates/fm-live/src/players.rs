@@ -1068,7 +1068,7 @@ impl RosterObservation {
 }
 
 #[cfg(feature = "test-fixtures")]
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SyntheticPlayerFixture {
     pub uid: u32,
     pub name: String,
@@ -1076,6 +1076,48 @@ pub struct SyntheticPlayerFixture {
     pub ratings: Vec<(&'static str, u8)>,
     pub positions: Vec<(&'static str, u8)>,
     pub ability: Option<AbilitySummary>,
+    pub club: Option<(u32, String, ClubRelation)>,
+    pub birth_date: Option<NaiveDate>,
+    pub season_stats: Option<PlayerSeasonStats>,
+    pub contracts: ContractObservation,
+}
+
+#[cfg(feature = "test-fixtures")]
+impl Default for SyntheticPlayerFixture {
+    fn default() -> Self {
+        Self {
+            uid: 1,
+            name: "Synthetic Player".into(),
+            kind: CandidateKind::Player,
+            ratings: Vec::new(),
+            positions: Vec::new(),
+            ability: None,
+            club: None,
+            birth_date: None,
+            season_stats: None,
+            contracts: ContractObservation::Unavailable,
+        }
+    }
+}
+
+#[cfg(feature = "test-fixtures")]
+impl ObservedContract {
+    pub fn synthetic_for_tests(
+        club: Option<(u32, &str)>,
+        start_date: Option<NaiveDate>,
+        expiry_date: Option<NaiveDate>,
+        weekly_wage_gbp: Option<i32>,
+    ) -> Self {
+        Self {
+            club: club.map(|(uid, name)| LinkedObject {
+                uid,
+                name: name.to_owned(),
+            }),
+            start_date,
+            expiry_date,
+            weekly_wage_gbp,
+        }
+    }
 }
 
 #[cfg(feature = "test-fixtures")]
@@ -1132,17 +1174,20 @@ impl RosterObservation {
                         hidden: None,
                         personality: None,
                         vitals: None,
-                        birth_date: None,
+                        birth_date: f.birth_date,
                         primary_nation: None,
-                        contracts: ContractObservation::Unavailable,
+                        contracts: f.contracts,
                     }
                 });
                 CandidatePlayer {
                     uid: f.uid,
                     name: f.name,
                     kind: f.kind,
-                    club: None,
-                    season_stats: None,
+                    club: f.club.map(|(uid, name, relation)| ClubLink {
+                        club: LinkedObject { uid, name },
+                        relation,
+                    }),
+                    season_stats: f.season_stats,
                     editor,
                 }
             })

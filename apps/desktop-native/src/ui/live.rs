@@ -153,6 +153,7 @@ impl LiveControls {
         self.club_offset = 0;
         self.club_selected = None;
         self.club_tab = ClubTab::Overview;
+        self.club_formation = managerhub_domain::squad::Formation::FourThreeThree;
         self.club_players_offset = 0;
     }
 

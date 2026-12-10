@@ -2,144 +2,255 @@
 //! explicitly selected `ObservedClub`'s observed player-linked cohort.
 //! Never fabricates managed-club identity, full squad membership, match events, or club balances.
 use super::*;
+use chrono::{Months, NaiveDate};
 use managerhub_domain::{
     set_piece,
     squad::{Formation, Optimizer, Plan, Solution},
 };
-use managerhub_fm_live::{ContractObservation, ObservationMode, ObservedClub, RosterObservation};
+use managerhub_fm_live::{
+    ClubRelation, ContractObservation, ObservationMode, ObservedClub, ObservedContract,
+    RosterObservation,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct ClubSeasonLeaders {
     pub(super) observed_players: usize,
-    pub(super) with_stats: usize,
-    pub(super) top_scorers: Vec<(String, u16, u16)>,
-    pub(super) top_assisters: Vec<(String, u16, u16)>,
-    pub(super) top_rated: Vec<(String, f64, u16)>,
+    pub(super) with_stats_container: usize,
+    pub(super) zero_appearance_players: usize,
+    pub(super) unavailable_stats_players: usize,
+    pub(super) top_scorers: Vec<(u32, String, u16, u16)>,
+    pub(super) top_assisters: Vec<(u32, String, u16, u16)>,
+    pub(super) top_rated: Vec<(u32, String, f64, u16)>,
 }
 
-pub(super) fn club_season_leaders(
+/// Aggregates current-season competitive statistics across players currently linked
+/// to the selected club. Does NOT claim club-only historical attribution (players
+/// transferred mid-season may carry competitive totals from prior clubs).
+pub(super) fn linked_players_season_leaders(
     roster: &RosterObservation,
     club: &ObservedClub,
 ) -> ClubSeasonLeaders {
-    let mut with_stats = 0usize;
+    let mut with_stats_container = 0usize;
+    let mut zero_appearance_players = 0usize;
+    let mut unavailable_stats_players = 0usize;
     let mut scorers = Vec::new();
     let mut assisters = Vec::new();
     let mut rated = Vec::new();
     for &uid in club.player_uids() {
         let Some(p) = roster.player(uid) else {
+            unavailable_stats_players += 1;
             continue;
         };
         let Some(stats) = p.season_stats() else {
+            unavailable_stats_players += 1;
             continue;
         };
-        with_stats += 1;
-        if let Some(comp) = stats.competitive {
-            let apps = comp.appearances();
-            if comp.goals > 0 {
-                scorers.push((p.name().to_owned(), comp.goals, apps));
-            }
-            if comp.assists > 0 {
-                assisters.push((p.name().to_owned(), comp.assists, apps));
-            }
-            if comp.rated_appearances >= 3
-                && let Some(avg) = comp.average_rating()
-            {
-                rated.push((p.name().to_owned(), avg, comp.rated_appearances));
-            }
+        with_stats_container += 1;
+        let Some(comp) = stats.competitive else {
+            zero_appearance_players += 1;
+            continue;
+        };
+        let apps = comp.appearances();
+        if apps == 0 {
+            zero_appearance_players += 1;
+        }
+        if comp.goals > 0 {
+            scorers.push((uid, p.name().to_owned(), comp.goals, apps));
+        }
+        if comp.assists > 0 {
+            assisters.push((uid, p.name().to_owned(), comp.assists, apps));
+        }
+        if comp.rated_appearances >= 3
+            && let Some(avg) = comp.average_rating()
+        {
+            rated.push((uid, p.name().to_owned(), avg, comp.rated_appearances));
         }
     }
     scorers.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.0.cmp(&b.0))
+        b.2.cmp(&a.2)
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.1.cmp(&b.1))
     });
     assisters.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.0.cmp(&b.0))
+        b.2.cmp(&a.2)
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.1.cmp(&b.1))
     });
     rated.sort_by(|a, b| {
-        b.1.total_cmp(&a.1)
-            .then_with(|| b.2.cmp(&a.2))
-            .then_with(|| a.0.cmp(&b.0))
+        b.2.total_cmp(&a.2)
+            .then_with(|| b.3.cmp(&a.3))
+            .then_with(|| a.1.cmp(&b.1))
     });
     ClubSeasonLeaders {
         observed_players: club.player_uids().len(),
-        with_stats,
+        with_stats_container,
+        zero_appearance_players,
+        unavailable_stats_players,
         top_scorers: scorers.into_iter().take(5).collect(),
         top_assisters: assisters.into_iter().take(5).collect(),
         top_rated: rated.into_iter().take(5).collect(),
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContractClassification {
+    Current,
+    Expired,
+    Future,
+    Missing,
+    AmbiguousOrLoan,
+}
+
+fn classify_club_contract(
+    obs: &ContractObservation,
+    club_uid: u32,
+    as_of: NaiveDate,
+) -> (ContractClassification, Option<&ObservedContract>) {
+    let ContractObservation::Observed(rows) = obs else {
+        return (ContractClassification::Missing, None);
+    };
+    if rows.is_empty() {
+        return (ContractClassification::Missing, None);
+    }
+    // Never fall back to `rows.first()`. Only match rows explicitly bound to `club_uid`.
+    let matching: Vec<&ObservedContract> = rows
+        .iter()
+        .filter(|c| c.club().is_some_and(|cl| cl.uid() == club_uid))
+        .collect();
+    if matching.is_empty() {
+        return (ContractClassification::Missing, None);
+    }
+    // Multiple contracts for the selected club OR contracts across multiple clubs (loan/dual)
+    // mean financial liability is ambiguous and must NOT be attributed to the selected club.
+    let other_clubs = rows
+        .iter()
+        .any(|c| c.club().is_some_and(|cl| cl.uid() != club_uid));
+    if matching.len() > 1 || other_clubs {
+        return (ContractClassification::AmbiguousOrLoan, None);
+    }
+    let c = matching[0];
+    if let Some(exp) = c.expiry_date()
+        && exp < as_of
+    {
+        return (ContractClassification::Expired, Some(c));
+    }
+    if let Some(start) = c.start_date()
+        && start > as_of
+    {
+        return (ContractClassification::Future, Some(c));
+    }
+    (ContractClassification::Current, Some(c))
+}
+
 pub(super) struct ClubContractSummary {
     pub(super) observed_players: usize,
-    pub(super) with_wage: usize,
-    pub(super) total_weekly_wage_gbp: i64,
+    pub(super) current_contracts: usize,
+    pub(super) expired_contracts: usize,
+    pub(super) future_contracts: usize,
+    pub(super) missing_contracts: usize,
+    pub(super) ambiguous_or_loan_contracts: usize,
+    pub(super) with_positive_wage: usize,
+    pub(super) observed_zero_wage: usize,
+    pub(super) wage_unknown: usize,
+    /// `None` when no unambiguous current contract has an observed wage (never displays `£0` for unknown).
+    pub(super) provisional_weekly_wage_gbp: Option<i64>,
     pub(super) expiring_12m: usize,
     pub(super) expiring_24m: usize,
     pub(super) longer_term: usize,
     pub(super) expiry_unavailable: usize,
-    pub(super) soonest_expiring: Vec<(String, chrono::NaiveDate, Option<i32>)>,
+    pub(super) soonest_expiring: Vec<(u32, String, NaiveDate, Option<i32>)>,
 }
 
+/// Strictly aggregates only unambiguous, single-club current contracts explicitly matching
+/// `club.club().uid()`. Uses exact calendar-month expiry horizons (`+12m`, `+24m`).
 pub(super) fn club_contract_summary(
     roster: &RosterObservation,
     club: &ObservedClub,
-    as_of: chrono::NaiveDate,
+    as_of: NaiveDate,
 ) -> Option<ClubContractSummary> {
     if roster.mode() != ObservationMode::EditorPreview {
         return None;
     }
-    let mut with_wage = 0usize;
-    let mut total_weekly_wage_gbp = 0i64;
+    let horizon_12m = as_of.checked_add_months(Months::new(12));
+    let horizon_24m = as_of.checked_add_months(Months::new(24));
+
+    let mut current_contracts = 0usize;
+    let mut expired_contracts = 0usize;
+    let mut future_contracts = 0usize;
+    let mut missing_contracts = 0usize;
+    let mut ambiguous_or_loan_contracts = 0usize;
+    let mut with_positive_wage = 0usize;
+    let mut observed_zero_wage = 0usize;
+    let mut wage_unknown = 0usize;
+    let mut wage_sum = 0i64;
     let mut expiring_12m = 0usize;
     let mut expiring_24m = 0usize;
     let mut longer_term = 0usize;
     let mut expiry_unavailable = 0usize;
     let mut soonest = Vec::new();
+
+    let club_uid = club.club().uid();
     for &uid in club.player_uids() {
         let Some(p) = roster.player(uid) else {
+            missing_contracts += 1;
             continue;
         };
         let Some(editor) = p.editor_values() else {
+            missing_contracts += 1;
             continue;
         };
-        let ContractObservation::Observed(rows) = editor.contracts() else {
-            expiry_unavailable += 1;
-            continue;
-        };
-        let primary = rows
-            .iter()
-            .find(|c| c.club().is_some_and(|cl| cl.uid() == club.club().uid()))
-            .or_else(|| rows.first());
-        let Some(c) = primary else {
-            expiry_unavailable += 1;
-            continue;
-        };
-        if let Some(w) = c.weekly_wage_gbp() {
-            with_wage += 1;
-            total_weekly_wage_gbp += i64::from(w);
-        }
-        if let Some(exp) = c.expiry_date() {
-            let days = (exp - as_of).num_days();
-            if days <= 365 {
-                expiring_12m += 1;
-            } else if days <= 730 {
-                expiring_24m += 1;
-            } else {
-                longer_term += 1;
+        let (class, contract) = classify_club_contract(editor.contracts(), club_uid, as_of);
+        match class {
+            ContractClassification::Current => {
+                current_contracts += 1;
+                if let Some(c) = contract {
+                    match c.weekly_wage_gbp() {
+                        Some(w) if w > 0 => {
+                            with_positive_wage += 1;
+                            wage_sum += i64::from(w);
+                        }
+                        Some(0) => {
+                            observed_zero_wage += 1;
+                        }
+                        _ => {
+                            wage_unknown += 1;
+                        }
+                    }
+                    match (c.expiry_date(), horizon_12m, horizon_24m) {
+                        (Some(exp), Some(h12), Some(h24)) => {
+                            if exp <= h12 {
+                                expiring_12m += 1;
+                            } else if exp <= h24 {
+                                expiring_24m += 1;
+                            } else {
+                                longer_term += 1;
+                            }
+                            soonest.push((uid, p.name().to_owned(), exp, c.weekly_wage_gbp()));
+                        }
+                        _ => expiry_unavailable += 1,
+                    }
+                }
             }
-            soonest.push((p.name().to_owned(), exp, c.weekly_wage_gbp()));
-        } else {
-            expiry_unavailable += 1;
+            ContractClassification::Expired => expired_contracts += 1,
+            ContractClassification::Future => future_contracts += 1,
+            ContractClassification::Missing => missing_contracts += 1,
+            ContractClassification::AmbiguousOrLoan => ambiguous_or_loan_contracts += 1,
         }
     }
-    soonest.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    soonest.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1)));
+    let provisional_weekly_wage_gbp =
+        (with_positive_wage > 0 || observed_zero_wage > 0).then_some(wage_sum);
     Some(ClubContractSummary {
         observed_players: club.player_uids().len(),
-        with_wage,
-        total_weekly_wage_gbp,
+        current_contracts,
+        expired_contracts,
+        future_contracts,
+        missing_contracts,
+        ambiguous_or_loan_contracts,
+        with_positive_wage,
+        observed_zero_wage,
+        wage_unknown,
+        provisional_weekly_wage_gbp,
         expiring_12m,
         expiring_24m,
         longer_term,
@@ -149,6 +260,7 @@ pub(super) fn club_contract_summary(
 }
 
 pub(super) struct ClubYouthEntry {
+    pub(super) uid: u32,
     pub(super) name: String,
     pub(super) age: u32,
     pub(super) ca: Option<u16>,
@@ -160,7 +272,7 @@ pub(super) struct ClubYouthEntry {
 pub(super) fn club_youth_cohort(
     roster: &RosterObservation,
     club: &ObservedClub,
-    as_of: chrono::NaiveDate,
+    as_of: NaiveDate,
     build: &str,
 ) -> Option<Vec<ClubYouthEntry>> {
     if roster.mode() != ObservationMode::EditorPreview {
@@ -182,6 +294,7 @@ pub(super) fn club_youth_cohort(
         }
         let snap = analysis::inspect_live_ability(roster, p, build);
         youth.push(ClubYouthEntry {
+            uid,
             name: p.name().to_owned(),
             age,
             ca: snap.as_ref().and_then(|s| s.ca),
@@ -198,11 +311,33 @@ pub(super) fn club_youth_cohort(
     Some(youth)
 }
 
+pub(super) struct ClubSquadSummary {
+    pub(super) direct_team_links: usize,
+    pub(super) contract_only_links: usize,
+    pub(super) solution: Solution,
+}
+
+fn native_pos_to_squad_slot(native_code: &str) -> Option<&'static str> {
+    match native_code {
+        "GK" => Some("GK"),
+        "DL" | "WBL" => Some("LB"),
+        "DC" | "SW" => Some("CB"),
+        "DR" | "WBR" => Some("RB"),
+        "DM" => Some("DM"),
+        "MC" => Some("CM"),
+        "AML" | "ML" => Some("LW"),
+        "AMC" => Some("AM"),
+        "AMR" | "MR" => Some("RW"),
+        "ST" => Some("ST"),
+        _ => None,
+    }
+}
+
 pub(super) fn club_best_xi(
     roster: &RosterObservation,
     club: &ObservedClub,
     formation: Formation,
-) -> Option<Solution> {
+) -> Option<ClubSquadSummary> {
     if roster.mode() != ObservationMode::EditorPreview {
         return None;
     }
@@ -212,10 +347,18 @@ pub(super) fn club_best_xi(
         excluded_player_ids: Vec::new(),
     };
     let mut opt = Optimizer::new(&plan);
+    let mut direct_team_links = 0usize;
+    let mut contract_only_links = 0usize;
     for &uid in club.player_uids() {
         let Some(p) = roster.player(uid) else {
             continue;
         };
+        if let Some(link) = p.club() {
+            match link.relation() {
+                ClubRelation::PlayerTeam => direct_team_links += 1,
+                ClubRelation::FirstContractTeam => contract_only_links += 1,
+            }
+        }
         let Some(ratings) = roster.ratings(uid) else {
             continue;
         };
@@ -225,13 +368,17 @@ pub(super) fn club_best_xi(
         let attrs: BTreeMap<&str, u8> = ratings.map(|(d, v)| (d.key(), v)).collect();
         let positions: BTreeSet<&str> = fam
             .filter(|(_, v)| *v >= 15)
-            .map(|(d, _)| d.native_code())
+            .filter_map(|(d, _)| native_pos_to_squad_slot(d.native_code()))
             .collect();
         opt.add(uid.to_string(), p.name(), &positions, |k| {
             attrs.get(k).copied()
         });
     }
-    Some(opt.finish())
+    Some(ClubSquadSummary {
+        direct_team_links,
+        contract_only_links,
+        solution: opt.finish(),
+    })
 }
 
 pub(super) type SetPieceRoutineSummary = (&'static str, Vec<(String, String, u8)>);
@@ -287,45 +434,85 @@ pub(super) fn club_set_piece_summary(
     out
 }
 
+pub(super) fn apply_club_formation_change(
+    expected_key: analysis::LiveAnalysisKey,
+    current_key: analysis::LiveAnalysisKey,
+    selected_club: Option<u32>,
+    target_club: u32,
+    formation_slot: &mut Formation,
+    next: Formation,
+) -> bool {
+    if expected_key != current_key
+        || current_key.2 != ObservationMode::EditorPreview
+        || selected_club != Some(target_club)
+    {
+        return false;
+    }
+    *formation_slot = next;
+    true
+}
+
 impl AppView {
     pub(super) fn live_club_season_summary(
         &self,
         roster: &RosterObservation,
         club: &ObservedClub,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Div {
-        let leaders = club_season_leaders(roster, club);
+        let leaders = linked_players_season_leaders(roster, club);
         let mut panel = div()
             .flex()
             .flex_col()
             .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                "Observed Club Season Leaders (Public, Linked Cohort Only)",
-                "Thống kê dẫn đầu mùa giải CLB (Công khai, chỉ nhóm cầu thủ liên kết)",
+                "Linked Players — Season Leaders (Public)",
+                "Cầu thủ liên kết — Thống kê dẫn đầu mùa (Công khai)",
             )))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Aggregate current-season competitive totals across observed linked players. Distinct from match-event data.",
-                    "Tổng thống kê thi đấu chính thức mùa hiện tại của nhóm cầu thủ liên kết. Không phải dữ liệu từng trận.",
+                    "Current-season competitive totals of players currently linked to this club. May include stats earned at previous clubs before a mid-season transfer; not verified club-only attribution or match-event data.",
+                    "Tổng thống kê thi đấu chính thức mùa hiện tại của các cầu thủ đang liên kết với CLB. Có thể gồm số liệu từ CLB cũ trước khi chuyển nhượng giữa mùa; không phải dữ liệu từng trận.",
                 ),
             ))
             .child(property(
-                self.t("Linked players with season stats", "Cầu thủ có thống kê mùa")
-                    .into(),
-                format!("{} / {}", leaders.with_stats, leaders.observed_players),
+                self.t(
+                    "Stats container / 0-app / Unavailable",
+                    "Có bảng thống kê / 0 trận / Không rõ",
+                )
+                .into(),
+                format!(
+                    "{} / {} / {} (total {})",
+                    leaders.with_stats_container,
+                    leaders.zero_appearance_players,
+                    leaders.unavailable_stats_players,
+                    leaders.observed_players
+                ),
                 cx,
             ));
         if !leaders.top_scorers.is_empty() {
-            panel =
-                panel
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t("Top Scorers", "Ghi bàn hàng đầu")),
-                    )
-                    .children(leaders.top_scorers.into_iter().map(|(name, g, apps)| {
-                        property(name, format!("{g} goals ({apps} apps)"), cx)
-                    }));
+            panel = panel
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.t("Top Scorers", "Ghi bàn hàng đầu")),
+                )
+                .children(leaders.top_scorers.into_iter().map(|(uid, name, g, apps)| {
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            Button::new(("club-leader-goal", uid as usize))
+                                .xsmall()
+                                .ghost()
+                                .label(name)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(uid);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_sm().child(format!("{g} goals ({apps} apps)")))
+                }));
         }
         if !leaders.top_assisters.is_empty() {
             panel = panel
@@ -334,9 +521,28 @@ impl AppView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(self.t("Top Assisters", "Kiến tạo hàng đầu")),
                 )
-                .children(leaders.top_assisters.into_iter().map(|(name, a, apps)| {
-                    property(name, format!("{a} assists ({apps} apps)"), cx)
-                }));
+                .children(
+                    leaders
+                        .top_assisters
+                        .into_iter()
+                        .map(|(uid, name, a, apps)| {
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    Button::new(("club-leader-ast", uid as usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .label(name)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.open_player(uid);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(div().text_sm().child(format!("{a} assists ({apps} apps)")))
+                        }),
+                );
         }
         if !leaders.top_rated.is_empty() {
             panel = panel
@@ -344,8 +550,22 @@ impl AppView {
                     "Highest Average Rating (≥ 3 rated apps)",
                     "Điểm trung bình cao nhất (≥ 3 trận có điểm)",
                 )))
-                .children(leaders.top_rated.into_iter().map(|(name, avg, rcnt)| {
-                    property(name, format!("{avg:.2} ({rcnt} rated)"), cx)
+                .children(leaders.top_rated.into_iter().map(|(uid, name, avg, rcnt)| {
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            Button::new(("club-leader-rat", uid as usize))
+                                .xsmall()
+                                .ghost()
+                                .label(name)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(uid);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_sm().child(format!("{avg:.2} ({rcnt} rated)")))
                 }));
         }
         panel
@@ -356,7 +576,7 @@ impl AppView {
         observation: &Observation,
         club: &ObservedClub,
         finance_focus: bool,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Div {
         let mut panel = div().flex().flex_col().gap_2();
         let Some(sum) = club_contract_summary(
@@ -365,32 +585,61 @@ impl AppView {
             observation.candidate_game_date(),
         ) else {
             return panel.child(self.t(
-                "Observed contract & wage summaries require Editor Preview mode (withheld in Public Realism mode).",
-                "Tổng hợp hợp đồng & lương cần chế độ Xem trước Editor (ẩn trong chế độ Realism công khai).",
+                "Provisional contract & wage summaries require Editor Preview mode (withheld in Public Realism mode).",
+                "Tổng hợp hợp đồng & lương tạm thời cần chế độ Xem trước Editor (ẩn trong chế độ Realism công khai).",
             ));
+        };
+        let wage_text = match sum.provisional_weekly_wage_gbp {
+            Some(total) => format!(
+                "£{total} / wk ({} >0 · {} zero · {} unknown)",
+                sum.with_positive_wage, sum.observed_zero_wage, sum.wage_unknown
+            ),
+            None => self
+                .t(
+                    "Unavailable (no unambiguous current wage observed)",
+                    "Không khả dụng (chưa có lương hợp đồng hiện hành rõ ràng)",
+                )
+                .into(),
         };
         panel = panel
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Scoped strictly to observed linked players in this snapshot. Not total club wage bill, club balance, or transfer budget.",
-                    "Chỉ tính trên nhóm cầu thủ liên kết quan sát được. Không phải tổng quỹ lương, số dư hay ngân sách chuyển nhượng CLB.",
+                    "Provisional native GBP/wk sum of unambiguous single-club current linked contracts only. Multi-club/loan contracts are excluded from wage sums; does NOT represent club wage liability, wage bill, balance, or budget.",
+                    "Tổng lương tuần GBP gốc tạm thời chỉ tính hợp đồng hiện hành đơn CLB khớp rõ ràng. Hợp đồng đa CLB/cho mượn bị loại khỏi tổng lương; KHÔNG đại diện nghĩa vụ trả lương, quỹ lương hay số dư CLB.",
                 ),
             ))
             .child(property(
                 self.t(
-                    "Observed weekly wage sum (native GBP)",
-                    "Tổng lương tuần quan sát được (GBP gốc)",
+                    "Provisional weekly wage sum (unambiguous current)",
+                    "Tổng lương tuần tạm thời (HĐ hiện hành rõ ràng)",
+                )
+                .into(),
+                wage_text,
+                cx,
+            ))
+            .child(property(
+                self.t(
+                    "Current / Expired / Future / Missing / Ambiguous-Loan",
+                    "Hiện hành / Hết hạn / Tương lai / Thiếu / Mơ hồ-Mượn",
                 )
                 .into(),
                 format!(
-                    "£{} / wk ({} / {} players)",
-                    sum.total_weekly_wage_gbp, sum.with_wage, sum.observed_players
+                    "{} / {} / {} / {} / {} (total {})",
+                    sum.current_contracts,
+                    sum.expired_contracts,
+                    sum.future_contracts,
+                    sum.missing_contracts,
+                    sum.ambiguous_or_loan_contracts,
+                    sum.observed_players
                 ),
                 cx,
             ))
             .child(property(
-                self.t("Expiring ≤ 12m / 12–24m / > 24m / Unavailable", "Hết hạn ≤ 12th / 12–24th / > 24th / Không rõ")
-                    .into(),
+                self.t(
+                    "Calendar expiry ≤ 12m / 12–24m / > 24m / Unavailable",
+                    "Hết hạn theo lịch ≤ 12th / 12–24th / > 24th / Không rõ",
+                )
+                .into(),
                 format!(
                     "{} / {} / {} / {}",
                     sum.expiring_12m, sum.expiring_24m, sum.longer_term, sum.expiry_unavailable
@@ -400,13 +649,31 @@ impl AppView {
         if !finance_focus && !sum.soonest_expiring.is_empty() {
             panel = panel
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                    "Soonest Expiring Observed Contracts",
-                    "Hợp đồng sắp hết hạn nhất",
+                    "Soonest Expiring Unambiguous Current Contracts",
+                    "Hợp đồng hiện hành rõ ràng sắp hết hạn nhất",
                 )))
-                .children(sum.soonest_expiring.into_iter().map(|(name, exp, wage)| {
-                    let w = wage.map_or("—".into(), |v| format!("£{v}/wk"));
-                    property(name, format!("{exp} · {w}"), cx)
-                }));
+                .children(
+                    sum.soonest_expiring
+                        .into_iter()
+                        .map(|(uid, name, exp, wage)| {
+                            let w = wage.map_or("—".into(), |v| format!("£{v}/wk (prov.)"));
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .child(
+                                    Button::new(("club-exp-player", uid as usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .label(name)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.open_player(uid);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(div().text_sm().child(format!("{exp} · {w}")))
+                        }),
+                );
         }
         panel
     }
@@ -418,6 +685,8 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Div {
         let roster = observation.roster();
+        let expected_key = analysis::analysis_key(observation);
+        let club_uid = club.club().uid();
         let mut panel = div().flex().flex_col().gap_3();
         if roster.mode() != ObservationMode::EditorPreview {
             return panel.child(self.t(
@@ -429,72 +698,133 @@ impl AppView {
         panel = panel
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Uses canonical FM2013 squad optimizer & set-piece engine on observed linked players only (not full club squad). Read-only.",
-                    "Dùng engine tối ưu đội hình & bóng cố định chuẩn FM2013 trên nhóm cầu thủ liên kết (không phải toàn bộ biên chế CLB). Chỉ đọc.",
+                    "Uses canonical FM2013 squad optimizer & set-piece engine on observed linked players only. Does NOT verify first-team membership or match eligibility. Read-only.",
+                    "Dùng engine tối ưu đội hình & bóng cố định chuẩn FM2013 trên nhóm cầu thủ liên kết. KHÔNG xác minh biên chế đội 1 hay tư cách thi đấu. Chỉ đọc.",
                 ),
             ))
             .child(
                 div()
                     .flex()
                     .gap_2()
-                    .children([
-                        (Formation::FourThreeThree, "4-3-3"),
-                        (Formation::FourTwoThreeOne, "4-2-3-1"),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (f, label))| {
-                        let btn = Button::new(("live-club-form", i))
-                            .small()
-                            .label(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.club_formation = f;
-                                cx.notify();
-                            }));
-                        if form == f { btn.primary() } else { btn.ghost() }
-                    })),
+                    .children(
+                        [
+                            (Formation::FourThreeThree, "4-3-3"),
+                            (Formation::FourTwoThreeOne, "4-2-3-1"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (f, label))| {
+                            let btn = Button::new(("live-club-form", i))
+                                .small()
+                                .label(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(Admission::Observed(obs)) = &this.live_admission
+                                        && apply_club_formation_change(
+                                            expected_key,
+                                            analysis::analysis_key(obs),
+                                            this.live.club_selected,
+                                            club_uid,
+                                            &mut this.live.club_formation,
+                                            f,
+                                        )
+                                    {
+                                        cx.notify();
+                                    }
+                                }));
+                            if form == f { btn.primary() } else { btn.ghost() }
+                        }),
+                    ),
             );
-        if let Some(sol) = club_best_xi(roster, club, form) {
-            panel = panel.child(property(
-                self.t(
-                    "Best XI Status / Avg Role Score",
-                    "Trạng thái XI tối ưu / Điểm TB",
-                )
-                .into(),
-                format!(
-                    "{} · {}",
-                    if sol.complete {
-                        self.t("Complete 11/11", "Đủ 11/11")
-                    } else {
-                        self.t("Incomplete linked cohort", "Chưa đủ 11 vị trí")
-                    },
-                    sol.average_role_score
-                        .map_or("—".into(), |v| format!("{v:.1}/100"))
-                ),
-                cx,
-            ));
-            if !sol.lineup.is_empty() {
-                panel = panel.children(sol.lineup.iter().map(|a| {
-                    property(
-                        format!("{} ({})", a.slot.label(), a.slot.position),
-                        format!("{} · {}/100", a.name, a.role_score),
-                        cx,
+        if let Some(summary) = club_best_xi(roster, club, form) {
+            let sol = &summary.solution;
+            panel = panel
+                .child(property(
+                    self.t(
+                        "Cohort provenance (Direct team / Contract-only)",
+                        "Nguồn liên kết (Đội trực tiếp / Chỉ hợp đồng)",
                     )
+                    .into(),
+                    format!(
+                        "{} direct · {} contract-only",
+                        summary.direct_team_links, summary.contract_only_links
+                    ),
+                    cx,
+                ))
+                .child(property(
+                    self.t(
+                        "Best XI Status / Avg Role Score",
+                        "Trạng thái XI tối ưu / Điểm TB",
+                    )
+                    .into(),
+                    format!(
+                        "{} · {}",
+                        if sol.complete {
+                            self.t("Complete 11/11", "Đủ 11/11")
+                        } else {
+                            self.t("Incomplete linked cohort", "Chưa đủ 11 vị trí")
+                        },
+                        sol.average_role_score
+                            .map_or("—".into(), |v| format!("{v:.1}/100"))
+                    ),
+                    cx,
+                ));
+            if !sol.lineup.is_empty() {
+                panel = panel.children(sol.lineup.iter().enumerate().map(|(idx, a)| {
+                    let uid = a.player_id.parse::<u32>().ok();
+                    let label = format!("{} ({})", a.slot.label(), a.slot.position);
+                    let score = format!("{} · {}/100", a.name, a.role_score);
+                    if let Some(puid) = uid {
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(div().text_sm().child(label))
+                            .child(
+                                Button::new(("club-xi-player", idx))
+                                    .xsmall()
+                                    .ghost()
+                                    .label(score)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.open_player(puid);
+                                        cx.notify();
+                                    })),
+                            )
+                            .into_any_element()
+                    } else {
+                        property(label, score, cx).into_any_element()
+                    }
                 }));
             }
-            let sp = club_set_piece_summary(roster, &sol);
+            // Slot depth coverage summary
+            let depth_summary = sol
+                .diagnostics
+                .iter()
+                .map(|c| format!("{}:{}", c.slot().position, c.scored_candidates()))
+                .collect::<Vec<_>>()
+                .join(" · ");
+            panel = panel.child(property(
+                self.t(
+                    "Slot depth (scored candidates)",
+                    "Chiều sâu vị trí (ứng viên)",
+                )
+                .into(),
+                depth_summary,
+                cx,
+            ));
+
+            let sp = club_set_piece_summary(roster, sol);
             if !sp.is_empty() {
                 panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
                     "Set-Piece Specialists (MH-10, Best XI Outfield)",
                     "Chuyên gia bóng cố định (MH-10, 10 cầu thủ XI)",
                 )));
                 for (routine_label, picks) in sp {
-                    let summary = picks
+                    let summary_str = picks
                         .into_iter()
                         .map(|(role, name, score)| format!("{role}: {name} ({score})"))
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    panel = panel.child(property(routine_label.into(), summary, cx));
+                    panel = panel.child(property(routine_label.into(), summary_str, cx));
                 }
             }
         }
@@ -520,17 +850,28 @@ impl AppView {
                 );
             } else {
                 panel = panel.children(youth.into_iter().take(10).map(|y| {
-                    property(
-                        format!("{} (Age {})", y.name, y.age),
-                        format!(
+                    let uid = y.uid;
+                    div()
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(
+                            Button::new(("club-youth-player", uid as usize))
+                                .xsmall()
+                                .ghost()
+                                .label(format!("{} (Age {})", y.name, y.age))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(uid);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(div().text_sm().child(format!(
                             "CA {} · PA {} · Rem {} · RCA {}",
                             y.ca.map_or("—".into(), |v| v.to_string()),
                             y.pa.map_or("—".into(), |v| v.to_string()),
                             y.remaining.map_or("—".into(), |v| format!("{v:+}")),
                             y.advisory_rca.map_or("—".into(), |v| v.to_string()),
-                        ),
-                        cx,
-                    )
+                        )))
                 }));
             }
         }
@@ -540,40 +881,432 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{club_best_xi, club_contract_summary, club_season_leaders, club_youth_cohort};
+    use super::{
+        apply_club_formation_change, club_best_xi, club_contract_summary, club_set_piece_summary,
+        club_youth_cohort, linked_players_season_leaders,
+    };
+    use chrono::NaiveDate;
     use managerhub_domain::squad::Formation;
     use managerhub_fm_live::{
-        AbilitySummary, CandidateKind, ObservationMode, ObservedClub, RosterObservation,
+        AbilitySummary, CandidateKind, ClubRelation, ContractObservation, ObservationMode,
+        ObservedClub, ObservedContract, PlayerSeasonStats, RosterObservation, SeasonStatLine,
         SyntheticPlayerFixture,
     };
+    use std::collections::BTreeSet;
 
-    #[test]
-    fn club_workflows_enforce_public_isolation_and_run_canonical_engines() {
-        let pub_roster = RosterObservation::synthetic_player_fixture(
-            ObservationMode::Public,
-            vec![SyntheticPlayerFixture {
-                uid: 1,
-                name: "Player One".into(),
+    const BUILD: &str = "13.3.3f359652";
+
+    fn full_ratings(base: u8) -> Vec<(&'static str, u8)> {
+        vec![
+            ("aerialAbility", base),
+            ("commandOfArea", base),
+            ("communication", base),
+            ("eccentricity", base),
+            ("handling", base),
+            ("kicking", base),
+            ("oneOnOnes", base),
+            ("reflexes", base),
+            ("rushingOut", base),
+            ("tendencyToPunch", base),
+            ("throwing", base),
+            ("corners", base),
+            ("crossing", base),
+            ("dribbling", base),
+            ("finishing", base),
+            ("firstTouch", base),
+            ("freekicks", base),
+            ("heading", base),
+            ("longShots", base),
+            ("longthrows", base),
+            ("marking", base),
+            ("passing", base),
+            ("penaltyTaking", base),
+            ("tackling", base),
+            ("technique", base),
+            ("aggression", base),
+            ("anticipation", base),
+            ("bravery", base),
+            ("composure", base),
+            ("concentration", base),
+            ("creativity", base),
+            ("decisions", base),
+            ("determination", base),
+            ("flair", base),
+            ("influence", base),
+            ("offTheBall", base),
+            ("positioning", base),
+            ("teamwork", base),
+            ("workrate", base),
+            ("acceleration", base),
+            ("agility", base),
+            ("balance", base),
+            ("jumping", base),
+            ("naturalFitness", base),
+            ("pace", base),
+            ("stamina", base),
+            ("strength", base),
+            ("leftFoot", 12),
+            ("rightFoot", 20),
+        ]
+    }
+
+    fn full_11_fixtures(club_uid: u32) -> Vec<SyntheticPlayerFixture> {
+        let slots: [(&str, &str, ClubRelation); 11] = [
+            ("GK1", "GK", ClubRelation::PlayerTeam),
+            ("DL1", "DL", ClubRelation::PlayerTeam),
+            ("DC1", "DC", ClubRelation::PlayerTeam),
+            ("DC2", "DC", ClubRelation::FirstContractTeam),
+            ("DR1", "DR", ClubRelation::PlayerTeam),
+            ("MC3", "MC", ClubRelation::PlayerTeam),
+            ("MC1", "MC", ClubRelation::PlayerTeam),
+            ("MC2", "MC", ClubRelation::FirstContractTeam),
+            ("AML1", "AML", ClubRelation::PlayerTeam),
+            ("AMR1", "AMR", ClubRelation::PlayerTeam),
+            ("ST1", "ST", ClubRelation::PlayerTeam),
+        ];
+        slots
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, pos, rel))| SyntheticPlayerFixture {
+                uid: (i + 1) as u32,
+                name: name.into(),
                 kind: CandidateKind::Player,
-                ratings: vec![("passing", 15)],
-                positions: vec![("MC", 20)],
+                ratings: full_ratings(14),
+                positions: vec![(pos, 20)],
                 ability: Some(AbilitySummary {
                     current_ability: 140,
+                    potential_ability: 165,
+                }),
+                club: Some((club_uid, "Club A".into(), rel)),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn club_squad_and_set_pieces_verify_complete_incomplete_unique_gk_threshold_and_links() {
+        let club_uid = 100;
+        let fixtures = full_11_fixtures(club_uid);
+        let uids: Vec<u32> = (1..=11).collect();
+        let club = ObservedClub::synthetic_for_tests(club_uid, "Club A", uids);
+
+        // 1. Complete 4-3-3 XI with mixed direct/contract-only cohort + Set-Piece specialists
+        let roster =
+            RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, fixtures);
+        let summary = club_best_xi(&roster, &club, Formation::FourThreeThree).expect("XI summary");
+        assert_eq!(summary.direct_team_links, 9);
+        assert_eq!(summary.contract_only_links, 2);
+        assert!(summary.solution.complete);
+        assert_eq!(summary.solution.lineup.len(), 11);
+        let unique_ids: BTreeSet<&str> = summary
+            .solution
+            .lineup
+            .iter()
+            .map(|a| a.player_id.as_str())
+            .collect();
+        assert_eq!(unique_ids.len(), 11);
+        // GK assigned strictly to GK slot
+        assert!(
+            summary
+                .solution
+                .lineup
+                .iter()
+                .any(|a| a.slot.position == "GK" && a.player_id == "1")
+        );
+
+        let sp = club_set_piece_summary(&roster, &summary.solution);
+        assert!(!sp.is_empty());
+
+        // 2. Incomplete XI when familiarity is below 15 threshold (e.g. GK has familiarity 14)
+        let mut low_fam = full_11_fixtures(club_uid);
+        low_fam[0].positions = vec![("GK", 14)];
+        let low_roster =
+            RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, low_fam);
+        let low_sum =
+            club_best_xi(&low_roster, &club, Formation::FourThreeThree).expect("low fam summary");
+        assert!(!low_sum.solution.complete);
+        assert!(club_set_piece_summary(&low_roster, &low_sum.solution).is_empty());
+
+        // 3. Public Realism mode denies Squad & Set-Piece projections
+        let pub_roster = RosterObservation::synthetic_player_fixture(
+            ObservationMode::Public,
+            full_11_fixtures(club_uid),
+        );
+        assert!(club_best_xi(&pub_roster, &club, Formation::FourThreeThree).is_none());
+    }
+
+    #[test]
+    fn club_contracts_enforce_strict_matching_calendar_horizons_zero_vs_unknown_and_loan_ambiguity()
+    {
+        let as_of = NaiveDate::from_ymd_opt(2012, 11, 14).unwrap();
+        let club_uid = 100;
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day);
+
+        let fixtures = vec![
+            // 1. Current unambiguous contract, positive wage, expiring within 12 calendar months
+            SyntheticPlayerFixture {
+                uid: 1,
+                name: "Current Positive".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2011, 7, 1),
+                        d(2013, 6, 30),
+                        Some(10_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 2. Current unambiguous contract, observed zero wage, expiring 12-24m
+            SyntheticPlayerFixture {
+                uid: 2,
+                name: "Current Zero Wage".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2011, 7, 1),
+                        d(2014, 6, 30),
+                        Some(0),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 3. Current unambiguous contract, unknown wage, > 24m
+            SyntheticPlayerFixture {
+                uid: 3,
+                name: "Current Unknown Wage".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2012, 7, 1),
+                        d(2016, 6, 30),
+                        None,
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 4. Expired contract
+            SyntheticPlayerFixture {
+                uid: 4,
+                name: "Expired".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2010, 7, 1),
+                        d(2012, 6, 30),
+                        Some(5_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 5. Future contract
+            SyntheticPlayerFixture {
+                uid: 5,
+                name: "Future".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2013, 1, 1),
+                        d(2016, 6, 30),
+                        Some(15_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 6. Ambiguous loan / multi-club contract (must NOT add wage to selected club!)
+            SyntheticPlayerFixture {
+                uid: 6,
+                name: "Loaned Dual Club".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2012, 8, 1),
+                        d(2013, 6, 30),
+                        Some(50_000),
+                    ),
+                    ObservedContract::synthetic_for_tests(
+                        Some((200, "Parent Club B")),
+                        d(2010, 7, 1),
+                        d(2015, 6, 30),
+                        Some(50_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 7. Cross-club contract only (must NOT fall back to rows.first()!)
+            SyntheticPlayerFixture {
+                uid: 7,
+                name: "Other Club Only".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((999, "Other FC")),
+                        d(2011, 7, 1),
+                        d(2014, 6, 30),
+                        Some(99_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+        ];
+        let club = ObservedClub::synthetic_for_tests(club_uid, "Club A", (1..=7).collect());
+        let roster =
+            RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, fixtures);
+        let sum = club_contract_summary(&roster, &club, as_of).expect("contract summary");
+        assert_eq!(sum.current_contracts, 3);
+        assert_eq!(sum.expired_contracts, 1);
+        assert_eq!(sum.future_contracts, 1);
+        assert_eq!(sum.missing_contracts, 1);
+        assert_eq!(sum.ambiguous_or_loan_contracts, 1);
+        assert_eq!(sum.with_positive_wage, 1);
+        assert_eq!(sum.observed_zero_wage, 1);
+        assert_eq!(sum.wage_unknown, 1);
+        assert_eq!(sum.provisional_weekly_wage_gbp, Some(10_000));
+        assert_eq!(sum.expiring_12m, 1);
+        assert_eq!(sum.expiring_24m, 1);
+        assert_eq!(sum.longer_term, 1);
+
+        // When NO wages are observed on current contracts, provisional_weekly_wage_gbp MUST be None (never Some(0))
+        let no_wage_club = ObservedClub::synthetic_for_tests(club_uid, "Club A", vec![3]);
+        let no_wage_sum =
+            club_contract_summary(&roster, &no_wage_club, as_of).expect("no wage sum");
+        assert_eq!(no_wage_sum.provisional_weekly_wage_gbp, None);
+        assert_eq!(no_wage_sum.wage_unknown, 1);
+
+        // When ONLY an observed zero wage exists, provisional_weekly_wage_gbp IS Some(0)
+        let zero_wage_club = ObservedClub::synthetic_for_tests(club_uid, "Club A", vec![2]);
+        let zero_wage_sum =
+            club_contract_summary(&roster, &zero_wage_club, as_of).expect("zero wage sum");
+        assert_eq!(zero_wage_sum.provisional_weekly_wage_gbp, Some(0));
+        assert_eq!(zero_wage_sum.observed_zero_wage, 1);
+    }
+
+    #[test]
+    fn club_youth_season_leaders_and_stale_callbacks_enforce_boundaries() {
+        let as_of = NaiveDate::from_ymd_opt(2012, 11, 14).unwrap();
+        let club_uid = 100;
+        let fixtures = vec![
+            // Age 21 exactly (included), fixed PA, nonzero season stats
+            SyntheticPlayerFixture {
+                uid: 1,
+                name: "Youth 21".into(),
+                ratings: full_ratings(14),
+                positions: vec![("ST", 20)],
+                ability: Some(AbilitySummary {
+                    current_ability: 130,
                     potential_ability: 170,
                 }),
-            }],
+                birth_date: NaiveDate::from_ymd_opt(1991, 11, 14),
+                season_stats: Some(PlayerSeasonStats {
+                    competitive: Some(SeasonStatLine {
+                        starts: 10,
+                        subs: 2,
+                        goals: 9,
+                        assists: 4,
+                        rating_sum_x10: 760,
+                        rated_appearances: 10,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            // Age 19, dynamic PA (-9 -> None fixed PA), verified 0 appearances
+            SyntheticPlayerFixture {
+                uid: 2,
+                name: "Youth 19 Dyn".into(),
+                ratings: full_ratings(12),
+                positions: vec![("MC", 20)],
+                ability: Some(AbilitySummary {
+                    current_ability: 105,
+                    potential_ability: -9,
+                }),
+                birth_date: NaiveDate::from_ymd_opt(1993, 5, 1),
+                season_stats: Some(PlayerSeasonStats::default()),
+                ..Default::default()
+            },
+            // Age 22 (excluded from youth), unavailable stats (None)
+            SyntheticPlayerFixture {
+                uid: 3,
+                name: "Senior 22".into(),
+                birth_date: NaiveDate::from_ymd_opt(1990, 11, 14),
+                season_stats: None,
+                ..Default::default()
+            },
+            // Missing birth date (excluded from youth)
+            SyntheticPlayerFixture {
+                uid: 4,
+                name: "No DOB".into(),
+                birth_date: None,
+                season_stats: None,
+                ..Default::default()
+            },
+        ];
+        let club = ObservedClub::synthetic_for_tests(club_uid, "Club A", vec![1, 2, 3, 4]);
+        let editor_roster = RosterObservation::synthetic_player_fixture(
+            ObservationMode::EditorPreview,
+            fixtures.clone(),
         );
-        let club = ObservedClub::synthetic_for_tests(100, "Test FC", vec![1]);
-        let date = chrono::NaiveDate::from_ymd_opt(2012, 11, 14).unwrap();
+        let pub_roster =
+            RosterObservation::synthetic_player_fixture(ObservationMode::Public, fixtures);
 
-        // Public mode withholds Squad XI, Contracts/Wages, and Youth PA/CA
-        assert!(club_best_xi(&pub_roster, &club, Formation::FourThreeThree).is_none());
-        assert!(club_contract_summary(&pub_roster, &club, date).is_none());
-        assert!(club_youth_cohort(&pub_roster, &club, date, "13.3.3f359652").is_none());
+        // Youth cohort boundaries & dynamic PA
+        let youth = club_youth_cohort(&editor_roster, &club, as_of, BUILD).expect("youth");
+        assert_eq!(youth.len(), 2);
+        assert_eq!(youth[0].uid, 1);
+        assert_eq!(youth[0].pa, Some(170));
+        assert_eq!(youth[0].remaining, Some(40));
+        assert_eq!(youth[1].uid, 2);
+        assert_eq!(youth[1].pa, None);
+        assert_eq!(youth[1].remaining, None);
+        assert!(club_youth_cohort(&pub_roster, &club, as_of, BUILD).is_none());
 
-        // Public Season Leaders remains available in Public mode (0 with_stats on synthetic)
-        let leaders = club_season_leaders(&pub_roster, &club);
-        assert_eq!(leaders.observed_players, 1);
-        assert_eq!(leaders.with_stats, 0);
+        // Public Season Leaders works in Public mode, distinguishes 0-app vs unavailable
+        let leaders = linked_players_season_leaders(&pub_roster, &club);
+        assert_eq!(leaders.with_stats_container, 2);
+        assert_eq!(leaders.zero_appearance_players, 1);
+        assert_eq!(leaders.unavailable_stats_players, 2);
+        assert_eq!(leaders.top_scorers[0].0, 1);
+        assert_eq!(leaders.top_scorers[0].2, 9);
+        assert_eq!(leaders.top_assisters[0].2, 4);
+        assert!((leaders.top_rated[0].2 - 7.6).abs() < 0.01);
+
+        // Stale formation callback rejection (wrong revision, wrong club, Public mode)
+        let mut form = Formation::FourThreeThree;
+        let rev1 = (1, 1000, ObservationMode::EditorPreview);
+        let rev2 = (2, 1000, ObservationMode::EditorPreview);
+        let rev1_pub = (1, 1000, ObservationMode::Public);
+        assert!(!apply_club_formation_change(
+            rev1,
+            rev2,
+            Some(club_uid),
+            club_uid,
+            &mut form,
+            Formation::FourTwoThreeOne
+        ));
+        assert!(!apply_club_formation_change(
+            rev1,
+            rev1,
+            Some(200),
+            club_uid,
+            &mut form,
+            Formation::FourTwoThreeOne
+        ));
+        assert!(!apply_club_formation_change(
+            rev1_pub,
+            rev1_pub,
+            Some(club_uid),
+            club_uid,
+            &mut form,
+            Formation::FourTwoThreeOne
+        ));
+        assert!(apply_club_formation_change(
+            rev1,
+            rev1,
+            Some(club_uid),
+            club_uid,
+            &mut form,
+            Formation::FourTwoThreeOne
+        ));
+        assert_eq!(form, Formation::FourTwoThreeOne);
     }
 }
