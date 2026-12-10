@@ -1967,22 +1967,27 @@ mod decode {
         if vt != info_vt {
             return None;
         }
-        let scope = |read: &mut dyn FnMut(u32, &mut [u8]) -> bool, off: usize| {
+        let scope = |read: &mut dyn FnMut(u32, &mut [u8]) -> bool,
+                     off: usize|
+         -> Option<Option<SeasonStatLine>> {
             let ptr = u32::from_le_bytes(first[off..off + 4].try_into().ok()?);
             if ptr == 0 {
-                return None;
+                return Some(None);
             }
-            decode_season_stat_line(&mut |a, b| read(a, b), ptr, stats_vt)
+            decode_season_stat_line(&mut |a, b| read(a, b), ptr, stats_vt).map(Some)
         };
         let stats = PlayerSeasonStats {
-            friendlies: scope(read, 0x2C),
-            league: scope(read, 0x30),
-            cup: scope(read, 0x34),
-            continental: scope(read, 0x38),
-            international: scope(read, 0x3C),
-            competitive: scope(read, 0x40),
+            friendlies: scope(read, 0x2C)?,
+            league: scope(read, 0x30)?,
+            cup: scope(read, 0x34)?,
+            continental: scope(read, 0x38)?,
+            international: scope(read, 0x3C)?,
+            competitive: scope(read, 0x40)?,
         };
-        (word(read, info_slot)? == info_ptr).then_some(stats)
+        // Revalidate both container slot and all scope pointers after decoding.
+        let mut after = [0u8; 0x4C];
+        (word(read, info_slot)? == info_ptr && read(info_ptr, &mut after) && after == first)
+            .then_some(stats)
     }
 
     /// Identity and field stability checks precede projection. In public mode

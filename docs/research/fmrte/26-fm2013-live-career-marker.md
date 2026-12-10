@@ -369,9 +369,10 @@ remain open. PR #194 stays Draft; no production gate is promoted.
 
 1. **Two P0 post-save/progression false-positive rejections discovered and fixed**:
    - After saving in-game, `SAVE_UTILITY + 0x30` retains `0x5341_5645` (`"SAVE"`) while idle
-     (`+0x34 == 0`), rather than resetting to `"NONE"`. `validate_root_incarnation` now accepts
-     `UTILITY_STATE_NONE` or `UTILITY_STATE_SAVE` on `SAVE_UTILITY` while still requiring
-     `UTILITY_STATE_NONE` on `LOAD_UTILITY` and rejecting active/unknown states.
+     (`+0x34 == 0`), rather than resetting to `"NONE"`. `validate_root_incarnation` now requires
+     `SAVE_UTILITY + 0x34 == 0` alongside `UTILITY_STATE_NONE` or `UTILITY_STATE_SAVE` on
+     `SAVE_UTILITY` (failing closed on nonzero or unreadable `+0x34`), while still requiring
+     `UTILITY_STATE_NONE` on `LOAD_UTILITY`.
    - After advancing and saving in-game, `careerMarker.active` (`0x0062_098D`) and
      `careerMarker.mirror` (`0xB089_722D`) diverge while both remain nonzero and stable across
      repeated reads. `stable_career_marker` now binds the stable nonzero pair
@@ -397,7 +398,8 @@ remain open. PR #194 stays Draft; no production gate is promoted.
      - `COMP_MANAGER`: `0x34133008` → `0x5A47D010`
      - `careerMarker`: `(0x0062098D, 0x5796FA9C)` → `(0x004A60BF, 0x004A60BF)`
      - Career B acquisition: `5,087` players, `2,508` staff, `25,523` stadiums, `237` nations, `2,812` comps, `81,064` teams, `7,571` unique persons (`1,664 ms`, heartbeat `418–492 µs`).
-   - **Independent Career B Expanded Field Parity** (`compares_expanded_editor_preview_fields_against_fmrte_pxml_dir` against `fmrte-b`):
-     - **`5,087 / 5,087` unique UIDs matched**
-     - **`111,914 / 111,914` field comparisons matched, `0` mismatches** (CA, PA, 5 Hidden, 8 Personality, Height/Weight, 3 Reputations, Int/U21 Caps & Goals).
-   - Note: Observed `A → A` and `A → B` detections prove `RootIncarnation` + `CareerMarker` catch those sampled reloads; native writes remain **BLOCKED** pending full L5 certification.
+   - **Independent Career B Expanded Field Parity** (`compares_expanded_editor_preview_fields_against_fmrte_pxml_dir` against `fmrte-b`, `15,130` `.pxml` files, `GameDate == 2012-07-17`):
+     - **Bidirectional exact UID set equality**: `5,087 / 5,087` unique UIDs (`0` missing in live, `0` unexpected in live, `0` malformed, `0` invalid UIDs, `0` date mismatches, `10,043` duplicate files with `0` conflicting duplicates).
+     - **Full 24-field parity**: **`122,088 / 122,088` field cells matched, `0` mismatches, `0` missing** (after mapping FMRTE's exact `.pxml` tag spellings `<InjuryProness>` and `<Professional>`, accounting for the `10,174` cells omitted in the earlier `111,914`-cell run).
+   - **Season stats revalidation hardening**: `decode_season_stats` now fails closed on any corrupt/tearing non-null scope pointer (distinguishing absent `0` from invalid) and re-reads both `info_slot` and the full `0x4C` `PLAYER_STATS_INFO` header after decoding.
+   - Note: Observed `A → A` and `A → B` detections prove `RootIncarnation` + `CareerMarker` catch those sampled reloads; `B → B` live reload and independent FM2013 UI spot-checks for Season Stats & Contract Wages remain open; native writes remain **BLOCKED** pending full L5 certification.

@@ -135,6 +135,8 @@ pub(crate) const SAVE_UTILITY_VTABLE_RVA: u32 = 0x020E_6D30;
 #[cfg(any(windows, test))]
 pub(crate) const UTILITY_STATE_TAG_OFFSET: u32 = 0x30;
 #[cfg(any(windows, test))]
+pub(crate) const UTILITY_ACTIVE_OFFSET: u32 = 0x34;
+#[cfg(any(windows, test))]
 pub(crate) const UTILITY_STATE_NONE: u32 = 0x4E4F_4E45; // "NONE"
 #[cfg(any(windows, test))]
 pub(crate) const UTILITY_STATE_SAVE: u32 = 0x5341_5645; // "SAVE" (retained post-save while idle)
@@ -208,7 +210,11 @@ pub(crate) fn validate_root_incarnation(
         .checked_add(UTILITY_STATE_TAG_OFFSET)
         .and_then(|addr| players::word(read_remote, addr))
         .ok_or(LiveError::NoStableCareer)?;
-    if save_state != UTILITY_STATE_NONE && save_state != UTILITY_STATE_SAVE {
+    let save_active = save_utility_ptr
+        .checked_add(UTILITY_ACTIVE_OFFSET)
+        .and_then(|addr| players::word(read_remote, addr))
+        .ok_or(LiveError::NoStableCareer)?;
+    if (save_state != UTILITY_STATE_NONE && save_state != UTILITY_STATE_SAVE) || save_active != 0 {
         return Err(LiveError::NoStableCareer);
     }
 
@@ -1027,6 +1033,7 @@ mod tests {
             put_w(0x069C_2FF0 + UTILITY_STATE_TAG_OFFSET, UTILITY_STATE_NONE);
             put_w(0x06A5_9920, base_u32 + SAVE_UTILITY_VTABLE_RVA);
             put_w(0x06A5_9920 + UTILITY_STATE_TAG_OFFSET, UTILITY_STATE_NONE);
+            put_w(0x06A5_9920 + UTILITY_ACTIVE_OFFSET, 0);
             put_w(0x063A_21A8, base_u32 + DATABASE_VTABLE_RVA);
             put_w(0x063A_21A8 + DATABASE_PERSON_NAMES_OFFSET, 0x113D_5020);
             put_w(0x063A_21A8 + DATABASE_PERSON_NAMES_OFFSET + 4, 0x1146_CAF8);
@@ -1069,13 +1076,22 @@ mod tests {
             assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
         }
 
-        // 3. Post-save idle SAVE_UTILITY ("SAVE") passes; active/unknown state fails closed.
+        // 3. Post-save idle SAVE_UTILITY ("SAVE" with +0x34 == 0) passes;
+        // active (+0x34 != 0), unreadable +0x34, or non-idle state tag fails closed.
         {
             let (img, mut mem) = make_env();
             for (i, b) in UTILITY_STATE_SAVE.to_le_bytes().iter().enumerate() {
                 mem.insert(0x06A5_9920u32 + UTILITY_STATE_TAG_OFFSET + i as u32, *b);
             }
             assert!(run(&img, &mem).is_ok());
+
+            for (i, b) in 1u32.to_le_bytes().iter().enumerate() {
+                mem.insert(0x06A5_9920u32 + UTILITY_ACTIVE_OFFSET + i as u32, *b);
+            }
+            assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
+
+            mem.remove(&(0x06A5_9920u32 + UTILITY_ACTIVE_OFFSET));
+            assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
         }
         for util in [0x069C_2FF0u32, 0x06A5_9920u32] {
             let (img, mut mem) = make_env();
