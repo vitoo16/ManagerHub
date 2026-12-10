@@ -97,6 +97,8 @@ pub(super) enum ContractClassification {
     Current,
     Expired,
     Future,
+    UnverifiedValidity,
+    InvalidDates,
     Missing,
     AmbiguousOrLoan,
 }
@@ -120,26 +122,31 @@ fn classify_club_contract(
     if matching.is_empty() {
         return (ContractClassification::Missing, None);
     }
-    // Multiple contracts for the selected club OR contracts across multiple clubs (loan/dual)
-    // mean financial liability is ambiguous and must NOT be attributed to the selected club.
-    let other_clubs = rows
+    // Multiple matching rows, another club's row (loan/dual), OR any unresolved additional
+    // contract row (`club == None`) makes financial liability ambiguous.
+    let other_or_unresolved = rows
         .iter()
-        .any(|c| c.club().is_some_and(|cl| cl.uid() != club_uid));
-    if matching.len() > 1 || other_clubs {
+        .any(|c| c.club().is_none_or(|cl| cl.uid() != club_uid));
+    if matching.len() > 1 || other_or_unresolved {
         return (ContractClassification::AmbiguousOrLoan, None);
     }
     let c = matching[0];
-    if let Some(exp) = c.expiry_date()
-        && exp < as_of
-    {
-        return (ContractClassification::Expired, Some(c));
+    match (c.start_date(), c.expiry_date()) {
+        (Some(start), Some(exp)) => {
+            if exp < start {
+                (ContractClassification::InvalidDates, None)
+            } else if exp < as_of {
+                (ContractClassification::Expired, Some(c))
+            } else if start > as_of {
+                (ContractClassification::Future, Some(c))
+            } else {
+                (ContractClassification::Current, Some(c))
+            }
+        }
+        (None, Some(exp)) if exp < as_of => (ContractClassification::Expired, Some(c)),
+        (Some(start), None) if start > as_of => (ContractClassification::Future, Some(c)),
+        _ => (ContractClassification::UnverifiedValidity, None),
     }
-    if let Some(start) = c.start_date()
-        && start > as_of
-    {
-        return (ContractClassification::Future, Some(c));
-    }
-    (ContractClassification::Current, Some(c))
 }
 
 pub(super) struct ClubContractSummary {
@@ -147,12 +154,14 @@ pub(super) struct ClubContractSummary {
     pub(super) current_contracts: usize,
     pub(super) expired_contracts: usize,
     pub(super) future_contracts: usize,
+    pub(super) unverified_validity_contracts: usize,
+    pub(super) invalid_date_contracts: usize,
     pub(super) missing_contracts: usize,
     pub(super) ambiguous_or_loan_contracts: usize,
     pub(super) with_positive_wage: usize,
     pub(super) observed_zero_wage: usize,
     pub(super) wage_unknown: usize,
-    /// `None` when no unambiguous current contract has an observed wage (never displays `£0` for unknown).
+    /// `None` when no verified current contract has an observed wage (never displays `£0` for unknown).
     pub(super) provisional_weekly_wage_gbp: Option<i64>,
     pub(super) expiring_12m: usize,
     pub(super) expiring_24m: usize,
@@ -161,8 +170,9 @@ pub(super) struct ClubContractSummary {
     pub(super) soonest_expiring: Vec<(u32, String, NaiveDate, Option<i32>)>,
 }
 
-/// Strictly aggregates only unambiguous, single-club current contracts explicitly matching
-/// `club.club().uid()`. Uses exact calendar-month expiry horizons (`+12m`, `+24m`).
+/// Strictly aggregates only unambiguous, single-club verified-current contracts explicitly
+/// matching `club.club().uid()` (`start <= as_of <= expiry`). Uses exact calendar-month
+/// expiry horizons (`+12m`, `+24m`).
 pub(super) fn club_contract_summary(
     roster: &RosterObservation,
     club: &ObservedClub,
@@ -177,6 +187,8 @@ pub(super) fn club_contract_summary(
     let mut current_contracts = 0usize;
     let mut expired_contracts = 0usize;
     let mut future_contracts = 0usize;
+    let mut unverified_validity_contracts = 0usize;
+    let mut invalid_date_contracts = 0usize;
     let mut missing_contracts = 0usize;
     let mut ambiguous_or_loan_contracts = 0usize;
     let mut with_positive_wage = 0usize;
@@ -233,6 +245,8 @@ pub(super) fn club_contract_summary(
             }
             ContractClassification::Expired => expired_contracts += 1,
             ContractClassification::Future => future_contracts += 1,
+            ContractClassification::UnverifiedValidity => unverified_validity_contracts += 1,
+            ContractClassification::InvalidDates => invalid_date_contracts += 1,
             ContractClassification::Missing => missing_contracts += 1,
             ContractClassification::AmbiguousOrLoan => ambiguous_or_loan_contracts += 1,
         }
@@ -245,6 +259,8 @@ pub(super) fn club_contract_summary(
         current_contracts,
         expired_contracts,
         future_contracts,
+        unverified_validity_contracts,
+        invalid_date_contracts,
         missing_contracts,
         ambiguous_or_loan_contracts,
         with_positive_wage,
@@ -317,17 +333,20 @@ pub(super) struct ClubSquadSummary {
     pub(super) solution: Solution,
 }
 
-fn native_pos_to_squad_slot(native_code: &str) -> Option<&'static str> {
+/// Exact FM2013 position code aliases matching `squad-formations.json` slot codes.
+/// Adjacent positions (`WBL`/`WBR`/`SW`/`ML`/`MR`) are NOT silently assumed equivalent to
+/// `LB`/`RB`/`CB`/`LW`/`RW` because FM2013 stores distinct familiarity ratings for them.
+fn native_pos_to_exact_squad_slot(native_code: &str) -> Option<&'static str> {
     match native_code {
         "GK" => Some("GK"),
-        "DL" | "WBL" => Some("LB"),
-        "DC" | "SW" => Some("CB"),
-        "DR" | "WBR" => Some("RB"),
+        "DL" => Some("LB"),
+        "DC" => Some("CB"),
+        "DR" => Some("RB"),
         "DM" => Some("DM"),
         "MC" => Some("CM"),
-        "AML" | "ML" => Some("LW"),
+        "AML" => Some("LW"),
         "AMC" => Some("AM"),
-        "AMR" | "MR" => Some("RW"),
+        "AMR" => Some("RW"),
         "ST" => Some("ST"),
         _ => None,
     }
@@ -368,7 +387,7 @@ pub(super) fn club_best_xi(
         let attrs: BTreeMap<&str, u8> = ratings.map(|(d, v)| (d.key(), v)).collect();
         let positions: BTreeSet<&str> = fam
             .filter(|(_, v)| *v >= 15)
-            .filter_map(|(d, _)| native_pos_to_squad_slot(d.native_code()))
+            .filter_map(|(d, _)| native_pos_to_exact_squad_slot(d.native_code()))
             .collect();
         opt.add(uid.to_string(), p.name(), &positions, |k| {
             attrs.get(k).copied()
@@ -619,15 +638,17 @@ impl AppView {
             ))
             .child(property(
                 self.t(
-                    "Current / Expired / Future / Missing / Ambiguous-Loan",
-                    "Hiện hành / Hết hạn / Tương lai / Thiếu / Mơ hồ-Mượn",
+                    "Current / Expired / Future / Unverified / Invalid / Missing / Ambiguous-Loan",
+                    "Hiện hành / Hết hạn / Tương lai / Chưa rõ hạn / Ngày lỗi / Thiếu / Mơ hồ-Mượn",
                 )
                 .into(),
                 format!(
-                    "{} / {} / {} / {} / {} (total {})",
+                    "{} / {} / {} / {} / {} / {} / {} (total {})",
                     sum.current_contracts,
                     sum.expired_contracts,
                     sum.future_contracts,
+                    sum.unverified_validity_contracts,
+                    sum.invalid_date_contracts,
                     sum.missing_contracts,
                     sum.ambiguous_or_loan_contracts,
                     sum.observed_players
@@ -1027,6 +1048,15 @@ mod tests {
         assert!(!low_sum.solution.complete);
         assert!(club_set_piece_summary(&low_roster, &low_sum.solution).is_empty());
 
+        // 2b. Adjacent positions (WBL/WBR/SW/ML/MR) are NOT silently equated with exact LB/RB/CB/LW/RW
+        let mut adapted = full_11_fixtures(club_uid);
+        adapted[1].positions = vec![("WBL", 20)]; // WBL only, no DL familiarity
+        let adapted_roster =
+            RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, adapted);
+        let adapted_sum = club_best_xi(&adapted_roster, &club, Formation::FourThreeThree)
+            .expect("adapted summary");
+        assert!(!adapted_sum.solution.complete);
+
         // 3. Public Realism mode denies Squad & Set-Piece projections
         let pub_roster = RosterObservation::synthetic_player_fixture(
             ObservationMode::Public,
@@ -1147,16 +1177,66 @@ mod tests {
                 ]),
                 ..Default::default()
             },
+            // 8. Contradictory dates (expiry < start) -> InvalidDates, excluded from wage sum
+            SyntheticPlayerFixture {
+                uid: 8,
+                name: "Contradictory Dates".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2015, 7, 1),
+                        d(2013, 6, 30),
+                        Some(40_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 9. Unknown start/expiry validity -> UnverifiedValidity, excluded from wage sum
+            SyntheticPlayerFixture {
+                uid: 9,
+                name: "Missing Expiry".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2011, 7, 1),
+                        None,
+                        Some(30_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
+            // 10. Unresolved additional contract row (club == None alongside matching row) -> AmbiguousOrLoan
+            SyntheticPlayerFixture {
+                uid: 10,
+                name: "Unresolved Extra Row".into(),
+                contracts: ContractObservation::Observed(vec![
+                    ObservedContract::synthetic_for_tests(
+                        Some((club_uid, "Club A")),
+                        d(2011, 7, 1),
+                        d(2014, 6, 30),
+                        Some(25_000),
+                    ),
+                    ObservedContract::synthetic_for_tests(
+                        None,
+                        d(2012, 8, 1),
+                        d(2013, 6, 30),
+                        Some(25_000),
+                    ),
+                ]),
+                ..Default::default()
+            },
         ];
-        let club = ObservedClub::synthetic_for_tests(club_uid, "Club A", (1..=7).collect());
+        let club = ObservedClub::synthetic_for_tests(club_uid, "Club A", (1..=10).collect());
         let roster =
             RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, fixtures);
         let sum = club_contract_summary(&roster, &club, as_of).expect("contract summary");
         assert_eq!(sum.current_contracts, 3);
         assert_eq!(sum.expired_contracts, 1);
         assert_eq!(sum.future_contracts, 1);
+        assert_eq!(sum.unverified_validity_contracts, 1);
+        assert_eq!(sum.invalid_date_contracts, 1);
         assert_eq!(sum.missing_contracts, 1);
-        assert_eq!(sum.ambiguous_or_loan_contracts, 1);
+        assert_eq!(sum.ambiguous_or_loan_contracts, 2);
         assert_eq!(sum.with_positive_wage, 1);
         assert_eq!(sum.observed_zero_wage, 1);
         assert_eq!(sum.wage_unknown, 1);

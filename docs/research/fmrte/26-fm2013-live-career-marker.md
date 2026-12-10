@@ -408,3 +408,17 @@ remain open. PR #194 stays Draft; no production gate is promoted.
      - `LOAD_UTILITY`: `+0x30 = 'NONE', +0x34 = 0`; `SAVE_UTILITY`: `+0x30 = 'NONE', +0x34 = 0`.
      - Post-reload re-acquisition succeeded cleanly (`5,087` players, `2,508` staff, `25,523` stadiums, `237` nations, `2,812` comps, `81,064` teams, `7,571` unique persons, heartbeat `534 µs`).
    - Note: Observed `A → A`, `A → B`, and `B → B` detections prove `RootIncarnation` + `CareerMarker` catch all three sampled reload/switch transitions; sampled reload passes do not universally prove continuous game load-generation identity, and native writes remain **BLOCKED** pending full L5 certification. Independent FM2013 UI spot-checks for Season Stats & Contract Wages remain open.
+
+## Feature-Freeze Release Provenance & Club Edge-Case Verification (2026-12-11)
+
+- **Club workflow edge-case hardening (`apps/desktop-native/src/ui/live/club_modules.rs`)**:
+  - `classify_club_contract` now separates `Current`, `Expired`, `Future`, `UnverifiedValidity` (missing start or expiry), `InvalidDates` (`expiry < start`), `Missing`, and `AmbiguousOrLoan` (multiple matching rows, other-club rows, or any unresolved `club == None` row), excluding all non-verified/ambiguous liabilities from `provisional_weekly_wage_gbp`.
+  - `native_pos_to_exact_squad_slot` restricts Best XI eligibility to exact FM2013 position aliases (`DL→LB`, `DC→CB`, `DR→RB`, `AML→LW`, `AMC→AM`, `AMR→RW`, `GK`, `DM`, `MC→CM`, `ST`) and does not silently equate adjacent positions (`WBL`, `WBR`, `SW`, `ML`, `MR`).
+- **Exact-head verification**:
+  - `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`: **PASS**
+  - `cargo test --workspace --locked`: **274 passed, 0 failed, 6 ignored** (`managerhub-desktop-native`: **31/31 PASS**)
+  - `npm run lint`, `npm run format:check`, `npm run check`: **PASS**
+- **Release GPUI executable provenance & telemetry** (`target/release/managerhub-desktop-native.exe`, SHA-256 `A97CD683043812FF3917FB5EF840E49E319F1BFB349396DF36FEE615D339D871`):
+  - Window handle startup (3 trials): `290 ms`, `156 ms`, `156 ms` (median `156 ms`)
+  - No-game idle (6 s window after 2 s warm-up): Private RAM `72.18 MiB` (peak `72.24 MiB`, vs 200/350 MiB gates), Working Set `60.57 MiB` (peak `60.62 MiB`), CPU `1.77%` of one logical core.
+  - Note: Interactive GUI click-through UAT (Sections 4–8) and attached GPUI window profiling require direct desktop UI interaction (no headless GUI automation driver is attached to GPUI windows); interactive UAT remains **NOT TESTED** until operator walkthrough.
