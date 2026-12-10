@@ -245,6 +245,19 @@ impl LiveDevState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum DevAction {
+    SelectPosition(String),
+    SelectRole(String),
+    SelectDuty(String),
+    SetBenchmark(u8),
+    SetBudget(u8),
+    ToggleLock(String),
+    StepOverride { key: String, delta: i8 },
+    AllocateBudget,
+    ResetScenario,
+}
+
 #[derive(Default)]
 pub(super) struct LiveAnalysisState {
     bound: Option<LiveAnalysisKey>,
@@ -265,6 +278,107 @@ impl LiveAnalysisState {
         self.bound = None;
         self.compare_uid = None;
         self.dev.reset_scenario();
+    }
+
+    pub(super) fn sync_dev_player(
+        &mut self,
+        key: LiveAnalysisKey,
+        roster: &RosterObservation,
+        uid: u32,
+    ) -> bool {
+        if key.2 != ObservationMode::EditorPreview
+            || roster.mode() != ObservationMode::EditorPreview
+            || self.bound != Some(key)
+        {
+            self.dev.reset_scenario();
+            return false;
+        }
+        let Some(player) = roster.player(uid) else {
+            self.dev.reset_scenario();
+            return false;
+        };
+        let Some(input) = build_rca_input(roster, player) else {
+            self.dev.reset_scenario();
+            return false;
+        };
+        self.dev.ensure_player_defaults(&input, uid);
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_dev_action(
+        &mut self,
+        expected_key: LiveAnalysisKey,
+        current_key: LiveAnalysisKey,
+        roster: &RosterObservation,
+        selected_uid: Option<u32>,
+        target_uid: u32,
+        build: &str,
+        action: DevAction,
+    ) -> bool {
+        if expected_key != current_key
+            || current_key.2 != ObservationMode::EditorPreview
+            || roster.mode() != ObservationMode::EditorPreview
+            || self.bound != Some(current_key)
+            || selected_uid != Some(target_uid)
+        {
+            return false;
+        }
+        let Some(player) = roster.player(target_uid) else {
+            return false;
+        };
+        let Some(input) = build_rca_input(roster, player) else {
+            return false;
+        };
+        // Always initialize persistent state for the authoritative player BEFORE applying any action.
+        self.dev.ensure_player_defaults(&input, target_uid);
+        match action {
+            DevAction::SelectPosition(pos) => self.dev.select_position(&pos),
+            DevAction::SelectRole(role_id) => self.dev.select_role(&role_id),
+            DevAction::SelectDuty(duty) => self.dev.select_duty(&duty),
+            DevAction::SetBenchmark(bm) => self.dev.set_benchmark(bm),
+            DevAction::SetBudget(pts) => self.dev.set_budget(pts),
+            DevAction::ToggleLock(key) => {
+                if let Some((res, _)) = self.dev.evaluate(&input, build)
+                    && res.rows.iter().any(|r| r.key == key)
+                {
+                    self.dev.toggle_lock(&key);
+                } else {
+                    return false;
+                }
+            }
+            DevAction::StepOverride { key, delta } => {
+                if let Some((res, _)) = self.dev.evaluate(&input, build)
+                    && let Some(cur) = res
+                        .rows
+                        .iter()
+                        .find(|r| r.key == key)
+                        .and_then(|r| r.current)
+                {
+                    self.dev.step_override(&key, cur, delta);
+                } else {
+                    return false;
+                }
+            }
+            DevAction::AllocateBudget => {
+                return self.dev.apply_budget_allocation(&input, build).is_some();
+            }
+            DevAction::ResetScenario => {
+                self.dev.reset_scenario();
+                self.dev.ensure_player_defaults(&input, target_uid);
+            }
+        }
+        true
+    }
+
+    pub(super) fn dev_view_for_player(&self, input: &RcaPlayerInput, uid: u32) -> LiveDevState {
+        if self.dev.player_uid == Some(uid) && self.dev.target().is_some() {
+            self.dev.clone()
+        } else {
+            let mut defaults = LiveDevState::default();
+            defaults.ensure_player_defaults(input, uid);
+            defaults
+        }
     }
 
     pub(super) fn pin_compare(
@@ -451,6 +565,29 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEv
 }
 
 impl AppView {
+    fn dispatch_live_dev_action(
+        &mut self,
+        expected_key: LiveAnalysisKey,
+        uid: u32,
+        action: DevAction,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(Admission::Observed(obs)) = &self.live_admission {
+            let current_key = analysis_key(obs);
+            if self.live.analysis.apply_dev_action(
+                expected_key,
+                current_key,
+                obs.roster(),
+                self.live.selected,
+                uid,
+                obs.build(),
+                action,
+            ) {
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn live_player_roles_tab(
         &self,
         observation: &Observation,
@@ -549,9 +686,12 @@ impl AppView {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(Admission::Observed(obs)) = &this.live_admission {
                                 let k = analysis_key(obs);
-                                this.live.analysis.sync_observation(k);
-                                this.live.analysis.pin_compare(k, obs.roster(), uid);
-                                cx.notify();
+                                if k == key && this.live.selected == Some(uid) {
+                                    this.live.analysis.sync_observation(k);
+                                    if this.live.analysis.pin_compare(k, obs.roster(), uid) {
+                                        cx.notify();
+                                    }
+                                }
                             }
                         })),
                 )
@@ -561,9 +701,13 @@ impl AppView {
                             .small()
                             .ghost()
                             .label(self.t("Clear baseline", "Bỏ ghim"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.analysis.compare_uid = None;
-                                cx.notify();
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && analysis_key(obs) == key
+                                {
+                                    this.live.analysis.compare_uid = None;
+                                    cx.notify();
+                                }
                             })),
                     )
                 }),
@@ -676,8 +820,8 @@ impl AppView {
             ));
         };
         let uid = player.uid();
-        let mut dev_view = self.live.analysis.dev.clone();
-        dev_view.ensure_player_defaults(&input, uid);
+        let expected_key = analysis_key(observation);
+        let dev_view = self.live.analysis.dev_view_for_player(&input, uid);
         let cur_pos = dev_view.position.clone();
         let cur_role = dev_view.role_id.clone();
         let cur_duty = dev_view.duty.clone();
@@ -725,9 +869,12 @@ impl AppView {
                             .xsmall()
                             .label(pos)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.analysis.dev.player_uid = Some(uid);
-                                this.live.analysis.dev.select_position(pos);
-                                cx.notify();
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::SelectPosition(pos.to_owned()),
+                                    cx,
+                                );
                             }));
                         if active { btn.primary() } else { btn.ghost() }
                     })),
@@ -752,9 +899,12 @@ impl AppView {
                             .xsmall()
                             .label(choice.title)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.analysis.dev.player_uid = Some(uid);
-                                this.live.analysis.dev.select_role(role_id);
-                                cx.notify();
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::SelectRole(role_id.to_owned()),
+                                    cx,
+                                );
                             }));
                         if active { btn.primary() } else { btn.ghost() }
                     })),
@@ -779,9 +929,12 @@ impl AppView {
                             .xsmall()
                             .label(duty.clone())
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.analysis.dev.player_uid = Some(uid);
-                                this.live.analysis.dev.select_duty(&duty_val);
-                                cx.notify();
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::SelectDuty(duty_val.clone()),
+                                    cx,
+                                );
                             }));
                         if active { btn.primary() } else { btn.ghost() }
                     })),
@@ -804,9 +957,12 @@ impl AppView {
                             .xsmall()
                             .label(format!("{bm}"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.analysis.dev.player_uid = Some(uid);
-                                this.live.analysis.dev.set_benchmark(bm);
-                                cx.notify();
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::SetBenchmark(bm),
+                                    cx,
+                                );
                             }));
                         if cur_benchmark == bm {
                             btn.primary()
@@ -825,9 +981,12 @@ impl AppView {
                             .xsmall()
                             .label(format!("+{pts}"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.analysis.dev.player_uid = Some(uid);
-                                this.live.analysis.dev.set_budget(pts);
-                                cx.notify();
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::SetBudget(pts),
+                                    cx,
+                                );
                             }));
                         if cur_budget == pts {
                             btn.primary()
@@ -841,17 +1000,12 @@ impl AppView {
                             .outline()
                             .label(self.t("Allocate budget", "Phân bổ điểm"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(Admission::Observed(obs)) = &this.live_admission
-                                    && let Some(p) = obs.roster().player(uid)
-                                    && let Some(inp) = build_rca_input(obs.roster(), p)
-                                {
-                                    this.live.analysis.dev.ensure_player_defaults(&inp, uid);
-                                    this.live
-                                        .analysis
-                                        .dev
-                                        .apply_budget_allocation(&inp, obs.build());
-                                    cx.notify();
-                                }
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::AllocateBudget,
+                                    cx,
+                                );
                             })),
                     )
                     .child(
@@ -859,9 +1013,13 @@ impl AppView {
                             .small()
                             .ghost()
                             .label(self.t("Reset scenario", "Đặt lại kịch bản"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.analysis.dev.reset_scenario();
-                                cx.notify();
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    uid,
+                                    DevAction::ResetScenario,
+                                    cx,
+                                );
                             })),
                     ),
             );
@@ -1002,12 +1160,15 @@ impl AppView {
                                             self.t("Lock", "Khóa")
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.analysis.dev.player_uid = Some(uid);
-                                            this.live.analysis.dev.toggle_lock(key);
-                                            cx.notify();
+                                            this.dispatch_live_dev_action(
+                                                expected_key,
+                                                uid,
+                                                DevAction::ToggleLock(key.to_owned()),
+                                                cx,
+                                            );
                                         })),
                                 )
-                                .when_some(cur_val, |bar, c| {
+                                .when_some(cur_val, |bar, _c| {
                                     bar.child(
                                         Button::new(("live-dev-dec", idx))
                                             .xsmall()
@@ -1015,9 +1176,15 @@ impl AppView {
                                             .disabled(locked)
                                             .label("-1")
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.live.analysis.dev.player_uid = Some(uid);
-                                                this.live.analysis.dev.step_override(key, c, -1);
-                                                cx.notify();
+                                                this.dispatch_live_dev_action(
+                                                    expected_key,
+                                                    uid,
+                                                    DevAction::StepOverride {
+                                                        key: key.to_owned(),
+                                                        delta: -1,
+                                                    },
+                                                    cx,
+                                                );
                                             })),
                                     )
                                     .child(
@@ -1027,9 +1194,15 @@ impl AppView {
                                             .disabled(locked)
                                             .label("+1")
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.live.analysis.dev.player_uid = Some(uid);
-                                                this.live.analysis.dev.step_override(key, c, 1);
-                                                cx.notify();
+                                                this.dispatch_live_dev_action(
+                                                    expected_key,
+                                                    uid,
+                                                    DevAction::StepOverride {
+                                                        key: key.to_owned(),
+                                                        delta: 1,
+                                                    },
+                                                    cx,
+                                                );
                                             })),
                                     )
                                 }),
@@ -1185,9 +1358,10 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::{
-        FeasibilityWarning, LiveAnalysisState, LiveDevState, build_rca_input, concrete_role_duties,
-        inspect_live_ability, strengths_and_weaknesses,
+        DevAction, FeasibilityWarning, LiveAnalysisState, LiveDevState, build_rca_input,
+        concrete_role_duties, inspect_live_ability, strengths_and_weaknesses,
     };
+    use managerhub_domain::roles;
     use managerhub_fm_live::{
         AbilitySummary, CandidateKind, ObservationMode, RosterObservation, SyntheticPlayerFixture,
     };
@@ -1516,5 +1690,219 @@ mod tests {
         assert!(dev.locked.is_empty());
         assert_eq!(dev.last_alloc_used, None);
         assert_eq!(dev.player_uid, None);
+    }
+
+    #[test]
+    fn dev_action_ownership_covers_first_open_role_duty_before_position_switching_and_stale_rejection()
+     {
+        let editor_roster = synthetic_roster(ObservationMode::EditorPreview);
+        let public_roster = synthetic_roster(ObservationMode::Public);
+        let rev1 = (1, 9001, ObservationMode::EditorPreview);
+        let rev2 = (2, 9001, ObservationMode::EditorPreview);
+        let rev_reconnected = (3, 9999, ObservationMode::EditorPreview);
+        let rev1_pub = (1, 9001, ObservationMode::Public);
+
+        let mut state = LiveAnalysisState::default();
+        state.sync_observation(rev1);
+
+        // 1. First opening of Development for GK (uid 1002): selecting Role BEFORE Position
+        // must initialize persistent state to GK (not default "MC") first!
+        let gk_roles: Vec<_> = roles::role_choices()
+            .filter(|c| c.positions.iter().any(|p| p == "GK"))
+            .collect();
+        assert!(gk_roles.len() >= 2);
+        let second_gk_role = gk_roles[1].id;
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002),
+            1002,
+            BUILD,
+            DevAction::SelectRole(second_gk_role.to_owned()),
+        ));
+        assert_eq!(state.dev.player_uid, Some(1002));
+        assert_eq!(state.dev.position, "GK");
+        assert_eq!(state.dev.role_id, second_gk_role);
+
+        // 2. Fresh state for AMC youth (uid 1003): selecting Duty BEFORE Position initializes AMC
+        state.dev.reset_scenario();
+        let amc_first = roles::role_choices()
+            .find(|c| c.positions.iter().any(|p| p == "AMC"))
+            .expect("AMC role");
+        let amc_duty = amc_first
+            .duties
+            .iter()
+            .rev()
+            .find(|d| d.as_str() != "automatic")
+            .expect("AMC duty")
+            .clone();
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1003),
+            1003,
+            BUILD,
+            DevAction::SelectDuty(amc_duty.clone()),
+        ));
+        assert_eq!(state.dev.position, "AMC");
+        assert_eq!(state.dev.duty, amc_duty);
+
+        // 3. Benchmark & budget changes before other actions on fresh state
+        state.dev.reset_scenario();
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002),
+            1002,
+            BUILD,
+            DevAction::SetBenchmark(19),
+        ));
+        assert_eq!(state.dev.position, "GK");
+        assert_eq!(state.dev.benchmark, 19);
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002),
+            1002,
+            BUILD,
+            DevAction::SetBudget(20),
+        ));
+        assert_eq!(state.dev.budget, 20);
+
+        // 4. First attribute adjustment & first attribute lock on fresh state (GK -> reflexes)
+        state.dev.reset_scenario();
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002),
+            1002,
+            BUILD,
+            DevAction::StepOverride {
+                key: "reflexes".into(),
+                delta: 1,
+            },
+        ));
+        assert_eq!(state.dev.position, "GK");
+        assert_eq!(state.dev.overrides.get("reflexes"), Some(&16));
+
+        // Locking reflexes removes its override and blocks further step/allocation
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002),
+            1002,
+            BUILD,
+            DevAction::ToggleLock("reflexes".into()),
+        ));
+        assert!(!state.dev.overrides.contains_key("reflexes"));
+        assert!(state.dev.locked.iter().any(|k| k == "reflexes"));
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002),
+            1002,
+            BUILD,
+            DevAction::AllocateBudget,
+        ));
+        assert!(!state.dev.overrides.contains_key("reflexes"));
+
+        // 5. Switching from GK (1002) to outfield MC (1001) resets GK state cleanly
+        assert!(state.sync_dev_player(rev1, &editor_roster, 1001));
+        assert_eq!(state.dev.player_uid, Some(1001));
+        assert_eq!(state.dev.position, "MC");
+        assert!(state.dev.overrides.is_empty());
+        assert!(state.dev.locked.is_empty());
+
+        // Switching to AMC (1003) and back to MC (1001)
+        assert!(state.sync_dev_player(rev1, &editor_roster, 1003));
+        assert_eq!(state.dev.position, "AMC");
+        assert!(state.sync_dev_player(rev1, &editor_roster, 1001));
+        assert_eq!(state.dev.position, "MC");
+
+        // 6. Scenario reset restores clean defaults for current player
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1001),
+            1001,
+            BUILD,
+            DevAction::SelectPosition("ST".into()),
+        ));
+        assert_eq!(state.dev.position, "ST");
+        assert!(state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1001),
+            1001,
+            BUILD,
+            DevAction::ResetScenario,
+        ));
+        assert_eq!(state.dev.position, "MC");
+        assert!(state.dev.overrides.is_empty());
+
+        // 7. Stale callback rejection: wrong selected player, refresh (rev2), invalidation, reconnect
+        assert!(!state.apply_dev_action(
+            rev1,
+            rev1,
+            &editor_roster,
+            Some(1002), // user switched to 1002
+            1001,       // stale callback from 1001
+            BUILD,
+            DevAction::SetBudget(30),
+        ));
+        state.sync_observation(rev2); // refresh
+        assert!(!state.apply_dev_action(
+            rev1, // stale callback from rev1
+            rev2,
+            &editor_roster,
+            Some(1001),
+            1001,
+            BUILD,
+            DevAction::SetBudget(30),
+        ));
+        state.invalidate(); // disconnect
+        assert!(!state.apply_dev_action(
+            rev2,
+            rev2,
+            &editor_roster,
+            Some(1001),
+            1001,
+            BUILD,
+            DevAction::SetBudget(30),
+        ));
+        state.sync_observation(rev_reconnected); // reconnect
+        assert!(state.apply_dev_action(
+            rev_reconnected,
+            rev_reconnected,
+            &editor_roster,
+            Some(1001),
+            1001,
+            BUILD,
+            DevAction::SetBudget(15),
+        ));
+        assert_eq!(state.dev.budget, 15);
+
+        // 8. EditorPreview -> Public switching clears state and rejects actions
+        state.sync_observation(rev1_pub);
+        assert!(state.dev.overrides.is_empty());
+        assert_eq!(state.compare_uid, None);
+        assert!(!state.apply_dev_action(
+            rev1_pub,
+            rev1_pub,
+            &public_roster,
+            Some(1001),
+            1001,
+            BUILD,
+            DevAction::SetBudget(20),
+        ));
     }
 }

@@ -219,6 +219,9 @@ impl LiveControls {
     fn open_player(&mut self, uid: u32) {
         self.stats.cancel();
         self.object = LiveObject::Player;
+        if self.selected != Some(uid) {
+            self.analysis.dev.reset_scenario();
+        }
         self.selected = Some(uid);
         self.tab = LiveTab::Overview;
     }
@@ -1006,6 +1009,15 @@ impl AppView {
                                 this.live.tab = tab;
                                 if tab == LiveTab::Season {
                                     this.ensure_live_layouts(cx);
+                                } else if tab == LiveTab::Development
+                                    && let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(uid) = this.live.selected
+                                {
+                                    this.live.analysis.sync_dev_player(
+                                        analysis::analysis_key(obs),
+                                        obs.roster(),
+                                        uid,
+                                    );
                                 }
                                 cx.notify();
                             }));
