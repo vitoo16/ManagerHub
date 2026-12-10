@@ -90,8 +90,7 @@ pub(super) struct LiveControls {
     club_players_offset: usize,
     offset: usize,
     selected: Option<u32>,
-    compare_uid: Option<u32>,
-    dev_step: u8,
+    analysis: analysis::LiveAnalysisState,
     tab: LiveTab,
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
@@ -131,8 +130,7 @@ impl LiveControls {
             club_players_offset: 0,
             offset: 0,
             selected: None,
-            compare_uid: None,
-            dev_step: 2,
+            analysis: analysis::LiveAnalysisState::default(),
             tab: LiveTab::Overview,
             watch_cancel: None,
             check_matched: false,
@@ -193,8 +191,7 @@ impl LiveControls {
 
     fn reset(&mut self) {
         self.reset_player();
-        self.compare_uid = None;
-        self.dev_step = 2;
+        self.analysis.invalidate();
         self.reset_club();
         self.reset_staff();
         self.reset_stadium();
@@ -246,6 +243,9 @@ impl AppView {
     /// results from an overwritten observation or a changed mode.
     pub(super) fn watch_live(&mut self, ticket: ObservationTicket, cx: &mut Context<Self>) {
         self.live.cancel_watch();
+        self.live
+            .analysis
+            .sync_observation((ticket.generation(), ticket.pid(), ticket.mode()));
         self.live.check_matched = false;
         self.live.stale = None;
         let cancel = Arc::new(AtomicBool::new(false));

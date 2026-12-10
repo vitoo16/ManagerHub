@@ -1015,6 +1015,119 @@ impl RosterObservation {
     }
 }
 
+#[cfg(feature = "test-fixtures")]
+#[derive(Debug, Clone)]
+pub struct SyntheticPlayerFixture {
+    pub uid: u32,
+    pub name: String,
+    pub kind: CandidateKind,
+    pub ratings: Vec<(&'static str, u8)>,
+    pub positions: Vec<(&'static str, u8)>,
+    pub ability: Option<AbilitySummary>,
+}
+
+#[cfg(feature = "test-fixtures")]
+impl RosterObservation {
+    /// Synthetic test-only fixture backed by the canonical FM2013 live profile definitions.
+    /// Respects `ObservationMode::Public` isolation identically to live decoding.
+    pub fn synthetic_player_fixture(
+        mode: ObservationMode,
+        fixtures: Vec<SyntheticPlayerFixture>,
+    ) -> Self {
+        #[derive(serde::Deserialize)]
+        struct ProfileDefs {
+            attributes: Vec<AttributeDefinition>,
+            positions: Vec<PositionDefinition>,
+        }
+        let defs: ProfileDefs = serde_json::from_str(include_str!(
+            "../../../packages/domain/src/fm2013-live-profile.json"
+        ))
+        .expect("embedded FM2013 live profile JSON must parse");
+        let mut players: Vec<CandidatePlayer> = fixtures
+            .into_iter()
+            .map(|f| {
+                let editor = (mode == ObservationMode::EditorPreview).then(|| {
+                    let ratings: [u8; 49] = defs
+                        .attributes
+                        .iter()
+                        .map(|def| {
+                            f.ratings
+                                .iter()
+                                .find(|(k, _)| *k == def.key)
+                                .map(|(_, v)| *v)
+                                .unwrap_or(0)
+                        })
+                        .collect::<Vec<_>>()
+                        .try_into()
+                        .expect("FM2013 live profile has exactly 49 attributes");
+                    let positions: [u8; 15] = defs
+                        .positions
+                        .iter()
+                        .map(|def| {
+                            f.positions
+                                .iter()
+                                .find(|(k, _)| *k == def.native_code)
+                                .map(|(_, v)| *v)
+                                .unwrap_or(0)
+                        })
+                        .collect::<Vec<_>>()
+                        .try_into()
+                        .expect("FM2013 live profile has exactly 15 positions");
+                    EditorValues {
+                        ratings,
+                        positions,
+                        ability: f.ability,
+                        hidden: None,
+                        personality: None,
+                        vitals: None,
+                        birth_date: None,
+                        primary_nation: None,
+                        contracts: ContractObservation::Unavailable,
+                    }
+                });
+                CandidatePlayer {
+                    uid: f.uid,
+                    name: f.name,
+                    kind: f.kind,
+                    club: None,
+                    editor,
+                }
+            })
+            .collect();
+        players.sort_by_key(CandidatePlayer::uid);
+        let mut diagnostics = GraphDiagnostics::default();
+        for p in &players {
+            if p.kind == CandidateKind::PlayerStaff {
+                diagnostics.player_staff.encountered += 1;
+                diagnostics.player_staff.accepted += 1;
+            } else {
+                diagnostics.player.encountered += 1;
+                diagnostics.player.accepted += 1;
+            }
+        }
+        let matches = players.len();
+        Self {
+            players,
+            standalone_staff: Vec::new(),
+            stadiums: Vec::new(),
+            nations: Vec::new(),
+            competitions: Vec::new(),
+            teams: Vec::new(),
+            clubs: ClubIndex::default(),
+            diagnostics,
+            mode,
+            attributes: defs.attributes,
+            positions: defs.positions,
+            attempted_bytes: 0,
+            matches,
+            rejected: 0,
+            duplicate_records: 0,
+            read_faults: 0,
+            stop: ScanStop::SelectedMappingsExhausted,
+        }
+    }
+}
+
 #[cfg(any(windows, test))]
 mod decode {
     use super::*;

@@ -340,3 +340,27 @@ Stadium capacity/facilities, Club/Team hierarchy enrichment, public season stati
 (requires a mid/end-of-season career, not preseason `2012-07-17`), attached-idle UI CPU
 profiling after live Load Game, live `A → A` / `B → B` reload retests, and L5 native writes
 remain open. PR #194 stays Draft; no production gate is promoted.
+
+## Controlled Release Regression & No-Game Resource Evidence (2026-12-10)
+
+- **Integrated regression restored**: After restoring workspace dependencies via `npm ci`
+  under Node `v24.22.3` (`@tauri-apps/api/core` resolved) and fixing Prettier formatting on
+  `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/capabilities/main.json`,
+  and `ci/local-pipeline.json`:
+  - `cargo fmt --all -- --check`: **PASS**
+  - `cargo clippy --workspace --all-targets --locked -- -D warnings`: **PASS**
+  - `cargo test --workspace --locked`: **270 passed, 0 failed, 5 ignored** (including
+    `native_appearance_backup_roundtrips_browser_without_a_save` and adapter-level
+    `build_rca_input` / `inspect_live_ability` / `LiveAnalysisState` / `LiveDevState` tests)
+  - `npm run lint`, `npm run format:check`, `npm run check`: **PASS**
+- **Release GPUI no-game benchmark** (`target/release/managerhub-desktop-native.exe`, 3 trials
+  + 6 s idle window after 2 s warm-up):
+  - Cold/warm startup to window handle: `517 ms`, `186 ms`, `201 ms` (median `201 ms`)
+  - No-game idle Private RAM: `72.46 MiB` (36.2% of 200 MiB gate); Peak Private RAM:
+    `72.52 MiB` (20.7% of 350 MiB gate)
+  - No-game idle CPU (6 s window): `1.53%` of one logical core
+- **Contract reference note**: Existing local FMRTE `.pxml` exports in `fmrte-a`/`fmrte-b`
+  contain only `[Name, Attributes, Positions, PPMs]` and no contract/wage XML nodes.
+  Independent wage, currency, period, role, and clause verification therefore requires a
+  running FM2013 session with live FM2013/FMRTE contract views; no unverified wage offsets
+  have been admitted.

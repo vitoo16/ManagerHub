@@ -3,18 +3,311 @@
 //! engines, zero native writes, and complete Public/Realism mode isolation.
 use super::*;
 use managerhub_domain::{
-    development::{self, DevelopmentResult, Scenario},
+    development::{self, Allocation, DevelopmentResult, Scenario},
     rca::{self, AbilitySnapshot, RcaPlayerInput},
     roles::{self, RoleTarget},
 };
 use managerhub_fm_live::{AttributeCategory, RosterObservation};
 use std::collections::BTreeMap;
 
+pub(super) const ALL_POSITIONS: &[&str] = &[
+    "GK", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
+];
+const BUDGET_PRESETS: &[u8] = &[5, 10, 15, 20, 30, development::MAX_POINTS];
+const BENCHMARK_PRESETS: &[u8] = &[12, 14, 16, 18, 20];
+
+pub(super) type LiveAnalysisKey = (u64, u32, ObservationMode);
+
+pub(super) fn analysis_key(observation: &Observation) -> LiveAnalysisKey {
+    (
+        observation.ticket().generation(),
+        observation.pid(),
+        observation.ticket().mode(),
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum FeasibilityWarning {
+    ExceedsPotentialAbility {
+        advisory_after: u16,
+        pa: i16,
+    },
+    PositionalRetraining {
+        position: String,
+        familiarity: Option<u8>,
+    },
+    BudgetUnused {
+        used: u8,
+        budget: u8,
+    },
+    RejectedOverrides(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LiveDevState {
+    pub(super) player_uid: Option<u32>,
+    pub(super) position: String,
+    pub(super) role_id: String,
+    pub(super) duty: String,
+    pub(super) benchmark: u8,
+    pub(super) budget: u8,
+    pub(super) overrides: BTreeMap<String, u8>,
+    pub(super) locked: Vec<String>,
+    pub(super) last_alloc_used: Option<u8>,
+}
+
+impl Default for LiveDevState {
+    fn default() -> Self {
+        Self {
+            player_uid: None,
+            position: "MC".into(),
+            role_id: String::new(),
+            duty: String::new(),
+            benchmark: 16,
+            budget: 10,
+            overrides: BTreeMap::new(),
+            locked: Vec::new(),
+            last_alloc_used: None,
+        }
+    }
+}
+
+impl LiveDevState {
+    pub(super) fn reset_scenario(&mut self) {
+        self.player_uid = None;
+        self.overrides.clear();
+        self.locked.clear();
+        self.last_alloc_used = None;
+        self.benchmark = 16;
+        self.budget = 10;
+    }
+
+    pub(super) fn ensure_player_defaults(&mut self, input: &RcaPlayerInput, uid: u32) {
+        if self.player_uid == Some(uid) && self.target().is_some() {
+            return;
+        }
+        self.player_uid = Some(uid);
+        self.overrides.clear();
+        self.locked.clear();
+        self.last_alloc_used = None;
+        let best_pos = ALL_POSITIONS
+            .iter()
+            .copied()
+            .max_by_key(|pos| input.positions.get(*pos).copied().unwrap_or(0.0) as u8)
+            .unwrap_or("MC");
+        self.select_position(best_pos);
+    }
+
+    pub(super) fn select_position(&mut self, pos: &str) {
+        if !ALL_POSITIONS.contains(&pos) {
+            return;
+        }
+        self.position = pos.to_owned();
+        self.overrides.clear();
+        self.locked.clear();
+        self.last_alloc_used = None;
+        if let Some(choice) = roles::role_choices().find(|c| c.positions.iter().any(|p| p == pos)) {
+            self.role_id = choice.id.to_owned();
+            self.duty = choice
+                .duties
+                .iter()
+                .find(|d| d.as_str() != "automatic")
+                .cloned()
+                .unwrap_or_default();
+        }
+    }
+
+    pub(super) fn select_role(&mut self, role_id: &str) {
+        if let Some(choice) = roles::role_choices()
+            .find(|c| c.id == role_id && c.positions.iter().any(|p| p == &self.position))
+        {
+            self.role_id = choice.id.to_owned();
+            self.duty = choice
+                .duties
+                .iter()
+                .find(|d| d.as_str() != "automatic")
+                .cloned()
+                .unwrap_or_default();
+            self.overrides.clear();
+            self.locked.clear();
+            self.last_alloc_used = None;
+        }
+    }
+
+    pub(super) fn select_duty(&mut self, duty: &str) {
+        if RoleTarget::new(&self.position, &self.role_id, duty).is_some() {
+            self.duty = duty.to_owned();
+            self.overrides.clear();
+            self.locked.clear();
+            self.last_alloc_used = None;
+        }
+    }
+
+    pub(super) fn set_benchmark(&mut self, benchmark: u8) {
+        self.benchmark = benchmark.clamp(12, 20);
+        self.last_alloc_used = None;
+    }
+
+    pub(super) fn set_budget(&mut self, budget: u8) {
+        self.budget = budget.clamp(1, development::MAX_POINTS);
+        self.last_alloc_used = None;
+    }
+
+    pub(super) fn toggle_lock(&mut self, key: &str) {
+        if let Some(idx) = self.locked.iter().position(|k| k == key) {
+            self.locked.remove(idx);
+        } else {
+            self.locked.push(key.to_owned());
+            self.overrides.remove(key);
+        }
+        self.last_alloc_used = None;
+    }
+
+    pub(super) fn step_override(&mut self, key: &str, current: u8, delta: i8) {
+        if self.locked.iter().any(|k| k == key) || !(1..=20).contains(&current) {
+            return;
+        }
+        let base = self.overrides.get(key).copied().unwrap_or(current);
+        let next = (i16::from(base) + i16::from(delta)).clamp(i16::from(current), 20) as u8;
+        if next <= current {
+            self.overrides.remove(key);
+        } else {
+            self.overrides.insert(key.to_owned(), next);
+        }
+        self.last_alloc_used = None;
+    }
+
+    pub(super) fn target(&self) -> Option<RoleTarget> {
+        RoleTarget::new(&self.position, &self.role_id, &self.duty)
+    }
+
+    pub(super) fn scenario(&self) -> Option<Scenario> {
+        Some(Scenario {
+            target: self.target()?,
+            benchmark: self.benchmark,
+            overrides: self.overrides.clone(),
+            locked: self.locked.clone(),
+        })
+    }
+
+    pub(super) fn apply_budget_allocation(
+        &mut self,
+        input: &RcaPlayerInput,
+        build: &str,
+    ) -> Option<Allocation> {
+        let base = Scenario {
+            target: self.target()?,
+            benchmark: self.benchmark,
+            overrides: BTreeMap::new(),
+            locked: self.locked.clone(),
+        };
+        let alloc = development::allocate(input, Some("FM2013"), Some(build), &base, self.budget)?;
+        self.overrides = alloc.scenario.overrides.clone();
+        self.last_alloc_used = Some(alloc.used);
+        Some(alloc)
+    }
+
+    pub(super) fn evaluate(
+        &self,
+        input: &RcaPlayerInput,
+        build: &str,
+    ) -> Option<(DevelopmentResult, Vec<FeasibilityWarning>)> {
+        let scenario = self.scenario()?;
+        let res = development::evaluate(input, Some("FM2013"), Some(build), &scenario, true)?;
+        let mut warnings = Vec::new();
+        if let Some(adv) = &res.editor
+            && adv.advisory_exceeds_pa
+            && let (Some(after), Some(pa)) = (adv.advisory_rca_after, input.potential_ability)
+        {
+            warnings.push(FeasibilityWarning::ExceedsPotentialAbility {
+                advisory_after: after,
+                pa: pa as i16,
+            });
+        }
+        if res.familiarity.unwrap_or(0) < 10 {
+            warnings.push(FeasibilityWarning::PositionalRetraining {
+                position: self.position.clone(),
+                familiarity: res.familiarity,
+            });
+        }
+        if let Some(used) = self.last_alloc_used
+            && used < self.budget
+        {
+            warnings.push(FeasibilityWarning::BudgetUnused {
+                used,
+                budget: self.budget,
+            });
+        }
+        if !res.rejected.is_empty() {
+            warnings.push(FeasibilityWarning::RejectedOverrides(res.rejected.len()));
+        }
+        Some((res, warnings))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LiveAnalysisState {
+    bound: Option<LiveAnalysisKey>,
+    pub(super) compare_uid: Option<u32>,
+    pub(super) dev: LiveDevState,
+}
+
+impl LiveAnalysisState {
+    pub(super) fn sync_observation(&mut self, key: LiveAnalysisKey) {
+        if self.bound != Some(key) || key.2 != ObservationMode::EditorPreview {
+            self.compare_uid = None;
+            self.dev.reset_scenario();
+            self.bound = Some(key);
+        }
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.bound = None;
+        self.compare_uid = None;
+        self.dev.reset_scenario();
+    }
+
+    pub(super) fn pin_compare(
+        &mut self,
+        key: LiveAnalysisKey,
+        roster: &RosterObservation,
+        uid: u32,
+    ) -> bool {
+        if key.2 != ObservationMode::EditorPreview
+            || roster.mode() != ObservationMode::EditorPreview
+            || self.bound != Some(key)
+            || roster.player(uid).is_none()
+        {
+            return false;
+        }
+        self.compare_uid = Some(uid);
+        true
+    }
+
+    pub(super) fn resolve_compare<'a>(
+        &self,
+        key: LiveAnalysisKey,
+        roster: &'a RosterObservation,
+        current_uid: u32,
+    ) -> Option<&'a CandidatePlayer> {
+        if key.2 != ObservationMode::EditorPreview
+            || roster.mode() != ObservationMode::EditorPreview
+            || self.bound != Some(key)
+        {
+            return None;
+        }
+        let other_uid = self.compare_uid?;
+        if other_uid == current_uid {
+            return None;
+        }
+        roster.player(other_uid)
+    }
+}
+
 pub(super) struct ConcreteRoleEval {
     pub(super) position: &'static str,
     pub(super) role_title: &'static str,
     pub(super) duty: String,
-    pub(super) target: RoleTarget,
     pub(super) fit_score: Option<u8>,
     pub(super) coverage: f64,
     pub(super) familiarity: Option<u8>,
@@ -34,6 +327,9 @@ pub(super) fn build_rca_input(
     let mut left_foot = None;
     let mut right_foot = None;
     for (def, val) in ratings {
+        if !(1..=20).contains(&val) {
+            continue;
+        }
         match def.key() {
             "leftFoot" => left_foot = Some(f64::from(val)),
             "rightFoot" => right_foot = Some(f64::from(val)),
@@ -44,7 +340,9 @@ pub(super) fn build_rca_input(
     }
     let mut positions = BTreeMap::new();
     for (def, val) in familiarity {
-        positions.insert(def.native_code().to_owned(), f64::from(val));
+        if (1..=20).contains(&val) {
+            positions.insert(def.native_code().to_owned(), f64::from(val));
+        }
     }
     let (actual_ca, potential_ability) = values
         .ability()
@@ -88,8 +386,9 @@ pub(super) fn strengths_and_weaknesses<'a>(
         .any(|(pos, val)| pos.native_code() == "GK" && val >= 15);
     let mut items: Vec<(&'a str, &'a str, u8)> = roster
         .ratings(player.uid())?
-        .filter(|(def, _)| {
-            !matches!(def.key(), "leftFoot" | "rightFoot")
+        .filter(|(def, val)| {
+            (1..=20).contains(val)
+                && !matches!(def.key(), "leftFoot" | "rightFoot")
                 && if is_gk {
                     def.category() != AttributeCategory::Technical
                 } else {
@@ -108,8 +407,17 @@ pub(super) fn strengths_and_weaknesses<'a>(
     Some((strengths, weaknesses))
 }
 
-pub(super) fn concrete_role_duties(input: &RcaPlayerInput, build: &str) -> Vec<ConcreteRoleEval> {
+/// Evaluates all concrete FM2013 Position × Role × Duty combinations with familiarity ≥ 10
+/// directly via `roles::score_duty` (zero `RcaPlayerInput` cloning).
+pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEval> {
     let mut evals = Vec::new();
+    let value = |key: &str| {
+        input
+            .attributes
+            .get(key)
+            .filter(|v| v.fract() == 0.0 && (1.0..=20.0).contains(*v))
+            .map(|v| *v as u8)
+    };
     for choice in roles::role_choices() {
         for pos in choice.positions {
             let fam = input.positions.get(pos.as_str()).copied().map(|v| v as u8);
@@ -120,23 +428,14 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput, build: &str) -> Vec<C
                 let Some(target) = RoleTarget::new(pos, choice.id, duty) else {
                     continue;
                 };
-                let scenario = Scenario {
-                    target: target.clone(),
-                    benchmark: 15,
-                    overrides: BTreeMap::new(),
-                    locked: Vec::new(),
-                };
-                if let Some(res) =
-                    development::evaluate(input, Some("FM2013"), Some(build), &scenario, false)
-                {
+                if let Some(scored) = roles::score_duty("FM2013", &target, value) {
                     evals.push(ConcreteRoleEval {
                         position: pos.as_str(),
                         role_title: choice.title,
                         duty: duty.clone(),
-                        target,
-                        fit_score: res.before.score,
-                        coverage: res.before.coverage,
-                        familiarity: res.familiarity,
+                        fit_score: scored.score,
+                        coverage: scored.coverage,
+                        familiarity: fam,
                     });
                 }
             }
@@ -149,45 +448,6 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput, build: &str) -> Vec<C
             .then_with(|| a.role_title.cmp(b.role_title))
     });
     evals
-}
-
-pub(super) fn simulate_live_development(
-    input: &RcaPlayerInput,
-    build: &str,
-    target: &RoleTarget,
-    step: u8,
-) -> Option<DevelopmentResult> {
-    let baseline = Scenario {
-        target: target.clone(),
-        benchmark: 16,
-        overrides: BTreeMap::new(),
-        locked: Vec::new(),
-    };
-    let initial = development::evaluate(input, Some("FM2013"), Some(build), &baseline, true)?;
-    let mut overrides = BTreeMap::new();
-    let mut budget = development::MAX_POINTS.min(step.saturating_mul(5));
-    for row in &initial.rows {
-        if budget == 0 {
-            break;
-        }
-        if let Some(cur) = row.current
-            && cur < 20
-            && row.gap.unwrap_or(0) > 0
-        {
-            let gain = step.min(20 - cur).min(budget);
-            if gain > 0 {
-                overrides.insert(row.key.to_owned(), cur + gain);
-                budget -= gain;
-            }
-        }
-    }
-    let projected = Scenario {
-        target: target.clone(),
-        benchmark: 16,
-        overrides,
-        locked: Vec::new(),
-    };
-    development::evaluate(input, Some("FM2013"), Some(build), &projected, true)
 }
 
 impl AppView {
@@ -215,7 +475,7 @@ impl AppView {
                         .child(self.t("Concrete Position × Role × Duty (Familiarity ≥ 10)", "Vị trí × Vai trò × Nhiệm vụ cụ thể (Quen thuộc ≥ 10)")),
                 );
             if let Some(input) = build_rca_input(roster, player) {
-                let concrete = concrete_role_duties(&input, observation.build());
+                let concrete = concrete_role_duties(&input);
                 if concrete.is_empty() {
                     panel = panel.child(div().text_sm().child(self.t(
                         "No position with familiarity ≥ 10 in this snapshot.",
@@ -267,6 +527,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Div {
         let roster = observation.roster();
+        let key = analysis_key(observation);
         let mut panel = div().flex().flex_col().gap_3();
         if roster.mode() != ObservationMode::EditorPreview {
             return panel.child(self.t(
@@ -286,24 +547,28 @@ impl AppView {
                         .outline()
                         .label(self.t("Pin as comparison baseline", "Ghim làm cầu thủ đối chiếu"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.compare_uid = Some(uid);
-                            cx.notify();
+                            if let Some(Admission::Observed(obs)) = &this.live_admission {
+                                let k = analysis_key(obs);
+                                this.live.analysis.sync_observation(k);
+                                this.live.analysis.pin_compare(k, obs.roster(), uid);
+                                cx.notify();
+                            }
                         })),
                 )
-                .when(self.live.compare_uid.is_some(), |bar| {
+                .when(self.live.analysis.compare_uid.is_some(), |bar| {
                     bar.child(
                         Button::new("live-clear-compare")
                             .small()
                             .ghost()
                             .label(self.t("Clear baseline", "Bỏ ghim"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.compare_uid = None;
+                                this.live.analysis.compare_uid = None;
                                 cx.notify();
                             })),
                     )
                 }),
         );
-        let Some(other_uid) = self.live.compare_uid else {
+        let Some(other_uid) = self.live.analysis.compare_uid else {
             return panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
                     "Pin a player from this live observation, then select another player to compare attributes and RCA side-by-side.",
@@ -317,10 +582,10 @@ impl AppView {
                 "Cầu thủ này đang được ghim làm mốc. Hãy chọn cầu thủ khác để xem chênh lệch.",
             )));
         }
-        let Some(other) = roster.player(other_uid) else {
+        let Some(other) = self.live.analysis.resolve_compare(key, roster, uid) else {
             return panel.child(self.t(
-                "Pinned baseline is no longer in this observation.",
-                "Cầu thủ ghim không còn trong lượt quan sát này.",
+                "Pinned baseline is from another observation or no longer present.",
+                "Cầu thủ ghim thuộc lượt quan sát khác hoặc không còn tồn tại.",
             ));
         };
         let a_snap = inspect_live_ability(roster, player, observation.build());
@@ -410,46 +675,200 @@ impl AppView {
                 "Mô phỏng phát triển cần chế độ Xem trước Editor (ẩn trong chế độ Realism).",
             ));
         };
-        let concrete = concrete_role_duties(&input, observation.build());
-        let Some(best) = concrete.first() else {
-            return panel.child(self.t(
-                "No eligible role target (familiarity ≥ 10) found for this player.",
-                "Không tìm thấy vai trò mục tiêu phù hợp (độ quen thuộc ≥ 10) cho cầu thủ này.",
-            ));
-        };
-        let step = self.live.dev_step;
+        let uid = player.uid();
+        let mut dev_view = self.live.analysis.dev.clone();
+        dev_view.ensure_player_defaults(&input, uid);
+        let cur_pos = dev_view.position.clone();
+        let cur_role = dev_view.role_id.clone();
+        let cur_duty = dev_view.duty.clone();
+        let cur_benchmark = dev_view.benchmark;
+        let cur_budget = dev_view.budget;
+
+        let pos_roles: Vec<_> = roles::role_choices()
+            .filter(|c| c.positions.iter().any(|p| p == &cur_pos))
+            .collect();
+        let role_duties: Vec<String> = pos_roles
+            .iter()
+            .find(|c| c.id == cur_role)
+            .map(|c| {
+                c.duties
+                    .iter()
+                    .filter(|d| d.as_str() != "automatic")
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+
         panel = panel
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Read-only hypothetical what-if using canonical FM2013 development engine. No game writes.",
-                    "Giả lập phát triển chỉ đọc bằng engine FM2013 chuẩn. Không ghi vào game.",
+                    "Read-only hypothetical simulator using canonical FM2013 development engine. Retraining hypotheses allowed independently of current familiarity. Auto Match CA & native writes disabled.",
+                    "Mô phỏng phát triển chỉ đọc bằng engine FM2013 chuẩn. Hỗ trợ giả lập tập vị trí mới độc lập độ quen hiện tại. Khóa Auto Match CA và ghi trực tiếp.",
                 ),
             ))
+            // Position selector (supports positional retraining)
             .child(
                 div()
                     .flex()
-                    .gap_2()
-                    .children([1u8, 2u8, 3u8].into_iter().map(|s| {
-                        let btn = Button::new(("live-dev-step", s as usize))
-                            .small()
-                            .label(format!("+{s} step"))
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Position:", "Vị trí:")),
+                    )
+                    .children(ALL_POSITIONS.iter().copied().enumerate().map(|(i, pos)| {
+                        let active = cur_pos == pos;
+                        let btn = Button::new(("live-dev-pos", i))
+                            .xsmall()
+                            .label(pos)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.dev_step = s;
+                                this.live.analysis.dev.player_uid = Some(uid);
+                                this.live.analysis.dev.select_position(pos);
                                 cx.notify();
                             }));
-                        if step == s { btn.primary() } else { btn.ghost() }
+                        if active { btn.primary() } else { btn.ghost() }
                     })),
+            )
+            // Role selector
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Role:", "Vai trò:")),
+                    )
+                    .children(pos_roles.iter().enumerate().map(|(i, choice)| {
+                        let role_id = choice.id;
+                        let active = cur_role == role_id;
+                        let btn = Button::new(("live-dev-role", i))
+                            .xsmall()
+                            .label(choice.title)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.analysis.dev.player_uid = Some(uid);
+                                this.live.analysis.dev.select_role(role_id);
+                                cx.notify();
+                            }));
+                        if active { btn.primary() } else { btn.ghost() }
+                    })),
+            )
+            // Duty selector
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Duty:", "Nhiệm vụ:")),
+                    )
+                    .children(role_duties.iter().enumerate().map(|(i, duty)| {
+                        let duty_val = duty.clone();
+                        let active = cur_duty == *duty;
+                        let btn = Button::new(("live-dev-duty", i))
+                            .xsmall()
+                            .label(duty.clone())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.analysis.dev.player_uid = Some(uid);
+                                this.live.analysis.dev.select_duty(&duty_val);
+                                cx.notify();
+                            }));
+                        if active { btn.primary() } else { btn.ghost() }
+                    })),
+            )
+            // Benchmark + Budget + Allocate + Reset controls
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Target:", "Mục tiêu:")),
+                    )
+                    .children(BENCHMARK_PRESETS.iter().copied().map(|bm| {
+                        let btn = Button::new(("live-dev-bm", bm as usize))
+                            .xsmall()
+                            .label(format!("{bm}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.analysis.dev.player_uid = Some(uid);
+                                this.live.analysis.dev.set_benchmark(bm);
+                                cx.notify();
+                            }));
+                        if cur_benchmark == bm {
+                            btn.primary()
+                        } else {
+                            btn.ghost()
+                        }
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Budget:", "Điểm:")),
+                    )
+                    .children(BUDGET_PRESETS.iter().copied().map(|pts| {
+                        let btn = Button::new(("live-dev-budget", pts as usize))
+                            .xsmall()
+                            .label(format!("+{pts}"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.analysis.dev.player_uid = Some(uid);
+                                this.live.analysis.dev.set_budget(pts);
+                                cx.notify();
+                            }));
+                        if cur_budget == pts {
+                            btn.primary()
+                        } else {
+                            btn.ghost()
+                        }
+                    }))
+                    .child(
+                        Button::new("live-dev-allocate")
+                            .small()
+                            .outline()
+                            .label(self.t("Allocate budget", "Phân bổ điểm"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(p) = obs.roster().player(uid)
+                                    && let Some(inp) = build_rca_input(obs.roster(), p)
+                                {
+                                    this.live.analysis.dev.ensure_player_defaults(&inp, uid);
+                                    this.live
+                                        .analysis
+                                        .dev
+                                        .apply_budget_allocation(&inp, obs.build());
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("live-dev-reset")
+                            .small()
+                            .ghost()
+                            .label(self.t("Reset scenario", "Đặt lại kịch bản"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.analysis.dev.reset_scenario();
+                                cx.notify();
+                            })),
+                    ),
             );
-        if let Some(res) =
-            simulate_live_development(&input, observation.build(), &best.target, step)
-        {
+
+        let ability_snap = inspect_live_ability(roster, player, observation.build());
+        if let Some((res, warnings)) = dev_view.evaluate(&input, observation.build()) {
             panel = panel
-                .child(property(
-                    self.t("Target role / duty", "Vai trò / nhiệm vụ mục tiêu")
-                        .into(),
-                    format!("{} · {} ({})", best.position, best.role_title, best.duty),
-                    cx,
-                ))
                 .child(property(
                     self.t(
                         "Role Fit (Before → After)",
@@ -457,15 +876,26 @@ impl AppView {
                     )
                     .into(),
                     format!(
-                        "{} → {}",
+                        "{} ({:.0}%) → {} ({:.0}%)",
                         res.before.score.map_or("—".into(), |v| format!("{v}/100")),
+                        res.before.coverage * 100.0,
                         res.after.score.map_or("—".into(), |v| format!("{v}/100")),
+                        res.after.coverage * 100.0,
                     ),
                     cx,
                 ))
                 .child(property(
-                    self.t("Feasibility", "Độ khả thi").into(),
-                    res.feasibility.into(),
+                    self.t("Observed Familiarity", "Độ quen vị trí hiện tại")
+                        .into(),
+                    res.familiarity.map_or("—".into(), |f| format!("{f}/20")),
+                    cx,
+                ))
+                .child(property(
+                    self.t("Remaining Potential", "Tiềm năng còn lại").into(),
+                    ability_snap
+                        .as_ref()
+                        .and_then(|s| s.remaining_potential)
+                        .map_or("—".into(), |rp| format!("{rp:+}")),
                     cx,
                 ));
             if let Some(adv) = &res.editor {
@@ -476,36 +906,134 @@ impl AppView {
                     )
                     .into(),
                     format!(
-                        "{} → {} ({}){}",
+                        "{} → {} ({})",
                         adv.advisory_rca_before
                             .map_or("—".into(), |v| v.to_string()),
                         adv.advisory_rca_after.map_or("—".into(), |v| v.to_string()),
                         adv.advisory_rca_delta
                             .map_or("—".into(), |d| format!("{d:+}")),
-                        if adv.advisory_exceeds_pa {
-                            " · > PA"
-                        } else {
-                            ""
-                        }
                     ),
                     cx,
                 ));
             }
-            panel = panel
-                .child(
+            for warn in &warnings {
+                let text = match warn {
+                    FeasibilityWarning::ExceedsPotentialAbility { advisory_after, pa } => format!(
+                        "{} ({advisory_after} > PA {pa})",
+                        self.t(
+                            "Warning: Projected Advisory RCA exceeds PA",
+                            "Cảnh báo: RCA tham khảo dự kiến vượt PA"
+                        )
+                    ),
+                    FeasibilityWarning::PositionalRetraining {
+                        position,
+                        familiarity,
+                    } => format!(
+                        "{} ({position}, {} {})",
+                        self.t(
+                            "Retraining hypothesis: unfamiliar position",
+                            "Giả lập tập vị trí mới: vị trí chưa quen"
+                        ),
+                        self.t("familiarity", "độ quen"),
+                        familiarity.map_or("0/20".into(), |f| format!("{f}/20")),
+                    ),
+                    FeasibilityWarning::BudgetUnused { used, budget } => format!(
+                        "{} ({used}/{budget})",
+                        self.t(
+                            "Budget cap / target reached early",
+                            "Đã chạm mục tiêu hoặc giới hạn khóa sớm"
+                        )
+                    ),
+                    FeasibilityWarning::RejectedOverrides(n) => format!(
+                        "{} ({n})",
+                        self.t(
+                            "Rejected invalid attribute targets",
+                            "Đã từ chối mục tiêu thuộc tính không hợp lệ"
+                        )
+                    ),
+                };
+                panel = panel.child(
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("Priority attributes", "Thuộc tính ưu tiên phát triển")),
-                )
-                .children(res.rows.iter().take(10).map(|row| {
-                    let cur = row.current.map_or("—".into(), |v| v.to_string());
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(cx.theme().warning_foreground)
+                        .child(text),
+                );
+            }
+            panel = panel
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                    "Demanded Attributes (Lock / Adjust Target)",
+                    "Thuộc tính yêu cầu (Khóa / Điều chỉnh mục tiêu)",
+                )))
+                .children(res.rows.iter().enumerate().map(|(idx, row)| {
+                    let key = row.key;
+                    let cur_val = row.current;
+                    let cur = cur_val.map_or("—".into(), |v| v.to_string());
                     let prop = row.proposed.map_or("—".into(), |v| v.to_string());
-                    let chg = row.change.map_or(String::new(), |c| format!(" (+{c})"));
-                    property(
-                        self.live_attribute_label(row.key, row.key),
-                        format!("{cur} → {prop}{chg} · w{}", row.weight),
-                        cx,
-                    )
+                    let chg = row.change.map_or(String::new(), |c| {
+                        if c > 0 {
+                            format!(" (+{c})")
+                        } else {
+                            String::new()
+                        }
+                    });
+                    let locked = row.locked;
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(div().text_sm().child(format!(
+                            "{} · {cur} → {prop}{chg} (w{})",
+                            self.live_attribute_label(key, key),
+                            row.weight
+                        )))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(("live-dev-lock", idx))
+                                        .xsmall()
+                                        .label(if locked {
+                                            self.t("Unlock", "Mở khóa")
+                                        } else {
+                                            self.t("Lock", "Khóa")
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.analysis.dev.player_uid = Some(uid);
+                                            this.live.analysis.dev.toggle_lock(key);
+                                            cx.notify();
+                                        })),
+                                )
+                                .when_some(cur_val, |bar, c| {
+                                    bar.child(
+                                        Button::new(("live-dev-dec", idx))
+                                            .xsmall()
+                                            .ghost()
+                                            .disabled(locked)
+                                            .label("-1")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.live.analysis.dev.player_uid = Some(uid);
+                                                this.live.analysis.dev.step_override(key, c, -1);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(("live-dev-inc", idx))
+                                            .xsmall()
+                                            .ghost()
+                                            .disabled(locked)
+                                            .label("+1")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.live.analysis.dev.player_uid = Some(uid);
+                                                this.live.analysis.dev.step_override(key, c, 1);
+                                                cx.notify();
+                                            })),
+                                    )
+                                }),
+                        )
                 }));
         }
         panel
@@ -656,128 +1184,170 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{concrete_role_duties, simulate_live_development};
-    use managerhub_domain::rca::{self, RcaPlayerInput};
-    use std::collections::BTreeMap;
+    use super::{
+        FeasibilityWarning, LiveAnalysisState, LiveDevState, build_rca_input, concrete_role_duties,
+        inspect_live_ability, strengths_and_weaknesses,
+    };
+    use managerhub_fm_live::{
+        AbilitySummary, CandidateKind, ObservationMode, RosterObservation, SyntheticPlayerFixture,
+    };
 
-    fn sample_outfield_input(ca: f64, pa: f64) -> RcaPlayerInput {
-        let keys = [
-            "corners",
-            "crossing",
-            "dribbling",
-            "finishing",
-            "firstTouch",
-            "freekicks",
-            "heading",
-            "longShots",
-            "longthrows",
-            "marking",
-            "passing",
-            "penaltyTaking",
-            "tackling",
-            "technique",
-            "aggression",
-            "anticipation",
-            "bravery",
-            "composure",
-            "concentration",
-            "creativity",
-            "decisions",
-            "determination",
-            "flair",
-            "influence",
-            "offTheBall",
-            "positioning",
-            "teamwork",
-            "workrate",
-            "acceleration",
-            "agility",
-            "balance",
-            "jumping",
-            "naturalFitness",
-            "pace",
-            "stamina",
-            "strength",
-        ];
-        let mut attributes = BTreeMap::new();
-        for k in keys {
-            attributes.insert(k.to_owned(), 14.0);
-        }
-        let mut positions = BTreeMap::new();
-        positions.insert("MC".to_owned(), 20.0);
-        positions.insert("AMC".to_owned(), 15.0);
-        positions.insert("GK".to_owned(), 1.0);
-        RcaPlayerInput {
-            attributes,
-            positions,
-            left_foot: Some(12.0),
-            right_foot: Some(20.0),
-            actual_ca: Some(ca),
-            potential_ability: Some(pa),
-        }
+    const BUILD: &str = "13.3.3f359652";
+
+    fn outfield_ratings(base: u8, left_foot: u8, right_foot: u8) -> Vec<(&'static str, u8)> {
+        vec![
+            ("corners", base),
+            ("crossing", base),
+            ("dribbling", base),
+            ("finishing", base),
+            ("firstTouch", base),
+            ("freekicks", base),
+            ("heading", base),
+            ("longShots", base),
+            ("longthrows", base),
+            ("marking", base),
+            ("passing", base),
+            ("penaltyTaking", base),
+            ("tackling", base),
+            ("technique", base),
+            ("aggression", base),
+            ("anticipation", base),
+            ("bravery", base),
+            ("composure", base),
+            ("concentration", base),
+            ("creativity", base),
+            ("decisions", base),
+            ("determination", base),
+            ("flair", base),
+            ("influence", base),
+            ("offTheBall", base),
+            ("positioning", base),
+            ("teamwork", base),
+            ("workrate", base),
+            ("acceleration", base),
+            ("agility", base),
+            ("balance", base),
+            ("jumping", base),
+            ("naturalFitness", base),
+            ("pace", base),
+            ("stamina", base),
+            ("strength", base),
+            ("leftFoot", left_foot),
+            ("rightFoot", right_foot),
+        ]
     }
 
-    fn sample_gk_input() -> RcaPlayerInput {
-        let keys = [
-            "aerialAbility",
-            "commandOfArea",
-            "communication",
-            "eccentricity",
-            "handling",
-            "kicking",
-            "oneOnOnes",
-            "reflexes",
-            "rushingOut",
-            "tendencyToPunch",
-            "throwing",
-            "aggression",
-            "anticipation",
-            "bravery",
-            "composure",
-            "concentration",
-            "creativity",
-            "decisions",
-            "determination",
-            "flair",
-            "influence",
-            "offTheBall",
-            "positioning",
-            "teamwork",
-            "workrate",
-            "acceleration",
-            "agility",
-            "balance",
-            "jumping",
-            "naturalFitness",
-            "pace",
-            "stamina",
-            "strength",
-            "firstTouch",
-            "passing",
-            "freekicks",
-            "penaltyTaking",
-        ];
-        let mut attributes = BTreeMap::new();
-        for k in keys {
-            attributes.insert(k.to_owned(), 15.0);
-        }
-        let mut positions = BTreeMap::new();
-        positions.insert("GK".to_owned(), 20.0);
-        RcaPlayerInput {
-            attributes,
-            positions,
-            left_foot: Some(8.0),
-            right_foot: Some(20.0),
-            actual_ca: Some(150.0),
-            potential_ability: Some(165.0),
-        }
+    fn gk_ratings(base: u8) -> Vec<(&'static str, u8)> {
+        vec![
+            ("aerialAbility", base),
+            ("commandOfArea", base),
+            ("communication", base),
+            ("eccentricity", base),
+            ("handling", base),
+            ("kicking", base),
+            ("oneOnOnes", base),
+            ("reflexes", base),
+            ("rushingOut", base),
+            ("tendencyToPunch", base),
+            ("throwing", base),
+            ("aggression", base),
+            ("anticipation", base),
+            ("bravery", base),
+            ("composure", base),
+            ("concentration", base),
+            ("creativity", base),
+            ("decisions", base),
+            ("determination", base),
+            ("flair", base),
+            ("influence", base),
+            ("offTheBall", base),
+            ("positioning", base),
+            ("teamwork", base),
+            ("workrate", base),
+            ("acceleration", base),
+            ("agility", base),
+            ("balance", base),
+            ("jumping", base),
+            ("naturalFitness", base),
+            ("pace", base),
+            ("stamina", base),
+            ("strength", base),
+            ("firstTouch", base),
+            ("passing", base),
+            ("freekicks", base),
+            ("penaltyTaking", base),
+            ("leftFoot", 8),
+            ("rightFoot", 20),
+        ]
+    }
+
+    fn synthetic_roster(mode: ObservationMode) -> RosterObservation {
+        RosterObservation::synthetic_player_fixture(
+            mode,
+            vec![
+                SyntheticPlayerFixture {
+                    uid: 1001,
+                    name: "Midfielder One".into(),
+                    kind: CandidateKind::Player,
+                    ratings: outfield_ratings(14, 12, 20),
+                    positions: vec![("MC", 20), ("AMC", 15), ("GK", 1)],
+                    ability: Some(AbilitySummary {
+                        current_ability: 140,
+                        potential_ability: 175,
+                    }),
+                },
+                SyntheticPlayerFixture {
+                    uid: 1002,
+                    name: "Keeper One".into(),
+                    kind: CandidateKind::Player,
+                    ratings: gk_ratings(15),
+                    positions: vec![("GK", 20)],
+                    ability: Some(AbilitySummary {
+                        current_ability: 150,
+                        potential_ability: 165,
+                    }),
+                },
+                SyntheticPlayerFixture {
+                    uid: 1003,
+                    name: "Dynamic Youth".into(),
+                    kind: CandidateKind::Player,
+                    ratings: outfield_ratings(11, 10, 18),
+                    positions: vec![("AMC", 18)],
+                    ability: Some(AbilitySummary {
+                        current_ability: 110,
+                        potential_ability: -9,
+                    }),
+                },
+                SyntheticPlayerFixture {
+                    uid: 1004,
+                    name: "Sparse Missing".into(),
+                    kind: CandidateKind::Player,
+                    ratings: vec![("passing", 15), ("leftFoot", 12), ("rightFoot", 20)],
+                    positions: vec![("MC", 20)],
+                    ability: None,
+                },
+            ],
+        )
     }
 
     #[test]
-    fn rca_adapter_covers_outfield_gk_dynamic_pa_insufficient_coverage_and_auto_match_disabled() {
-        // 1. Outfield natural/accomplished + fixed PA
-        let outfield = sample_outfield_input(140.0, 175.0);
-        let snap = rca::inspect_ability(&outfield, Some("FM2013"), Some("13.3.3f359652"));
+    fn adapter_maps_native_attributes_positions_feet_and_ca_pa_from_roster_fixture() {
+        let roster = synthetic_roster(ObservationMode::EditorPreview);
+
+        // 1. Outfield adapter mapping
+        let mid = roster.player(1001).expect("midfielder present");
+        let input = build_rca_input(&roster, mid).expect("editor preview builds RcaPlayerInput");
+        assert_eq!(input.left_foot, Some(12.0));
+        assert_eq!(input.right_foot, Some(20.0));
+        assert!(!input.attributes.contains_key("leftFoot"));
+        assert!(!input.attributes.contains_key("rightFoot"));
+        assert_eq!(input.attributes.get("passing"), Some(&14.0));
+        assert_eq!(input.positions.get("MC"), Some(&20.0));
+        assert_eq!(input.positions.get("AMC"), Some(&15.0));
+        assert_eq!(input.actual_ca, Some(140.0));
+        assert_eq!(input.potential_ability, Some(175.0));
+
+        let snap = inspect_live_ability(&roster, mid, BUILD).expect("ability snapshot");
         assert!(!snap.auto_match_available);
         assert_eq!(snap.ca, Some(140));
         assert_eq!(snap.pa, Some(175));
@@ -785,45 +1355,166 @@ mod tests {
         assert!(snap.advisory_rca.is_some());
         assert_eq!(snap.rca_diagnostics.selected_position, Some("MC"));
 
-        // 2. Goalkeeper archetype separation
-        let gk = sample_gk_input();
-        let gk_snap = rca::inspect_ability(&gk, Some("FM2013"), Some("13.3.3f359652"));
+        // 2. Goalkeeper adapter mapping
+        let gk = roster.player(1002).expect("keeper present");
+        let gk_snap = inspect_live_ability(&roster, gk, BUILD).expect("gk ability snapshot");
         assert_eq!(gk_snap.rca_diagnostics.selected_position, Some("GK"));
         assert!(gk_snap.advisory_rca.is_some());
         assert!(!gk_snap.auto_match_available);
 
-        // 3. Dynamic negative PA (-9) and zero PA produce None remaining_potential
-        for pa in [-9.0, 0.0] {
-            let dyn_input = sample_outfield_input(120.0, pa);
-            let dyn_snap = rca::inspect_ability(&dyn_input, Some("FM2013"), Some("13.3.3f359652"));
-            assert_eq!(dyn_snap.pa, None);
-            assert_eq!(dyn_snap.remaining_potential, None);
-            assert!(dyn_snap.advisory_rca.is_some());
-        }
+        // 3. Dynamic negative PA (-9) stays None for fixed PA & remaining potential
+        let youth = roster.player(1003).expect("youth present");
+        let youth_snap = inspect_live_ability(&roster, youth, BUILD).expect("youth snapshot");
+        assert_eq!(youth_snap.ca, Some(110));
+        assert_eq!(youth_snap.pa, None);
+        assert_eq!(youth_snap.remaining_potential, None);
 
-        // 4. CA > PA preserves negative remaining_potential
-        let over = sample_outfield_input(165.0, 155.0);
-        let over_snap = rca::inspect_ability(&over, Some("FM2013"), Some("13.3.3f359652"));
-        assert_eq!(over_snap.remaining_potential, Some(-10));
-
-        // 5. Missing attributes / insufficient coverage -> no fabricated advisory RCA
-        let sparse = RcaPlayerInput {
-            positions: BTreeMap::from([("MC".to_owned(), 20.0)]),
-            ..Default::default()
-        };
-        let sparse_snap = rca::inspect_ability(&sparse, Some("FM2013"), Some("13.3.3f359652"));
+        // 4. Missing attributes & absent ability yield insufficient coverage
+        let sparse = roster.player(1004).expect("sparse present");
+        let sparse_input = build_rca_input(&roster, sparse).expect("sparse input");
+        assert_eq!(sparse_input.attributes.len(), 1);
+        assert_eq!(sparse_input.actual_ca, None);
+        assert_eq!(sparse_input.potential_ability, None);
+        let sparse_snap = inspect_live_ability(&roster, sparse, BUILD).expect("sparse snapshot");
         assert_eq!(sparse_snap.advisory_rca, None);
+        assert!(sparse_snap.rca_diagnostics.observed_weight_coverage < 0.85);
     }
 
     #[test]
-    fn concrete_role_duties_and_live_development_reuse_canonical_domain_engine() {
-        let input = sample_outfield_input(140.0, 175.0);
-        let evals = concrete_role_duties(&input, "13.3.3f359652");
-        assert!(!evals.is_empty());
-        assert!(evals.iter().all(|e| e.familiarity.unwrap_or(0) >= 10));
-        let sim = simulate_live_development(&input, "13.3.3f359652", &evals[0].target, 2).unwrap();
-        assert!(sim.after.score >= sim.before.score);
-        let adv = sim.editor.unwrap();
-        assert!(adv.advisory_rca_after >= adv.advisory_rca_before);
+    fn adapter_enforces_public_mode_isolation_and_revision_source_rejection() {
+        let public_roster = synthetic_roster(ObservationMode::Public);
+        let editor_roster = synthetic_roster(ObservationMode::EditorPreview);
+
+        let pub_player = public_roster.player(1001).expect("public player");
+        assert!(build_rca_input(&public_roster, pub_player).is_none());
+        assert!(inspect_live_ability(&public_roster, pub_player, BUILD).is_none());
+        assert!(strengths_and_weaknesses(&public_roster, pub_player).is_none());
+
+        let mut state = LiveAnalysisState::default();
+        let rev1_editor = (1, 4242, ObservationMode::EditorPreview);
+        let rev2_editor = (2, 4242, ObservationMode::EditorPreview);
+        let rev1_public = (1, 4242, ObservationMode::Public);
+
+        // Public mode cannot pin or resolve comparison
+        state.sync_observation(rev1_public);
+        assert!(!state.pin_compare(rev1_public, &public_roster, 1001));
+        assert!(
+            state
+                .resolve_compare(rev1_public, &public_roster, 1002)
+                .is_none()
+        );
+
+        // EditorPreview pins cleanly for its exact revision
+        state.sync_observation(rev1_editor);
+        assert!(state.pin_compare(rev1_editor, &editor_roster, 1001));
+        assert_eq!(
+            state
+                .resolve_compare(rev1_editor, &editor_roster, 1002)
+                .map(|p| p.uid()),
+            Some(1001)
+        );
+        // Same player cannot compare against itself
+        assert!(
+            state
+                .resolve_compare(rev1_editor, &editor_roster, 1001)
+                .is_none()
+        );
+        // Mixed revision or mixed mode rejects comparison
+        assert!(
+            state
+                .resolve_compare(rev2_editor, &editor_roster, 1002)
+                .is_none()
+        );
+        assert!(
+            state
+                .resolve_compare(rev1_public, &editor_roster, 1002)
+                .is_none()
+        );
+        assert!(
+            state
+                .resolve_compare(rev1_editor, &public_roster, 1002)
+                .is_none()
+        );
+
+        // Mode switch to Public clears pinned comparison & dev scenario
+        state.dev.overrides.insert("passing".into(), 17);
+        state.sync_observation(rev1_public);
+        assert_eq!(state.compare_uid, None);
+        assert!(state.dev.overrides.is_empty());
+
+        // Invalidation clears everything
+        state.sync_observation(rev2_editor);
+        assert!(state.pin_compare(rev2_editor, &editor_roster, 1001));
+        state.invalidate();
+        assert_eq!(state.compare_uid, None);
+        assert!(
+            state
+                .resolve_compare(rev2_editor, &editor_roster, 1002)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn development_simulator_supports_retraining_locks_targets_budget_warnings_and_reset() {
+        let roster = synthetic_roster(ObservationMode::EditorPreview);
+        let mid = roster.player(1001).expect("midfielder");
+        let input = build_rca_input(&roster, mid).expect("input");
+
+        // Concrete role duties evaluate directly without cloning
+        let duties = concrete_role_duties(&input);
+        assert!(!duties.is_empty());
+        assert!(duties.iter().all(|d| d.familiarity.unwrap_or(0) >= 10));
+
+        // 1. Default initializes to natural MC
+        let mut dev = LiveDevState::default();
+        dev.ensure_player_defaults(&input, 1001);
+        assert_eq!(dev.position, "MC");
+
+        // 2. Retraining hypothesis to unfamiliar ST triggers PositionalRetraining warning
+        dev.select_position("ST");
+        assert_eq!(dev.position, "ST");
+        let (retrain_res, retrain_warnings) = dev.evaluate(&input, BUILD).expect("ST eval");
+        assert_eq!(retrain_res.familiarity, None);
+        assert!(retrain_warnings.iter().any(|w| matches!(
+            w,
+            FeasibilityWarning::PositionalRetraining { position, .. } if position == "ST"
+        )));
+
+        // 3. Switch back to MC, lock the top demanded attribute, allocate 15 points
+        dev.select_position("MC");
+        let (base_res, _) = dev.evaluate(&input, BUILD).expect("MC base eval");
+        let locked_key = base_res.rows[0].key;
+        dev.toggle_lock(locked_key);
+        dev.step_override(locked_key, 14, 2);
+        assert!(!dev.overrides.contains_key(locked_key));
+
+        dev.set_benchmark(18);
+        dev.set_budget(15);
+        let alloc = dev
+            .apply_budget_allocation(&input, BUILD)
+            .expect("budget allocation");
+        assert!(alloc.used > 0);
+        assert!(!dev.overrides.contains_key(locked_key));
+
+        let (after_res, _) = dev.evaluate(&input, BUILD).expect("MC after eval");
+        assert!(after_res.after.score >= after_res.before.score);
+        assert!(after_res.editor.is_some());
+
+        // 4. Exceeds PA warning fires when projected RCA exceeds a tight PA cap
+        let mut tight_input = input.clone();
+        tight_input.potential_ability = Some(130.0);
+        let (_, tight_warnings) = dev.evaluate(&tight_input, BUILD).expect("tight PA eval");
+        assert!(
+            tight_warnings
+                .iter()
+                .any(|w| matches!(w, FeasibilityWarning::ExceedsPotentialAbility { .. }))
+        );
+
+        // 5. Reset clears overrides, locks, and budget tracking
+        dev.reset_scenario();
+        assert!(dev.overrides.is_empty());
+        assert!(dev.locked.is_empty());
+        assert_eq!(dev.last_alloc_used, None);
+        assert_eq!(dev.player_uid, None);
     }
 }

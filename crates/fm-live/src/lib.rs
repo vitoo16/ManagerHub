@@ -24,6 +24,8 @@ mod players;
 #[cfg(test)]
 mod transaction;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
+#[cfg(feature = "test-fixtures")]
+pub use players::SyntheticPlayerFixture;
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
     ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyDiagnostics,
@@ -291,6 +293,10 @@ impl std::fmt::Debug for ObservationTicket {
 }
 
 impl ObservationTicket {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn pid(&self) -> u32 {
         self.candidate.pid
     }
