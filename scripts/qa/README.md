@@ -1,0 +1,52 @@
+# Windows desktop UAT
+
+Use an unlocked Windows desktop, the actual release executable and disposable copies of the approved careers. Run the automation module from Codex `node_repl` with the Windows Computer Use plugin. Screenshot and action-log output belongs in a private directory outside the checkout. The app's native memory access and save behavior are outside this driver's scope.
+
+```js
+const { sky } = await import('@oai/sky');
+const { desktopQa } = await import('file:///C:/src/ManagerHub/scripts/qa/windows-desktop.mjs');
+const executablePaths = {
+  managerHub: 'C:/src/ManagerHub/target/release/managerhub-desktop-native.exe',
+  fm2013: 'C:/Program Files (x86)/Football Manager 2013/fm.exe',
+};
+const qa = await desktopQa({
+  sky,
+  checkout: 'C:/src/ManagerHub',
+  evidenceDir: 'C:/private-qa/managerhub/run-01',
+  executablePaths,
+});
+await sky.launch_app({ app: executablePaths.managerHub.replaceAll('/', '\\') });
+const managerHub = await qa.window('managerHub');
+await qa.focus(managerHub);
+```
+
+Check the screenshot and accessibility tree before each input. The following smoke demonstrates the button selector, state assertion and screenshot recording. Adapt the button names to the current language and theme and restore the original theme afterward.
+
+```js
+const original = await qa.capture(managerHub, 'theme-before');
+const result = await qa.step({
+  id: 'theme-light',
+  target: managerHub,
+  action: () => qa.button(original, 'Light'),
+  verify: (tree) => /button Dark\s*$/mu.test(tree),
+  screenshot: true,
+});
+await qa.step({
+  id: 'theme-restored',
+  target: managerHub,
+  action: () => qa.button(result.state, 'Dark'),
+  verify: (tree) => /button Light\s*$/mu.test(tree),
+  screenshot: true,
+});
+```
+
+FM2013 normally exposes only its window frame to UI Automation. Capture the target, locate the intended control in the latest image, pass its window-relative coordinates to `qa.click` or `qa.scroll`, and capture again before choosing the next action. Use `qa.key` for shortcuts and `qa.drag` for observed window borders or panes. Record verified visual outcomes with `qa.log`. If a crash dialog, session switch, other process or user input interrupts a run, rediscover the target and capture the actual state before retrying. In the Codex transport, keep action batches short enough to stay within the tool-call limit.
+
+Collect process telemetry in a separate PowerShell session. The sampler checks the executable path against the selected process ID and holds the process identity across the sample. `cpuSeconds` is cumulative process CPU time. Subtract successive samples to compute utilization over each wall-clock interval. `privateBytes` and `workingSetBytes` measure the ManagerHub process. The ManagerHub UI separately reports the number of bytes scanned from FM2013.
+
+```powershell
+$process = Get-Process managerhub-desktop-native
+./scripts/qa/sample-windows-process.ps1 -ProcessId $process.Id `
+    -Executable 'C:/src/ManagerHub/target/release/managerhub-desktop-native.exe' `
+    -OutputFile 'C:/private-qa/managerhub/run-01/active.jsonl' -Seconds 120
+```

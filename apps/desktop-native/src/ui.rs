@@ -1167,6 +1167,21 @@ impl AppView {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let can_open = !self.busy && !self.pending();
         let selection = self.selection.as_ref();
+        let live_mode = match self.live_admission.as_ref() {
+            Some(managerhub_fm_live::Admission::Observed(observation))
+                if !observation.ticket().expired() =>
+            {
+                Some(match observation.ticket().mode() {
+                    managerhub_fm_live::ObservationMode::Public => {
+                        self.t("Public inspection", "Quan sát công khai")
+                    }
+                    managerhub_fm_live::ObservationMode::EditorPreview => {
+                        self.t("Editor preview", "Xem trước Editor")
+                    }
+                })
+            }
+            _ => None,
+        };
         let status = selection
             .map(|s| {
                 let mut items = vec![
@@ -1188,8 +1203,12 @@ impl AppView {
                 items.join(" · ")
             })
             .unwrap_or_else(|| {
-                self.t("No active career", "Chưa có career đang hoạt động")
-                    .into()
+                if live_mode.is_some() {
+                    self.t("Live FM2013 observation", "Quan sát FM2013 trực tiếp")
+                } else {
+                    self.t("No active career", "Chưa có sự nghiệp đang hoạt động")
+                }
+                .into()
             });
         div()
             .flex()
@@ -1254,7 +1273,8 @@ impl AppView {
                     .child(
                         Button::new("mode")
                             .label(if selection.is_none() {
-                                self.t("No active mode", "Chưa có chế độ")
+                                live_mode
+                                    .unwrap_or_else(|| self.t("No active mode", "Chưa có chế độ"))
                             } else if self.editor() {
                                 "Editor"
                             } else {
