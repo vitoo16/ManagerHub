@@ -67,12 +67,14 @@ export async function desktopQa({ sky, evidenceDir, checkout, executablePaths })
       await action();
       const state = await until(target, verify, timeoutMs);
       const elapsedMs = performance.now() - start;
-      if (screenshot) await capture(target, id);
+      const latest = screenshot ? await capture(target, id) : state;
       await log({ id, status: 'PASS', elapsedMs });
-      return { state, elapsedMs };
+      return { state: latest, elapsedMs };
     } catch (error) {
-      await log({ id, status: 'FAIL', error: String(error) });
-      await capture(target, `${id}-failure`).catch(() => {});
+      const reason = String(error);
+      const interrupted = /user input was detected|non-target window|desktop is locked/iu.test(reason);
+      await log({ id, status: interrupted ? 'BLOCKED' : 'FAIL', error: reason });
+      if (!interrupted) await capture(target, `${id}-failure`).catch(() => {});
       throw error;
     }
   }

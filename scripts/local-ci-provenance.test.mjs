@@ -72,7 +72,7 @@ test('clean Local CI embeds exact commit, lockfile/profile hashes and stage log 
   assert.equal(summary.source.nativeInputSha256['rust-toolchain.toml'], sha(readFileSync(join(root, 'rust-toolchain.toml'))));
   assert.equal(summary.stages[0].status, 'passed');
   assert.equal(summary.stages[0].logSha256, sha(readFileSync(join(runDir, summary.stages[0].logfile))));
-}));
+}, 'node -e "if (process.env.CI !== \'true\') process.exit(1);"'));
 
 test('dirty Quick can diagnose but is explicitly ineligible; dirty Release refuses before stages', () => fixture(root => {
   writeFileSync(join(root, 'tracked.txt'), 'modified\n');

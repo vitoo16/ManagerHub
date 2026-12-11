@@ -66,12 +66,12 @@ function Get-Sample($Root, $Known, $Clock) {
         cpu = $cpu
     }
 }
-function Test-OpenControl($Root) {
+function Test-LoadGameControl($Root) {
     $Root.Refresh()
     if ($Root.HasExited) { throw 'Candidate exited before native UI loaded.' }
     if ($Root.MainWindowHandle -eq [IntPtr]::Zero) { return $false }
     $window = [System.Windows.Automation.AutomationElement]::FromHandle($Root.MainWindowHandle)
-    foreach ($label in @('Open save…', 'Mở save…')) {
+    foreach ($label in @('Load Game', 'Kết nối game')) {
         $condition = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::NameProperty, $label)
         $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
@@ -91,7 +91,7 @@ for ($i = 0; $i -lt $Runs; $i++) {
         $startup = $null
         while ($clock.Elapsed.TotalSeconds -lt 30) {
             # Test the enabled accessible control before the expensive tree sample.
-            if (Test-OpenControl $root) {
+            if (Test-LoadGameControl $root) {
                 $startup = $clock.Elapsed.TotalMilliseconds
                 break
             }
@@ -99,7 +99,7 @@ for ($i = 0; $i -lt $Runs; $i++) {
             Start-Sleep -Milliseconds 50
         }
         if ($null -eq $startup) {
-            throw 'BLOCKED: native Open save control is not available through Windows UI Automation.'
+            throw 'BLOCKED: native Load Game control is not available through Windows UI Automation.'
         }
         # Start-up polling excludes the expensive TCP inventory. Account for
         # the complete observed tree after the UI is interactive and during idle.
