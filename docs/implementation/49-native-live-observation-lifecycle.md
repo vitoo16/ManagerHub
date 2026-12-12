@@ -128,3 +128,16 @@ See the [Windows P0 evidence](../research/fmrte/26-fm2013-live-career-marker.md#
 | Calendar rollover and reacquisition | FAIL. After FM advanced from 14 November to 15 November at midnight, both the live observation and a manual refresh showed 14 November. By 16 November 10:15 the roster cleared on a marker change, but reacquisition still reported 14 November. FM's subsequent Save Game advanced the candidate date to 16 November on fresh acquisition. |
 
 The [interactive acceptance report](54-windows-desktop-uat.md) names the before/after evidence and reports its limits. A matching heartbeat can still miss load transitions between samples. Repeated and overlapped reloads, and broader derived state invalidation beyond the installed sample, require separate trials.
+
+## Installed candidate retest — 2026-12-12 to 2026-12-13 ICT
+
+| Trial | Observed result on `a2ee485` |
+| --- | --- |
+| Unsaved forward rollover | **PASS** across two boundaries. At 15 November 00:00 ManagerHub invalidated with the changed date. At 16 November 10:15 the marker invalidated the old observation. Refresh or Load Game admitted the corresponding FM dates. |
+| Backward reload | **PASS** for 16 → 14 November. The old observation had expired, Refresh rejected the marker and Load Game admitted the 14th. Scholes's age returned from 38 to 37. |
+| Source-bound state on invalidation | **PASS** for the sampled profile, comparison pin and Development Simulator overrides. Reopened views used the newly admitted observation. A date-sensitive contract eligibility boundary remains untested. |
+| Repeated same-career reload | **PASS** for two A → A reloads at the 14 November baseline. Two complete reloads inside one heartbeat remain unverified. |
+| Reload during acquisition and refresh | **PASS** for the observed trials. Acquisition was armed before the A → A action and cleared on a changed marker. Refresh was armed before the A → B action and reported a date change during reading, with no roster admitted. Fresh Load Game admitted B. |
+| Expiry, Clear and reconnect under sampling | **PASS** for the exercised transitions on one installed process. Attached and expired windows, peak private memory, reclamation and workload limitations are in report 54. |
+
+The [installed retest and evidence index](54-windows-desktop-uat.md#installed-candidate-interactive-retest--2026-12-12-to-2026-12-13-ict) supersedes the stale-date result for this candidate while retaining the historical failure. L5 remains blocked and there is no change to the heartbeat, expiry or certified write policy.
