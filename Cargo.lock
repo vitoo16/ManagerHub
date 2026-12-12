@@ -4402,6 +4402,7 @@ dependencies = [
  "dirs 7.0.0",
  "gpui-kit",
  "managerhub-domain",
+ "managerhub-fm-live",
  "managerhub-fm-save",
  "managerhub-save-session",
  "serde",
@@ -4416,6 +4417,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "managerhub-fm-live"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

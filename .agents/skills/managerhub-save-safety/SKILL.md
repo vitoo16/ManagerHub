@@ -22,7 +22,7 @@ Read docs/product/01-full-feature-catalog.md (MH-01/03/05), docs/README.md, docs
 - Separate read from writer privilege. No writer exists until edition-specific format and dependent field invariants proven.
 - Require explicit preview, field range validation, user confirmation, stale-base check, backup, temporary write, independent reparse, semantic diff, in-game load test and rollback.
 - Abort when unrelated entities change unexpectedly or build unknown. Never silently edit source save.
-- No process-memory operations in web page; live memory bridge is a distinct reviewed future architecture.
+- No process-memory operations in web pages. [ADR 43](../../../docs/implementation/43-live-editor-architecture-adr.md) authorizes the native live workflow as the primary target, not a certified implementation: use separate read-only admission and live L5 field/operation certification, exact process/career/object identity, expected-old checks, independent same-game readback, consent and truthful recovery; FM2013 persists its own changes. Existing file-write restrictions apply separately; do not derive live offsets from file offsets.
 
 ## Never
 Guess offsets; manufacture CA/PA; treat 0 as unknown; assume fmf./afe. compatibility; commit private saves; upload input to hosted service silently; bypass platform integrity checks.

@@ -104,3 +104,16 @@ test('Linux stage cannot claim a Windows installer candidate', { skip: process.p
   assert.match(result.stderr, /BLOCKED: x64 Windows/u);
   assert.doesNotMatch(result.stdout, /Local GPUI installer candidate/u);
 });
+
+test('installed QA smoke cannot install without explicit opt-in', { skip: process.platform !== 'win32' }, () => {
+  const script = fileURLToPath(new URL('./gpui-stage-release.mjs', import.meta.url));
+  const env = { ...process.env };
+  delete env.MANAGERHUB_QA_INSTALL;
+  const result = spawnSync(process.execPath, [script, '--smoke', '--installed-smoke'], { encoding: 'utf8', env });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /BLOCKED: installed smoke requires MANAGERHUB_QA_INSTALL=1/u);
+  assert.doesNotMatch(result.stdout, /Local GPUI installer candidate/u);
+  const invalid = spawnSync(process.execPath, [script, '--installed-smoke'], { encoding: 'utf8', env });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /Usage:/u);
+});

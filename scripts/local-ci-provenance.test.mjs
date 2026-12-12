@@ -33,7 +33,8 @@ function fixture(run, stageCommand = 'node --version') {
     writeFileSync(join(root, 'rust-toolchain.toml'), 'pinned-toolchain\n');
     const config = { repository: 'fixture/managerhub', nodeMajor: Number(process.versions.node.split('.')[0]),
       stages: [{ id: 'fixture-stage', command: stageCommand }],
-      profiles: { quick: ['fixture-stage'], release: ['fixture-stage'] }, nativeInputs: ['Cargo.lock', 'rust-toolchain.toml'] };
+      profiles: { quick: ['fixture-stage'], release: ['fixture-stage'], 'release-native': ['fixture-stage'],
+        'release-legacy': ['fixture-stage'] }, nativeInputs: ['Cargo.lock', 'rust-toolchain.toml'] };
     writeFileSync(join(root, 'ci', 'local-pipeline.json'), JSON.stringify(config) + '\n');
     git(root, ['init', '-q']);
     git(root, ['config', '--local', 'core.autocrlf', 'false']);
@@ -72,7 +73,7 @@ test('clean Local CI embeds exact commit, lockfile/profile hashes and stage log 
   assert.equal(summary.source.nativeInputSha256['rust-toolchain.toml'], sha(readFileSync(join(root, 'rust-toolchain.toml'))));
   assert.equal(summary.stages[0].status, 'passed');
   assert.equal(summary.stages[0].logSha256, sha(readFileSync(join(runDir, summary.stages[0].logfile))));
-}));
+}, 'node -e "if (process.env.CI !== \'true\') process.exit(1);"'));
 
 test('dirty Quick can diagnose but is explicitly ineligible; dirty Release refuses before stages', () => fixture(root => {
   writeFileSync(join(root, 'tracked.txt'), 'modified\n');
@@ -82,9 +83,11 @@ test('dirty Quick can diagnose but is explicitly ineligible; dirty Release refus
   assert.equal(summary.success, true);
   assert.equal(summary.source.cleanAtStart, false);
   assert.equal(summary.acceptanceEligible, false);
-  const release = launch(root, 'release');
-  assert.equal(release.status, 2);
-  assert.match(release.stderr, /Refusing Release on a dirty worktree/u);
+  for (const profile of ['release', 'release-native', 'release-legacy']) {
+    const release = launch(root, profile);
+    assert.equal(release.status, 2);
+    assert.match(release.stderr, /Refusing Release on a dirty worktree/u);
+  }
   const runs = readdirSync(join(root, '.local-ci', 'runs'));
   assert.equal(runs.length, 1);
 }));
@@ -139,3 +142,58 @@ test('release staging selects current desktop version and rejects ambiguous inst
   writeFileSync(join(root, 'bundle', 'nsis', 'ManagerHub_0.1.0_arm64-setup.exe'), 'ambiguous');
   assert.notEqual(stage().status, 0);
 }));
+
+test('release profiles retain shared regression, legacy gate and combined baseline', () => {
+  const config = JSON.parse(readFileSync(new URL('../ci/local-pipeline.json', import.meta.url), 'utf8'));
+  const shared = ['install', 'lint', 'format', 'typecheck', 'unit-and-node', 'build-budget',
+    'playwright-install', 'desktop-mobile-e2e', 'native-windows', 'rust-toolchain',
+    'rust-format', 'rust-clippy', 'rust-test'];
+  assert.deepEqual(config.profiles.full, shared);
+  assert.deepEqual(config.profiles['release-native'], [...shared, 'gpui-installed-package-smoke']);
+  assert.deepEqual(config.profiles['release-legacy'], [...shared, 'desktop-package', 'desktop-smoke', 'stage-release']);
+  assert.deepEqual(config.profiles.release, [...shared, 'desktop-package', 'desktop-smoke',
+    'gpui-package-smoke', 'stage-release']);
+  const command = id => config.stages.find(stage => stage.id === id)?.command;
+  assert.equal(command('gpui-installed-package-smoke'), 'node scripts/gpui-stage-release.mjs --smoke --installed-smoke');
+  assert.equal(command('gpui-package-smoke'), 'node scripts/gpui-stage-release.mjs --smoke');
+  assert.equal(command('desktop-smoke'), 'powershell.exe -NoProfile -File scripts/desktop-smoke.ps1');
+  for (const stages of Object.values(config.profiles)) {
+    assert.equal(new Set(stages).size, stages.length);
+    assert(stages.every(id => typeof command(id) === 'string'));
+  }
+});
+
+test('split release clean-source receipt never claims product acceptance', () => fixture(root => {
+  for (const profile of ['release-native', 'release-legacy']) {
+    const result = launch(root, profile);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const { summary } = latest(root, profile);
+    assert.equal(summary.profile, profile);
+    assert.equal(summary.acceptanceEligible, true);
+    assert.equal(summary.productionAccepted, false);
+  }
+}));
+
+test('split release fails on a failed stage without treating it as skipped', () => fixture(root => {
+  for (const profile of ['release-native', 'release-legacy']) {
+    const result = launch(root, profile);
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    const { summary } = latest(root, profile);
+    assert.equal(summary.stages[0].status, 'failed');
+    assert.equal(summary.success, false);
+    assert.equal(summary.acceptanceEligible, false);
+  }
+}, 'node -e "process.exit(1)"'));
+
+test('release rejects a worktree made dirty by a passing stage', () => fixture(root => {
+  for (const profile of ['release', 'release-native', 'release-legacy']) {
+    const result = launch(root, profile);
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    const { summary } = latest(root, profile);
+    assert.equal(summary.stages[0].status, 'passed');
+    assert.equal(summary.source.cleanAtEnd, false);
+    assert.equal(summary.success, false);
+    assert.equal(summary.acceptanceEligible, false);
+    git(root, ['restore', 'tracked.txt']);
+  }
+}, 'node -e "require(\'fs\').appendFileSync(\'tracked.txt\', \'changed\')"'));

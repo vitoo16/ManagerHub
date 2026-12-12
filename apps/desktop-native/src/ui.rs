@@ -1,4 +1,5 @@
 use crate::draft_ui::{self, Group, MassMode};
+use crate::profile::{DetailRows, ProfileSection};
 use crate::workspace::{
     Inspection, PAGE_SIZE, Request, Response, Workspace, attribute_tier, display_value,
 };
@@ -19,7 +20,6 @@ use managerhub_save_session::{
     BatchCounts, DraftAction, DraftEntity, DraftInput, DraftPage, DraftPreview, EntityKind,
     IdentityQuery, ReadMode, Selection, SessionError, SessionSquad,
 };
-use serde_json::Value;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -32,6 +32,8 @@ mod development;
 mod file_dialog;
 mod historical_library;
 mod inspection_library;
+mod live;
+mod live_stats;
 mod mass;
 mod matchday;
 mod player_library;
@@ -52,7 +54,7 @@ const KINDS: [EntityKind; 7] = [
     EntityKind::Competition,
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Language {
     #[default]
     English,
@@ -171,11 +173,9 @@ impl TableDelegate for RosterTable {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
-    #[default]
-    Overview,
-    Attributes,
+    Profile(ProfileSection),
     Roles,
     Ability,
     Draft,
@@ -185,6 +185,9 @@ enum Section {
 struct AppView {
     workspace: Arc<Mutex<Workspace>>,
     selection: Option<Box<Selection>>,
+    live_admission: Option<managerhub_fm_live::Admission>,
+    live_request: bool,
+    live: live::LiveControls,
     table: Entity<TableState<RosterTable>>,
     search: Entity<InputState>,
     input: Entity<InputState>,
@@ -236,6 +239,7 @@ impl Drop for AppView {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::Release);
         }
+        self.live.cancel_watch();
     }
 }
 
@@ -243,6 +247,60 @@ impl AppView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID"));
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Value / Giá trị"));
+        let live = live::LiveControls::new(window, cx);
+        let live_search_subscription = cx.subscribe(&live.search, |this, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.live.reset_player();
+                cx.notify();
+            }
+        });
+        let live_club_search_subscription =
+            cx.subscribe(&live.club_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_club();
+                    cx.notify();
+                }
+            });
+        let live_staff_search_subscription =
+            cx.subscribe(&live.staff_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_staff();
+                    cx.notify();
+                }
+            });
+        let live_stadium_search_subscription =
+            cx.subscribe(&live.stadium_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_stadium();
+                    cx.notify();
+                }
+            });
+        let live_nation_search_subscription =
+            cx.subscribe(&live.nation_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_nation();
+                    cx.notify();
+                }
+            });
+        let live_comp_search_subscription =
+            cx.subscribe(&live.comp_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_comp();
+                    cx.notify();
+                }
+            });
+        let live_team_search_subscription =
+            cx.subscribe(&live.team_search, |this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.live.reset_team();
+                    cx.notify();
+                }
+            });
+        let live_stats_search_subscription = cx.subscribe(&live.stats.search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         let table = cx.new(|cx| {
             TableState::new(
                 RosterTable {
@@ -275,6 +333,9 @@ impl AppView {
         Self {
             workspace: Arc::new(Mutex::new(Workspace::default())),
             selection: None,
+            live_admission: None,
+            live_request: false,
+            live,
             table,
             search,
             input,
@@ -309,7 +370,7 @@ impl AppView {
             details: DetailRows::default(),
             restore_uid: None,
             cancellable: false,
-            section: Section::Overview,
+            section: Section::Profile(ProfileSection::Overview),
             field: None,
             field_offset: 0,
             field_group: None,
@@ -318,7 +379,19 @@ impl AppView {
             preview_preset: None,
             preview_offset: 0,
             confirm_discard: false,
-            _subscriptions: vec![subscription, selection_subscription, input_subscription],
+            _subscriptions: vec![
+                subscription,
+                selection_subscription,
+                input_subscription,
+                live_search_subscription,
+                live_club_search_subscription,
+                live_staff_search_subscription,
+                live_stadium_search_subscription,
+                live_nation_search_subscription,
+                live_comp_search_subscription,
+                live_team_search_subscription,
+                live_stats_search_subscription,
+            ],
         }
     }
 
@@ -396,7 +469,7 @@ impl AppView {
         self.development = None;
         self.inspection = None;
         self.details = DetailRows::default();
-        self.section = Section::Overview;
+        self.section = Section::Profile(ProfileSection::Overview);
         self.field = None;
         self.field_offset = 0;
         self.field_group = None;
@@ -472,13 +545,27 @@ impl AppView {
             Request::HistoricalLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::ReadLiveStatsLayouts
+                | Request::WriteLiveStatsLayouts { .. }
                 | Request::AppearanceBackup(_)
         ) {
             self.historical_library.view = None;
         }
+        self.live_request = matches!(
+            &request,
+            Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_)
+        );
+        if self.live_request || matches!(&request, Request::Open(_) | Request::ForgetLive) {
+            self.live_admission = None;
+            self.live.invalidate();
+        }
         self.preference_request = matches!(
             &request,
             Request::ReadPreferences | Request::WritePreferences { .. }
+        );
+        self.live.stats.request = matches!(
+            &request,
+            Request::ReadLiveStatsLayouts | Request::WriteLiveStatsLayouts { .. }
         );
         self.appearance_request = matches!(&request, Request::AppearanceBackup(_));
         if self.preference_request {
@@ -486,6 +573,7 @@ impl AppView {
         }
         if !self.preference_request
             && !self.appearance_request
+            && !self.live.stats.request
             && !matches!(
                 &request,
                 Request::Inspections(_) | Request::PlayerLibrary(_) | Request::HistoricalLibrary(_)
@@ -495,22 +583,39 @@ impl AppView {
         }
         let workspace = self.workspace.clone();
         let cancel = Arc::new(AtomicBool::new(false));
-        self.cancellable = matches!(&request, Request::Open(_) | Request::AttachLanguage { .. });
+        self.cancellable = matches!(
+            &request,
+            Request::Open(_)
+                | Request::AttachLanguage { .. }
+                | Request::DiscoverLive(_)
+                | Request::ObserveLive(_)
+                | Request::RefreshLive(_)
+        );
         self.cancel = Some(cancel.clone());
         self.busy = true;
         self.error = None;
         self.notice = None;
         cx.notify();
         cx.spawn(async move |view, cx| {
+            let worker_cancel = cancel.clone();
             let result = cx
                 .background_spawn(async move {
                     workspace
                         .lock()
                         .map_err(|_| SessionError::Io)?
-                        .execute(request, &cancel)
+                        .execute(request, &worker_cancel)
                 })
                 .await;
-            _ = view.update(cx, |this, cx| this.complete(result, cx));
+            _ = view.update(cx, |this, cx| {
+                // Only the request that still owns this view may publish.
+                if this
+                    .cancel
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &cancel))
+                {
+                    this.complete(result, cx);
+                }
+            });
         })
         .detach();
     }
@@ -535,12 +640,41 @@ impl AppView {
     }
 
     fn complete(&mut self, result: Result<Response, SessionError>, cx: &mut Context<Self>) {
+        let cancelled_live = self.live_request
+            && self
+                .cancel
+                .as_ref()
+                .is_some_and(|cancel| cancel.load(Ordering::Acquire));
         self.busy = false;
         self.cancel = None;
         self.cancellable = false;
         let preference_request = std::mem::take(&mut self.preference_request);
         let appearance_request = std::mem::take(&mut self.appearance_request);
+        let stats_request = std::mem::take(&mut self.live.stats.request);
+        self.live_request = false;
+        if cancelled_live {
+            // Cancel may arrive after the worker returned but before GPUI
+            // receives its result. Never publish that observation. Serialize
+            // cleanup through Workspace before another request can start.
+            drop(result);
+            self.start(Request::ForgetLive, cx);
+            self.notice = Some(
+                self.t("Live observation cancelled.", "Đã hủy quan sát trực tiếp.")
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
         match result {
+            Err(error) if stats_request => {
+                self.live.stats.failed();
+                self.error =
+                    Some(format!("{} ({error:?})", self.t(
+                    "Statistics layout could not be saved or read. Reload layouts to retry.",
+                    "Không thể lưu hoặc đọc bố cục chỉ số. Hãy tải lại bố cục để thử lại."
+                )));
+            }
+            Ok(Response::LiveStatsLayouts(value)) => self.live.stats.accept(value),
             Err(error) if appearance_request => {
                 self.appearance.review = None;
                 if error == SessionError::StorageConflict {
@@ -592,7 +726,25 @@ impl AppView {
                 self.error = Some(self.language.error(error));
                 self.clear_preview();
             }
+            Ok(Response::LiveAdmission(admission)) => {
+                let ticket = match &admission {
+                    managerhub_fm_live::Admission::Observed(observation) => {
+                        Some(observation.ticket().clone())
+                    }
+                    _ => None,
+                };
+                self.live_admission = Some(admission);
+                if let Some(ticket) = ticket {
+                    self.watch_live(ticket, cx);
+                }
+            }
+            Ok(Response::LiveCleared) => {
+                self.live_admission = None;
+                self.live.invalidate();
+            }
             Ok(Response::Selection(selection)) => {
+                self.live_admission = None;
+                self.live.invalidate();
                 self.inspection_library = Default::default();
                 self.player_library.view = None;
                 self.historical_library.view = None;
@@ -864,7 +1016,7 @@ impl AppView {
             Ok(Response::Inspection(inspection)) => {
                 self.details = DetailRows::from_inspection(&inspection);
                 self.inspection = Some(inspection);
-                self.section = Section::Overview;
+                self.section = Section::Profile(ProfileSection::Overview);
                 self.field = None;
                 self.field_offset = 0;
                 self.field_group = None;
@@ -1015,9 +1167,27 @@ impl AppView {
     fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let can_open = !self.busy && !self.pending();
         let selection = self.selection.as_ref();
+        let live_mode = match self.live_admission.as_ref() {
+            Some(managerhub_fm_live::Admission::Observed(observation))
+                if !observation.ticket().expired() =>
+            {
+                Some(match observation.ticket().mode() {
+                    managerhub_fm_live::ObservationMode::Public => {
+                        self.t("Public inspection", "Quan sát công khai")
+                    }
+                    managerhub_fm_live::ObservationMode::EditorPreview => {
+                        self.t("Editor preview", "Xem trước Editor")
+                    }
+                })
+            }
+            _ => None,
+        };
         let status = selection
             .map(|s| {
-                let mut items = vec![s.source.file_name.clone()];
+                let mut items = vec![
+                    self.t("Offline save", "Save ngoại tuyến").into(),
+                    s.source.file_name.clone(),
+                ];
                 if let Some(summary) = &s.source.summary {
                     items.push(summary.game_version.clone());
                     if let Some(date) = &summary.game_date {
@@ -1032,7 +1202,14 @@ impl AppView {
                 }
                 items.join(" · ")
             })
-            .unwrap_or_else(|| self.t("No save open", "Chưa mở save").into());
+            .unwrap_or_else(|| {
+                if live_mode.is_some() {
+                    self.t("Live FM2013 observation", "Quan sát FM2013 trực tiếp")
+                } else {
+                    self.t("No active career", "Chưa có sự nghiệp đang hoạt động")
+                }
+                .into()
+            });
         div()
             .flex()
             .items_center()
@@ -1069,8 +1246,7 @@ impl AppView {
                     .gap_2()
                     .child(
                         Button::new("open")
-                            .primary()
-                            .label(self.t("Open save…", "Mở save…"))
+                            .label(self.t("Open offline save…", "Mở save ngoại tuyến…"))
                             .disabled(!can_open)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open(false, window, cx)),
@@ -1096,7 +1272,14 @@ impl AppView {
                     )
                     .child(
                         Button::new("mode")
-                            .label(if self.editor() { "Editor" } else { "Realism" })
+                            .label(if selection.is_none() {
+                                live_mode
+                                    .unwrap_or_else(|| self.t("No active mode", "Chưa có chế độ"))
+                            } else if self.editor() {
+                                "Editor"
+                            } else {
+                                "Realism"
+                            })
                             .disabled(selection.is_none() || self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(id) = this.id() {
@@ -1586,14 +1769,33 @@ impl AppView {
                     .on_click(cx.listener(|this, _, window, cx| this.open_development(window, cx))),
             );
         }
-        let sections = [
-            (Section::Overview, self.t("Info", "Thông tin")),
-            (Section::Attributes, self.t("Attributes", "Chỉ số")),
+        let mut sections = ProfileSection::ORDER
+            .map(|group| {
+                let label = match group {
+                    ProfileSection::Overview => self.t("Info", "Thông tin"),
+                    ProfileSection::Attributes if self.kind == EntityKind::Staff => {
+                        self.t("Coaching", "Huấn luyện")
+                    }
+                    ProfileSection::Attributes => self.t("Attributes", "Chỉ số"),
+                    ProfileSection::Positions => self.t("Positions", "Vị trí"),
+                    ProfileSection::Contract => self.t("Contract", "Hợp đồng"),
+                    ProfileSection::International => self.t("International", "Đội tuyển"),
+                    ProfileSection::Roster => self.t("Roster counts", "Số nhân sự"),
+                    ProfileSection::Finance => self.t("Finance", "Tài chính"),
+                    ProfileSection::Facilities => self.t("Facilities", "Cơ sở vật chất"),
+                    ProfileSection::Capacity => self.t("Capacity", "Sức chứa"),
+                    ProfileSection::Location => self.t("Location", "Vị trí địa lý"),
+                    ProfileSection::Restricted => self.t("Editor data", "Dữ liệu Editor"),
+                };
+                (Section::Profile(group), label)
+            })
+            .to_vec();
+        sections.extend([
             (Section::Roles, self.t("Roles", "Vai trò")),
             (Section::Ability, self.t("Ability", "Năng lực")),
             (Section::Draft, self.t("Draft", "Bản nháp")),
             (Section::Presets, self.t("Presets", "Thiết lập sẵn")),
-        ];
+        ]);
         panel = panel.child(
             div().flex().flex_wrap().gap_1().children(
                 sections
@@ -1606,8 +1808,8 @@ impl AppView {
                         Section::Presets => inspection.drafts.as_ref().is_some_and(|fields| {
                             matches!(fields.kind, DraftEntity::Player | DraftEntity::Club)
                         }),
-                        Section::Attributes => !self.details.attributes.is_empty(),
-                        _ => true,
+                        Section::Profile(ProfileSection::Overview) => true,
+                        Section::Profile(group) => !self.details.rows(*group).is_empty(),
                     })
                     .map(|(index, (section, label))| {
                         let b = Button::new(("section", index))
@@ -1638,12 +1840,18 @@ impl AppView {
             .flex_col()
             .gap_2();
         match self.section {
-            Section::Overview | Section::Attributes => {
-                let rows = if self.section == Section::Attributes {
-                    &self.details.attributes
-                } else {
-                    &self.details.overview
-                };
+            Section::Profile(group) => {
+                let rows = self.details.rows(group);
+                let vietnamese = matches!(self.language, Language::Vietnamese);
+                if group == ProfileSection::International {
+                    content =
+                        content.child(div().text_sm().text_color(theme.muted_foreground).child(
+                            self.t(
+                                "International career totals; not club-season statistics.",
+                                "Tổng thành tích đội tuyển; không phải thống kê mùa giải CLB.",
+                            ),
+                        ));
+                }
                 content = content.children(rows.iter().map(|row| {
                     let color = row.tier.map(|tier| {
                         rgb(if self.dark {
@@ -1653,7 +1861,7 @@ impl AppView {
                         })
                         .into()
                     });
-                    colored_property(row.label.clone(), row.value.clone(), color, cx)
+                    colored_property(row.label(vietnamese), row.value(vietnamese), color, cx)
                 }));
             }
             Section::Roles => {
@@ -1867,7 +2075,8 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.live.localize_search(self.language, window, cx);
         div()
             .size_full()
             .font_family("Be Vietnam Pro")
@@ -1886,29 +2095,7 @@ impl Render for AppView {
             } else if let Some(view) = &self.inspection_library.view {
                 self.inspections_panel(view, cx).into_any_element()
             } else if self.selection.is_none() {
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t("Open your football career", "Mở sự nghiệp bóng đá")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(self.t(
-                                "FM2013 · Local save · Read-only original",
-                                "FM2013 · Save cục bộ · Tệp gốc chỉ đọc",
-                            )),
-                    )
-                    .into_any_element()
+                self.live_panel(cx).into_any_element()
             } else {
                 div()
                     .flex_1()
@@ -1945,109 +2132,12 @@ impl Render for AppView {
     }
 }
 
-fn friendly(key: &str) -> String {
-    let mut result = String::new();
-    for (i, c) in key.chars().enumerate() {
-        if c == '.' || c == '_' {
-            result.push(' ');
-            continue;
-        }
-        if c.is_ascii_uppercase() && i != 0 && !result.ends_with(' ') {
-            result.push(' ');
-        }
-        if i == 0 {
-            result.extend(c.to_uppercase());
-        } else {
-            result.push(c);
-        }
-    }
-    result
-}
 const DARK_TIERS: [u32; 7] = [
     0x8993A0, 0xB2BAC5, 0xC29B6A, 0xD9B34C, 0xF6DC63, 0x55CE8A, 0xFF9D42,
 ];
 const LIGHT_TIERS: [u32; 7] = [
     0x46525e, 0x606a74, 0x805522, 0x79600c, 0x6e5800, 0x17683b, 0xa64406,
 ];
-#[derive(Default)]
-struct DetailRows {
-    name: String,
-    uid: String,
-    overview: Vec<PropertyRow>,
-    attributes: Vec<PropertyRow>,
-}
-struct PropertyRow {
-    label: String,
-    value: String,
-    tier: Option<usize>,
-}
-impl DetailRows {
-    fn from_inspection(inspection: &Inspection) -> Self {
-        let data = serde_json::to_value(&inspection.detail.detail).unwrap_or(Value::Null);
-        let record = &data["record"];
-        let identity = &record["identity"];
-        let mut result = Self {
-            name: identity["name"].as_str().unwrap_or("—").to_owned(),
-            uid: identity["uid"].to_string(),
-            ..Self::default()
-        };
-        if let Some(map) = record.as_object() {
-            for (key, value) in map {
-                if key == "identity" {
-                    continue;
-                }
-                let attribute = matches!(key.as_str(), "attributes" | "positions");
-                let rows = if attribute {
-                    &mut result.attributes
-                } else {
-                    &mut result.overview
-                };
-                collect_rows(key, value, rows, 0);
-            }
-        }
-        result
-    }
-}
-fn collect_rows(key: &str, value: &Value, rows: &mut Vec<PropertyRow>, depth: usize) {
-    if rows.len() >= 256 || depth > 5 {
-        return;
-    }
-    match value {
-        Value::Object(map) => {
-            for (child, value) in map {
-                collect_rows(&format!("{key}.{child}"), value, rows, depth + 1);
-            }
-        }
-        Value::Array(values) => {
-            for (index, value) in values.iter().enumerate() {
-                collect_rows(&format!("{key}.{}", index + 1), value, rows, depth + 1);
-            }
-        }
-        _ => {
-            let rating = key.starts_with("attributes.")
-                || key.starts_with("positions.")
-                || key.starts_with("private.hiddenPlaying.")
-                || key.starts_with("private.personality.")
-                || key == "leftFoot"
-                || key == "rightFoot";
-            let tier = if rating {
-                value.as_i64().and_then(|v| attribute_tier(v, false))
-            } else {
-                None
-            };
-            let value = match value {
-                Value::Null => "—".into(),
-                Value::String(value) => value.clone(),
-                _ => value.to_string(),
-            };
-            rows.push(PropertyRow {
-                label: friendly(key),
-                value,
-                tier,
-            });
-        }
-    }
-}
 fn property(label: String, value: String, cx: &App) -> impl IntoElement {
     colored_property(label, value, None, cx)
 }

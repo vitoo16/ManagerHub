@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/fm-save", "crates/save-session", "crates/domain", "apps/desktop/src-tauri", "apps/desktop-native", "tests/native/windows-file-ops"]
-default-members = ["crates/fm-save", "crates/save-session", "crates/domain"]
+members = ["crates/fm-live", "crates/fm-save", "crates/save-session", "crates/domain", "apps/desktop/src-tauri", "apps/desktop-native", "tests/native/windows-file-ops"]
+default-members = ["crates/fm-live", "crates/fm-save", "crates/save-session", "crates/domain"]
 
 [workspace.package]
 version = "0.1.0"
