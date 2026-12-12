@@ -440,7 +440,17 @@ Existing suites from baseline: Vitest, Node AFE/FM2013/research/CI provenance, P
 
 ### 12.3 Windows Local CI
 
-Keep existing `node scripts/local-ci.mjs --profile release` and all current 10 stages/acceptance provenance. Extend the release contract with native stages (actual stage count can increase; never count omitted jobs as passed). Fast dev checks are not release evidence.
+**Owner-approved 2026-12-12 release scope (supersedes the combined-only release requirement):** retain all existing stage definitions and acceptance provenance. The normative GPUI release candidate profile is `release-native`; the independent Tauri transition/fallback profile is `release-legacy`. The historical combined `release` is retained unchanged for comparison/reproduction, not required to certify the GPUI candidate. `full` remains the identical shared 13-stage regression baseline.
+
+| Profile | Required automated stages beyond shared full | Scope |
+| --- | --- | --- |
+| release-native | gpui-installed-package-smoke (locked native packaging, manifest/installer hashes, portable no-save smoke, exact-candidate QA install and installed no-save smoke) | GPUI candidate |
+| release-legacy | desktop-package, desktop-smoke, stage-release | Tauri candidate only |
+| release | desktop-package, desktop-smoke, gpui-package-smoke, stage-release | Historical combined profile |
+
+Run native installed smoke only on a QA-owned Windows account with an unlocked desktop and no existing ManagerHub Native window, explicitly opting in with `MANAGERHUB_QA_INSTALL=1`. It installs/upgrades the newly built candidate via its exact NSIS installer and leaves that installation for interactive UAT; it never automatically uninstalls or deletes user data. Absent opt-in or any failed installation/smoke is a failed/incomplete native run, not a skipped pass. The portable and installed smoke both use the unchanged resource thresholds and validate exact payload hashes. Preserve the candidate receipt, both smoke JSON reports and stage log with the exact clean source identity.
+
+All release profiles reject dirty source at entry and fail closed on changed/dirty source at exit. `acceptanceEligible` only denotes a successful, clean-source automated receipt for that profile. `productionAccepted` stays false. Installed FM2013 UAT, independent data and writer certification, upgrade/uninstall/recovery and applicable security/signing/license, endurance and resource gates still require separate evidence at the exact candidate and owner review. U44 and U39 remain open; U51 is still FAIL for legacy. Do not promote any D or L gate, delete regressions, weaken budgets or claim a legacy failure passed. Fast dev checks are not release evidence.
 
 Proposed additional command families; determine exact paths/flags after workspace implementation, pin toolchain/deps:
 
@@ -458,7 +468,12 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
 # Add project-owned Tauri build/installer, native IPC and benchmark commands.
-# Run combined final release profile with real native stage integration.
+# Normative GPUI candidate (QA-owned Windows account only).
+$env:MANAGERHUB_QA_INSTALL = "1"
+node scripts/local-ci.mjs --profile release-native
+Remove-Item Env:MANAGERHUB_QA_INSTALL
+# Independent legacy release / historical combined comparison:
+node scripts/local-ci.mjs --profile release-legacy
 node scripts/local-ci.mjs --profile release
 ```
 
@@ -476,7 +491,7 @@ D0–D6 are **architecture migration gates**, orthogonal to the original seven p
 | D3 — Domain engines + editing draft + data | Migrate repo/storage/legacy user data; port domain to Rust by dependency graph, editors & sparse history, role/RCA/development, allocator, suite optimizer/tactics/recruit/finance/matchday/AI/reports | All 27 module current behavior mapped and exercised; differential and native integration, artifacts preserved, no hidden fields leak, resource gate; old runtime code only removed after cutover |
 | D4 — Safe native writer candidate | Transaction, permission, journal, backup, reparse/semantic diff, native replace/recovery; synthetic fixtures and disposable copies only | Fault injection + structural validation, no unverified direct save writes, field capability matrix and independent validation plan |
 | D5 — Exact-build writer certification | Authorized real copies and independent FM2013 field/readback/load-advance-save-exit-reopen restore tests | Certified field/build lists, exact SHA, independent game validation. Enable only certified Ctrl+S and Save As paths with confirmation. Unsupported remains gated |
-| D6 — Product integration/release | Complete remaining gaps against seven product phases/catalogue (no MVP), finish installer & upgrade, combined local release, resource/UAT/rollback | All 27 module acceptance states honestly documented; no feature regressions, accepted capability exceptions explicit, security/performance pass, clean source and reproducible build. No release label before proof |
+| D6 — Product integration/release | Complete remaining gaps against seven product phases/catalogue (no MVP), finish installer & upgrade, scoped native release plus retained legacy evidence, resource/UAT/rollback | All 27 module acceptance states honestly documented; no feature regressions, accepted capability exceptions explicit, security/performance pass, clean source and reproducible build. No release label before proof |
 
 ### 13.1 Recommended D3 internal order
 

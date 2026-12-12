@@ -70,6 +70,10 @@
       "command": "node scripts/gpui-stage-release.mjs --smoke"
     },
     {
+      "id": "gpui-installed-package-smoke",
+      "command": "node scripts/gpui-stage-release.mjs --smoke --installed-smoke"
+    },
+    {
       "id": "stage-release",
       "command": "node scripts/local-stage-release.mjs"
     }
@@ -90,6 +94,40 @@
       "rust-format",
       "rust-clippy",
       "rust-test"
+    ],
+    "release-native": [
+      "install",
+      "lint",
+      "format",
+      "typecheck",
+      "unit-and-node",
+      "build-budget",
+      "playwright-install",
+      "desktop-mobile-e2e",
+      "native-windows",
+      "rust-toolchain",
+      "rust-format",
+      "rust-clippy",
+      "rust-test",
+      "gpui-installed-package-smoke"
+    ],
+    "release-legacy": [
+      "install",
+      "lint",
+      "format",
+      "typecheck",
+      "unit-and-node",
+      "build-budget",
+      "playwright-install",
+      "desktop-mobile-e2e",
+      "native-windows",
+      "rust-toolchain",
+      "rust-format",
+      "rust-clippy",
+      "rust-test",
+      "desktop-package",
+      "desktop-smoke",
+      "stage-release"
     ],
     "release": [
       "install",

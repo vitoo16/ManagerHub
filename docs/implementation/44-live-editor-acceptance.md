@@ -15,6 +15,10 @@ Date: 2026-12-08. Target: [ADR 43](43-live-editor-architecture-adr.md) and [P05 
 
 Implementation in progress: [native process observation (L1 candidate)](46-native-live-process-reader.md). This does not admit a loaded career or mark L1 passed.
 
+## Release scope (owner-approved 2026-12-12)
+
+Use `release-native` for the GPUI candidate and `release-legacy` for the retained Tauri transition host. Both include the unchanged shared `full` regression profile; the historical combined `release` remains reproducible. See [migration verification contract](26-rust-desktop-feature-preservation.md#12-verification-strategy--exact-sha-release-gates). The native automated candidate gate requires locked packaging, exact installer and manifest provenance and portable plus installed no-save smoke at the same resource limits. Its clean-source receipt does not establish any L0–L7 gate by itself. U51 remains failed for legacy; the GPUI release remains NO-GO pending actual U44 retest, independent parity, remaining interactive cases, lifecycle/endurance, and all applicable release gates. Native writes and Auto Match CA remain disabled.
+
 ## Minimum acceptance case inventory
 
 | Case | Action & expected result |
