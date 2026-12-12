@@ -73,6 +73,7 @@ pub(super) struct LiveControls {
     pub(super) nation_search: Entity<InputState>,
     pub(super) comp_search: Entity<InputState>,
     pub(super) team_search: Entity<InputState>,
+    search_language: Option<Language>,
     staff_offset: usize,
     staff_selected: Option<u32>,
     staff_tab: StaffTab,
@@ -103,17 +104,14 @@ pub(super) struct LiveControls {
 impl LiveControls {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
         Self {
-            search: cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID")),
-            club_search: cx.new(|cx| InputState::new(window, cx).placeholder("Club / UID")),
-            staff_search: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Staff / Nhân sự / UID")),
-            stadium_search: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Stadium / Sân vận động / UID")),
-            nation_search: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Nation / Quốc gia / UID")),
-            comp_search: cx
-                .new(|cx| InputState::new(window, cx).placeholder("Competition / Giải đấu / UID")),
-            team_search: cx.new(|cx| InputState::new(window, cx).placeholder("Team / Club / UID")),
+            search: cx.new(|cx| InputState::new(window, cx)),
+            club_search: cx.new(|cx| InputState::new(window, cx)),
+            staff_search: cx.new(|cx| InputState::new(window, cx)),
+            stadium_search: cx.new(|cx| InputState::new(window, cx)),
+            nation_search: cx.new(|cx| InputState::new(window, cx)),
+            comp_search: cx.new(|cx| InputState::new(window, cx)),
+            team_search: cx.new(|cx| InputState::new(window, cx)),
+            search_language: None,
             staff_offset: 0,
             staff_selected: None,
             staff_tab: StaffTab::Overview,
@@ -141,6 +139,31 @@ impl LiveControls {
             stale: None,
         }
     }
+    pub(super) fn localize_search(
+        &mut self,
+        language: Language,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        if self.search_language == Some(language) {
+            return;
+        }
+        self.search_language = Some(language);
+        for (input, english, vietnamese) in [
+            (&self.search, "Name / UID", "Tên / UID"),
+            (&self.club_search, "Club / UID", "CLB / UID"),
+            (&self.staff_search, "Staff / UID", "Nhân sự / UID"),
+            (&self.stadium_search, "Stadium / UID", "Sân vận động / UID"),
+            (&self.nation_search, "Nation / UID", "Quốc gia / UID"),
+            (&self.comp_search, "Competition / UID", "Giải đấu / UID"),
+            (&self.team_search, "Team / Club / UID", "Đội / CLB / UID"),
+        ] {
+            input.update(cx, |state, cx| {
+                state.set_placeholder(language.text(english, vietnamese), window, cx);
+            });
+        }
+    }
+
     pub(super) fn reset_player(&mut self) {
         self.stats.cancel();
         self.offset = 0;
@@ -549,8 +572,11 @@ impl AppView {
                                 cx,
                             ))
                             .child(property(
-                                self.t("Weekly wage (native GBP)", "Lương tuần (GBP gốc)")
-                                    .into(),
+                                self.t(
+                                    "Weekly wage (native GBP, provisional)",
+                                    "Lương tuần (GBP gốc, tạm thời)",
+                                )
+                                .into(),
                                 contract
                                     .weekly_wage_gbp()
                                     .map(|w| format!("£{w} / wk"))
@@ -684,7 +710,7 @@ impl AppView {
                     self.t("Employer / parent club", "Đơn vị ký / CLB chủ quản"),
                     self.t("Contract / loan type", "Loại hợp đồng / cho mượn"),
                     self.t("Role / status", "Vai trò / trạng thái"),
-                    self.t("Wage / currency / frequency", "Lương / tiền tệ / kỳ trả"),
+                    self.t("Verified pay terms", "Điều khoản trả lương đã xác minh"),
                     self.t(
                         "Bonuses / clauses / options",
                         "Thưởng / điều khoản / tùy chọn",

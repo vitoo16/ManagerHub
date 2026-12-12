@@ -54,7 +54,7 @@ const KINDS: [EntityKind; 7] = [
     EntityKind::Competition,
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Language {
     #[default]
     English,
@@ -2075,7 +2075,8 @@ impl AppView {
 }
 
 impl Render for AppView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.live.localize_search(self.language, window, cx);
         div()
             .size_full()
             .font_family("Be Vietnam Pro")
