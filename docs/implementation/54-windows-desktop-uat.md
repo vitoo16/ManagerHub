@@ -219,3 +219,17 @@ Historical case results (`U01`–`U52`) above remain unchanged. The following ta
 ## Owner decision — separate native and legacy release gates (2026-12-12)
 
 The owner approved the split while retaining all resource budgets and regression tests. The proposal above is historical. The implemented `release-native` uses the same shared full profile plus the exact native installer, portable smoke and explicitly opted-in installed smoke; `release-legacy` retains the Tauri package/smoke/staging gate. The old combined `release` remains intact for reproduction. The prior U51 Tauri results (299.4–308.0 MiB against 200 MiB stable) remain FAIL; they do not gate the separate GPUI candidate. All D0–D6/L0–L7 evidence requirements and the NO-GO decision remain. The new native pipeline and installed smoke must be executed on a QA-owned Windows account; this policy change is not a new UAT or resource measurement. See [migration contract](26-rust-desktop-feature-preservation.md#12-verification-strategy--exact-sha-release-gates).
+
+### Approved `release-native` Clean-Source Execution — 2026-12-12
+
+Executed `node scripts/local-ci.mjs --profile release-native` on the clean committed tree (`a2ee4857e7afd1eb7a0e88bd2012e1995b31bbd1`) under Node `v24.22.3`, MSVC `14.51.36231`, Windows SDK `10.0.26100.0`, NSIS `3.12`, and explicit QA opt-in (`MANAGERHUB_QA_INSTALL=1`, removed afterward; `NO_PROXY=127.0.0.1,localhost` and clean `PSModulePath` for child Windows PowerShell 5.1):
+
+- **Pipeline result:** **14 / 14 stages PASSED** (`success: true`, `acceptanceEligible: true`, `productionAccepted: false`, `cleanAtStart: true`, `cleanAtEnd: true`, `sameGitHeadAtEnd: true`, `sameInputsAtEnd: true`). Evidence: `.local-ci/runs/2026-12-12T08-32-29-898Z-release-native/summary.json`.
+- **Staged native candidate:** `.local-ci/gpui-releases/a2ee4857e7af-qJ2av3/candidate-receipt.json`
+  - Source commit / tree: `a2ee4857e7afd1eb7a0e88bd2012e1995b31bbd1` / `0f57204af199028d1745f66711e91f5e5851d3a4`
+  - `managerhub-desktop-native.exe` SHA-256: `6829d78ee8c52a210e64a7cc1887816ba0ae54cb1c67cf46ff31328ba2a64eb3`
+  - `ManagerHub-Native-Setup.exe` (`8,633,074` bytes) SHA-256: `3a458f0e4b8a32af397494517b6a81340d144efcf1f43871aeb03699a04c9716`
+  - `release-manifest.json` SHA-256: `bb9a51ef6bebcf48ea2aef0bb2a4ae032b9e8c9fea4991724207528715219ddf`
+- **Portable no-save smoke (5 runs):** `passedNoSaveSmoke: true`, `p95StartupMs = 1,134.7 ms`, `maxMeanPrivateMiB = 72.95 MiB`, `sampledPeakPrivateMiB = 74.48 MiB`, `meanIdleCpuPercent = 0%`.
+- **Installed no-save smoke (5 runs, exact QA installation):** `passedNoSaveSmoke: true`, `p95StartupMs = 730.34 ms`, `maxMeanPrivateMiB = 72.72 MiB`, `sampledPeakPrivateMiB = 74.63 MiB`, `meanIdleCpuPercent = 0%`.
+- **Remaining interactive UAT scope:** The Codex `@oai/sky` Windows Computer Use session is not available in this runtime. Interactive desktop execution of `U44` (unsaved midnight rollover on the newly installed `a2ee485` candidate), `U09`, `U14`, `U20`, `U23`, `U27`, `U28`, `U34`, `U38`, `U39`, and attached endurance profiling remains open and **NO-GO** stands until completed. Legacy `U51` remains **FAIL** (unchanged).
