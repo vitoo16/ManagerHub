@@ -153,7 +153,68 @@ pub(crate) const DATABASE_SUMMARY_PTR_RVA: u32 = 0x0269_1E08;
 #[cfg(any(windows, test))]
 pub(crate) const DATABASE_SUMMARY_VTABLE_RVA: u32 = 0x01FC_85E8;
 #[cfg(any(windows, test))]
+pub(crate) const CURRENT_DATE_PTR_RVA: u32 = 0x0269_0D7C;
+#[cfg(any(windows, test))]
+pub(crate) const CURRENT_DATE_VTABLE_RVA: u32 = 0x01FC_6C38;
+#[cfg(any(windows, test))]
+pub(crate) const SI_DATE_VTABLE_RVA: u32 = 0x01FC_6BF8;
+#[cfg(any(windows, test))]
 pub(crate) const DATABASE_PERSON_NAMES_OFFSET: u32 = 0x010C;
+
+/// Reads the authoritative live simulation date from `CURRENT_DATE` (`0x0269_0D7C`) ->
+/// `+0x04` (`SI_DATE`) -> `+0x04` (`u16 doy, u16 year`). Unlike `GAME + 0x80` (which
+/// retains the last-saved/loaded date until FM2013 saves), `CURRENT_DATE` advances on
+/// every calendar rollover without requiring a save. Fails closed on null pointers,
+/// wrong RTTI vtables, unreadable memory, mid-transition changes, or sentinel dates.
+#[cfg(any(windows, test))]
+pub(crate) fn read_live_simulation_date(
+    image_base: usize,
+    read_image_u32: &mut impl FnMut(u32) -> Result<u32, LiveError>,
+    read_remote: &mut impl FnMut(u32, &mut [u8]) -> bool,
+) -> Result<NaiveDate, LiveError> {
+    let base_u32 = u32::try_from(image_base).map_err(|_| LiveError::NoStableCareer)?;
+    let expected_cd_vt = base_u32
+        .checked_add(CURRENT_DATE_VTABLE_RVA)
+        .ok_or(LiveError::NoStableCareer)?;
+    let expected_si_vt = base_u32
+        .checked_add(SI_DATE_VTABLE_RVA)
+        .ok_or(LiveError::NoStableCareer)?;
+    let read_once = |read_img: &mut dyn FnMut(u32) -> Result<u32, LiveError>,
+                     read_mem: &mut dyn FnMut(u32, &mut [u8]) -> bool|
+     -> Result<(u32, u32, [u8; 4]), LiveError> {
+        let cd_ptr =
+            players::pointer(read_img(CURRENT_DATE_PTR_RVA)?).ok_or(LiveError::NoStableCareer)?;
+        let cd_vt =
+            players::word(&mut |a, b| read_mem(a, b), cd_ptr).ok_or(LiveError::NoStableCareer)?;
+        if cd_vt != expected_cd_vt {
+            return Err(LiveError::NoStableCareer);
+        }
+        let si_date_ptr = cd_ptr
+            .checked_add(4)
+            .and_then(|addr| players::word(&mut |a, b| read_mem(a, b), addr))
+            .and_then(players::pointer)
+            .ok_or(LiveError::NoStableCareer)?;
+        let si_vt = players::word(&mut |a, b| read_mem(a, b), si_date_ptr)
+            .ok_or(LiveError::NoStableCareer)?;
+        if si_vt != expected_si_vt {
+            return Err(LiveError::NoStableCareer);
+        }
+        let mut date_bytes = [0u8; 4];
+        let date_addr = si_date_ptr
+            .checked_add(4)
+            .ok_or(LiveError::NoStableCareer)?;
+        if !read_mem(date_addr, &mut date_bytes) {
+            return Err(LiveError::MemoryUnavailable);
+        }
+        Ok((cd_ptr, si_date_ptr, date_bytes))
+    };
+    let (cd1, si1, first) = read_once(read_image_u32, read_remote)?;
+    let (cd2, si2, second) = read_once(read_image_u32, read_remote)?;
+    if cd1 != cd2 || si1 != si2 {
+        return Err(LiveError::ChangingDate);
+    }
+    stable_date(first, second)
+}
 
 #[cfg(any(windows, test))]
 pub(crate) fn validate_root_incarnation(
@@ -1122,6 +1183,106 @@ mod tests {
             mem.insert(0x063A_21A8 + i as u32, *b);
         }
         assert_eq!(run(&img, &mem).err(), Some(LiveError::NoStableCareer));
+    }
+
+    #[test]
+    fn live_simulation_date_reads_current_date_singleton_and_fails_closed() {
+        use std::collections::BTreeMap;
+
+        let base: usize = 0x00F9_0000;
+        let base_u32 = base as u32;
+        let cd_ptr: u32 = 0x069A_2528;
+        let si_ptr: u32 = 0x06A7_3648;
+        let put_w = |mem: &mut BTreeMap<u32, u8>, addr: u32, val: u32| {
+            for (i, b) in val.to_le_bytes().iter().enumerate() {
+                mem.insert(addr + i as u32, *b);
+            }
+        };
+        let make_env = |date_word: u32| {
+            let mut img = BTreeMap::<u32, u32>::new();
+            let mut mem = BTreeMap::<u32, u8>::new();
+            img.insert(CURRENT_DATE_PTR_RVA, cd_ptr);
+            put_w(&mut mem, cd_ptr, base_u32 + CURRENT_DATE_VTABLE_RVA);
+            put_w(&mut mem, cd_ptr + 4, si_ptr);
+            put_w(&mut mem, si_ptr, base_u32 + SI_DATE_VTABLE_RVA);
+            put_w(&mut mem, si_ptr + 4, date_word);
+            (img, mem)
+        };
+        let run = |img: &BTreeMap<u32, u32>, mem: &BTreeMap<u32, u8>| {
+            read_live_simulation_date(
+                base,
+                &mut |rva| img.get(&rva).copied().ok_or(LiveError::MemoryUnavailable),
+                &mut |addr, buf| {
+                    for (i, slot) in buf.iter_mut().enumerate() {
+                        let Some(&byte) = mem.get(&(addr + i as u32)) else {
+                            return false;
+                        };
+                        *slot = byte;
+                    }
+                    true
+                },
+            )
+        };
+
+        // 1. Valid live simulation date (2012-11-15 -> doy=319, year=2012)
+        let (img, mem) = make_env((2012u32 << 16) | 319u32);
+        assert_eq!(
+            run(&img, &mem),
+            Ok(NaiveDate::from_ymd_opt(2012, 11, 15).unwrap())
+        );
+
+        // 2. Advances cleanly to 2012-11-16 without touching legacy GAME+0x80
+        let (img2, mem2) = make_env((2012u32 << 16) | 320u32);
+        assert_eq!(
+            run(&img2, &mem2),
+            Ok(NaiveDate::from_ymd_opt(2012, 11, 16).unwrap())
+        );
+
+        // 3. Null CURRENT_DATE or wrong vtable fails closed
+        let (mut img_null, mem_null) = make_env((2012u32 << 16) | 319u32);
+        img_null.insert(CURRENT_DATE_PTR_RVA, 0);
+        assert_eq!(run(&img_null, &mem_null), Err(LiveError::NoStableCareer));
+
+        let (img_badvt, mut mem_badvt) = make_env((2012u32 << 16) | 319u32);
+        put_w(&mut mem_badvt, si_ptr, 0xDEAD_BEEF);
+        assert_eq!(run(&img_badvt, &mem_badvt), Err(LiveError::NoStableCareer));
+
+        // 4. Mid-transition date change between repeat reads returns ChangingDate
+        let (img_chg, mem_chg) = make_env((2012u32 << 16) | 319u32);
+        let mut date_reads = 0usize;
+        let res = read_live_simulation_date(
+            base,
+            &mut |rva| {
+                img_chg
+                    .get(&rva)
+                    .copied()
+                    .ok_or(LiveError::MemoryUnavailable)
+            },
+            &mut |addr, buf| {
+                if addr == si_ptr + 4 {
+                    date_reads += 1;
+                    let w = if date_reads == 1 {
+                        (2012u32 << 16) | 319u32
+                    } else {
+                        (2012u32 << 16) | 320u32
+                    };
+                    buf.copy_from_slice(&w.to_le_bytes());
+                    return true;
+                }
+                for (i, slot) in buf.iter_mut().enumerate() {
+                    let Some(&byte) = mem_chg.get(&(addr + i as u32)) else {
+                        return false;
+                    };
+                    *slot = byte;
+                }
+                true
+            },
+        );
+        assert_eq!(res, Err(LiveError::ChangingDate));
+
+        // 5. Sentinel 0/0 date returns InvalidDate
+        let (img_zero, mem_zero) = make_env(0);
+        assert_eq!(run(&img_zero, &mem_zero), Err(LiveError::InvalidDate));
     }
 
     #[cfg(not(windows))]

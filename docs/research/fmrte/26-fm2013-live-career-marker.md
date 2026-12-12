@@ -430,3 +430,12 @@ The [Windows desktop UAT](../../implementation/54-windows-desktop-uat.md#indepen
 Re-running the existing native opt-in tests on disposable copies yielded two passing A reader tests and rejected the local `fmrte-a` bulk reference on date provenance (12,087 files), with no attribution of cell differences to the decoder. The B suite passed all three tests and matched `122,088 / 122,088` cells across 5,087 UIDs and 24 fields, with zero date mismatches. A→A and A→B cleared ManagerHub's old roster and visible profile in sampled live UI trials. That independently observed transition does not establish continuous load-generation coverage.
 
 Career A exposed a separate date-freshness limit. The candidate read by the current image-relative profile remained `2012-11-14` through a fresh observation when FM showed `2012-11-16 10:15`. A marker change cleared the old roster earlier. After FM's Save Game, a fresh observation read `2012-11-16` from the same process. This bounds one observed stale interval. The exact semantics of the image-relative date word and a separately verified live calendar source remain open. See the [rollover evidence](../../implementation/54-windows-desktop-uat.md#interactive-cases).
+
+### Live Simulation Date Singleton (`CURRENT_DATE`) Resolution (2026-12-12)
+
+Read-only RTTI and pointer-chain inspection on live `fm.exe` `13.3.3f359652` (PID `28104`, Career B `2012-07-17`) established the semantic distinction:
+
+- `ImageBase + 0x0248_8F18` (`profile.game_date.rva`, `GAME + 0x80`): `.?AVSI_SHORT_DATE@@` field inside `GAME` that retains the last-loaded / last-saved date until FM2013 performs a Save Game.
+- `ImageBase + 0x0269_0D7C`: `AUTOMATIC_SINGLETON<CURRENT_DATE>` global pointer → heap `.?AVCURRENT_DATE@@` (vtable RVA `0x01FC_6C38`) → `+0x04` heap `.?AVSI_DATE@@` (vtable RVA `0x01FC_6BF8`) → `+0x04` (`u16 day_of_year, u16 year`, live simulation date; `+0x08` time-of-day).
+
+`crates/fm-live` now reads the live simulation date via fail-closed `read_live_simulation_date` (validating both vtables, double-reading pointer and date word, rejecting null pointers, sentinel `0/0`, mid-transition changes, and unreadable memory) in both `observe_bound` and `check_observation`. Unit tests and live Windows opt-in tests on Career B passed (`date=2012-07-17`, heartbeat `571–609 µs`); unsaved midnight calendar-day rollover retest (`U44`) in the FM2013 desktop UI remains pending operator execution.

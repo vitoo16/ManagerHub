@@ -441,6 +441,14 @@ fn read_career_marker(
     )
 }
 
+fn read_simulation_date(process: &OwnedHandle, base: usize) -> Result<NaiveDate, LiveError> {
+    crate::read_live_simulation_date(
+        base,
+        &mut |rva| read_image_word(process, base, rva).map(u32::from_le_bytes),
+        &mut |addr, buf| read_remote(process, addr, buf),
+    )
+}
+
 pub(super) fn observe(candidate: Candidate, cancel: &AtomicBool) -> Result<Observation, LiveError> {
     observe_bound(candidate, None, cancel)
 }
@@ -475,14 +483,11 @@ pub(super) fn observe_bound(
         let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
         require_same_incarnation(&ticket.incarnation, &roots_before, &mut read)?;
     }
-    let first = read_image_word(&process, base, profile.game_date.rva)?;
-    let second = read_image_word(&process, base, profile.game_date.rva)?;
-    let candidate_game_date = stable_date(first, second)?;
+    let candidate_game_date = read_simulation_date(&process, base)?;
     let (roster, anchors) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
-    stable_date(
-        second,
-        read_image_word(&process, base, profile.game_date.rva)?,
-    )?;
+    if read_simulation_date(&process, base)? != candidate_game_date {
+        return Err(LiveError::ChangingDate);
+    }
     require_same_career(career_marker, read_career_marker(&process, base, profile)?)?;
     let roots_after = read_root_incarnation(&process, base)?;
     if roots_before != roots_after {
@@ -544,8 +549,7 @@ pub(super) fn check_observation(
         let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
         require_same_incarnation(&ticket.incarnation, &roots, &mut read)?;
     }
-    let first = read_image_word(&process, base, profile.game_date.rva)?;
-    let second = read_image_word(&process, base, profile.game_date.rva)?;
+    let current_date = read_simulation_date(&process, base)?;
     require_same_career(
         ticket.career_marker,
         read_career_marker(&process, base, profile)?,
@@ -557,7 +561,7 @@ pub(super) fn check_observation(
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
-    stable_date(first, second)
+    Ok(current_date)
 }
 
 #[cfg(test)]

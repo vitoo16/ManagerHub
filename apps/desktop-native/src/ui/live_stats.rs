@@ -79,18 +79,19 @@ impl AppView {
                 div()
                     .id("live-stat-header-preview")
                     .min_w_0()
-                    .overflow_x_scroll()
                     .flex()
+                    .flex_wrap()
                     .children(
                         columns
                             .iter()
                             .filter_map(|metric| catalogue::spec(kind, *metric))
                             .map(|spec| {
                                 div()
-                                    .flex_none()
-                                    .w(px(136.))
+                                    .flex_1()
+                                    .min_w(px(108.))
                                     .p_2()
                                     .border_r_1()
+                                    .border_b_1()
                                     .border_color(cx.theme().border)
                                     .child(
                                         div()

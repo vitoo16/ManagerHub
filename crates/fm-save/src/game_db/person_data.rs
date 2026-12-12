@@ -62,6 +62,9 @@ pub(super) struct RawContract {
 
 impl RawContract {
     fn expiry_for_person(self, birth_date: SaveDate) -> Option<String> {
+        if self.expires.year <= 1900 {
+            return None;
+        }
         let expiry = self.expires.iso()?;
         let birth_date = birth_date.iso();
         birth_date
@@ -897,6 +900,19 @@ mod tests {
         };
 
         assert_eq!(contract.expiry_for_person(birth), None);
+        // SI youth/unset contract sentinel (1900-01-02 / 1900-01-01) must remain unavailable
+        // even when a person's birth date is absent.
+        assert_eq!(contract.expiry_for_person(SaveDate::default()), None);
+        contract.expires = SaveDate { day: 0, year: 1900 };
+        assert_eq!(contract.expiry_for_person(SaveDate::default()), None);
+        // Valid loan expiry (e.g. Chalobah 2013-01-02) is preserved.
+        contract.tag = 1;
+        contract.expires = SaveDate { day: 1, year: 2013 };
+        assert_eq!(
+            contract.expiry_for_person(birth).as_deref(),
+            Some("2013-01-02")
+        );
+        contract.tag = 0;
         contract.expires = SaveDate {
             day: 180,
             year: 2014,
