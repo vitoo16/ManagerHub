@@ -117,7 +117,7 @@
 
 ## How to update
 
-The [2026-12-12 Windows desktop UAT](54-windows-desktop-uat.md) records partial interactive evidence for live and offline workflows, sampled lifecycle, three same-date player spot checks, Career B bulk parity and installed startup. PR #194 remains draft and release acceptance remains NO-GO. This evidence does not promote any module to accepted.
+The [2026-12-12 Windows desktop UAT](54-windows-desktop-uat.md) records partial interactive evidence for live and offline workflows, sampled lifecycle, player and contract spot checks, Career B bulk parity and installed startup. It records the rollover failure and the installed fix for impossible offline contract expiry. PR #194 remains draft and release acceptance remains NO-GO. This evidence does not promote any module to accepted.
 Per module record:
 - status: Not implemented / In progress / Needs verification / Complete / Blocked by compatibility;
 - commit/PR and exact code paths;

@@ -8,10 +8,13 @@
 | Rebuilt and interactively verified code commit | `b1d5b5a408d7c57a78765911c04c408f155480a2` |
 | Clean release-tooling regression commit | `278cc4854d22033c6f85c56b2a1edf359379b78f` |
 | Release-tooling follow-up installer SHA-256 | `8ee158db8282be4663f3ec08a56d0e06c49592fdf071b70cc5c6076c724425d6`. Same GPUI payload SHA-256 as the first installed build. |
-| Clean source of final native candidate | `3c6a1005597de9b49abd9c5064e4750e7b69858a` |
+| Live search and pay-copy candidate | `3c6a1005597de9b49abd9c5064e4750e7b69858a` |
 | Direct search and contract copy retest executable SHA-256 | `82ef543c3eb6a8ac163c7e88356ae6e3bc3897d75d484d9afdb938d928a9ae23` |
-| Final staged payload SHA-256 | `ed9ee936d6dd6e20bb9e955567db6689faa3eff448847b3176779c65e8298dba` |
-| Final staged installer SHA-256 | `a52845b01e42b489b0a4cfcbd49bf2d39afb2a917037c512e53dedd11a3a1fcb` |
+| Live search and pay-copy package payload SHA-256 | `ed9ee936d6dd6e20bb9e955567db6689faa3eff448847b3176779c65e8298dba` |
+| Live search and pay-copy installer SHA-256 | `a52845b01e42b489b0a4cfcbd49bf2d39afb2a917037c512e53dedd11a3a1fcb` |
+| Clean source of final installed candidate | `f131996749121c54635e1dd03d0938b095f60500` |
+| Final installed executable SHA-256 | `d84077364e741b78d655ab017dd085105bec51e96242531d784f5935e9018266` |
+| Final installer SHA-256 | `59ebba31b625dde3203dc4e2e23c4a2a666f4946ff3aa4f454e026081ceeae59` |
 | Starting release SHA-256 | `a97cd683043812ff3917fb5ef840e49e319f1bfb349396df36fee615d339d871` |
 | Rebuilt release SHA-256 | `c8c2f3372aa0f1d0ad936741fc24f087f50d0526c099f14cac5900022f910792` |
 | Staged NSIS payload SHA-256 | `25ff26bd2a532e1b3e88f32555a7efd420544e0abf4bc77e15941b07243b04b5` |
@@ -27,7 +30,7 @@ The [QA driver](../../scripts/qa/README.md) uses the existing Codex Windows runt
 
 Each row is one acceptance case. PASS confirms the scope described in that row. Full original brief coverage remains open. Automation interruptions are recorded separately from product defects.
 
-**51 cases** · 36 PASS · 4 FAIL (one fixed and retested in U06) · 1 BLOCKED · 9 NOT TESTED · 1 N/A.
+**52 cases** · 38 PASS · 4 FAIL (two fixed behaviors retested in U06 and U52) · 1 BLOCKED · 8 NOT TESTED · 1 N/A.
 
 | Case | Result | Observable result and evidence stem |
 | --- | --- | --- |
@@ -48,7 +51,7 @@ Each row is one acceptance case. PASS confirms the scope described in that row. 
 | U15 Writer and Auto Match CA boundary | PASS | Dashboard displayed “Disabled (L5 blocked)” and simulator displayed disabled Auto Match CA and native writes. `fix-a-dashboard`, `a-rooney-development` |
 | U16 Club navigation and relationship categories | PASS | Player→Manchester United and PlayerStaff→Barnet. Barnet showed five direct links and one first-contract link with bounded roster wording. `a-man-united-overview`, `lifecycle-ab-club-before` |
 | U17 Best XI and incomplete coverage | PASS | United showed 11/11 in both formations. Barnet showed incomplete coverage and empty defensive slots. No completeness or eligibility claims about the actual club roster. `a-man-united-433`, `a-man-united-4231`, `a-barnet-incomplete-xi` |
-| U18 Set-piece specialists and every linked-table navigation | NOT TESTED | Youth links appeared in the UIA tree. Set-piece rows, position compatibility and every linked-table action require separate verification. |
+| U18 Live set pieces and mode isolation | PASS | Watford showed no squad or set-piece projections in Public. Editor Preview showed the eligible outfield specialists for the observed XI, including named corner taker, cover, screen and outlet. `final-live-watford-squad`, `final-live-watford-set-pieces` |
 | U19 Club season leaders and contract/finance scope | PASS | United's linked leaders warned about cross-club totals. The wage panel scoped its sum to unambiguous current contracts, showed 22 invalid contracts and left club financial amounts unavailable. `a-man-united-season`, `a-man-united-expiry`, `a-man-united-finance` |
 | U20 Club expiry/wage/loan edge-case variants | NOT TESTED | Present/invalid states observed. Expired, future, ambiguous, missing and zero-wage cases need representative fixtures. |
 | U21 PlayerStaff and standalone Staff | PASS | Public suppressed exact data, dual Staff facet opened, standalone Staff displayed unavailable coaching fields. `fix-a-public-player`, `fix-a-playerstaff-facet`, `fix-a-standalone-staff`, `fix-a-staff-coaching` |
@@ -68,20 +71,21 @@ Each row is one acceptance case. PASS confirms the scope described in that row. 
 | U35 Season layout customization and persistence | PASS | Canceled an edit, then moved Club/team before Season and saved. Restarted, attached to A and saw the saved order on a different PlayerStaff record. Reset and saved the default order. `installed-layout-saved`, `installed-layout-persisted` |
 | U36 Independent Rooney public starts, goals, assists and related counts | PASS | Same player, date, scope and displayed values as shown below. `a-rooney-stats`, `fm-a-wayne-open`, `fm-a-wayne-view-stats` |
 | U37 Independent Rooney FMRTE CA/PA, identity, reputation and contract dates | PASS | Same UID and terms below. Opened FMRTE through Current Screen on the same game. `fmrte-a-rooney-reference`, `fmrte-a-rooney-contract` |
-| U38 Full multi-player and same-currency independent certification | NOT TESTED | Rooney, Buffon and a zero-appearance scope for Amos were sampled. Same-currency wage, transfer/loan examples and remaining roles/scopes require more matched UI evidence. |
+| U38 Full multi-player and same-currency independent certification | NOT TESTED | Rooney, Buffon and Amos were sampled in A, with Career B youth and loan samples below. Same-currency wages, transferred players and remaining fields/scopes require more matched UI evidence. |
 | U39 Career A strict bulk parity | BLOCKED | Comparison rejected its `GameDate` provenance. 12,087/12,087 export files reported a mismatch. No field mismatch from this run is counted as a product failure. `native-opt-in-a-sdk.log` |
 | U40 Career B strict bulk parity | PASS | 5,087 UIDs and 122,088/122,088 cells matched across 24 fields. No missing, extra or date mismatches. `native-opt-in-b-sdk.log` |
 | U41 GPUI resource samples | PASS | Captured bounded PID/executable samples, including an 84.75 s installed attached-idle trace and the five installed no-game launches. Uninterrupted endurance beyond the configured expiry and cold-cache startup remain open. |
 | U42 Exercising a pending authorized live write | N/A | L5 unavailable. Excluded by the read-only task. |
 | U43 FM2013 same-day progression and Save Game | PASS | Continue moved A from 00:00 to 06:00. FM's Save Game changed the disposable copy's file hash. The originals passed SHA-256 recheck. `a-qa-continue`, `a-qa-save-complete` |
 | U44 Calendar-day rollover | FAIL | FM advanced the disposable A copy from 14 November 21:45 to 15 November 00:00. ManagerHub retained the previous day's date, including after a manual Refresh. By 16 November 10:15 the heartbeat cleared the old roster on a marker change and reacquisition still showed 14 November. After FM's Save Game, fresh acquisition showed 16 November. `rollover-mh-manual-refresh-settled`, `rollover-fm-post-midnight`, `rollover-mh-after-second-day`, `rollover-mh-reacquired`, `final-installed-after-fm-save` |
-| U45 Installed no-save startup and resource smoke | PASS | Five launches from each verified installed payload. The final package reached startup p95 of 450.86 ms, max mean private RAM of 73.12 MiB and sampled peak of 74.99 MiB. `gpui-installed-smoke.log`, `gpui-installed-copy-fix-smoke.log` |
+| U45 Installed no-save startup and resource smoke | PASS | Five launches from each verified installed payload. The final package reached startup p95 of 603.94 ms, max mean private RAM of 72.99 MiB and sampled peak of 74.81 MiB. `gpui-installed-smoke.log`, `gpui-installed-copy-fix-smoke.log`, `gpui-installed-offline-expiry-fix-smoke.log` |
 | U46 FM restart and installed live reconnect | PASS | FM exited, relaunched under PID 28492 and loaded the saved copy showing 06:00. The installed candidate attached to that process and displayed A's date and observed roster. `fm-restarted-career-a`, `installed-restart-public` |
 | U47 Zero-appearance profile | PASS | Amos, UID `28000902`, showed zero appearances in FM2013's competitive club overview. ManagerHub omitted the unplayed competitive scopes and showed a distinct Friendlies row. `fm-amos-profile`, `installed-amos-stats` |
 | U48 Installed offline B workflows | PASS | Verified Watford and the 2012-07-17 source date, recalculated training gaps and succession, loaded the intended XI, switched Tactical Lab phases and saw the set-piece specialist rows. Saved a historical inspection and verified it after closing the source. `installed-offline-training-result`, `installed-offline-postmatch-loaded`, `installed-offline-tactical-out-of-possession`, `installed-offline-set-pieces`, `installed-offline-succession-calculated`, `installed-offline-library-persisted` |
-| U49 Offline contract runway date handling | FAIL | The Watford youth pipeline and contract runway show `1900-01-02` for current source records. The runway counts these entries as expired by 41,104 days. The offline reader decodes that date and the domain counts any parseable past date as expired. FM2013 term parity and the raw date's interpretation remain open. `installed-offline-club-planning`, `installed-offline-youth-verified` |
-| U50 Live language and pay-copy retest | PASS | The rebuilt release showed Staff/Player labels in English and Vietnamese. Rooney's Editor Preview showed a provisional £180,000 weekly value and a separate unavailable verified-terms row. The final installed payload attached in Public and retested VI→EN for the Player field. `copy-fix-staff-en`, `copy-fix-staff-vi`, `copy-fix-rooney-contract`, `final-installed-player-vi`, `final-installed-player-en` |
+| U49 Offline contract runway date handling | FAIL | The Watford youth pipeline and runway showed `1900-01-02` for current source records and counted 20 as expired. FM2013 showed a youth contract expiring in 2014 for Jakubiak and 2013 for Bevans. `installed-offline-club-planning`, `installed-offline-youth-verified`, `offline-date-reference-jakubiak-profile`, `offline-date-reference-bevans-profile` |
+| U50 Live language and pay-copy retest | PASS | The rebuilt release showed Staff/Player labels in English and Vietnamese. Rooney's Editor Preview showed a provisional £180,000 weekly value and a separate unavailable verified-terms row. The installed `3c6a100` payload attached in Public and retested VI→EN for the Player field. `copy-fix-staff-en`, `copy-fix-staff-vi`, `copy-fix-rooney-contract`, `final-installed-player-vi`, `final-installed-player-en` |
 | U51 Legacy Tauri no-save smoke | FAIL | Both isolated runs exposed the startup control and passed peak private memory and idle CPU. Stable private memory was 308.0 MiB and 299.4 MiB against the 200 MiB limit, across two six-process WebView2 trees. `release-pipeline-278-final.log`, `tauri-isolated-budget-retest.log` |
+| U52 Impossible offline expiry rejected | PASS | The final installed payload moved 20 Watford rows from expired to missing expiry and kept the 32 within one year. The Youth Pipeline and Jakubiak's dossier showed unknown expiry, with his £55 wage preserved. A valid Chalobah loan expiry was retained. Actual youth expiry decoding remains open. `expiry-fix-watford-runway`, `expiry-fix-watford-youth`, `expiry-fix-jakubiak-contract`, `expiry-fix-chalobah-offline-contract` |
 
 ## Independent field results
 
@@ -112,6 +116,8 @@ Gianluigi Buffon, UID `11133`, Career A on `2012-11-14`. FM2013's Continental co
 
 Ben Amos, UID `28000902`, Career A on `2012-11-14`. FM2013 listed him in Manchester United Reserves, contracted to Manchester United and available for loan. The competitive, league and international overview showed zero appearances and no rating. ManagerHub displayed only a Friendlies row with 6 starts, 1 substitute appearance and 523 minutes. The comparison covers the omitted unplayed scopes. Independent friendly parity remains open. `fm-amos-profile`, `installed-amos-profile`, `installed-amos-stats`.
 
+Career B on `2012-07-17`. FM2013 showed Watford youth contract expiry on `2014-06-30` for Alex Jakubiak (`29105425`) and `2013-06-30` for Matt Bevans (`28059856`). The baseline offline reader surfaced `1900-01-02` for both. The final build rejects an expiry earlier than a known birth date and reports those dates as unavailable. Nathaniel Chalobah (`28058513`) matched at Watford on loan from Chelsea, with FM2013 showing a January 2013 loan expiry and ManagerHub retaining `2013-01-02`. Day-level loan expiry and parent-contract amount require separate comparison. `offline-date-reference-chalobah-loan`, `expiry-fix-chalobah-offline-contract`.
+
 ## Module acceptance
 
 The normative capability limits remain in the [27-module audit](53-live-session-27-module-audit.md). This matrix records the actual entry points tried and applies the acceptance result to the observed slice of the module.
@@ -127,7 +133,7 @@ The normative capability limits remain in the [27-module audit](53-live-session-
 | MH-07 | Club → Squad & Set Pieces formations and coverage | Partial |
 | MH-08 | Offline Tactical Lab phase switching on Watford's source | Offline only, partial |
 | MH-09 | Player → Role Fit, GK baseline and concrete duties | Partial |
-| MH-10 | Offline Squad Planner → Set pieces showed three named Watford specialists. Live club specialists remain open. | Offline only verified, partial |
+| MH-10 | Watford set-piece specialists in live Editor Preview and offline Squad Planner. The live estimates were withheld in Public. | Partial |
 | MH-11 | Club → Squad & Set Pieces, complete and incomplete linked XI. Offline Squad Planner showed both complete Watford plans. | Partial |
 | MH-12 | Player → Compare and search | Partial |
 | MH-13 | Player → Contract and Club → Transfers & contracts | Partial |
@@ -136,7 +142,7 @@ The normative capability limits remain in the [27-module audit](53-live-session-
 | MH-16 | Offline Matchday opposition review opened and described B's source rules. Opponent calculation remains open. | Offline only, navigation sampled |
 | MH-17 | Offline Matchday showed Plan C starters and loaded the intended XI into post-match review | Offline only, partial |
 | MH-18 | Player → Season Stats and Club → Season Stats | Partial, aggregate only |
-| MH-19 | Offline Club Planning contract runway showed source-bound wage/expiry rows. U49 remains open. | Offline only, partial |
+| MH-19 | Offline Club Planning contract runway, youth and dossier rejected impossible expiry dates. Actual youth term decoding remains open. | Offline only, partial |
 | MH-20 | Offline Matchday leadership ranked Watford's XI and exposed captain/vice selections. Profile personality remains open. | Offline only verified, partial |
 | MH-21 | Offline Club Planning strategy calculated a three-year Watford scenario | Offline only, partial |
 | MH-22 | Club → Finance scoped provisional wages. Offline contract finance displayed Watford totals. | Partial |
@@ -149,13 +155,14 @@ The normative capability limits remain in the [27-module audit](53-live-session-
 ## UI findings and regression status
 
 - Fixed the contradictory live toolbar labels and verified the rebuilt release in Public and Editor Preview plus the Vietnamese Public state. The live status clears on invalidation. The release binary stayed read-only.
-- The live search fields now follow the active locale. The pay panel identifies the provisional native amount and the availability of verified terms separately. English/Vietnamese Staff and Player labels and Rooney's contract passed the release retest. The season-layout preview still clips the last default header at 1,442 pixels. All headers were visible at 1,920 pixels. Live date freshness (U44) and the offline runway date (U49) remain open.
+- The live search fields now follow the active locale. The pay panel identifies the provisional native amount and the availability of verified terms separately. English/Vietnamese Staff and Player labels and Rooney's contract passed the release retest. The season-layout preview still clips the last default header at 1,442 pixels. All headers were visible at 1,920 pixels. Live date freshness (U44) and exact offline youth expiration remain open.
 - `cargo fmt --all -- --check`, strict Clippy, `cargo test --workspace --locked` with Node 24 and the Windows SDK, `npm run lint`, `npm run format:check`, `npm run check` and `git diff --check` passed in the stated runs. The baseline Rust tally was 274 passed, 0 failed, 6 ignored, including 31/31 GPUI tests. The baseline local Release run passed 340 Playwright cases and the Windows native protocol stage. Its first strict Clippy attempt lacked Windows SDK headers/libraries. Later SDK-backed strict Clippy passed.
 - `cargo build --release --locked -p managerhub-desktop-native` produced the fixed executable above. The initial Rust workspace rerun failed 17 fixture-generating tests under Node 26. Running with the repository's Node 24 recovered those tests. Keep test results as separate receipts for the specific builds and commands.
 - The second local Release run passed Playwright and strict Rust checks, then Tauri 2.13 rejected `CI=1` while parsing its Boolean flag. The launcher now supplies `CI=true`, covered by the clean-source fixture. The direct Tauri retry built both installers. The two Tauri dependency entries now use the manifest shape the CLI writes, with identical pinned versions and features. The native smoke script now checks for the active bilingual Load Game control.
 - The clean release-tooling rerun passed all 340 Playwright cases, native Windows protocol, Rust fmt, strict workspace Clippy, the Rust workspace suite and both legacy Windows installers. The pipeline then stopped at U51. An earlier interrupted run had one mobile preference startup timeout that passed on retry. All 65 cases in a five-repeat isolated mobile preference run passed. The separate GPUI portable smoke passed 5 launches from the same staged payload hash as the installed test, at 554.78 ms startup p95 and 75.24 MiB sampled peak private memory. The live search/copy follow-up passed strict package Clippy and 31/31 GPUI tests.
 - The NSIS installer compiler was provisioned from the portable 3.12 archive after automatic approval review rejected silent installation of the compiler. The resulting GPUI test installer was built from the clean `b1d5b5a` tree and the installed executable matched its exact manifest. [NSIS 3.12 files](https://sourceforge.net/projects/nsis/files/NSIS%203/3.12/).
-- The final `3c6a100` installer updated the QA-owned installation. Installed executable, manifest and installer hashes matched the clean-source receipt. `gpui-installed-copy-fix-smoke.log` records five launches and clean process-tree exits. The historical inspection created during U48 remains in the local Library.
+- The final `f131996` installer updated the QA-owned installation. Installed executable, manifest and installer hashes matched the clean-source receipt. `gpui-installed-offline-expiry-fix-smoke.log` records five launches and clean process-tree exits. The historical inspection created during U48 remains in the local Library.
+- Final candidate checks passed `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`. The final Rust tally was 275 passed, 0 failed and 6 ignored, including 31/31 GPUI tests and the new offline expiry regression. `offline-expiry-workspace-clippy.log`, `offline-expiry-workspace-test.log`.
 - The QA driver now spaces long polling deadlines to fit the desktop transport request cap. A deliberate eight-second missing-control assertion returned the expected timeout and retained a screenshot. `actions.jsonl`, `driver-deadline-self-test-failure`.
 
 ## Performance samples
@@ -170,10 +177,10 @@ These values were collected from the GPUI release process. Target memory scanned
 | Installed no-game peak private RAM per launch | 5 | 74.58 MiB | 74.94 MiB | 74.94 MiB |
 | Installed no-game peak working set per launch | 5 | 64.08 MiB | 64.27 MiB | 64.27 MiB |
 | Installed no-game machine-normalized idle CPU per launch | 5 | 0.000% | 0.000% | 0.000% |
-| Final installed no-save process start → enabled Load Game | 5 | 308.26 ms | 450.86 ms | 450.86 ms |
-| Final installed no-save mean private RAM per launch | 5 | 72.79 MiB | 73.12 MiB | 73.12 MiB |
-| Final installed no-save peak private RAM per launch | 5 | 74.46 MiB | 74.99 MiB | 74.99 MiB |
-| Final installed no-save peak working set per launch | 5 | 78.35 MiB | 87.86 MiB | 87.86 MiB |
+| Final installed no-save process start → enabled Load Game | 5 | 292.14 ms | 603.94 ms | 603.94 ms |
+| Final installed no-save mean private RAM per launch | 5 | 72.72 MiB | 72.99 MiB | 72.99 MiB |
+| Final installed no-save peak private RAM per launch | 5 | 74.49 MiB | 74.81 MiB | 74.81 MiB |
+| Final installed no-save peak working set per launch | 5 | 87.39 MiB | 91.07 MiB | 91.07 MiB |
 | Final installed no-save machine-normalized idle CPU per launch | 5 | 0.000% | 0.000% | 0.000% |
 | B Editor Preview refresh → ready UIA roster, 1 s polling resolution | 3 | 2,216 ms | 2,222 ms | 2,222 ms |
 | Editor Preview reacquisition after Clear or reload, 1 s polling resolution | 3 | 2,220 ms | 2,223 ms | 2,223 ms |
