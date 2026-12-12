@@ -50,8 +50,8 @@ The [Windows UAT matrix](54-windows-desktop-uat.md#module-acceptance) records ac
 
 ## Installed candidate accuracy and lifecycle retest — 2026-12-13 ICT
 
-- MH-01 and MH-05 gained installed evidence for two unsaved game-date advances, backward reacquisition, clearing stale profile state, and rejection during overlapping refresh. Fresh Career A Editor parity covered 4,064 distinct UIDs and 97,536 exact comparison cells. Public mode withheld exact attributes for the same sampled player.
+- MH-01 and MH-05 gained installed evidence for two unsaved game-date advances, backward reacquisition, clearing stale profile state, and rejection during overlapping acquisition and refresh. Fresh Career A Editor parity covered 4,064 distinct UIDs and 97,536 exact comparison cells. Public mode withheld exact attributes for the same sampled player. The seven live families passed the sampled search and pagination matrix and verified relationship links.
 - MH-11 and MH-25 gained installed control evidence for position, role, duty, benchmark, budget, attribute locks and adjustments, allocate and reset. Stale comparison and simulator state cleared when the simulation date advanced.
-- MH-22 and MH-27 gained sampled club contract, statistics preview and configuration evidence. Wider field and platform matrices remain open. The installed resource traces include formation changes and simulator activity.
+- MH-22 and MH-27 gained four matched GBP/week wage samples and installed statistics layout and keyboard evidence at 100%, 125% and 150% Windows scale. Additional contract cases, undecoded statistics scopes and 200% Windows scale remain open. The installed resource traces include formation changes and simulator activity.
 
 The [installed retest](54-windows-desktop-uat.md#installed-candidate-interactive-retest--2026-12-12-to-2026-12-13-ict) records scope and remaining dimensions. The strict Editor field comparison covers the stated reference contract. Module acceptance states and write policy stay at their existing levels.
