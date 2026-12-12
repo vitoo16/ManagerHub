@@ -116,6 +116,8 @@
 | MH-27 | Integration/Plugins/Personalize | 1–7 | App shell/services | Format plugins, private storage, settings, role weights and integration review | **In progress:** opt-in IndexedDB player exports and save-inspection metadata (schema v2); desktop/plugin architecture pending |
 
 ## How to update
+
+The [2026-12-12 Windows desktop UAT](54-windows-desktop-uat.md) records partial interactive evidence for live and offline workflows, sampled lifecycle, three same-date player spot checks, Career B bulk parity and installed startup. PR #194 remains draft and release acceptance remains NO-GO. This evidence does not promote any module to accepted.
 Per module record:
 - status: Not implemented / In progress / Needs verification / Complete / Blocked by compatibility;
 - commit/PR and exact code paths;

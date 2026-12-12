@@ -43,3 +43,7 @@ The preseason data blocker for Public Season Statistics is **RESOLVED** using th
 (`vtable RVA 0x01FC_DBA0`) decode cleanly for `4,058/4,058` players in both `Public` and
 `EditorPreview` modes with zero penalty invariant violations and zero non-GK clean sheets.
 Independent FM2013 UI spot-checks and Career B parity remain open.
+
+## Windows interactive follow-up — 2026-12-12
+
+The [Windows UAT matrix](54-windows-desktop-uat.md#module-acceptance) records actual entry points and partial evidence against all 27 module IDs. The follow-up covered all eight object profile categories, both live view modes, sampled offline planning workflows, saved column layouts and installed startup. Career B strict reference parity passed for 122,088 cells across 24 fields. Same-date spot checks covered Rooney, Buffon and Amos. Full module acceptance, broader field parity and endurance remain open.

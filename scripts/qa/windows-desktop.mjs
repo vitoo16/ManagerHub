@@ -38,11 +38,13 @@ export async function desktopQa({ sky, evidenceDir, checkout, executablePaths })
 
   async function until(target, verify, timeoutMs = 8000) {
     const end = performance.now() + timeoutMs;
-    let state;
+    // Leave room for the action and evidence capture in the desktop tool call.
+    const pollMs = Math.max(1000, Math.ceil(timeoutMs / 6));
     do {
-      state = await observe(target);
+      const state = await observe(target);
       if (verify(state.accessibility?.tree ?? '', state)) return state;
-      if (performance.now() < end) await delay(1000);
+      const remaining = end - performance.now();
+      if (remaining > 0) await delay(Math.min(pollMs, remaining));
     } while (performance.now() < end);
     throw Error(`Expected UI state was absent after ${timeoutMs} ms`);
   }

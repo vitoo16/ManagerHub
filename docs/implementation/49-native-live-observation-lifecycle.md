@@ -111,3 +111,20 @@ Static review found a completion race: the native adapter may finish successfull
 | Cancellation after result handoff / stale worker after a new session | **NOT TESTED** at those Windows scheduling boundaries. Synthetic cancellation coverage remains separate. |
 
 See the [Windows P0 evidence](../research/fmrte/26-fm2013-live-career-marker.md#windows-p0-follow-up-on-2026-12-09) for the native baseline, comparison scope and release measurements. Same-career invalidation, independently identified per-load generation and certified game mutation remain open.
+
+## Interactive Windows follow-up — 2026-12-12
+
+| Trial | Observed result |
+| --- | --- |
+| A → A, same date and PlayerStaff profile open | PASS for one UI-driven reload. ManagerHub reported a changed save marker, removed the roster and profile, then reacquired `2012-11-14`. |
+| A → B, Club profile open | PASS for one UI-driven reload. ManagerHub removed the roster and club profile, then reacquired B on `2012-07-17` with 5,087 observed players. |
+| B → B, Development Simulator with edited targets | PASS in one UI reload. Removing the old roster and reopening the same UID after reacquiring B restored default targets and zero adjustment. |
+| B → A, pinned comparison | PASS in one UI reload. After invalidation and reacquisition, Rooney's A profile displayed A values and no B comparison pin. |
+| Cancel acquisition and Cancel refresh | PASS for one UI trial each on B. Both removed the active roster and surfaced the cancellation message. |
+| Three ordinary refreshes on B | PASS with the roster visible again in Editor Preview. |
+| Exit to FM start screen and process exit | PASS. The old roster was gone after a heartbeat in the main menu. On FM process exit, Load Game reported the missing process. |
+| Restart and installed reattach | PASS for one restart. FM reopened the saved QA copy under a new PID and the installed GPUI candidate admitted it. |
+| Same-day progression and Save Game | FM2013 advanced the disposable A copy from 00:00 to 06:00 on the same day and saved it. Original hashes matched. |
+| Calendar rollover and reacquisition | FAIL. After FM advanced from 14 November to 15 November at midnight, both the live observation and a manual refresh showed 14 November. By 16 November 10:15 the roster cleared on a marker change, but reacquisition still reported 14 November. FM's subsequent Save Game advanced the candidate date to 16 November on fresh acquisition. |
+
+The [interactive acceptance report](54-windows-desktop-uat.md) names the before/after evidence and reports its limits. A matching heartbeat can still miss load transitions between samples. Repeated and overlapped reloads, and broader derived state invalidation beyond the installed sample, require separate trials.
