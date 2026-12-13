@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { TARGET, PACKAGE, NSIS_VERSION, sha256, checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource } from './gpui-release-lib.mjs';
+import { prepareSmokeHost } from './gpui-smoke-host.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = path => readFileSync(join(root, path));
@@ -63,6 +64,8 @@ async function main() {
   }
   const before = source();
   if (!before.clean) throw new Error('Refusing native candidate from a dirty worktree.');
+  const smokeHost = args.includes('--smoke') && prepareSmokeHost(join(root, 'scripts/gpui-smoke.ps1'), root);
+  if (smokeHost) console.log('Native smoke host: ' + JSON.stringify(smokeHost.receipt));
   const rust = command('rustc', ['-Vv']);
   const pin = /^channel\s*=\s*"([\d.]+)"$/mu.exec(read('rust-toolchain.toml').toString())?.[1];
   if (!pin || !rust.split(/\r?\n/u).includes('release: ' + pin) || !rust.split(/\r?\n/u).includes('host: ' + TARGET)) {
@@ -128,19 +131,17 @@ async function main() {
     installer: { name: 'ManagerHub-Native-Setup.exe', bytes: statSync(setup).size, sha256: sha256(setupBytes) },
     manifestSha256: sha256(readFileSync(manifestPath)),
     runtimeAcceptance: 'not-run',
+    ...(smokeHost && { smokeHost: smokeHost.receipt }),
   }, null, 2) + '\n', { flag: 'wx' });
   console.log('Local GPUI installer candidate: ' + stage);
-  if (args.includes('--smoke')) {
-    console.log(command('powershell.exe', ['-NoProfile', '-File', join(root, 'scripts/gpui-smoke.ps1'), '-ReleaseDirectory', stage]));
-  }
+  if (smokeHost) console.log(smokeHost.run(stage));
   if (installedSmoke) {
     // The portable smoke has already checked process-tree cleanup. Install only
     // the newly built candidate, never discover or reuse an older installer.
     assertSameSource(before, source());
     if (sha256(readFileSync(setup)) !== sha256(setupBytes)) throw new Error('Installer changed before QA installation.');
     execFileSync(setup, ['/S'], { cwd: stage, windowsHide: true, timeout: 120_000, stdio: 'inherit' });
-    console.log(command('powershell.exe', ['-NoProfile', '-File', join(root, 'scripts/gpui-smoke.ps1'),
-      '-ReleaseDirectory', stage, '-Installed']));
+    console.log(smokeHost.run(stage, true));
     assertSameSource(before, source());
   }
 }

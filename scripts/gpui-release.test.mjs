@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource, sha256, PACKAGE } from './gpui-release-lib.mjs';
+import { prepareSmokeHost, smokeHostEnvironment, smokeHostPath, validateSmokeHost } from './gpui-smoke-host.mjs';
 
 const pe = () => {
   const bytes = Buffer.alloc(512);
@@ -117,3 +118,49 @@ test('installed QA smoke cannot install without explicit opt-in', { skip: proces
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /Usage:/u);
 });
+
+test('native smoke selects an explicit absolute host or the system 5.1 path', () => {
+  const SystemRoot = 'C:\\Windows';
+  assert.equal(smokeHostPath({ SystemRoot }), 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  assert.equal(smokeHostPath({ SystemRoot, MANAGERHUB_SMOKE_POWERSHELL: 'D:/PowerShell 7/pwsh.exe' }),
+    'D:\\PowerShell 7\\pwsh.exe');
+  for (const path of ['', 'pwsh.exe', '\\pwsh.exe', 'C:pwsh.exe', 'C:/PowerShell/pwsh.ps1']) {
+    assert.throws(() => smokeHostPath({ SystemRoot, MANAGERHUB_SMOKE_POWERSHELL: path }), /absolute/u);
+  }
+});
+
+test('native smoke removes inherited module paths while retaining policy and system variables', () => {
+  const env = { PSModulePath: 'desktop modules', pSModulePATH: 'core modules', PSExecutionPolicyPreference: 'AllSigned',
+    SystemRoot: 'C:\\Windows', PATH: 'tools' };
+  assert.deepEqual(smokeHostEnvironment(env), {
+    PSExecutionPolicyPreference: 'AllSigned', SystemRoot: env.SystemRoot, PATH: env.PATH,
+  });
+  assert.equal(env.PSModulePath, 'desktop modules');
+});
+
+test('smoke preflight validates actual host identity, edition, version and permitted policy evidence', () => {
+  const executablePath = 'C:\\PowerShell\\pwsh.exe';
+  const report = { executablePath, version: '7.7.0', edition: 'Core', executionPolicy: 'RemoteSigned',
+    executionPolicyScopes: {
+      MachinePolicy: 'Undefined', UserPolicy: 'Undefined', Process: 'Undefined',
+      CurrentUser: 'Undefined', LocalMachine: 'RemoteSigned',
+    },
+  };
+  assert.equal(validateSmokeHost(report, 'c:/powershell/pwsh.exe'), report);
+  assert.doesNotThrow(() => validateSmokeHost({ ...report, edition: 'Desktop', version: '5.1.26100.1' }, executablePath));
+  for (const changed of [{ executablePath: 'C:\\other\\pwsh.exe' }, { version: '7.3.0' },
+    { version: '7.7.0-preview.1' }, { edition: 'Desktop' }, { executionPolicy: 'Restricted' },
+    { executionPolicy: 'Bypass' }, { executionPolicyScopes: {} }]) {
+    assert.throws(() => validateSmokeHost({ ...report, ...changed }, executablePath), /BLOCKED:/u);
+  }
+});
+
+test('missing explicitly selected smoke host fails before packaging without implicit fallback',
+  { skip: process.platform !== 'win32' }, () => {
+    const directory = mkdtempSync(join(tmpdir(), 'gpui-host-'));
+    try {
+      assert.throws(() => prepareSmokeHost('scripts/gpui-smoke.ps1', process.cwd(), {
+        ...process.env, MANAGERHUB_SMOKE_POWERSHELL: join(directory, 'missing.exe'),
+      }), /selected smoke PowerShell executable is unavailable/u);
+    } finally { rmdirSync(directory); }
+  });

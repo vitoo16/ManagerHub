@@ -1,5 +1,13 @@
 # Windows desktop UAT
 
+## Native release smoke
+
+Set `MANAGERHUB_SMOKE_POWERSHELL` to the absolute path of an installed Windows PowerShell 5.1 or stable PowerShell 7 executable (7.4 or later in the 7.x series). Without an override, native staging selects Windows PowerShell 5.1 from the Windows system directory. The invoked host must allow the repository smoke script under its existing policy. Before packaging, staging verifies that the script can run and that the required CIM, TCP inventory and Windows UI Automation facilities are available. Both smoke modes use the verified executable and record its effective policy and scope settings in their receipts. The selected host initializes its own module path.
+
+Run `node scripts/local-ci.mjs --profile release-native` on the clean committed candidate. The installed smoke also requires `MANAGERHUB_QA_INSTALL=1` on a QA-owned account.
+
+## Interactive desktop checks
+
 Use an unlocked Windows desktop, the actual release executable and disposable copies of the approved careers. Run the automation module from Codex `node_repl` with the Windows Computer Use plugin. Screenshot and action-log output belongs in a private directory outside the checkout. The app's native memory access and save behavior are outside this driver's scope.
 
 ```js
