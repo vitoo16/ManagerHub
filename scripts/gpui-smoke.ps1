@@ -7,6 +7,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'BLOCKED: Windows desktop is required.' }
+# The Node runner decodes stdout as UTF-8, including paths from Windows PowerShell 5.1.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 function Get-SmokeHost {
     $scopes = [ordered]@{}
     foreach ($entry in Get-ExecutionPolicy -List) {
