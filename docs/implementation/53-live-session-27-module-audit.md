@@ -65,3 +65,12 @@ The [consolidated per-module release matrix](55-current-release-gate-matrix.md#m
 - MH-18 gained a same-day Capital One Cup row, a matched FM Non Competitive sample and separately observed reserve rows. The match composition and penalty split remain open. MH-27's laptop display check found 175% as the highest direct preset. The 200% matrix remains open.
 
 [Windows laptop evidence and candidate receipt](54-windows-desktop-uat.md#laptop-acceptance-follow-up--2026-12-13-ict)
+
+## Candidate acceptance execution — 2026-12-14 ICT
+
+- MH-01/05/25 retain the measured sampled lifecycle and stale scenario evidence. The C reload invalidated a P observation. Reused savegame metadata and bounded static follow-up leave the game-owned generation requirement open.
+- MH-13/14/22 now have a real trial-versus-wage distinction and an unavailable youth expiry match. The revised finance projection preserves a raw zero while leaving wage applicability unverified and summing only positive values for eligible rows. FM and FMRTE confirm the after-trial change, with ManagerHub's wider cohort unresolved.
+- MH-18 independently matched C competition, international, substitute and goalkeeper aggregate fields. The UI labels the broader scope Non-competitive aggregate. Reserve and youth rows, actual friendly membership and the penalty UI remain open. Reader-level penalty fields were independently sampled.
+- MH-27 passed the exercised English/Vietnamese, dark/light, profile, simulator, panel scroll, column draft and dialog flows at direct 175%. The 200% and isolated compatibility-store gates remain open.
+
+The final exact clean-source candidate `a21b60d823e6d0d8da8d8769463e31ac8427818c` also passed 14/14, with 340 Playwright cases, 278 Rust tests, and five launches per smoke mode. The [consolidated matrix](55-current-release-gate-matrix.md) assigns missing implementation, independent data, automation, UI, owner and environment evidence by row. The existing offline stores, shared Rust domain engines and mode rules remain the implementation boundaries for the outstanding packages. L5 remains blocked and GPUI remains **NO-GO**. [Installed results](54-windows-desktop-uat.md#release-host-and-acceptance-matrix-execution--2026-12-14-ict)
