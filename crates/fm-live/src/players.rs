@@ -2,10 +2,43 @@
 use crate::{ClubIndex, ObservationMode};
 use chrono::{Datelike, NaiveDate};
 use serde::Deserialize;
+use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandidateKind {
     Player,
     PlayerStaff,
+}
+
+/// Groups of verified fields to request for an indexed player.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlayerFields(u8);
+
+impl PlayerFields {
+    pub const IDENTITY: Self = Self(0);
+    pub const BIOGRAPHY: Self = Self(1);
+    pub const ABILITY: Self = Self(2);
+    pub const RATINGS: Self = Self(4);
+    pub const PERSONALITY: Self = Self(8);
+    pub const CONTRACTS: Self = Self(16);
+    pub const SEASON: Self = Self(32);
+    pub const COMPETITIVE: Self = Self(64);
+    const PUBLIC_GROUPS: Self = Self::SEASON.with(Self::COMPETITIVE);
+    pub const ALL: Self = Self(127);
+
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn contains(self, group: Self) -> bool {
+        self.0 & group.0 == group.0
+    }
+
+    pub(crate) const fn for_mode(self, mode: ObservationMode) -> Self {
+        match mode {
+            ObservationMode::EditorPreview => self,
+            ObservationMode::Public => Self(self.0 & Self::PUBLIC_GROUPS.0),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,8 +89,8 @@ pub struct CandidatePlayer {
     name: String,
     kind: CandidateKind,
     club: Option<ClubLink>,
-    season_stats: Option<PlayerSeasonStats>,
-    editor: Option<EditorValues>,
+    season_stats: Option<Box<PlayerSeasonStats>>,
+    editor: Option<Box<EditorValues>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,11 +334,42 @@ impl CandidatePlayer {
     }
 
     pub fn season_stats(&self) -> Option<&PlayerSeasonStats> {
-        self.season_stats.as_ref()
+        self.season_stats.as_deref()
     }
 
     pub fn editor_values(&self) -> Option<&EditorValues> {
-        self.editor.as_ref()
+        self.editor.as_deref()
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        use std::mem::size_of;
+        let club_bytes = |club: &ClubLink| club.club.name.capacity();
+        size_of::<Self>()
+            + self.name.capacity()
+            + self.club.as_ref().map_or(0, club_bytes)
+            + self
+                .season_stats
+                .as_ref()
+                .map_or(0, |_| size_of::<PlayerSeasonStats>())
+            + self.editor.as_ref().map_or(0, |editor| {
+                let contracts = match &editor.contracts {
+                    ContractObservation::Observed(rows) => {
+                        rows.capacity() * size_of::<ObservedContract>()
+                            + rows
+                                .iter()
+                                .filter_map(|row| row.club.as_ref())
+                                .map(|club| club.name.capacity())
+                                .sum::<usize>()
+                    }
+                    _ => 0,
+                };
+                size_of::<EditorValues>()
+                    + contracts
+                    + editor
+                        .primary_nation
+                        .as_ref()
+                        .map_or(0, |nation| nation.name.capacity())
+            })
     }
 }
 
@@ -458,6 +522,31 @@ pub struct FamilyDiagnostics {
     pub duplicates: usize,
     pub rejected: usize,
     pub limit_reached: bool,
+    pub marker_unavailable: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjectFamily {
+    Player,
+    PlayerStaff,
+    StandaloneStaff,
+    Team,
+    Stadium,
+    Nation,
+    Competition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FamilyCoverage {
+    MarkerUnavailable,
+    Partial,
+    SelectedMappingsExhausted,
+}
+
+pub enum PlayerUidLookup<'a> {
+    Observed(&'a CandidatePlayer),
+    MissingFromPartialIndex,
+    MissingFromSelectedMappings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -540,7 +629,8 @@ fn contains_ci(haystack: &str, needle_lower: &str, ascii_needle: bool) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterObservation {
-    pub(crate) players: Vec<CandidatePlayer>,
+    pub(crate) players: Arc<[CandidatePlayer]>,
+    pub(crate) projection: Option<crate::PlayerProjection>,
     pub(crate) standalone_staff: Vec<ObservedStaff>,
     pub(crate) stadiums: Vec<ObservedStadium>,
     pub(crate) nations: Vec<ObservedNation>,
@@ -563,6 +653,97 @@ pub struct PlayerPage<'a> {
     pub rows: Vec<&'a CandidatePlayer>,
     pub total: usize,
     pub offset: usize,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlayerOrder {
+    #[default]
+    Uid,
+    Name,
+}
+
+pub struct PlayerSearch {
+    source: Arc<[CandidatePlayer]>,
+    query: String,
+    family: Option<CandidateKind>,
+    order: PlayerOrder,
+}
+
+pub struct PlayerSearchResult {
+    source: Arc<[CandidatePlayer]>,
+    // An unfiltered UID-ordered result pages directly into the canonical index.
+    matching: Option<Vec<u32>>,
+}
+
+impl PlayerSearch {
+    pub fn run(
+        self,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<PlayerSearchResult, crate::LiveError> {
+        use crate::check_cancel;
+        check_cancel(cancel)?;
+        let mut matching = None;
+        if !self.query.is_empty() || self.family.is_some() || self.order != PlayerOrder::Uid {
+            let mut hits = Vec::new();
+            let ascii = self.query.is_ascii();
+            let uid = self.query.parse::<u32>().ok();
+            for (index, records) in self.source.chunks(1024).enumerate() {
+                check_cancel(cancel)?;
+                hits.extend(records.iter().enumerate().filter_map(|(offset, player)| {
+                    let matches = self.family.is_none_or(|family| player.kind() == family)
+                        && (uid == Some(player.uid())
+                            || contains_ci(player.name(), &self.query, ascii));
+                    matches.then_some((index * 1024 + offset) as u32)
+                }));
+            }
+            if self.order == PlayerOrder::Name {
+                // Fold each hit once. The normalized sort keys live only for this query.
+                let mut sortable = hits
+                    .into_iter()
+                    .map(|index| (self.source[index as usize].name().to_lowercase(), index))
+                    .collect::<Vec<_>>();
+                sortable.sort_unstable();
+                hits = sortable.into_iter().map(|(_, index)| index).collect();
+            }
+            matching = Some(hits);
+        }
+        check_cancel(cancel)?;
+        Ok(PlayerSearchResult {
+            source: self.source,
+            matching,
+        })
+    }
+}
+
+impl PlayerSearchResult {
+    pub fn page<'a>(
+        &self,
+        roster: &'a RosterObservation,
+        offset: usize,
+        limit: usize,
+    ) -> Option<PlayerPage<'a>> {
+        if !Arc::ptr_eq(&self.source, &roster.players) || limit == 0 || limit > 100 {
+            return None;
+        }
+        let total = self
+            .matching
+            .as_ref()
+            .map_or(roster.players.len(), Vec::len);
+        let offset = offset.min(total.saturating_sub(1) / limit * limit);
+        let end = offset.saturating_add(limit).min(total);
+        let rows = match &self.matching {
+            Some(matching) => matching[offset..end]
+                .iter()
+                .map(|&index| &roster.players[index as usize])
+                .collect(),
+            None => roster.players[offset..end].iter().collect(),
+        };
+        Some(PlayerPage {
+            rows,
+            total,
+            offset,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -690,40 +871,76 @@ impl RosterObservation {
         &self.diagnostics
     }
 
+    pub fn family_coverage(&self, family: ObjectFamily) -> FamilyCoverage {
+        let diagnostics = match family {
+            ObjectFamily::Player => &self.diagnostics.player,
+            ObjectFamily::PlayerStaff => &self.diagnostics.player_staff,
+            ObjectFamily::StandaloneStaff => &self.diagnostics.standalone_staff,
+            ObjectFamily::Team => &self.diagnostics.team,
+            ObjectFamily::Stadium => &self.diagnostics.stadium,
+            ObjectFamily::Nation => &self.diagnostics.nation,
+            ObjectFamily::Competition => &self.diagnostics.competition,
+        };
+        if diagnostics.marker_unavailable {
+            FamilyCoverage::MarkerUnavailable
+        } else if self.stop != ScanStop::SelectedMappingsExhausted
+            || self.read_faults != 0
+            || diagnostics.limit_reached
+            || diagnostics.rejected != 0
+            || diagnostics.duplicates != 0
+        {
+            FamilyCoverage::Partial
+        } else {
+            FamilyCoverage::SelectedMappingsExhausted
+        }
+    }
+
+    pub fn lookup_player_uid(&self, uid: u32) -> PlayerUidLookup<'_> {
+        if let Some(player) = self.player(uid) {
+            PlayerUidLookup::Observed(player)
+        } else if [ObjectFamily::Player, ObjectFamily::PlayerStaff]
+            .into_iter()
+            .all(|family| self.family_coverage(family) == FamilyCoverage::SelectedMappingsExhausted)
+        {
+            PlayerUidLookup::MissingFromSelectedMappings
+        } else {
+            PlayerUidLookup::MissingFromPartialIndex
+        }
+    }
+
     pub fn player(&self, uid: u32) -> Option<&CandidatePlayer> {
+        if let Some(player) = self.projection.as_ref().and_then(|rows| rows.player(uid)) {
+            return Some(player);
+        }
         self.players
             .binary_search_by_key(&uid, CandidatePlayer::uid)
             .ok()
             .map(|i| &self.players[i])
     }
 
-    /// Snapshot-local search, no process access. Bound scan and returned page size.
-    pub fn browse(&self, query: &str, offset: usize, limit: usize) -> Option<PlayerPage<'_>> {
-        if query.len() > 512 || limit == 0 || limit > 100 {
+    pub fn prepare_player_search(
+        &self,
+        query: &str,
+        family: Option<CandidateKind>,
+        order: PlayerOrder,
+    ) -> Option<PlayerSearch> {
+        if query.len() > 512 {
             return None;
         }
-        let query = query.trim().to_lowercase();
-        let ascii = query.is_ascii();
-        let uid = query.parse::<u32>().ok();
-        let matches = |player: &&CandidatePlayer| {
-            query.is_empty()
-                || uid == Some(player.uid())
-                || contains_ci(player.name(), &query, ascii)
-        };
-        let total = self.players.iter().filter(matches).count();
-        let offset = offset.min(total.saturating_sub(1) / limit * limit);
-        let rows = self
-            .players
-            .iter()
-            .filter(matches)
-            .skip(offset)
-            .take(limit)
-            .collect();
-        Some(PlayerPage {
-            rows,
-            total,
-            offset,
+        Some(PlayerSearch {
+            source: Arc::clone(&self.players),
+            query: query.trim().to_lowercase(),
+            family,
+            order,
         })
+    }
+
+    /// Snapshot-local convenience for one page. Reuse the query result to navigate.
+    pub fn browse(&self, query: &str, offset: usize, limit: usize) -> Option<PlayerPage<'_>> {
+        self.prepare_player_search(query, None, PlayerOrder::Uid)?
+            .run(&std::sync::atomic::AtomicBool::new(false))
+            .ok()?
+            .page(self, offset, limit)
     }
 
     pub fn staff(&self, uid: u32) -> Option<StaffFacet<'_>> {
@@ -760,7 +977,7 @@ impl RosterObservation {
             query.is_empty() || uid == Some(staff.uid()) || contains_ci(staff.name(), &query, ascii)
         };
         let mut total = 0usize;
-        for player in &self.players {
+        for player in self.players.iter() {
             if let Some(staff) = StaffFacet::from_player(player, self.mode)
                 && matches(staff)
             {
@@ -997,7 +1214,12 @@ impl RosterObservation {
     }
 
     pub fn ratings(&self, uid: u32) -> Option<impl Iterator<Item = (&AttributeDefinition, u8)>> {
-        if self.mode != ObservationMode::EditorPreview {
+        if self.mode != ObservationMode::EditorPreview
+            || self
+                .projection
+                .as_ref()
+                .is_some_and(|projection| !projection.fields().contains(PlayerFields::RATINGS))
+        {
             return None;
         }
         let values = self.player(uid)?.editor_values()?;
@@ -1005,7 +1227,12 @@ impl RosterObservation {
     }
 
     pub fn familiarity(&self, uid: u32) -> Option<impl Iterator<Item = (&PositionDefinition, u8)>> {
-        if self.mode != ObservationMode::EditorPreview {
+        if self.mode != ObservationMode::EditorPreview
+            || self
+                .projection
+                .as_ref()
+                .is_some_and(|projection| !projection.fields().contains(PlayerFields::RATINGS))
+        {
             return None;
         }
         let values = self.player(uid)?.editor_values()?;
@@ -1167,7 +1394,7 @@ impl RosterObservation {
                         .collect::<Vec<_>>()
                         .try_into()
                         .expect("FM2013 live profile has exactly 15 positions");
-                    EditorValues {
+                    Box::new(EditorValues {
                         ratings,
                         positions,
                         ability: f.ability,
@@ -1177,7 +1404,7 @@ impl RosterObservation {
                         birth_date: f.birth_date,
                         primary_nation: None,
                         contracts: f.contracts,
-                    }
+                    })
                 });
                 CandidatePlayer {
                     uid: f.uid,
@@ -1187,7 +1414,7 @@ impl RosterObservation {
                         club: LinkedObject { uid, name },
                         relation,
                     }),
-                    season_stats: f.season_stats,
+                    season_stats: f.season_stats.map(Box::new),
                     editor,
                 }
             })
@@ -1205,7 +1432,8 @@ impl RosterObservation {
         }
         let matches = players.len();
         Self {
-            players,
+            players: players.into(),
+            projection: None,
             standalone_staff: Vec::new(),
             stadiums: Vec::new(),
             nations: Vec::new(),
@@ -1267,8 +1495,6 @@ mod decode {
     pub(crate) struct ScanLimits {
         pub max_bytes: u64,
         pub max_duration_ms: u64,
-        pub max_records: usize,
-        pub max_matches: usize,
     }
 
     #[derive(Deserialize)]
@@ -1322,8 +1548,6 @@ mod decode {
             && DUAL_MARKER_RVA + 12 <= image_size
             && (4..=1_073_741_824).contains(&limits.max_bytes)
             && (1..=20_000).contains(&limits.max_duration_ms)
-            && (1..=10_000).contains(&limits.max_records)
-            && (limits.max_records..=20_000).contains(&limits.max_matches)
             && unique_offsets(attributes.iter().map(|f| f.offset).collect(), 47, 100, 49)
             && unique_offsets(positions.iter().map(|f| f.offset).collect(), 32, 46, 15)
             && unique_keys(attributes.iter().map(|f| f.key.as_str()).collect(), 49)
@@ -1993,6 +2217,7 @@ mod decode {
         base: u32,
         marker: u32,
         kind: CandidateKind,
+        competitive_only: bool,
     ) -> Option<PlayerSeasonStats> {
         let marker_rva = match kind {
             CandidateKind::Player => PLAYER_MARKER_RVA,
@@ -2021,14 +2246,17 @@ mod decode {
             }
             decode_season_stat_line(&mut |a, b| read(a, b), ptr, stats_vt).map(Some)
         };
-        let stats = PlayerSeasonStats {
-            friendlies: scope(read, 0x2C)?,
-            league: scope(read, 0x30)?,
-            cup: scope(read, 0x34)?,
-            continental: scope(read, 0x38)?,
-            international: scope(read, 0x3C)?,
+        let mut stats = PlayerSeasonStats {
             competitive: scope(read, 0x40)?,
+            ..PlayerSeasonStats::default()
         };
+        if !competitive_only {
+            stats.friendlies = scope(read, 0x2C)?;
+            stats.league = scope(read, 0x30)?;
+            stats.cup = scope(read, 0x34)?;
+            stats.continental = scope(read, 0x38)?;
+            stats.international = scope(read, 0x3C)?;
+        }
         // Revalidate both container slot and all scope pointers after decoding.
         let mut after = [0u8; 0x4C];
         (word(read, info_slot)? == info_ptr && read(info_ptr, &mut after) && after == first)
@@ -2046,7 +2274,8 @@ mod decode {
         profile: &crate::Profile,
         mode: ObservationMode,
     ) -> Option<CandidatePlayer> {
-        candidate_with_anchor(read, person, marker, kind, profile, mode).map(|(player, _)| player)
+        candidate_with_anchor(read, person, marker, kind, profile, mode, PlayerFields::ALL)
+            .map(|(player, _)| player)
     }
 
     pub(crate) fn candidate_with_anchor(
@@ -2056,6 +2285,7 @@ mod decode {
         kind: CandidateKind,
         profile: &crate::Profile,
         mode: ObservationMode,
+        fields: PlayerFields,
     ) -> Option<(CandidatePlayer, crate::ObjectAnchor)> {
         let layout = match kind {
             CandidateKind::Player => &profile.native_kinds.player,
@@ -2077,41 +2307,61 @@ mod decode {
         if !read(start, &mut first) {
             return None;
         }
+        let fields = fields.for_mode(mode);
         let club = club_link(read, base, person, kind);
-        let season_stats = decode_season_stats(read, base, marker, kind);
-        let editor = if mode == ObservationMode::EditorPreview {
+        let season = fields.contains(PlayerFields::SEASON);
+        let season_stats = if season || fields.contains(PlayerFields::COMPETITIVE) {
+            decode_season_stats(read, base, marker, kind, !season).map(Box::new)
+        } else {
+            None
+        };
+        let private_groups = fields.0 & !PlayerFields::PUBLIC_GROUPS.0;
+        let editor = if private_groups != 0 {
             let mut ratings = [0; 49];
             let mut positions = [0; 15];
-            for (i, f) in profile.attributes.iter().enumerate() {
-                let raw = first[(f.offset - 32) as usize];
-                // Candidate scale from the independent reference comparison.
-                if raw > 100 {
-                    return None;
+            if fields.contains(PlayerFields::RATINGS) {
+                for (rating, f) in ratings.iter_mut().zip(&profile.attributes) {
+                    let raw = first[(f.offset - 32) as usize];
+                    // Candidate scale from the independent reference comparison.
+                    if raw > 100 {
+                        return None;
+                    }
+                    *rating = ((raw + 2) / 5).max(1);
                 }
-                ratings[i] = ((raw + 2) / 5).max(1);
-            }
-            for (i, f) in profile.positions.iter().enumerate() {
-                let raw = first[(f.offset - 32) as usize];
-                if raw > 20 {
-                    return None;
+                for (position, f) in positions.iter_mut().zip(&profile.positions) {
+                    *position = first[(f.offset - 32) as usize];
                 }
-                positions[i] = raw;
             }
-            let (ability, vitals) = ability_and_vitals(read, base, person);
-            let hidden = hidden_attributes(&first);
-            let personality = personality(read, person);
-            Some(EditorValues {
+            let (ability, vitals) = if fields.contains(PlayerFields::ABILITY) {
+                ability_and_vitals(read, base, person)
+            } else {
+                (None, None)
+            };
+            let biography = fields.contains(PlayerFields::BIOGRAPHY);
+            let personality_requested = fields.contains(PlayerFields::PERSONALITY);
+            Some(Box::new(EditorValues {
                 ratings,
                 positions,
                 ability,
-                hidden,
-                personality,
+                hidden: personality_requested
+                    .then(|| hidden_attributes(&first))
+                    .flatten(),
+                personality: personality_requested
+                    .then(|| personality(read, person))
+                    .flatten(),
                 vitals,
-                birth_date: birth_date(read, person, &profile.biography),
-                primary_nation: nation(read, person, &profile.biography),
-                contracts: observed_contracts(read, base, person, kind)
+                birth_date: biography
+                    .then(|| birth_date(read, person, &profile.biography))
+                    .flatten(),
+                primary_nation: biography
+                    .then(|| nation(read, person, &profile.biography))
+                    .flatten(),
+                contracts: fields
+                    .contains(PlayerFields::CONTRACTS)
+                    .then(|| observed_contracts(read, base, person, kind))
+                    .flatten()
                     .unwrap_or(ContractObservation::Unavailable),
-            })
+            }))
         } else {
             None
         };
@@ -2358,6 +2608,7 @@ mod decode {
         fn roster_search_is_bounded_and_does_not_publish_editor_values_in_public_mode() {
             let roster = RosterObservation {
                 mode: ObservationMode::Public,
+                projection: None,
                 players: (1..=55)
                     .map(|uid| CandidatePlayer {
                         uid,
@@ -2526,7 +2777,8 @@ mod decode {
             assert!(index.browse(&"a".repeat(513), 0, 1).is_none());
             let roster = RosterObservation {
                 mode: ObservationMode::Public,
-                players: roster_players,
+                projection: None,
+                players: roster_players.into(),
                 clubs: index,
                 diagnostics: GraphDiagnostics::default(),
                 standalone_staff: Vec::new(),
@@ -2566,6 +2818,7 @@ mod decode {
             };
             let mut roster = RosterObservation {
                 mode: ObservationMode::Public,
+                projection: None,
                 players: (1..=55)
                     .map(|uid| CandidatePlayer {
                         uid,
@@ -2577,7 +2830,7 @@ mod decode {
                         },
                         club: None,
                         season_stats: None,
-                        editor: Some(editor.clone()),
+                        editor: Some(Box::new(editor.clone())),
                     })
                     .collect(),
                 clubs: ClubIndex::default(),
@@ -2998,6 +3251,7 @@ mod decode {
         fn unicode_search_and_pagination_match_reference_semantics() {
             let roster = RosterObservation {
                 mode: ObservationMode::Public,
+                projection: None,
                 players: vec![
                     CandidatePlayer {
                         uid: 1,
@@ -3015,7 +3269,8 @@ mod decode {
                         season_stats: None,
                         editor: None,
                     },
-                ],
+                ]
+                .into(),
                 standalone_staff: vec![ObservedStaff {
                     uid: 3,
                     name: "Đặng Văn Lâm".into(),

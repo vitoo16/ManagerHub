@@ -2077,6 +2077,7 @@ impl AppView {
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.live.localize_search(self.language, window, cx);
+        self.sync_live_queries(cx);
         div()
             .size_full()
             .font_family("Be Vietnam Pro")

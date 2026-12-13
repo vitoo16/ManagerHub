@@ -458,6 +458,7 @@ pub(super) fn observe_bound(
     prior: Option<&ObservationTicket>,
     cancel: &AtomicBool,
 ) -> Result<Observation, LiveError> {
+    let started = Instant::now();
     check_cancel(cancel)?;
     let expected = candidate.creation_ticks?;
     let profile = profile()?;
@@ -484,7 +485,9 @@ pub(super) fn observe_bound(
         require_same_incarnation(&ticket.incarnation, &roots_before, &mut read)?;
     }
     let candidate_game_date = read_simulation_date(&process, base)?;
-    let (roster, anchors) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let connected = Instant::now();
+    let (roster, locations) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let indexed = Instant::now();
     if read_simulation_date(&process, base)? != candidate_game_date {
         return Err(LiveError::ChangingDate);
     }
@@ -495,7 +498,7 @@ pub(super) fn observe_bound(
     }
     let incarnation = IncarnationSnapshot {
         roots: roots_after,
-        anchors,
+        anchors: select_object_anchors(&locations),
     };
     if !incarnation.anchors.is_empty() {
         let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
@@ -518,6 +521,12 @@ pub(super) fn observe_bound(
         },
         build: profile.build.clone(),
         roster,
+        timing: AcquisitionTiming {
+            connection: connected.duration_since(started),
+            indexing: indexed.duration_since(connected),
+            validation: indexed.elapsed(),
+        },
+        locations,
     })
 }
 
@@ -529,39 +538,67 @@ pub(super) fn check_observation(
     cancel: &AtomicBool,
 ) -> Result<NaiveDate, LiveError> {
     check_cancel(cancel)?;
+    let process = open(ticket.candidate.pid, true)?;
+    check_bound_observation(&process, ticket, cancel)
+}
+
+fn check_bound_observation(
+    process: &OwnedHandle,
+    ticket: &ObservationTicket,
+    cancel: &AtomicBool,
+) -> Result<NaiveDate, LiveError> {
+    check_cancel(cancel)?;
     let candidate = ticket.candidate;
     let expected = candidate.creation_ticks?;
     let profile = profile()?;
-    let process = open(candidate.pid, true)?;
-    if creation_ticks(&process)? != expected {
+    if creation_ticks(process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
-    require_x86_on_x64(&process)?;
+    require_x86_on_x64(process)?;
     let base = ticket.image_base;
-    verify_mapped_image_base(&process, base)?;
+    verify_mapped_image_base(process, base)?;
     check_cancel(cancel)?;
     require_same_career(
         ticket.career_marker,
-        read_career_marker(&process, base, profile)?,
+        read_career_marker(process, base, profile)?,
     )?;
-    let roots = read_root_incarnation(&process, base)?;
+    let roots = read_root_incarnation(process, base)?;
     {
-        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        let mut read = |addr, bytes: &mut [u8]| read_remote(process, addr, bytes);
         require_same_incarnation(&ticket.incarnation, &roots, &mut read)?;
     }
-    let current_date = read_simulation_date(&process, base)?;
+    let current_date = read_simulation_date(process, base)?;
     require_same_career(
         ticket.career_marker,
-        read_career_marker(&process, base, profile)?,
+        read_career_marker(process, base, profile)?,
     )?;
-    if read_root_incarnation(&process, base)? != roots {
+    if read_root_incarnation(process, base)? != roots {
         return Err(LiveError::CareerChanged);
     }
-    if creation_ticks(&process)? != expected {
+    if creation_ticks(process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
     Ok(current_date)
+}
+
+pub(super) fn project_players(
+    job: &PlayerProjectionJob,
+    cached: bool,
+    cancel: &AtomicBool,
+) -> Result<std::sync::Arc<[CandidatePlayer]>, LiveError> {
+    let ticket = &job.ticket;
+    let process = open(ticket.pid(), true)?;
+    let verify_source = || {
+        if ticket.expired() || check_bound_observation(&process, ticket, cancel)? != ticket.date() {
+            return Err(LiveError::ChangingDate);
+        }
+        Ok(())
+    };
+    verify_source()?;
+    let rows = roster::project(&process, job, profile()?, cached, cancel)?;
+    verify_source()?;
+    Ok(rows.into())
 }
 
 #[cfg(test)]

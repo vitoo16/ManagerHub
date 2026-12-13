@@ -28,10 +28,11 @@ pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::SyntheticPlayerFixture;
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
-    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyDiagnostics,
-    GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObservedCompetition,
-    ObservedContract, ObservedNation, ObservedStadium, ObservedStaff, ObservedTeam,
-    PersonalityAttributes, PlayerPage, PlayerSeasonStats, PlayerVitals, PositionDefinition,
+    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyCoverage,
+    FamilyDiagnostics, GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObjectFamily,
+    ObservedCompetition, ObservedContract, ObservedNation, ObservedStadium, ObservedStaff,
+    ObservedTeam, PersonalityAttributes, PlayerFields, PlayerOrder, PlayerPage, PlayerSearch,
+    PlayerSearchResult, PlayerSeasonStats, PlayerUidLookup, PlayerVitals, PositionDefinition,
     RosterObservation, ScanStop, SeasonStatLine, StadiumPage, StaffEditorValues, StaffFacet,
     StaffKind, StaffPage, TeamPage,
 };
@@ -413,11 +414,116 @@ pub enum ObservationCheck {
     Rejected(LiveError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Observation {
     ticket: ObservationTicket,
     build: String,
     roster: RosterObservation,
+    timing: AcquisitionTiming,
+    #[cfg(windows)]
+    locations: Vec<ObjectAnchor>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcquisitionTiming {
+    pub connection: Duration,
+    pub indexing: Duration,
+    pub validation: Duration,
+}
+
+impl std::fmt::Debug for Observation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Observation")
+            .field("ticket", &self.ticket)
+            .field("build", &self.build)
+            .field("players", &self.roster.players().len())
+            .finish()
+    }
+}
+
+pub const MAX_PLAYER_PROJECTIONS: usize = 256;
+
+/// A request bound to one observation. The native locators stay in the reader.
+pub struct PlayerProjectionJob {
+    ticket: ObservationTicket,
+    fields: PlayerFields,
+    #[cfg(windows)]
+    targets: Vec<(ObjectAnchor, CandidatePlayer)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerProjection {
+    ticket: ObservationTicket,
+    fields: PlayerFields,
+    rows: std::sync::Arc<[CandidatePlayer]>,
+    sampled_at: Instant,
+}
+
+impl PlayerProjection {
+    pub fn player(&self, uid: u32) -> Option<&CandidatePlayer> {
+        self.rows
+            .binary_search_by_key(&uid, CandidatePlayer::uid)
+            .ok()
+            .map(|index| &self.rows[index])
+    }
+
+    pub fn rows(&self) -> &[CandidatePlayer] {
+        &self.rows
+    }
+
+    pub fn fields(&self) -> PlayerFields {
+        self.fields
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self
+                .rows
+                .iter()
+                .map(CandidatePlayer::retained_bytes)
+                .sum::<usize>()
+    }
+}
+
+impl PlayerProjectionJob {
+    pub fn read(self, cancel: &AtomicBool) -> Result<PlayerProjection, LiveError> {
+        self.read_cached(None, cancel)
+    }
+
+    /// Cached rows can be reused only as a whole batch for a matching ticket.
+    pub fn read_cached(
+        self,
+        cached: Option<PlayerProjection>,
+        cancel: &AtomicBool,
+    ) -> Result<PlayerProjection, LiveError> {
+        check_cancel(cancel)?;
+        #[cfg(windows)]
+        {
+            let cached = cached.filter(|cached| {
+                cached.ticket == self.ticket
+                    && cached.fields == self.fields
+                    && cached.sampled_at.elapsed() < Duration::from_secs(5)
+                    && cached
+                        .rows
+                        .iter()
+                        .map(CandidatePlayer::uid)
+                        .eq(self.targets.iter().map(|(anchor, _)| anchor.uid))
+            });
+            let sampled_at = Instant::now();
+            let rows = platform::project_players(&self, cached.is_some(), cancel)?;
+            Ok(cached.unwrap_or(PlayerProjection {
+                ticket: self.ticket,
+                fields: self.fields,
+                rows,
+                sampled_at,
+            }))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (self.ticket, self.fields, cached);
+            Err(LiveError::UnsupportedPlatform)
+        }
+    }
 }
 
 impl Observation {
@@ -439,6 +545,52 @@ impl Observation {
 
     pub fn candidate_game_date(&self) -> NaiveDate {
         self.ticket.date()
+    }
+
+    pub fn acquisition_timing(&self) -> AcquisitionTiming {
+        self.timing
+    }
+
+    pub fn prepare_players(
+        &self,
+        uids: &[u32],
+        fields: PlayerFields,
+    ) -> Option<PlayerProjectionJob> {
+        if uids.is_empty() || uids.len() > MAX_PLAYER_PROJECTIONS || self.ticket.expired() {
+            return None;
+        }
+        #[cfg(windows)]
+        let targets = {
+            let mut uids = uids.to_vec();
+            uids.sort_unstable();
+            uids.dedup();
+            uids.into_iter()
+                .map(|uid| {
+                    let index = self
+                        .locations
+                        .binary_search_by_key(&uid, |anchor| anchor.uid)
+                        .ok()?;
+                    Some((self.locations[index], self.roster.players()[index].clone()))
+                })
+                .collect::<Option<Vec<_>>>()?
+        };
+        Some(PlayerProjectionJob {
+            ticket: self.ticket.clone(),
+            fields: fields.for_mode(self.ticket.mode()),
+            #[cfg(windows)]
+            targets,
+        })
+    }
+
+    pub fn show_player_projection(&mut self, projection: Option<PlayerProjection>) -> bool {
+        if projection
+            .as_ref()
+            .is_some_and(|details| details.ticket != self.ticket || self.ticket.expired())
+        {
+            return false;
+        }
+        self.roster.projection = projection;
+        true
     }
 }
 

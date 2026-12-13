@@ -20,6 +20,9 @@ const MAX_STADIUM_RECORDS: usize = 32_768;
 const MAX_NATION_RECORDS: usize = 1_024;
 const MAX_COMP_RECORDS: usize = 8_192;
 const MAX_TEAM_RECORDS: usize = 131_072;
+// Live identity storage is independent of the historical export format.
+const MAX_PLAYER_IDENTITIES: usize = 160_000;
+const MAX_DUAL_IDENTITIES: usize = 16_384;
 
 /// Small scan-local cache of VirtualQueryEx results. Always validates exact
 /// range bounds and falls back to a fresh VirtualQueryEx on miss or read fault.
@@ -223,7 +226,8 @@ pub(super) fn scan(
     let started = Instant::now();
     let duration = Duration::from_millis(limits.max_duration_ms);
     let mut result = RosterObservation {
-        players: Vec::new(),
+        players: std::sync::Arc::default(),
+        projection: None,
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
         nations: Vec::new(),
@@ -249,6 +253,11 @@ pub(super) fn scan(
         read_faults: 0,
         stop: ScanStop::SelectedMappingsExhausted,
     };
+    result.diagnostics.standalone_staff.marker_unavailable = staff_marker.is_none();
+    result.diagnostics.stadium.marker_unavailable = stadium_marker.is_none();
+    result.diagnostics.nation.marker_unavailable = nation_marker.is_none();
+    result.diagnostics.competition.marker_unavailable = comp_marker.is_none();
+    result.diagnostics.team.marker_unavailable = team_marker.is_none();
     let mut records = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
     let mut staff_records = BTreeMap::new();
@@ -264,6 +273,22 @@ pub(super) fn scan(
     let mut region_cache = RegionCache::new();
     let mut buffer = vec![0; CHUNK];
     let mut cursor = 0x10000u64;
+    let mut discovered_per_kind = [0; 2];
+    let marker_min = base as u32;
+    let marker_end = marker_min.saturating_add(profile.game_date.image_size);
+    let known_markers: Vec<_> = [
+        Some(markers[0]),
+        Some(markers[1]),
+        staff_marker,
+        stadium_marker,
+        nation_marker,
+        comp_marker,
+        team_marker,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut pending = Vec::with_capacity(1024);
 
     'regions: while cursor < END {
         check_cancel(cancel)?;
@@ -326,8 +351,23 @@ pub(super) fn scan(
                 cursor += len as u64;
                 continue;
             }
-            for (index, bytes) in buffer[..len].as_chunks::<4>().0.iter().enumerate() {
-                let value = u32::from_le_bytes(*bytes);
+            // Gather possible objects from the local mapping buffer first. Only
+            // this bounded set triggers reads to validate identities and links.
+            pending.clear();
+            pending.extend(
+                buffer[..len]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, bytes)| {
+                        let value = u32::from_le_bytes(*bytes);
+                        ((marker_min..marker_end).contains(&value)
+                            && known_markers.contains(&value))
+                        .then_some((index, value))
+                    }),
+            );
+            for &(index, value) in &pending {
                 if staff_marker == Some(value) {
                     result.diagnostics.standalone_staff.encountered += 1;
                     if staff_records.len() >= MAX_STAFF_RECORDS {
@@ -519,10 +559,6 @@ pub(super) fn scan(
                     result.stop = ScanStop::TimeLimit;
                     break 'regions;
                 }
-                if result.matches >= limits.max_matches {
-                    result.stop = ScanStop::MatchLimit;
-                    break 'regions;
-                }
                 result.matches += 1;
                 let person = (cursor + index as u64 * 4) as u32;
                 let (kind, _, _) = types[i];
@@ -531,6 +567,11 @@ pub(super) fn scan(
                     CandidateKind::PlayerStaff => &mut result.diagnostics.player_staff,
                 };
                 fam.encountered += 1;
+                let max_identities = [MAX_PLAYER_IDENTITIES, MAX_DUAL_IDENTITIES][i];
+                if fam.encountered > max_identities * 4 {
+                    fam.limit_reached = true;
+                    continue;
+                }
                 let record = players::candidate_with_anchor(
                     &mut |address, bytes| {
                         if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
@@ -544,6 +585,7 @@ pub(super) fn scan(
                     kind,
                     profile,
                     mode,
+                    PlayerFields::IDENTITY,
                 );
                 check_cancel(cancel)?;
                 if started.elapsed() >= duration {
@@ -563,6 +605,15 @@ pub(super) fn scan(
                     }
                     continue;
                 };
+                let already_seen =
+                    records.contains_key(&record.uid()) || duplicates.contains(&record.uid());
+                if !already_seen {
+                    if discovered_per_kind[i] >= max_identities {
+                        fam.limit_reached = true;
+                        continue;
+                    }
+                    discovered_per_kind[i] += 1;
+                }
                 players::insert_player_with_dedup(
                     &mut records,
                     &mut duplicates,
@@ -571,12 +622,6 @@ pub(super) fn scan(
                     record,
                     anchor,
                 );
-                if records.len() >= limits.max_records {
-                    result.diagnostics.player.limit_reached = true;
-                    result.diagnostics.player_staff.limit_reached = true;
-                    result.stop = ScanStop::RecordLimit;
-                    break 'regions;
-                }
             }
             cursor += len as u64;
         }
@@ -585,7 +630,7 @@ pub(super) fn scan(
     check_cancel(cancel)?;
     require_running(process)?;
     let mut all_anchors = Vec::with_capacity(records.len());
-    result.players = Vec::with_capacity(records.len());
+    let mut identities = Vec::with_capacity(records.len());
     for (player, anchor) in records.into_values() {
         if staff_records.remove(&player.uid()).is_some() {
             result.diagnostics.standalone_staff.duplicates += 1;
@@ -597,10 +642,10 @@ pub(super) fn scan(
         if player.club().is_none() {
             result.diagnostics.unresolved_player_clubs += 1;
         }
-        result.players.push(player);
+        identities.push(player);
         all_anchors.push(anchor);
     }
-    let anchors = select_object_anchors(&all_anchors);
+    result.players = identities.into();
     result.standalone_staff = staff_records.into_values().collect();
     result.stadiums = stadium_records.into_values().collect();
     result.nations = nation_records.into_values().collect();
@@ -642,5 +687,58 @@ pub(super) fn scan(
         .iter()
         .filter(|team| result.clubs.club(team.club_uid()).is_none())
         .count();
-    Ok((result, anchors))
+    Ok((result, all_anchors))
+}
+
+pub(super) fn project(
+    process: &OwnedHandle,
+    job: &PlayerProjectionJob,
+    profile: &Profile,
+    cached: bool,
+    cancel: &AtomicBool,
+) -> Result<Vec<CandidatePlayer>, LiveError> {
+    let started = Instant::now();
+    let mut regions = RegionCache::new();
+    let mut read = |address: u32, bytes: &mut [u8]| {
+        !cancel.load(Ordering::Acquire)
+            && started.elapsed() < Duration::from_secs(2)
+            && !job.ticket.expired()
+            && regions.read(process, address as usize, bytes)
+    };
+    let mut rows = Vec::with_capacity(job.targets.len());
+    for (anchor, indexed) in &job.targets {
+        check_cancel(cancel)?;
+        if !verify_object_anchor(&mut read, anchor) {
+            check_cancel(cancel)?;
+            return Err(LiveError::MemoryUnavailable);
+        }
+        let candidate = players::candidate_with_anchor(
+            &mut read,
+            anchor.person,
+            anchor.marker,
+            indexed.kind(),
+            profile,
+            job.ticket.mode(),
+            if cached {
+                PlayerFields::IDENTITY
+            } else {
+                job.fields
+            },
+        );
+        check_cancel(cancel)?;
+        let (row, current) = candidate.ok_or(LiveError::MemoryUnavailable)?;
+        if current != *anchor || row.name() != indexed.name() || row.club() != indexed.club() {
+            return Err(LiveError::CareerChanged);
+        }
+        if !cached {
+            rows.push(row);
+        }
+    }
+    for (anchor, _) in &job.targets {
+        if !verify_object_anchor(&mut read, anchor) {
+            check_cancel(cancel)?;
+            return Err(LiveError::MemoryUnavailable);
+        }
+    }
+    Ok(rows)
 }

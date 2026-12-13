@@ -11,7 +11,10 @@ use managerhub_fm_live::{
     ClubRelation, ContractObservation, ObservationMode, ObservedClub, ObservedContract,
     RosterObservation,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub(super) struct ClubSeasonLeaders {
     pub(super) observed_players: usize,
@@ -21,6 +24,28 @@ pub(super) struct ClubSeasonLeaders {
     pub(super) top_scorers: Vec<(u32, String, u16, u16)>,
     pub(super) top_assisters: Vec<(u32, String, u16, u16)>,
     pub(super) top_rated: Vec<(u32, String, f64, u16)>,
+}
+
+fn retain_leader<'a, T>(
+    leaders: &mut Vec<(u32, &'a str, T, u16)>,
+    candidate: (u32, &'a str, T, u16),
+    order: impl Fn(&(u32, &'a str, T, u16), &(u32, &'a str, T, u16)) -> Ordering,
+) {
+    const COUNT: usize = 5;
+    let index = leaders.partition_point(|row| order(row, &candidate) != Ordering::Greater);
+    if index < COUNT {
+        if leaders.len() == COUNT {
+            leaders.pop();
+        }
+        leaders.insert(index, candidate);
+    }
+}
+
+fn own_leaders<T>(leaders: Vec<(u32, &str, T, u16)>) -> Vec<(u32, String, T, u16)> {
+    leaders
+        .into_iter()
+        .map(|(uid, name, value, apps)| (uid, name.to_owned(), value, apps))
+        .collect()
 }
 
 /// Aggregates current-season competitive statistics across players currently linked
@@ -36,6 +61,11 @@ pub(super) fn linked_players_season_leaders(
     let mut scorers = Vec::new();
     let mut assisters = Vec::new();
     let mut rated = Vec::new();
+    let count_order = |a: &(u32, &str, u16, u16), b: &(u32, &str, u16, u16)| {
+        b.2.cmp(&a.2)
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.1.cmp(b.1))
+    };
     for &uid in club.player_uids() {
         let Some(p) = roster.player(uid) else {
             unavailable_stats_players += 1;
@@ -55,40 +85,37 @@ pub(super) fn linked_players_season_leaders(
             zero_appearance_players += 1;
         }
         if comp.goals > 0 {
-            scorers.push((uid, p.name().to_owned(), comp.goals, apps));
+            retain_leader(&mut scorers, (uid, p.name(), comp.goals, apps), count_order);
         }
         if comp.assists > 0 {
-            assisters.push((uid, p.name().to_owned(), comp.assists, apps));
+            retain_leader(
+                &mut assisters,
+                (uid, p.name(), comp.assists, apps),
+                count_order,
+            );
         }
         if comp.rated_appearances >= 3
             && let Some(avg) = comp.average_rating()
         {
-            rated.push((uid, p.name().to_owned(), avg, comp.rated_appearances));
+            retain_leader(
+                &mut rated,
+                (uid, p.name(), avg, comp.rated_appearances),
+                |a, b| {
+                    b.2.total_cmp(&a.2)
+                        .then_with(|| b.3.cmp(&a.3))
+                        .then_with(|| a.1.cmp(b.1))
+                },
+            );
         }
     }
-    scorers.sort_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| a.3.cmp(&b.3))
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    assisters.sort_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| a.3.cmp(&b.3))
-            .then_with(|| a.1.cmp(&b.1))
-    });
-    rated.sort_by(|a, b| {
-        b.2.total_cmp(&a.2)
-            .then_with(|| b.3.cmp(&a.3))
-            .then_with(|| a.1.cmp(&b.1))
-    });
     ClubSeasonLeaders {
         observed_players: club.player_uids().len(),
         with_stats_container,
         zero_appearance_players,
         unavailable_stats_players,
-        top_scorers: scorers.into_iter().take(5).collect(),
-        top_assisters: assisters.into_iter().take(5).collect(),
-        top_rated: rated.into_iter().take(5).collect(),
+        top_scorers: own_leaders(scorers),
+        top_assisters: own_leaders(assisters),
+        top_rated: own_leaders(rated),
     }
 }
 

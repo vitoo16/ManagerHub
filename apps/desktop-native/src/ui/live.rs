@@ -2,7 +2,7 @@
 use super::*;
 use chrono::{Datelike, NaiveDate};
 use managerhub_fm_live::{
-    Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
+    Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation, FamilyCoverage, ObjectFamily,
     ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
     ObservationTicket, ObservedClub, ScanStop, SeasonStatLine,
 };
@@ -11,6 +11,7 @@ use managerhub_save_session::live_stats::StatKind;
 mod analysis;
 mod club_modules;
 mod graph;
+mod queries;
 mod staff;
 
 const LIVE_PAGE_SIZE: usize = 25;
@@ -139,6 +140,7 @@ pub(super) struct LiveControls {
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
     stale: Option<(ObservationTicket, ObservationCheck)>,
+    queries: queries::LiveQueries,
 }
 
 impl LiveControls {
@@ -177,6 +179,7 @@ impl LiveControls {
             watch_cancel: None,
             check_matched: false,
             stale: None,
+            queries: queries::LiveQueries::default(),
         }
     }
     pub(super) fn localize_search(
@@ -295,6 +298,7 @@ impl LiveControls {
     }
 
     pub(super) fn cancel_watch(&mut self) {
+        self.queries.clear();
         if let Some(cancel) = self.watch_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -760,7 +764,9 @@ impl AppView {
             LiveTab::Season,
             LiveTab::Contract,
         ];
-        let content = match self.live.tab {
+        let content = if self.live.queries.projection_pending() {
+            div().into_any_element()
+        } else { match self.live.tab {
             LiveTab::Overview => {
                 let mut overview = div()
                     .flex()
@@ -1113,7 +1119,7 @@ impl AppView {
                 .child(self.live_season_stats(StatKind::Player, cx))
                 .into_any_element(),
             LiveTab::Contract => self.live_player_contracts(player, cx).into_any_element(),
-        };
+        }};
         div()
             .flex_1()
             .min_w_0()
@@ -1188,8 +1194,12 @@ impl AppView {
 
     fn live_roster(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
         let roster = observation.roster();
-        let search = self.live.search.read(cx).value().to_string();
-        let page = roster.browse(&search, self.live.offset, LIVE_PAGE_SIZE);
+        let search = self.live.search.read(cx).value();
+        let page = if search.trim().is_empty() {
+            roster.browse("", self.live.offset, LIVE_PAGE_SIZE)
+        } else {
+            self.live.queries.player_page(roster, self.live.offset, LIVE_PAGE_SIZE)
+        };
         let mut list = div()
             .w(px(380.))
             .min_h_0()
@@ -1266,8 +1276,16 @@ impl AppView {
                                 })),
                         ),
                 );
-        } else {
+            if total == 0 && !search.trim().is_empty() {
+                list = list.child(self.t(
+                    "No matching player in the observed index.",
+                    "Không thấy cầu thủ phù hợp trong chỉ mục đã quan sát.",
+                ));
+            }
+        } else if search.len() > 512 {
             list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
+        } else {
+            list = list.child(self.t("Searching observed players…", "Đang tìm trong danh sách quan sát…"));
         }
         let detail = self
             .live
@@ -1339,7 +1357,9 @@ impl AppView {
                 )
                 .into_any_element()
         };
-        let content = match self.live.club_tab {
+        let content = if self.live.queries.projection_pending() {
+            div().into_any_element()
+        } else { match self.live.club_tab {
             ClubTab::Overview => div().flex().flex_col().gap_1()
                 .child(property("UID".into(), uid.to_string(), cx))
                 .child(property(self.t("Observed player links", "Liên kết cầu thủ quan sát được").into(), club.observed_links().to_string(), cx))
@@ -1428,7 +1448,7 @@ impl AppView {
                 self.t("Training facilities", "Cơ sở tập luyện"), self.t("Youth facilities", "Cơ sở đào tạo trẻ"),
                 self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
             ], cx),
-        };
+        }};
         div()
             .flex_1()
             .min_w_0()
@@ -1862,12 +1882,11 @@ impl AppView {
         }
         if let Some(observation) = observed.filter(|_| !expired) {
             let roster = observation.roster();
-            let players = roster
-                .players()
-                .iter()
-                .filter(|p| p.kind() == CandidateKind::Player)
-                .count();
-            let dual = roster.players().len() - players;
+            let diagnostics = roster.diagnostics();
+            let players = diagnostics.player.accepted;
+            let dual = diagnostics.player_staff.accepted;
+            let partial_players = [ObjectFamily::Player, ObjectFamily::PlayerStaff]
+                .into_iter().any(|family| roster.family_coverage(family) != FamilyCoverage::SelectedMappingsExhausted);
             let stop = match roster.stop() {
                 ScanStop::SelectedMappingsExhausted => {
                     self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")
@@ -1883,12 +1902,13 @@ impl AppView {
                 .child(if roster.mode() == ObservationMode::EditorPreview { self.t("Editor preview", "Xem trước Editor") } else { self.t("Public inspection", "Quan sát công khai") })
                 .child(format!(
                     "{players} Player · {dual} PlayerStaff · {} Staff · {} Team · {} Stadium · {} Nation · {} Comp",
-                    roster.staff_count(),
+                    diagnostics.standalone_staff.accepted + dual,
                     roster.teams().len(),
                     roster.stadiums().len(),
                     roster.nations().len(),
                     roster.competitions().len()
                 ))
+                .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ")))
                 .child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.)))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
                     "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
@@ -1932,6 +1952,9 @@ impl AppView {
                             }));
                         if self.live.object == object { button.primary() } else { button.ghost() }
                     })))
+                .when_some(self.live_projection_status(), |panel, status| {
+                    panel.child(div().text_sm().child(status))
+                })
                 .child(match self.live.object {
                     LiveObject::Player => self.live_roster(observation, cx).into_any_element(),
                     LiveObject::Staff => self.live_staff(observation, cx).into_any_element(),
