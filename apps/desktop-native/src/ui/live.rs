@@ -1,5 +1,6 @@
 //! Address-free read-only inspection of one bounded observation. Never an active career.
 use super::*;
+use chrono::{Datelike, NaiveDate};
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
     ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
@@ -14,6 +15,16 @@ mod staff;
 
 const LIVE_PAGE_SIZE: usize = 25;
 const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn contract_date_is_unset(date: NaiveDate) -> bool {
+    // FM2013 uses dates in 1900 as placeholders, including for youth contract expiry.
+    date.year() <= 1900
+}
+
+fn contract_date_text(date: Option<NaiveDate>, unavailable: &str) -> String {
+    date.filter(|date| !contract_date_is_unset(*date))
+        .map_or_else(|| unavailable.into(), |date| date.to_string())
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum LiveTab {
@@ -586,19 +597,13 @@ impl AppView {
                             .child(property(
                                 self.t("Start date (candidate)", "Ngày bắt đầu (tạm thời)")
                                     .into(),
-                                contract
-                                    .start_date()
-                                    .map(|date| date.to_string())
-                                    .unwrap_or_else(|| self.missing_live().into()),
+                                contract_date_text(contract.start_date(), self.missing_live()),
                                 cx,
                             ))
                             .child(property(
                                 self.t("Expiry date (candidate)", "Ngày hết hạn (tạm thời)")
                                     .into(),
-                                contract
-                                    .expiry_date()
-                                    .map(|date| date.to_string())
-                                    .unwrap_or_else(|| self.missing_live().into()),
+                                contract_date_text(contract.expiry_date(), self.missing_live()),
                                 cx,
                             )),
                     );

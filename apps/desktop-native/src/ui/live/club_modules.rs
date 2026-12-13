@@ -131,7 +131,11 @@ fn classify_club_contract(
         return (ContractClassification::AmbiguousOrLoan, None);
     }
     let c = matching[0];
-    match (c.start_date(), c.expiry_date()) {
+    let (start, expiry) = (c.start_date(), c.expiry_date());
+    if start.is_some_and(contract_date_is_unset) || expiry.is_some_and(contract_date_is_unset) {
+        return (ContractClassification::InvalidDates, None);
+    }
+    match (start, expiry) {
         (Some(start), Some(exp)) => {
             if exp < start {
                 (ContractClassification::InvalidDates, None)
@@ -903,8 +907,9 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_club_formation_change, club_best_xi, club_contract_summary, club_set_piece_summary,
-        club_youth_cohort, linked_players_season_leaders,
+        ContractClassification, apply_club_formation_change, classify_club_contract, club_best_xi,
+        club_contract_summary, club_set_piece_summary, club_youth_cohort, contract_date_text,
+        linked_players_season_leaders,
     };
     use chrono::NaiveDate;
     use managerhub_domain::squad::Formation;
@@ -1258,6 +1263,31 @@ mod tests {
             club_contract_summary(&roster, &zero_wage_club, as_of).expect("zero wage sum");
         assert_eq!(zero_wage_sum.provisional_weekly_wage_gbp, Some(0));
         assert_eq!(zero_wage_sum.observed_zero_wage, 1);
+    }
+
+    #[test]
+    fn unset_contract_dates_are_unavailable_and_excluded_from_payroll() {
+        let unset = NaiveDate::from_ymd_opt(1900, 1, 2);
+        let start = NaiveDate::from_ymd_opt(2012, 7, 1);
+        let expiry = NaiveDate::from_ymd_opt(2013, 1, 2);
+        let as_of = NaiveDate::from_ymd_opt(2012, 7, 17).unwrap();
+        assert_eq!(contract_date_text(unset, "Unavailable"), "Unavailable");
+        assert_eq!(contract_date_text(None, "Unavailable"), "Unavailable");
+        assert_eq!(contract_date_text(expiry, "Unavailable"), "2013-01-02");
+
+        let club_uid = 732;
+        for (start, expiry) in [(start, unset), (None, unset), (unset, expiry)] {
+            let contracts =
+                ContractObservation::Observed(vec![ObservedContract::synthetic_for_tests(
+                    Some((club_uid, "Watford")),
+                    start,
+                    expiry,
+                    Some(55),
+                )]);
+            let (classification, eligible) = classify_club_contract(&contracts, club_uid, as_of);
+            assert_eq!(classification, ContractClassification::InvalidDates);
+            assert!(eligible.is_none());
+        }
     }
 
     #[test]
