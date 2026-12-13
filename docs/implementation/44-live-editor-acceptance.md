@@ -21,6 +21,8 @@ Use `release-native` for the GPUI candidate and `release-legacy` for the retaine
 
 ## Minimum acceptance case inventory
 
+The [current release-gate matrix](55-current-release-gate-matrix.md#live-editor) reconciles candidate evidence and remaining blockers for each L gate alongside the independent desktop migration and module requirements. L5 remains **BLOCKED** pending safety evidence and separate explicit owner authorization.
+
 | Case | Action & expected result |
 | --- | --- |
 | ATT-01 | FM closed: Load Game returns no-process with recovery. |

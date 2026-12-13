@@ -55,3 +55,5 @@ The [Windows UAT matrix](54-windows-desktop-uat.md#module-acceptance) records ac
 - MH-22 and MH-27 gained four matched GBP/week wage samples and installed statistics layout and keyboard evidence at 100%, 125% and 150% Windows scale. Additional contract cases, undecoded statistics scopes and 200% Windows scale remain open. The installed resource traces include formation changes and simulator activity.
 
 The [installed retest](54-windows-desktop-uat.md#installed-candidate-interactive-retest--2026-12-12-to-2026-12-13-ict) records scope and remaining dimensions. The strict Editor field comparison covers the stated reference contract. Module acceptance states and write policy stay at their existing levels.
+
+The [consolidated per-module release matrix](55-current-release-gate-matrix.md#module-acceptance) ties each of the 27 rows to the installed candidate, existing source evidence, remaining functionality and required independent verification. This includes offline behavior, stored data migration and unresolved graph coverage.
