@@ -163,9 +163,9 @@ pub(super) struct ClubContractSummary {
     pub(super) missing_contracts: usize,
     pub(super) ambiguous_or_loan_contracts: usize,
     pub(super) with_positive_wage: usize,
-    pub(super) observed_zero_wage: usize,
+    pub(super) unverified_zero_wage: usize,
     pub(super) wage_unknown: usize,
-    /// `None` when no verified current contract has an observed wage (never displays `£0` for unknown).
+    /// `None` when no date-current matched record has an observed positive wage.
     pub(super) provisional_weekly_wage_gbp: Option<i64>,
     pub(super) expiring_12m: usize,
     pub(super) expiring_24m: usize,
@@ -174,9 +174,9 @@ pub(super) struct ClubContractSummary {
     pub(super) soonest_expiring: Vec<(u32, String, NaiveDate, Option<i32>)>,
 }
 
-/// Strictly aggregates only unambiguous, single-club verified-current contracts explicitly
-/// matching `club.club().uid()` (`start <= as_of <= expiry`). Uses exact calendar-month
-/// expiry horizons (`+12m`, `+24m`).
+/// Aggregates positive observations on single-club records with matching dates
+/// (`start <= as_of <= expiry`) and club UID. The dates do not certify contract
+/// type or wage responsibility. Expiry horizons use exact calendar months.
 pub(super) fn club_contract_summary(
     roster: &RosterObservation,
     club: &ObservedClub,
@@ -196,7 +196,7 @@ pub(super) fn club_contract_summary(
     let mut missing_contracts = 0usize;
     let mut ambiguous_or_loan_contracts = 0usize;
     let mut with_positive_wage = 0usize;
-    let mut observed_zero_wage = 0usize;
+    let mut unverified_zero_wage = 0usize;
     let mut wage_unknown = 0usize;
     let mut wage_sum = 0i64;
     let mut expiring_12m = 0usize;
@@ -226,7 +226,8 @@ pub(super) fn club_contract_summary(
                             wage_sum += i64::from(w);
                         }
                         Some(0) => {
-                            observed_zero_wage += 1;
+                            // Trial slots can contain zero even when FM shows no wage.
+                            unverified_zero_wage += 1;
                         }
                         _ => {
                             wage_unknown += 1;
@@ -256,8 +257,7 @@ pub(super) fn club_contract_summary(
         }
     }
     soonest.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1)));
-    let provisional_weekly_wage_gbp =
-        (with_positive_wage > 0 || observed_zero_wage > 0).then_some(wage_sum);
+    let provisional_weekly_wage_gbp = (with_positive_wage > 0).then_some(wage_sum);
     Some(ClubContractSummary {
         observed_players: club.player_uids().len(),
         current_contracts,
@@ -268,7 +268,7 @@ pub(super) fn club_contract_summary(
         missing_contracts,
         ambiguous_or_loan_contracts,
         with_positive_wage,
-        observed_zero_wage,
+        unverified_zero_wage,
         wage_unknown,
         provisional_weekly_wage_gbp,
         expiring_12m,
@@ -613,28 +613,25 @@ impl AppView {
             ));
         };
         let wage_text = match sum.provisional_weekly_wage_gbp {
-            Some(total) => format!(
-                "£{total} / wk ({} >0 · {} zero · {} unknown)",
-                sum.with_positive_wage, sum.observed_zero_wage, sum.wage_unknown
-            ),
+            Some(total) => format!("£{total} / wk"),
             None => self
                 .t(
-                    "Unavailable (no unambiguous current wage observed)",
-                    "Không khả dụng (chưa có lương hợp đồng hiện hành rõ ràng)",
+                    "Unavailable (no positive wage observed in eligible rows)",
+                    "Không khả dụng (chưa ghi nhận lương dương trong các bản ghi đủ điều kiện)",
                 )
                 .into(),
         };
         panel = panel
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Provisional native GBP/wk sum of unambiguous single-club current linked contracts only. Multi-club/loan contracts are excluded from wage sums; does NOT represent club wage liability, wage bill, balance, or budget.",
-                    "Tổng lương tuần GBP gốc tạm thời chỉ tính hợp đồng hiện hành đơn CLB khớp rõ ràng. Hợp đồng đa CLB/cho mượn bị loại khỏi tổng lương; KHÔNG đại diện nghĩa vụ trả lương, quỹ lương hay số dư CLB.",
+                    "The total covers positive wages from single-club records with dates that include the observed day. Contract type and wage responsibility remain unverified.",
+                    "Tổng chỉ gồm lương dương từ bản ghi khớp một CLB có khoảng ngày chứa ngày quan sát. Loại hợp đồng và trách nhiệm trả lương chưa được xác minh.",
                 ),
             ))
             .child(property(
                 self.t(
-                    "Provisional weekly wage sum (unambiguous current)",
-                    "Tổng lương tuần tạm thời (HĐ hiện hành rõ ràng)",
+                    "Provisional weekly wage sum (eligible linked records)",
+                    "Tổng lương tuần tạm thời (bản ghi liên kết đủ điều kiện)",
                 )
                 .into(),
                 wage_text,
@@ -642,8 +639,20 @@ impl AppView {
             ))
             .child(property(
                 self.t(
-                    "Current / Expired / Future / Unverified / Invalid / Missing / Ambiguous-Loan",
-                    "Hiện hành / Hết hạn / Tương lai / Chưa rõ hạn / Ngày lỗi / Thiếu / Mơ hồ-Mượn",
+                    "Date-current wages (positive / unverified zero / unavailable)",
+                    "Lương trong bản ghi còn hạn (dương / số 0 chưa xác minh / không khả dụng)",
+                )
+                .into(),
+                format!(
+                    "{} / {} / {}",
+                    sum.with_positive_wage, sum.unverified_zero_wage, sum.wage_unknown
+                ),
+                cx,
+            ))
+            .child(property(
+                self.t(
+                    "Current by date / Expired / Future / Unverified / Invalid / Missing / Ambiguous-Loan",
+                    "Còn hạn theo ngày / Hết hạn / Tương lai / Chưa rõ hạn / Ngày lỗi / Thiếu / Mơ hồ-Mượn",
                 )
                 .into(),
                 format!(
@@ -674,14 +683,14 @@ impl AppView {
         if !finance_focus && !sum.soonest_expiring.is_empty() {
             panel = panel
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                    "Soonest Expiring Unambiguous Current Contracts",
-                    "Hợp đồng hiện hành rõ ràng sắp hết hạn nhất",
+                    "Earliest expiry dates in matching current rows",
+                    "Ngày hết hạn gần nhất trong các bản ghi khớp còn hạn",
                 )))
                 .children(
                     sum.soonest_expiring
                         .into_iter()
                         .map(|(uid, name, exp, wage)| {
-                            let w = wage.map_or("—".into(), |v| format!("£{v}/wk (prov.)"));
+                            let w = self.live_contract_wage_text(wage);
                             div()
                                 .flex()
                                 .justify_between()
@@ -909,7 +918,7 @@ mod tests {
     use super::{
         ContractClassification, apply_club_formation_change, classify_club_contract, club_best_xi,
         club_contract_summary, club_set_piece_summary, club_youth_cohort, contract_date_text,
-        linked_players_season_leaders,
+        linked_players_season_leaders, season_stat_text,
     };
     use chrono::NaiveDate;
     use managerhub_domain::squad::Formation;
@@ -1243,7 +1252,7 @@ mod tests {
         assert_eq!(sum.missing_contracts, 1);
         assert_eq!(sum.ambiguous_or_loan_contracts, 2);
         assert_eq!(sum.with_positive_wage, 1);
-        assert_eq!(sum.observed_zero_wage, 1);
+        assert_eq!(sum.unverified_zero_wage, 1);
         assert_eq!(sum.wage_unknown, 1);
         assert_eq!(sum.provisional_weekly_wage_gbp, Some(10_000));
         assert_eq!(sum.expiring_12m, 1);
@@ -1257,12 +1266,31 @@ mod tests {
         assert_eq!(no_wage_sum.provisional_weekly_wage_gbp, None);
         assert_eq!(no_wage_sum.wage_unknown, 1);
 
-        // When ONLY an observed zero wage exists, provisional_weekly_wage_gbp IS Some(0)
+        // A date-current trial slot can report raw zero while FM shows no wage.
         let zero_wage_club = ObservedClub::synthetic_for_tests(club_uid, "Club A", vec![2]);
         let zero_wage_sum =
             club_contract_summary(&roster, &zero_wage_club, as_of).expect("zero wage sum");
-        assert_eq!(zero_wage_sum.provisional_weekly_wage_gbp, Some(0));
-        assert_eq!(zero_wage_sum.observed_zero_wage, 1);
+        assert_eq!(zero_wage_sum.provisional_weekly_wage_gbp, None);
+        assert_eq!(zero_wage_sum.unverified_zero_wage, 1);
+        assert_eq!(zero_wage_sum.wage_unknown, 0);
+    }
+
+    #[test]
+    fn empty_stat_line_preserves_zero_appearances_without_inventing_match_metrics() {
+        assert_eq!(season_stat_text(SeasonStatLine::default()), "Apps 0");
+        let substitute = SeasonStatLine {
+            subs: 1,
+            minutes: 10,
+            ..SeasonStatLine::default()
+        };
+        assert!(
+            season_stat_text(substitute).starts_with("Apps 0 (1) · G 0 · A 0 · Min 10 · Avg —")
+        );
+        let bench_booking = SeasonStatLine {
+            yellow_cards: 1,
+            ..SeasonStatLine::default()
+        };
+        assert!(season_stat_text(bench_booking).contains("YC 1"));
     }
 
     #[test]

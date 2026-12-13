@@ -4,7 +4,7 @@ use chrono::{Datelike, NaiveDate};
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
     ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
-    ObservationTicket, ObservedClub, ScanStop,
+    ObservationTicket, ObservedClub, ScanStop, SeasonStatLine,
 };
 use managerhub_save_session::live_stats::StatKind;
 
@@ -24,6 +24,35 @@ fn contract_date_is_unset(date: NaiveDate) -> bool {
 fn contract_date_text(date: Option<NaiveDate>, unavailable: &str) -> String {
     date.filter(|date| !contract_date_is_unset(*date))
         .map_or_else(|| unavailable.into(), |date| date.to_string())
+}
+
+fn season_stat_text(line: SeasonStatLine) -> String {
+    if line == SeasonStatLine::default() {
+        return "Apps 0".into();
+    }
+    let avg = line
+        .average_rating()
+        .map(|rating| format!("{rating:.2}"))
+        .unwrap_or_else(|| "—".into());
+    let apps = if line.subs > 0 {
+        format!("{} ({})", line.starts, line.subs)
+    } else {
+        format!("{}", line.starts)
+    };
+    let goalkeeper = if line.clean_sheets > 0 || line.goals_conceded > 0 {
+        format!(" · CS {} · Conc {}", line.clean_sheets, line.goals_conceded)
+    } else {
+        String::new()
+    };
+    format!(
+        "Apps {apps} · G {} · A {} · Min {} · Avg {avg} · YC {} · RC {} · PoM {}{goalkeeper}",
+        line.goals,
+        line.assists,
+        line.minutes,
+        line.yellow_cards,
+        line.red_cards,
+        line.player_of_match,
+    )
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -584,14 +613,11 @@ impl AppView {
                             ))
                             .child(property(
                                 self.t(
-                                    "Weekly wage (native GBP, provisional)",
-                                    "Lương tuần (GBP gốc, tạm thời)",
+                                    "Weekly wage field (native GBP, provisional)",
+                                    "Trường lương tuần (GBP gốc, tạm thời)",
                                 )
                                 .into(),
-                                contract
-                                    .weekly_wage_gbp()
-                                    .map(|w| format!("£{w} / wk"))
-                                    .unwrap_or_else(|| self.missing_live().into()),
+                                self.live_contract_wage_text(contract.weekly_wage_gbp()),
                                 cx,
                             ))
                             .child(property(
@@ -611,6 +637,19 @@ impl AppView {
             }
         }
         panel
+    }
+
+    fn live_contract_wage_text(&self, wage: Option<i32>) -> String {
+        match wage {
+            Some(wage) if wage > 0 => format!("£{wage} / wk"),
+            Some(0) => self
+                .t(
+                    "0 recorded · wage applicability unverified",
+                    "Ghi nhận 0 · chưa rõ trường lương có áp dụng",
+                )
+                .into(),
+            _ => self.missing_live().into(),
+        }
     }
 
     fn live_player_season_stats(&self, player: &CandidatePlayer, cx: &App) -> Div {
@@ -646,7 +685,10 @@ impl AppView {
                 self.t("International (Season)", "ĐTQG (Mùa này)"),
                 stats.international,
             ),
-            (self.t("Friendlies", "Giao hữu"), stats.friendlies),
+            (
+                self.t("Non-competitive aggregate", "Tổng trận không chính thức"),
+                stats.friendlies,
+            ),
         ];
         let mut any = false;
         for (label, line) in scopes {
@@ -654,33 +696,7 @@ impl AppView {
                 continue;
             };
             any = true;
-            let avg = s
-                .average_rating()
-                .map(|r| format!("{r:.2}"))
-                .unwrap_or_else(|| "—".into());
-            let apps = if s.subs > 0 {
-                format!("{} ({})", s.starts, s.subs)
-            } else {
-                format!("{}", s.starts)
-            };
-            let gk_part = if s.clean_sheets > 0 || s.goals_conceded > 0 {
-                format!(" · CS {} · Conc {}", s.clean_sheets, s.goals_conceded)
-            } else {
-                String::new()
-            };
-            panel = panel.child(property(
-                label.into(),
-                format!(
-                    "Apps {apps} · G {} · A {} · Min {} · Avg {avg} · YC {} · RC {} · PoM {}{gk_part}",
-                    s.goals,
-                    s.assists,
-                    s.minutes,
-                    s.yellow_cards,
-                    s.red_cards,
-                    s.player_of_match,
-                ),
-                cx,
-            ));
+            panel = panel.child(property(label.into(), season_stat_text(s), cx));
         }
         if !any {
             panel = panel.child(
