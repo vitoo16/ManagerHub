@@ -57,3 +57,11 @@ The [Windows UAT matrix](54-windows-desktop-uat.md#module-acceptance) records ac
 The [installed retest](54-windows-desktop-uat.md#installed-candidate-interactive-retest--2026-12-12-to-2026-12-13-ict) records scope and remaining dimensions. The strict Editor field comparison covers the stated reference contract. Module acceptance states and write policy stay at their existing levels.
 
 The [consolidated per-module release matrix](55-current-release-gate-matrix.md#module-acceptance) ties each of the 27 rows to the installed candidate, existing source evidence, remaining functionality and required independent verification. This includes offline behavior, stored data migration and unresolved graph coverage.
+
+## Windows laptop acceptance follow-up — 2026-12-13 ICT
+
+- MH-01, MH-05 and MH-25 gained laptop evidence for clearing a sampled old roster, selected profile, pinned comparison and edited simulator across reload and reacquisition. The adjacent-heartbeat limit remains open.
+- MH-13 and MH-22 gained an independent two-contract loan reference, dates for both slots, a real unset-date case, and a bounded recomputation of the Watford eligible wage total. Eligible zero/unknown pay and other contract boundaries remain open.
+- MH-18 gained a same-day Capital One Cup row, a matched FM Non Competitive sample and separately observed reserve rows. The match composition and penalty split remain open. MH-27's laptop display check found 175% as the highest direct preset. The 200% matrix remains open.
+
+[Windows laptop evidence and candidate receipt](54-windows-desktop-uat.md#laptop-acceptance-follow-up--2026-12-13-ict)

@@ -67,3 +67,7 @@ remaining field comparisons.
 L5 native Passing, Apply Changes, FM Save Game persistence and separate
 Undo certification remain **BLOCKED**. PERF-01/02 and RELEASE-01 remain
 open. [Windows P0 evidence](../research/fmrte/26-fm2013-live-career-marker.md#windows-p0-follow-up-on-2026-12-09).
+
+## Laptop acceptance evidence — 2026-12-13 ICT
+
+The laptop repeated same-career and cross-career invalidation on `a2ee485`. The tested A reload cleared the selected profile, comparison baseline and development scenario. The rapid pair and a game-owned load generation remain open. The laptop also provided an independently confirmed dual-club loan, a youth expiry sentinel, a domestic cup comparison and a distinct reserve comparison. Windows exposed direct scaling through 175%. L5 remains blocked, Auto Match CA remains disabled, and GPUI release remains **NO-GO**. [Laptop evidence and candidate scope](54-windows-desktop-uat.md#laptop-acceptance-follow-up--2026-12-13-ict)
