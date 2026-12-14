@@ -460,7 +460,7 @@ impl std::fmt::Debug for Observation {
 
 pub const MAX_PLAYER_PROJECTIONS: usize = 256;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerBatchCoverage {
     pub requested: usize,
     pub processed: usize,

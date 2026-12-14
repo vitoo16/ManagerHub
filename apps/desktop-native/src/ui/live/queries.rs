@@ -28,7 +28,18 @@ fn trace_search() -> bool {
 struct ProjectionRequest {
     uids: Vec<u32>,
     fields: PlayerFields,
-    club_summary: Option<(u32, club_modules::ClubAnalysis)>,
+    analysis: Option<AnalysisRequest>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnalysisRequest {
+    Club(u32, club_modules::ClubAnalysis),
+    Recruitment(recruitment::RecruitmentRequest),
+}
+
+enum AnalysisResult {
+    Club(club_modules::ClubAnalyticalResult),
+    Recruitment(recruitment::RecruitmentResult),
 }
 
 #[derive(Default)]
@@ -38,6 +49,8 @@ pub(super) struct LiveQueries {
     search_result: Option<PlayerSearchResult>,
     request: Option<ProjectionRequest>,
     pub(super) club_summary: Option<club_modules::ClubAnalyticalResult>,
+    pub(super) recruitment_result: Option<recruitment::RecruitmentResult>,
+    pub(super) recruitment_progress: Option<Arc<recruitment::RecruitmentProgress>>,
     projection: ProjectionState,
     cache: DetailCache<PlayerProjection>,
     worker: Arc<Mutex<()>>,
@@ -157,9 +170,15 @@ impl LiveQueries {
         if self.projection_loading() {
             self.projection.clear();
             self.projection = ProjectionState::Cancelled;
+            self.recruitment_progress = None;
         }
     }
 
+    pub(super) fn rerun_analysis(&mut self) {
+        if !self.projection_loading() {
+            self.request = None;
+        }
+    }
     pub(super) fn failed_coverage(&self) -> Option<PlayerBatchCoverage> {
         match self.projection {
             ProjectionState::ReadFailed(_, coverage) => coverage,
@@ -192,6 +211,8 @@ impl LiveQueries {
         self.search_result = None;
         self.request = None;
         self.club_summary = None;
+        self.recruitment_result = None;
+        self.recruitment_progress = None;
         self.cache.clear();
     }
 
@@ -259,7 +280,14 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
             return Some(ProjectionRequest {
                 uids,
                 fields: PlayerFields::IDENTITY,
-                club_summary: Some((club_uid, kind)),
+                analysis: Some(AnalysisRequest::Club(club_uid, kind)),
+            });
+        }
+        LiveObject::Recruitment if editor => {
+            return Some(ProjectionRequest {
+                uids,
+                fields: PlayerFields::IDENTITY,
+                analysis: Some(AnalysisRequest::Recruitment(controls.recruitment.request?)),
             });
         }
         _ => return None,
@@ -269,7 +297,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
     Some(ProjectionRequest {
         uids,
         fields,
-        club_summary: None,
+        analysis: None,
     })
 }
 
@@ -362,13 +390,15 @@ impl AppView {
         }
         queries.projection.clear();
         queries.club_summary = None;
+        queries.recruitment_result = None;
+        queries.recruitment_progress = None;
         observation.show_player_projection(None);
         let Some(request) = target else {
             queries.request = None;
             return;
         };
         queries.request = Some(request.clone());
-        if let Some((club_uid, kind)) = request.club_summary {
+        if let Some(analysis) = request.analysis {
             // Clone the address-free compact roster (its player identities share an Arc)
             // and bounded native locator metadata once. The detailed projection is cleared.
             let snapshot = observation.as_ref().clone();
@@ -376,17 +406,44 @@ impl AppView {
             let cancelled = Arc::new(AtomicBool::new(false));
             queries.projection = ProjectionState::Loading(cancelled.clone());
             let ticket = observation.ticket().clone();
+            let progress = Arc::new(recruitment::RecruitmentProgress::default());
+            if matches!(analysis, AnalysisRequest::Recruitment(_)) {
+                queries.recruitment_progress = Some(progress.clone());
+                let watch = cancelled.clone();
+                cx.spawn(async move |view, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_millis(200)).await;
+                        if watch.load(Ordering::Acquire) {
+                            break;
+                        }
+                        let active = view.update(cx, |this, cx| {
+                            let active = matches!(&this.live.queries.projection, ProjectionState::Loading(token) if Arc::ptr_eq(token, &watch));
+                            if active { cx.notify(); }
+                            active
+                        }).unwrap_or(false);
+                        if !active { break; }
+                    }
+                }).detach();
+            }
             cx.spawn(async move |view, cx| {
                 let worker_cancel = cancelled.clone();
                 let result = cx.background_spawn(async move {
                     let _worker = worker.lock().map_err(|_| PlayerBatchFailure {
                         error: LiveError::OsFailure,
                         coverage: PlayerBatchCoverage {
-                            requested: snapshot.roster().clubs().club(club_uid).map_or(0, |club| club.player_uids().len()),
+                            requested: match analysis {
+                                AnalysisRequest::Club(uid, _) => snapshot.roster().clubs().club(uid).map_or(0, |club| club.player_uids().len()),
+                                AnalysisRequest::Recruitment(_) => progress.requested.load(Ordering::Relaxed),
+                            },
                             processed: 0, rejected: 0,
                         },
                     })?;
-                    club_modules::read_club_summary(&snapshot, club_uid, kind, &worker_cancel)
+                    match analysis {
+                        AnalysisRequest::Club(uid, kind) => club_modules::read_club_summary(&snapshot, uid, kind, &worker_cancel)
+                            .map(AnalysisResult::Club),
+                        AnalysisRequest::Recruitment(spec) => recruitment::read_recruitment(&snapshot, spec, &progress, &worker_cancel)
+                            .map(AnalysisResult::Recruitment),
+                    }
                 }).await;
                 let _ = view.update(cx, |this, cx| {
                     if cancelled.load(Ordering::Acquire)
@@ -396,11 +453,17 @@ impl AppView {
                     {
                         return;
                     }
+                    this.live.queries.recruitment_progress = None;
                     match result {
-                        Ok(summary) => {
+                        Ok(AnalysisResult::Club(summary)) => {
                             let (available, expected) = summary.coverage();
                             this.live.queries.projection = ProjectionState::done(available, expected);
                             this.live.queries.club_summary = Some(summary);
+                        }
+                        Ok(AnalysisResult::Recruitment(result)) => {
+                            let (available, expected) = result.availability();
+                            this.live.queries.projection = ProjectionState::done(available, expected);
+                            this.live.queries.recruitment_result = Some(result);
                         }
                         Err(PlayerBatchFailure { error: error @ (LiveError::ChangingDate | LiveError::CareerChanged
                             | LiveError::ProcessChanged | LiveError::NoStableCareer), .. }) => {
@@ -529,7 +592,7 @@ mod tests {
         ProjectionRequest {
             uids: vec![uid],
             fields: PlayerFields::RATINGS,
-            club_summary: None,
+            analysis: None,
         }
     }
 

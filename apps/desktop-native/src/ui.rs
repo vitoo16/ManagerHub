@@ -1164,7 +1164,7 @@ impl AppView {
         }
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let can_open = !self.busy && !self.pending();
         let selection = self.selection.as_ref();
         let live_mode = match self.live_admission.as_ref() {
@@ -1216,6 +1216,8 @@ impl AppView {
             .justify_between()
             .gap_3()
             .p_3()
+            .flex_none()
+            .when(compact, |bar| bar.flex_col().items_start().gap_1().p_2())
             .border_b_1()
             .border_color(cx.theme().border)
             .child(
@@ -1223,6 +1225,7 @@ impl AppView {
                     .flex()
                     .min_w_0()
                     .flex_1()
+                    .when(compact, |title| title.w_full().flex_none())
                     .items_center()
                     .gap_2()
                     .child(
@@ -1244,6 +1247,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(compact, |actions| actions.flex_wrap().gap_1())
                     .child(
                         Button::new("open")
                             .label(self.t("Open offline save…", "Mở save ngoại tuyến…"))
@@ -1378,10 +1382,14 @@ impl AppView {
                     }),
             )
     }
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("offline-navigation")
             .w_48()
+            .when(compact, |panel| panel.w(px(152.)).p_2())
             .flex_none()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap_1()
@@ -1671,10 +1679,11 @@ impl AppView {
                     ),
             )
     }
-    fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn inspector(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let mut panel = div()
             .w_96()
+            .when(compact, |panel| panel.w(px(310.)).min_w_0())
             .flex_none()
             .min_h_0()
             .flex()
@@ -2076,6 +2085,7 @@ impl AppView {
 
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = compact_workbench(window.viewport_size());
         self.live.localize_search(self.language, window, cx);
         self.sync_live_queries(cx);
         div()
@@ -2085,7 +2095,7 @@ impl Render for AppView {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.toolbar(cx))
+            .child(self.toolbar(compact, cx))
             .when(self.appearance.open, |root| {
                 root.child(self.appearance_panel(cx))
             })
@@ -2096,13 +2106,13 @@ impl Render for AppView {
             } else if let Some(view) = &self.inspection_library.view {
                 self.inspections_panel(view, cx).into_any_element()
             } else if self.selection.is_none() {
-                self.live_panel(cx).into_any_element()
+                self.live_panel(compact, cx).into_any_element()
             } else {
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.sidebar(cx))
+                    .child(self.sidebar(compact, cx))
                     .child(if let Some(view) = &self.matchday {
                         self.matchday_panel(view, cx).into_any_element()
                     } else if let Some(view) = &self.planning {
@@ -2124,13 +2134,19 @@ impl Render for AppView {
                             .min_w_0()
                             .min_h_0()
                             .child(self.roster(cx))
-                            .child(self.inspector(cx))
+                            .when(!compact || self.inspection.is_some(), |panel| {
+                                panel.child(self.inspector(compact, cx))
+                            })
                             .into_any_element()
                     })
                     .into_any_element()
             })
             .child(self.status(cx))
     }
+}
+
+fn compact_workbench(viewport: Size<Pixels>) -> bool {
+    viewport.width < px(1050.) || viewport.height < px(620.)
 }
 
 const DARK_TIERS: [u32; 7] = [
@@ -2188,7 +2204,7 @@ pub(crate) fn run() {
         }).detach();
         if let Err(error) = gpui_kit::open_window(WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(860.)), cx))),
-            window_min_size: Some(size(px(1100.), px(640.))),
+            window_min_size: Some(size(px(700.), px(480.))),
             titlebar: Some(TitlebarOptions { title: Some("ManagerHub".into()), ..Default::default() }),
             ..Default::default()
         }, cx, |window, cx| {
@@ -2204,4 +2220,18 @@ pub(crate) fn run() {
             view
         }) { eprintln!("ManagerHub could not open its native window: {error}"); cx.quit(); }
     });
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::{compact_workbench, px, size};
+
+    #[test]
+    fn workbench_selects_one_pane_on_narrow_or_short_displays() {
+        for (width, height) in [(700., 480.), (960., 540.), (1097., 610.), (1049., 850.)] {
+            assert!(compact_workbench(size(px(width), px(height))));
+        }
+        assert!(!compact_workbench(size(px(1440.), px(860.))));
+        assert!(!compact_workbench(size(px(1050.), px(620.))));
+    }
 }

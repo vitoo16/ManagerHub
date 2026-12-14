@@ -264,10 +264,15 @@ impl AppView {
             )
     }
 
-    pub(super) fn live_staff(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn live_staff(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let roster = observation.roster();
         let search = self.live.staff_search.read(cx).value().to_string();
-        let mut list = div().w(px(380.)).min_h_0().flex().flex_col().gap_2()
+        let mut list = div().min_h_0().flex().flex_col().gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed staff", "Nhân sự quan sát được")))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                 "Standalone ACTUAL_NON_PLAYER and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
@@ -361,12 +366,6 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 }

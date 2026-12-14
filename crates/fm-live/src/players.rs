@@ -1483,6 +1483,11 @@ impl RosterObservation {
             }
         }
         let matches = players.len();
+        let clubs = ClubIndex::build(&players);
+        diagnostics.clubs_indexed = clubs.rows().len();
+        diagnostics.clubs_conflicted = clubs.conflicted_club_uids();
+        diagnostics.player_links_unknown = clubs.unknown_player_links();
+        diagnostics.player_links_conflicted = clubs.conflicted_player_links();
         Self {
             players: players.into(),
             projection: None,
@@ -1491,7 +1496,7 @@ impl RosterObservation {
             nations: Vec::new(),
             competitions: Vec::new(),
             teams: Vec::new(),
-            clubs: ClubIndex::default(),
+            clubs,
             diagnostics,
             mode,
             attributes: defs.attributes,

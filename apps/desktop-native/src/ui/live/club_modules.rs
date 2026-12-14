@@ -645,7 +645,7 @@ impl<'a> ClubSquadInput<'a> {
 /// Exact FM2013 position code aliases matching `squad-formations.json` slot codes.
 /// Adjacent positions (`WBL`/`WBR`/`SW`/`ML`/`MR`) are NOT silently assumed equivalent to
 /// `LB`/`RB`/`CB`/`LW`/`RW` because FM2013 stores distinct familiarity ratings for them.
-fn native_pos_to_exact_squad_slot(native_code: &str) -> Option<&'static str> {
+pub(super) fn native_pos_to_exact_squad_slot(native_code: &str) -> Option<&'static str> {
     match native_code {
         "GK" => Some("GK"),
         "DL" => Some("LB"),

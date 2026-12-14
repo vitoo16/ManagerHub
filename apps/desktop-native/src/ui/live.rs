@@ -12,6 +12,7 @@ mod analysis;
 mod club_modules;
 mod graph;
 mod queries;
+mod recruitment;
 mod staff;
 
 const LIVE_PAGE_SIZE: usize = 25;
@@ -79,6 +80,7 @@ enum LiveObject {
     Stadium,
     Nation,
     Competition,
+    Recruitment,
     Dashboard,
 }
 
@@ -128,6 +130,7 @@ pub(super) struct LiveControls {
     team_selected: Option<u32>,
     pub(super) stats: super::live_stats::StatsControls,
     object: LiveObject,
+    compact_detail: bool,
     club_offset: usize,
     club_selected: Option<u32>,
     club_tab: ClubTab,
@@ -141,6 +144,7 @@ pub(super) struct LiveControls {
     check_matched: bool,
     stale: Option<(ObservationTicket, ObservationCheck)>,
     queries: queries::LiveQueries,
+    recruitment: recruitment::RecruitmentControls,
 }
 
 impl LiveControls {
@@ -167,6 +171,7 @@ impl LiveControls {
             team_selected: None,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
+            compact_detail: false,
             club_offset: 0,
             club_selected: None,
             club_tab: ClubTab::Overview,
@@ -180,6 +185,7 @@ impl LiveControls {
             check_matched: false,
             stale: None,
             queries: queries::LiveQueries::default(),
+            recruitment: recruitment::RecruitmentControls::default(),
         }
     }
     pub(super) fn localize_search(
@@ -255,6 +261,7 @@ impl LiveControls {
     }
 
     fn open_nation(&mut self, uid: u32) {
+        self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Nation;
         self.nation_selected = Some(uid);
@@ -270,9 +277,11 @@ impl LiveControls {
         self.reset_comp();
         self.reset_team();
         self.object = LiveObject::Player;
+        self.compact_detail = false;
     }
 
     fn open_club(&mut self, uid: u32) {
+        self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Club;
         self.club_selected = Some(uid);
@@ -281,6 +290,7 @@ impl LiveControls {
     }
 
     fn open_staff(&mut self, uid: u32) {
+        self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Staff;
         self.staff_selected = Some(uid);
@@ -288,6 +298,7 @@ impl LiveControls {
     }
 
     fn open_player(&mut self, uid: u32) {
+        self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Player;
         if self.selected != Some(uid) {
@@ -305,6 +316,7 @@ impl LiveControls {
     }
 
     pub(super) fn invalidate(&mut self) {
+        self.recruitment = Default::default();
         self.cancel_watch();
         self.reset();
         self.check_matched = false;
@@ -1191,7 +1203,12 @@ impl AppView {
             )
     }
 
-    fn live_roster(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
+    fn live_roster(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let roster = observation.roster();
         let search = self.live.search.read(cx).value();
         let page = if search.trim().is_empty() {
@@ -1202,7 +1219,6 @@ impl AppView {
                 .player_page(roster, self.live.offset, LIVE_PAGE_SIZE)
         };
         let mut list = div()
-            .w(px(380.))
             .min_h_0()
             .flex()
             .flex_col()
@@ -1311,13 +1327,7 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 
     fn live_club_tab_label(&self, tab: ClubTab) -> &'static str {
@@ -1518,11 +1528,15 @@ impl AppView {
             )
     }
 
-    fn live_clubs(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
+    fn live_clubs(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let index = observation.roster().clubs();
         let search = self.live.club_search.read(cx).value().to_string();
         let mut list = div()
-            .w(px(380.))
             .min_h_0()
             .flex()
             .flex_col()
@@ -1629,20 +1643,18 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 
-    fn live_stadiums(&self, observation: &Observation, cx: &mut Context<Self>) -> impl IntoElement {
+    fn live_stadiums(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let roster = observation.roster();
         let search = self.live.stadium_search.read(cx).value().to_string();
         let mut list = div()
-            .w(px(380.))
             .min_h_0()
             .flex()
             .flex_col()
@@ -1689,6 +1701,7 @@ impl AppView {
                                 .label(format!("{} · {uid}", stadium.name()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.live.stadium_selected = Some(uid);
+                                    this.live.compact_detail = true;
                                     cx.notify();
                                 }));
                             if self.live.stadium_selected == Some(uid) {
@@ -1785,16 +1798,40 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 
-    pub(super) fn live_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn live_split(
+        &self,
+        list: Div,
+        detail: AnyElement,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let container = div().flex_1().min_h_0().min_w_0().flex().gap_3();
+        if !compact {
+            return container.child(list.w(px(380.)).flex_none()).child(detail);
+        }
+        if self.live.compact_detail {
+            container
+                .flex_col()
+                .child(
+                    Button::new("live-compact-back")
+                        .small()
+                        .ghost()
+                        .label(self.t("Back to list", "Về danh sách"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.compact_detail = false;
+                            cx.notify();
+                        })),
+                )
+                .child(detail)
+        } else {
+            container.child(list.flex_1().min_w_0())
+        }
+    }
+
+    pub(super) fn live_panel(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let observed = match &self.live_admission {
             Some(Admission::Observed(observation)) => Some(observation.as_ref()),
             _ => None,
@@ -1834,6 +1871,7 @@ impl AppView {
             _ => &[],
         };
         let mut panel = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3().p_4()
+            .when(compact, |panel| panel.gap_2().p_2())
             .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("FM2013 · Live Editor"))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(status))
             .child(div().flex().flex_wrap().gap_2()
@@ -1855,9 +1893,9 @@ impl AppView {
                         .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
                             this.start(Request::ForgetLive, cx);
                         })))))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+            .when(!compact || observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                 "Editor preview explicitly includes provisional exact ratings, biography and contract dates; neither option edits FM or opens a save file.",
-                "Xem trước Editor cho phép xem chỉ số chính xác, tiểu sử và ngày hợp đồng tạm thời; cả hai lựa chọn đều không sửa FM hoặc mở tệp save.")))
+                "Xem trước Editor cho phép xem chỉ số chính xác, tiểu sử và ngày hợp đồng tạm thời; cả hai lựa chọn đều không sửa FM hoặc mở tệp save."))))
             .child(div().flex().flex_wrap().gap_2().children(candidates.iter().copied().map(|candidate| {
                 let mode = if candidate.mode() == ObservationMode::EditorPreview {
                     self.t("Editor preview", "Xem trước Editor")
@@ -1916,13 +1954,13 @@ impl AppView {
                 ))
                 .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ")))
                 .child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.)))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                .when(!compact || self.live.object == LiveObject::Dashboard, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
                     "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
                     roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()
-                )))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                ))))
+                .when(!compact || self.live.object == LiveObject::Dashboard, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                     "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
-                    "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save.")))
+                    "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save."))))
                 .child(div().flex().flex_wrap().gap_2()
                     .children([
                         LiveObject::Player,
@@ -1932,6 +1970,7 @@ impl AppView {
                         LiveObject::Stadium,
                         LiveObject::Nation,
                         LiveObject::Competition,
+                        LiveObject::Recruitment,
                         LiveObject::Dashboard,
                     ].into_iter().enumerate().map(|(i, object)| {
                         let label = match object {
@@ -1942,6 +1981,7 @@ impl AppView {
                             LiveObject::Stadium => self.t("Stadiums", "Sân vận động"),
                             LiveObject::Nation => self.t("Nations", "Quốc gia"),
                             LiveObject::Competition => self.t("Competitions", "Giải đấu"),
+                            LiveObject::Recruitment => self.t("Recruitment", "Tuyển trạch"),
                             LiveObject::Dashboard => self.t("Dashboard", "Tổng quan"),
                         };
                         let button = Button::new(("live-object", i)).small().label(label)
@@ -1949,6 +1989,8 @@ impl AppView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.live.stats.cancel();
                                 this.live.object = object;
+                                this.live.compact_detail = false;
+                                this.live.recruitment.request = None;
                                 if (object == LiveObject::Player && this.live.tab == LiveTab::Season)
                                     || (object == LiveObject::Club && this.live.club_tab == ClubTab::Season)
                                     || (object == LiveObject::Staff && this.live.staff_tab == StaffTab::Season) {
@@ -1987,13 +2029,14 @@ impl AppView {
                     )
                 })
                 .child(match self.live.object {
-                    LiveObject::Player => self.live_roster(observation, cx).into_any_element(),
-                    LiveObject::Staff => self.live_staff(observation, cx).into_any_element(),
-                    LiveObject::Club => self.live_clubs(observation, cx).into_any_element(),
-                    LiveObject::Team => self.live_teams(observation, cx).into_any_element(),
-                    LiveObject::Stadium => self.live_stadiums(observation, cx).into_any_element(),
-                    LiveObject::Nation => self.live_nations(observation, cx).into_any_element(),
-                    LiveObject::Competition => self.live_competitions(observation, cx).into_any_element(),
+                    LiveObject::Player => self.live_roster(observation, compact, cx).into_any_element(),
+                    LiveObject::Staff => self.live_staff(observation, compact, cx).into_any_element(),
+                    LiveObject::Club => self.live_clubs(observation, compact, cx).into_any_element(),
+                    LiveObject::Team => self.live_teams(observation, compact, cx).into_any_element(),
+                    LiveObject::Stadium => self.live_stadiums(observation, compact, cx).into_any_element(),
+                    LiveObject::Nation => self.live_nations(observation, compact, cx).into_any_element(),
+                    LiveObject::Competition => self.live_competitions(observation, compact, cx).into_any_element(),
+                    LiveObject::Recruitment => self.live_recruitment(observation, cx).into_any_element(),
                     LiveObject::Dashboard => self.live_dashboard(observation, cx).into_any_element(),
                 });
         }
