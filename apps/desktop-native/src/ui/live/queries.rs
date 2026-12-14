@@ -13,6 +13,7 @@ const DETAIL_CACHE_ROWS: usize = 256;
 struct ProjectionRequest {
     uids: Vec<u32>,
     fields: PlayerFields,
+    club_summary: Option<u32>,
 }
 
 #[derive(Default)]
@@ -21,6 +22,7 @@ pub(super) struct LiveQueries {
     search_cancel: Option<Arc<AtomicBool>>,
     search_result: Option<PlayerSearchResult>,
     request: Option<ProjectionRequest>,
+    pub(super) club_summary: Option<club_modules::ClubAnalyticalResult>,
     projection_cancel: Option<Arc<AtomicBool>>,
     projection_error: Option<LiveError>,
     limited_cohort: bool,
@@ -36,7 +38,23 @@ fn cancel(slot: &mut Option<Arc<AtomicBool>>) {
 
 impl LiveQueries {
     pub(super) fn projection_pending(&self) -> bool {
-        self.projection_cancel.is_some() || self.projection_error.is_some()
+        self.projection_cancel.is_some() || self.projection_error.is_some() || self.limited_cohort
+    }
+
+    pub(super) fn can_retry_projection(&self) -> bool {
+        self.projection_cancel.is_none()
+            && !self.limited_cohort
+            && matches!(
+                self.projection_error,
+                Some(LiveError::MemoryUnavailable | LiveError::OsFailure)
+            )
+    }
+
+    pub(super) fn retry_projection(&mut self) {
+        if self.can_retry_projection() {
+            self.request = None;
+            self.projection_error = None;
+        }
     }
 
     pub(super) fn clear(&mut self) {
@@ -45,6 +63,7 @@ impl LiveQueries {
         self.search.clear();
         self.search_result = None;
         self.request = None;
+        self.club_summary = None;
         self.projection_error = None;
         self.limited_cohort = false;
         self.cache.clear();
@@ -90,6 +109,7 @@ fn request_for(
         .with(PlayerFields::RATINGS);
     let mut uids = Vec::new();
     let mut limited = false;
+    let mut club_summary = None;
     let fields = match controls.object {
         LiveObject::Player => {
             uids.push(controls.selected?);
@@ -131,9 +151,17 @@ fn request_for(
                 ClubTab::Contracts | ClubTab::Finance if editor => PlayerFields::CONTRACTS,
                 _ => return None,
             };
-            let cohort = roster.clubs().club(controls.club_selected?)?.player_uids();
-            limited = cohort.len() > MAX_PLAYER_PROJECTIONS;
-            uids.extend(cohort.iter().take(MAX_PLAYER_PROJECTIONS).copied());
+            let club_uid = controls.club_selected?;
+            let cohort = roster.clubs().club(club_uid)?.player_uids();
+            if matches!(
+                controls.club_tab,
+                ClubTab::Season | ClubTab::Contracts | ClubTab::Finance
+            ) {
+                club_summary = Some(club_uid);
+            }
+            // Squad/youth still use the legacy one-batch consumer. Do not truncate.
+            limited = club_summary.is_none() && cohort.len() > MAX_PLAYER_PROJECTIONS;
+            uids.extend(cohort.iter().copied());
             fields
         }
         _ => return None,
@@ -143,7 +171,14 @@ fn request_for(
     }
     uids.sort_unstable();
     uids.dedup();
-    Some((ProjectionRequest { uids, fields }, limited))
+    Some((
+        ProjectionRequest {
+            uids,
+            fields,
+            club_summary,
+        },
+        limited,
+    ))
 }
 
 impl AppView {
@@ -189,8 +224,15 @@ impl AppView {
         let cancelled = Arc::new(AtomicBool::new(false));
         let ticket = observation.ticket().clone();
         queries.search_cancel = Some(cancelled.clone());
+        let delay = if query.to_ascii_lowercase().starts_with("uid:") {
+            Duration::ZERO
+        } else {
+            SEARCH_DELAY
+        };
         cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(SEARCH_DELAY).await;
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
             if cancelled.load(Ordering::Acquire) {
                 return;
             }
@@ -220,6 +262,7 @@ impl AppView {
         }
         cancel(&mut queries.projection_cancel);
         queries.projection_error = None;
+        queries.club_summary = None;
         observation.show_player_projection(None);
         let Some((request, limited)) = target else {
             queries.request = None;
@@ -228,6 +271,54 @@ impl AppView {
         };
         queries.request = Some(request.clone());
         queries.limited_cohort = limited;
+        // Reject still-unmigrated oversized squad/youth cohorts without false totals.
+        if limited {
+            return;
+        }
+        if let Some(club_uid) = request.club_summary {
+            // Clone the address-free compact roster (its player identities share an Arc)
+            // and bounded native locator metadata once. The detailed projection is cleared.
+            let snapshot = observation.as_ref().clone();
+            let worker = queries.worker.clone();
+            let cancelled = Arc::new(AtomicBool::new(false));
+            queries.projection_cancel = Some(cancelled.clone());
+            let ticket = observation.ticket().clone();
+            cx.spawn(async move |view, cx| {
+                let worker_cancel = cancelled.clone();
+                let work_request = request.clone();
+                let result = cx.background_spawn(async move {
+                    let _worker = worker.lock().map_err(|_| LiveError::OsFailure)?;
+                    if worker_cancel.load(Ordering::Acquire) {
+                        return Err(LiveError::Cancelled);
+                    }
+                    club_modules::read_club_summary(
+                        &snapshot, club_uid, &work_request.uids, work_request.fields, &worker_cancel,
+                    )
+                }).await;
+                let _ = view.update(cx, |this, cx| {
+                    if cancelled.load(Ordering::Acquire)
+                        || ticket.expired()
+                        || this.live.queries.request.as_ref() != Some(&request)
+                        || !matches!(&this.live_admission, Some(Admission::Observed(current)) if current.ticket() == &ticket)
+                    {
+                        return;
+                    }
+                    this.live.queries.projection_cancel = None;
+                    match result {
+                        Ok(summary) => this.live.queries.club_summary = Some(summary),
+                        Err(error @ (LiveError::ChangingDate | LiveError::CareerChanged
+                            | LiveError::ProcessChanged | LiveError::NoStableCareer)) => {
+                            this.live_admission = None;
+                            this.live.invalidate();
+                            this.live.stale = Some((ticket, ObservationCheck::Rejected(error)));
+                        }
+                        Err(error) => this.live.queries.projection_error = Some(error),
+                    }
+                    cx.notify();
+                });
+            }).detach();
+            return;
+        }
         let Some(job) = observation.prepare_players(&request.uids, request.fields) else {
             queries.projection_error = Some(LiveError::MemoryUnavailable);
             return;
@@ -319,8 +410,8 @@ impl AppView {
             ))
         } else if self.live.queries.limited_cohort {
             Some(self.t(
-                "Partial result. The linked cohort exceeds the query limit.",
-                "Kết quả một phần. Danh sách liên kết vượt giới hạn truy vấn.",
+                "Analysis not run: the linked cohort exceeds the current single-batch limit.",
+                "Chưa chạy phân tích: nhóm liên kết vượt giới hạn một lượt đọc hiện tại.",
             ))
         } else {
             None

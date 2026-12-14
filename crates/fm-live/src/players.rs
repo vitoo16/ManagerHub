@@ -682,6 +682,29 @@ impl PlayerSearch {
     ) -> Result<PlayerSearchResult, crate::LiveError> {
         use crate::check_cancel;
         check_cancel(cancel)?;
+        // Explicit UID queries use the sorted compact identity index directly. Bare
+        // numeric queries retain their existing UID-or-name-substring semantics.
+        if let Some(exact) = self.query.strip_prefix("uid:") {
+            let matching = exact
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .and_then(|uid| {
+                    self.source
+                        .binary_search_by_key(&uid, CandidatePlayer::uid)
+                        .ok()
+                })
+                .filter(|&index| {
+                    self.family
+                        .is_none_or(|family| self.source[index].kind() == family)
+                })
+                .map_or_else(Vec::new, |index| vec![index as u32]);
+            check_cancel(cancel)?;
+            return Ok(PlayerSearchResult {
+                source: self.source,
+                matching: Some(matching),
+            });
+        }
         let mut matching = None;
         if !self.query.is_empty() || self.family.is_some() || self.order != PlayerOrder::Uid {
             let mut hits = Vec::new();
@@ -698,11 +721,18 @@ impl PlayerSearch {
             }
             if self.order == PlayerOrder::Name {
                 // Fold each hit once. The normalized sort keys live only for this query.
-                let mut sortable = hits
-                    .into_iter()
-                    .map(|index| (self.source[index as usize].name().to_lowercase(), index))
-                    .collect::<Vec<_>>();
+                let mut sortable = Vec::with_capacity(hits.len());
+                for chunk in hits.chunks(1024) {
+                    check_cancel(cancel)?;
+                    sortable.extend(
+                        chunk.iter().map(|&index| {
+                            (self.source[index as usize].name().to_lowercase(), index)
+                        }),
+                    );
+                }
+                check_cancel(cancel)?;
                 sortable.sort_unstable();
+                check_cancel(cancel)?;
                 hits = sortable.into_iter().map(|(_, index)| index).collect();
             }
             matching = Some(hits);
@@ -2642,6 +2672,12 @@ mod decode {
             assert_eq!(page.offset, 50);
             assert_eq!(page.rows.len(), 5);
             assert_eq!(roster.browse("42", 0, 25).unwrap().rows[0].uid(), 42);
+            assert!(roster.browse("4", 0, 25).unwrap().total > 1);
+            let exact = roster.browse("UID:4", 0, 25).unwrap();
+            assert_eq!(exact.total, 1);
+            assert_eq!(exact.rows[0].uid(), 4);
+            assert_eq!(roster.browse("uid:56", 0, 25).unwrap().total, 0);
+            assert_eq!(roster.browse("uid:invalid", 0, 25).unwrap().total, 0);
             assert!(roster.browse(&"x".repeat(513), 0, 25).is_none());
             assert!(roster.browse("", 0, 101).is_none());
             assert!(roster.player(56).is_none());

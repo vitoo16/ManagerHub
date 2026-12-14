@@ -193,7 +193,7 @@ impl LiveControls {
         }
         self.search_language = Some(language);
         for (input, english, vietnamese) in [
-            (&self.search, "Name / UID", "Tên / UID"),
+            (&self.search, "Name / UID (uid:123)", "Tên / UID (uid:123)"),
             (&self.club_search, "Club / UID", "CLB / UID"),
             (&self.staff_search, "Staff / UID", "Nhân sự / UID"),
             (&self.stadium_search, "Stadium / UID", "Sân vận động / UID"),
@@ -1960,6 +1960,18 @@ impl AppView {
                     })))
                 .when_some(self.live_projection_status(), |panel, status| {
                     panel.child(div().text_sm().child(status))
+                })
+                .when(self.live.queries.can_retry_projection(), |panel| {
+                    panel.child(
+                        Button::new("live-projection-retry")
+                            .small()
+                            .label(self.t("Retry fields", "Thử đọc lại"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.queries.retry_projection();
+                                this.sync_live_queries(cx);
+                                cx.notify();
+                            })),
+                    )
                 })
                 .child(match self.live.object {
                     LiveObject::Player => self.live_roster(observation, cx).into_any_element(),

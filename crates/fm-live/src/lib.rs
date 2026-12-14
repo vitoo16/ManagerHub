@@ -443,6 +443,109 @@ impl std::fmt::Debug for Observation {
 
 pub const MAX_PLAYER_PROJECTIONS: usize = 256;
 
+// The transport limit applies per batch, never to the total requested cohort.
+// The accumulator is returned only after every batch and final validation succeed.
+fn fold_bounded_player_batches<T>(
+    uids: &[u32],
+    mut accumulator: T,
+    cancel: &AtomicBool,
+    mut consume: impl FnMut(&mut T, &[u32]) -> Result<(), LiveError>,
+    validate_final: impl FnOnce() -> Result<(), LiveError>,
+) -> Result<T, LiveError> {
+    check_cancel(cancel)?;
+    let mut previous = None;
+    for batch in uids.chunks(MAX_PLAYER_PROJECTIONS) {
+        check_cancel(cancel)?;
+        for &uid in batch {
+            if uid == 0 || previous.is_some_and(|last| last >= uid) {
+                return Err(LiveError::MemoryUnavailable);
+            }
+            previous = Some(uid);
+        }
+        consume(&mut accumulator, batch)?;
+        check_cancel(cancel)?;
+    }
+    validate_final()?;
+    check_cancel(cancel)?;
+    Ok(accumulator)
+}
+
+#[cfg(test)]
+mod bounded_batch_tests {
+    use super::*;
+
+    #[test]
+    fn complete_cohorts_are_not_truncated_at_the_transport_limit() {
+        for size in [0u32, 255, 256, 257, 1_000, 10_000, 50_000, 150_000] {
+            let uids: Vec<_> = (1..=size).collect();
+            let cancel = AtomicBool::new(false);
+            let result = fold_bounded_player_batches(
+                &uids,
+                (0usize, 0u64),
+                &cancel,
+                |(processed, sum), batch| {
+                    assert!(batch.len() <= MAX_PLAYER_PROJECTIONS);
+                    *processed += batch.len();
+                    *sum += batch.iter().map(|&uid| u64::from(uid)).sum::<u64>();
+                    Ok(())
+                },
+                || Ok(()),
+            )
+            .unwrap();
+            let n = u64::from(size);
+            assert_eq!(result, (size as usize, n * (n + 1) / 2));
+        }
+    }
+
+    #[test]
+    fn cancellation_and_source_failure_prevent_final_publication() {
+        let uids: Vec<_> = (1..=1_000).collect();
+        let cancel = AtomicBool::new(false);
+        let mut batches = 0;
+        let result = fold_bounded_player_batches(
+            &uids,
+            (),
+            &cancel,
+            |_, _| {
+                batches += 1;
+                cancel.store(true, Ordering::Release);
+                Ok(())
+            },
+            || panic!("cancelled query must not reach final validation"),
+        );
+        assert_eq!(result, Err(LiveError::Cancelled));
+        assert_eq!(batches, 1);
+        cancel.store(false, Ordering::Release);
+        assert_eq!(
+            fold_bounded_player_batches(
+                &uids,
+                (),
+                &cancel,
+                |_, _| Ok(()),
+                || { Err(LiveError::CareerChanged) }
+            ),
+            Err(LiveError::CareerChanged)
+        );
+    }
+
+    #[test]
+    fn duplicate_across_batch_boundary_is_rejected() {
+        let mut uids: Vec<_> = (1..=257).collect();
+        uids[256] = 256;
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            fold_bounded_player_batches(
+                &uids,
+                (),
+                &cancel,
+                |_, _| Ok(()),
+                || { panic!("invalid cohort must not publish") }
+            ),
+            Err(LiveError::MemoryUnavailable)
+        );
+    }
+}
+
 /// A request bound to one observation. The native locators stay in the reader.
 pub struct PlayerProjectionJob {
     ticket: ObservationTicket,
@@ -549,6 +652,48 @@ impl Observation {
 
     pub fn acquisition_timing(&self) -> AcquisitionTiming {
         self.timing
+    }
+
+    /// Reduce a sorted, unique cohort through sequential bounded projections.
+    /// The reducer must retain only the required summary, not detailed player rows.
+    /// This is a sequence of source-validated observations, not an atomic game snapshot.
+    /// A read or source failure rejects the entire result. Run on a cancellable worker.
+    pub fn fold_player_projections<T>(
+        &self,
+        uids: &[u32],
+        fields: PlayerFields,
+        initial: T,
+        cancel: &AtomicBool,
+        mut reduce: impl FnMut(&mut T, &PlayerProjection) -> Result<(), LiveError>,
+    ) -> Result<T, LiveError> {
+        fold_bounded_player_batches(
+            uids,
+            initial,
+            cancel,
+            |accumulator, batch| {
+                let job = self
+                    .prepare_players(batch, fields)
+                    .ok_or(LiveError::MemoryUnavailable)?;
+                // The native reader validates the bound source both before and after reading.
+                let projection = job.read(cancel)?;
+                if !projection
+                    .rows()
+                    .iter()
+                    .map(CandidatePlayer::uid)
+                    .eq(batch.iter().copied())
+                {
+                    return Err(LiveError::MemoryUnavailable);
+                }
+                reduce(accumulator, &projection)
+            },
+            || match check_observation(self.ticket(), cancel) {
+                ObservationCheck::Matched => Ok(()),
+                ObservationCheck::DateChanged(_) | ObservationCheck::Expired => {
+                    Err(LiveError::ChangingDate)
+                }
+                ObservationCheck::Rejected(error) => Err(error),
+            },
+        )
     }
 
     pub fn prepare_players(
