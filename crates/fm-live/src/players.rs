@@ -1252,8 +1252,7 @@ impl RosterObservation {
         {
             return None;
         }
-        let values = self.player(uid)?.editor_values()?;
-        Some(self.attributes.iter().zip(values.ratings.iter().copied()))
+        self.ratings_for(self.player(uid)?)
     }
 
     pub fn familiarity(&self, uid: u32) -> Option<impl Iterator<Item = (&PositionDefinition, u8)>> {
@@ -1265,7 +1264,30 @@ impl RosterObservation {
         {
             return None;
         }
-        let values = self.player(uid)?.editor_values()?;
+        self.familiarity_for(self.player(uid)?)
+    }
+
+    /// Label ratings on a row supplied by this roster or its bound projection batch.
+    pub fn ratings_for<'a>(
+        &'a self,
+        player: &'a CandidatePlayer,
+    ) -> Option<impl Iterator<Item = (&'a AttributeDefinition, u8)> + 'a> {
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        let values = player.editor_values()?;
+        Some(self.attributes.iter().zip(values.ratings.iter().copied()))
+    }
+
+    /// Label position ratings without looking up an identity-only row.
+    pub fn familiarity_for<'a>(
+        &'a self,
+        player: &'a CandidatePlayer,
+    ) -> Option<impl Iterator<Item = (&'a PositionDefinition, u8)> + 'a> {
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        let values = player.editor_values()?;
         Some(self.positions.iter().zip(values.positions.iter().copied()))
     }
 

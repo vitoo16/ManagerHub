@@ -1961,6 +1961,11 @@ impl AppView {
                 .when_some(self.live_projection_status(), |panel, status| {
                     panel.child(div().text_sm().child(status))
                 })
+                .when_some(self.live.queries.failed_coverage, |panel, coverage| {
+                    panel.child(self.live_analysis_coverage(
+                        observation.roster().players().len(), coverage, None, cx,
+                    ))
+                })
                 .when(self.live.queries.can_retry_projection(), |panel| {
                     panel.child(
                         Button::new("live-projection-retry")

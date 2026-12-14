@@ -1,7 +1,7 @@
 use super::*;
 use managerhub_fm_live::{
-    MAX_PLAYER_PROJECTIONS, PlayerFields, PlayerOrder, PlayerPage, PlayerProjection,
-    PlayerSearchResult, RosterObservation, StaffKind,
+    PlayerBatchCoverage, PlayerBatchFailure, PlayerFields, PlayerOrder, PlayerPage,
+    PlayerProjection, PlayerSearchResult, RosterObservation, StaffKind,
 };
 use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
@@ -13,7 +13,7 @@ const DETAIL_CACHE_ROWS: usize = 256;
 struct ProjectionRequest {
     uids: Vec<u32>,
     fields: PlayerFields,
-    club_summary: Option<u32>,
+    club_summary: Option<(u32, club_modules::ClubAnalysis)>,
 }
 
 #[derive(Default)]
@@ -25,7 +25,7 @@ pub(super) struct LiveQueries {
     pub(super) club_summary: Option<club_modules::ClubAnalyticalResult>,
     projection_cancel: Option<Arc<AtomicBool>>,
     projection_error: Option<LiveError>,
-    limited_cohort: bool,
+    pub(super) failed_coverage: Option<PlayerBatchCoverage>,
     cache: VecDeque<(ProjectionRequest, PlayerProjection)>,
     worker: Arc<Mutex<()>>,
 }
@@ -38,12 +38,11 @@ fn cancel(slot: &mut Option<Arc<AtomicBool>>) {
 
 impl LiveQueries {
     pub(super) fn projection_pending(&self) -> bool {
-        self.projection_cancel.is_some() || self.projection_error.is_some() || self.limited_cohort
+        self.projection_cancel.is_some() || self.projection_error.is_some()
     }
 
     pub(super) fn can_retry_projection(&self) -> bool {
         self.projection_cancel.is_none()
-            && !self.limited_cohort
             && matches!(
                 self.projection_error,
                 Some(LiveError::MemoryUnavailable | LiveError::OsFailure)
@@ -65,7 +64,7 @@ impl LiveQueries {
         self.request = None;
         self.club_summary = None;
         self.projection_error = None;
-        self.limited_cohort = false;
+        self.failed_coverage = None;
         self.cache.clear();
     }
 
@@ -98,18 +97,13 @@ impl LiveQueries {
     }
 }
 
-fn request_for(
-    controls: &LiveControls,
-    observation: &Observation,
-) -> Option<(ProjectionRequest, bool)> {
+fn request_for(controls: &LiveControls, observation: &Observation) -> Option<ProjectionRequest> {
     let roster = observation.roster();
     let editor = roster.mode() == ObservationMode::EditorPreview;
     let profile = PlayerFields::BIOGRAPHY
         .with(PlayerFields::ABILITY)
         .with(PlayerFields::RATINGS);
     let mut uids = Vec::new();
-    let mut limited = false;
-    let mut club_summary = None;
     let fields = match controls.object {
         LiveObject::Player => {
             uids.push(controls.selected?);
@@ -145,40 +139,30 @@ fn request_for(
             }
         }
         LiveObject::Club => {
-            let fields = match controls.club_tab {
-                ClubTab::Season => PlayerFields::COMPETITIVE,
-                ClubTab::Squad if editor => profile,
-                ClubTab::Contracts | ClubTab::Finance if editor => PlayerFields::CONTRACTS,
+            use club_modules::ClubAnalysis;
+            let kind = match controls.club_tab {
+                ClubTab::Season => ClubAnalysis::Season,
+                ClubTab::Squad if editor => ClubAnalysis::Squad(controls.club_formation),
+                ClubTab::Contracts | ClubTab::Finance if editor => ClubAnalysis::Contracts,
                 _ => return None,
             };
             let club_uid = controls.club_selected?;
-            let cohort = roster.clubs().club(club_uid)?.player_uids();
-            if matches!(
-                controls.club_tab,
-                ClubTab::Season | ClubTab::Contracts | ClubTab::Finance
-            ) {
-                club_summary = Some(club_uid);
-            }
-            // Squad/youth still use the legacy one-batch consumer. Do not truncate.
-            limited = club_summary.is_none() && cohort.len() > MAX_PLAYER_PROJECTIONS;
-            uids.extend(cohort.iter().copied());
-            fields
+            roster.clubs().club(club_uid)?;
+            return Some(ProjectionRequest {
+                uids,
+                fields: PlayerFields::IDENTITY,
+                club_summary: Some((club_uid, kind)),
+            });
         }
         _ => return None,
     };
-    if uids.is_empty() {
-        return None;
-    }
     uids.sort_unstable();
     uids.dedup();
-    Some((
-        ProjectionRequest {
-            uids,
-            fields,
-            club_summary,
-        },
-        limited,
-    ))
+    Some(ProjectionRequest {
+        uids,
+        fields,
+        club_summary: None,
+    })
 }
 
 impl AppView {
@@ -257,25 +241,20 @@ impl AppView {
         };
         let target = request_for(&self.live, observation);
         let queries = &mut self.live.queries;
-        if target.as_ref().map(|(key, _)| key) == queries.request.as_ref() {
+        if target == queries.request {
             return;
         }
         cancel(&mut queries.projection_cancel);
         queries.projection_error = None;
+        queries.failed_coverage = None;
         queries.club_summary = None;
         observation.show_player_projection(None);
-        let Some((request, limited)) = target else {
+        let Some(request) = target else {
             queries.request = None;
-            queries.limited_cohort = false;
             return;
         };
         queries.request = Some(request.clone());
-        queries.limited_cohort = limited;
-        // Reject still-unmigrated oversized squad/youth cohorts without false totals.
-        if limited {
-            return;
-        }
-        if let Some(club_uid) = request.club_summary {
+        if let Some((club_uid, kind)) = request.club_summary {
             // Clone the address-free compact roster (its player identities share an Arc)
             // and bounded native locator metadata once. The detailed projection is cleared.
             let snapshot = observation.as_ref().clone();
@@ -285,15 +264,15 @@ impl AppView {
             let ticket = observation.ticket().clone();
             cx.spawn(async move |view, cx| {
                 let worker_cancel = cancelled.clone();
-                let work_request = request.clone();
                 let result = cx.background_spawn(async move {
-                    let _worker = worker.lock().map_err(|_| LiveError::OsFailure)?;
-                    if worker_cancel.load(Ordering::Acquire) {
-                        return Err(LiveError::Cancelled);
-                    }
-                    club_modules::read_club_summary(
-                        &snapshot, club_uid, &work_request.uids, work_request.fields, &worker_cancel,
-                    )
+                    let _worker = worker.lock().map_err(|_| PlayerBatchFailure {
+                        error: LiveError::OsFailure,
+                        coverage: PlayerBatchCoverage {
+                            requested: snapshot.roster().clubs().club(club_uid).map_or(0, |club| club.player_uids().len()),
+                            processed: 0, rejected: 0,
+                        },
+                    })?;
+                    club_modules::read_club_summary(&snapshot, club_uid, kind, &worker_cancel)
                 }).await;
                 let _ = view.update(cx, |this, cx| {
                     if cancelled.load(Ordering::Acquire)
@@ -306,13 +285,16 @@ impl AppView {
                     this.live.queries.projection_cancel = None;
                     match result {
                         Ok(summary) => this.live.queries.club_summary = Some(summary),
-                        Err(error @ (LiveError::ChangingDate | LiveError::CareerChanged
-                            | LiveError::ProcessChanged | LiveError::NoStableCareer)) => {
+                        Err(PlayerBatchFailure { error: error @ (LiveError::ChangingDate | LiveError::CareerChanged
+                            | LiveError::ProcessChanged | LiveError::NoStableCareer), .. }) => {
                             this.live_admission = None;
                             this.live.invalidate();
                             this.live.stale = Some((ticket, ObservationCheck::Rejected(error)));
                         }
-                        Err(error) => this.live.queries.projection_error = Some(error),
+                        Err(failure) => {
+                            this.live.queries.projection_error = Some(failure.error);
+                            this.live.queries.failed_coverage = Some(failure.coverage);
+                        }
                     }
                     cx.notify();
                 });
@@ -407,11 +389,6 @@ impl AppView {
             Some(self.t(
                 "Requested fields could not be verified.",
                 "Không xác minh được các trường được yêu cầu.",
-            ))
-        } else if self.live.queries.limited_cohort {
-            Some(self.t(
-                "Analysis not run: the linked cohort exceeds the current single-batch limit.",
-                "Chưa chạy phân tích: nhóm liên kết vượt giới hạn một lượt đọc hiện tại.",
             ))
         } else {
             None

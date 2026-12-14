@@ -443,6 +443,25 @@ impl std::fmt::Debug for Observation {
 
 pub const MAX_PLAYER_PROJECTIONS: usize = 256;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerBatchCoverage {
+    pub requested: usize,
+    pub processed: usize,
+    pub rejected: usize,
+}
+
+impl PlayerBatchCoverage {
+    pub fn unprocessed(self) -> usize {
+        self.requested - self.processed - self.rejected
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerBatchFailure {
+    pub error: LiveError,
+    pub coverage: PlayerBatchCoverage,
+}
+
 // The transport limit applies per batch, never to the total requested cohort.
 // The accumulator is returned only after every batch and final validation succeed.
 fn fold_bounded_player_batches<T>(
@@ -665,35 +684,58 @@ impl Observation {
         initial: T,
         cancel: &AtomicBool,
         mut reduce: impl FnMut(&mut T, &PlayerProjection) -> Result<(), LiveError>,
-    ) -> Result<T, LiveError> {
-        fold_bounded_player_batches(
+    ) -> Result<T, PlayerBatchFailure> {
+        let mut coverage = PlayerBatchCoverage {
+            requested: uids.len(),
+            processed: 0,
+            rejected: 0,
+        };
+        let result = fold_bounded_player_batches(
             uids,
             initial,
             cancel,
             |accumulator, batch| {
-                let job = self
-                    .prepare_players(batch, fields)
-                    .ok_or(LiveError::MemoryUnavailable)?;
-                // The native reader validates the bound source both before and after reading.
-                let projection = job.read(cancel)?;
-                if !projection
-                    .rows()
-                    .iter()
-                    .map(CandidatePlayer::uid)
-                    .eq(batch.iter().copied())
-                {
-                    return Err(LiveError::MemoryUnavailable);
+                let outcome = (|| {
+                    check_cancel(cancel)?;
+                    if self.ticket.expired() {
+                        return Err(LiveError::ChangingDate);
+                    }
+                    let job = self
+                        .prepare_players(batch, fields)
+                        .ok_or(LiveError::MemoryUnavailable)?;
+                    let projection = job.read(cancel)?;
+                    if !projection
+                        .rows()
+                        .iter()
+                        .map(CandidatePlayer::uid)
+                        .eq(batch.iter().copied())
+                    {
+                        return Err(LiveError::MemoryUnavailable);
+                    }
+                    reduce(accumulator, &projection)
+                })();
+                match outcome {
+                    Ok(()) => coverage.processed += batch.len(),
+                    Err(LiveError::MemoryUnavailable | LiveError::OsFailure) => {
+                        coverage.rejected += batch.len();
+                    }
+                    Err(_) => {}
                 }
-                reduce(accumulator, &projection)
+                outcome
             },
-            || match check_observation(self.ticket(), cancel) {
-                ObservationCheck::Matched => Ok(()),
-                ObservationCheck::DateChanged(_) | ObservationCheck::Expired => {
-                    Err(LiveError::ChangingDate)
-                }
-                ObservationCheck::Rejected(error) => Err(error),
-            },
-        )
+            || self.validate_current_source(cancel),
+        );
+        result.map_err(|error| PlayerBatchFailure { error, coverage })
+    }
+
+    pub fn validate_current_source(&self, cancel: &AtomicBool) -> Result<(), LiveError> {
+        match check_observation(self.ticket(), cancel) {
+            ObservationCheck::Matched => check_cancel(cancel),
+            ObservationCheck::DateChanged(_) | ObservationCheck::Expired => {
+                Err(LiveError::ChangingDate)
+            }
+            ObservationCheck::Rejected(error) => Err(error),
+        }
     }
 
     pub fn prepare_players(

@@ -435,8 +435,8 @@ pub(super) fn build_rca_input(
         return None;
     }
     let values = player.editor_values()?;
-    let ratings = roster.ratings(player.uid())?;
-    let familiarity = roster.familiarity(player.uid())?;
+    let ratings = roster.ratings_for(player)?;
+    let familiarity = roster.familiarity_for(player)?;
     let mut attributes = BTreeMap::new();
     let mut left_foot = None;
     let mut right_foot = None;

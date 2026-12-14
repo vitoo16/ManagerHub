@@ -9,7 +9,7 @@ use managerhub_domain::{
 };
 use managerhub_fm_live::{
     ClubRelation, ContractObservation, ObservationMode, ObservedClub, ObservedContract,
-    RosterObservation,
+    PlayerBatchCoverage, PlayerBatchFailure, PlayerFields, RosterObservation,
 };
 use std::{
     cmp::Ordering,
@@ -404,57 +404,69 @@ impl ClubContractSummary {
 pub(super) enum ClubAnalyticalResult {
     Season(ClubSeasonLeaders),
     Contracts(ClubContractSummary),
+    Squad(Box<ClubSquadSummary>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClubAnalysis {
+    Season,
+    Contracts,
+    Squad(Formation),
 }
 
 pub(super) fn read_club_summary(
     observation: &Observation,
     club_uid: u32,
-    uids: &[u32],
-    fields: managerhub_fm_live::PlayerFields,
+    kind: ClubAnalysis,
     cancel: &AtomicBool,
-) -> Result<ClubAnalyticalResult, LiveError> {
-    use managerhub_fm_live::PlayerFields;
+) -> Result<ClubAnalyticalResult, PlayerBatchFailure> {
     let roster = observation.roster();
-    if !roster
-        .clubs()
-        .club(club_uid)
-        .is_some_and(|club| club.player_uids() == uids)
-    {
-        return Err(LiveError::MemoryUnavailable);
+    let unsupported = || PlayerBatchFailure {
+        error: LiveError::MemoryUnavailable,
+        coverage: PlayerBatchCoverage {
+            requested: 0,
+            processed: 0,
+            rejected: 0,
+        },
+    };
+    let club = roster.clubs().club(club_uid).ok_or_else(unsupported)?;
+    let uids = club.player_uids();
+    if kind != ClubAnalysis::Season && roster.mode() != ObservationMode::EditorPreview {
+        return Err(unsupported());
     }
-    if fields == PlayerFields::COMPETITIVE {
-        let result = observation.fold_player_projections(
-            uids,
-            fields,
-            ClubSeasonLeaders::default(),
-            cancel,
-            |acc, batch| {
-                acc.merge(season_leaders_rows(
-                    batch.rows().iter().map(|p| (p.uid(), Some(p))),
-                ));
-                Ok(())
-            },
-        )?;
-        Ok(ClubAnalyticalResult::Season(result))
-    } else if fields == PlayerFields::CONTRACTS && roster.mode() == ObservationMode::EditorPreview {
-        let as_of = observation.candidate_game_date();
-        let result = observation.fold_player_projections(
-            uids,
-            fields,
-            ClubContractSummary::default(),
-            cancel,
-            |acc, batch| {
-                acc.merge(contract_summary_rows(
-                    batch.rows().iter().map(|p| (p.uid(), Some(p))),
-                    club_uid,
-                    as_of,
-                ));
-                Ok(())
-            },
-        )?;
-        Ok(ClubAnalyticalResult::Contracts(result))
-    } else {
-        Err(LiveError::MemoryUnavailable)
+    match kind {
+        ClubAnalysis::Season => observation
+            .fold_player_projections(
+                uids,
+                PlayerFields::COMPETITIVE,
+                ClubSeasonLeaders::default(),
+                cancel,
+                |acc, batch| {
+                    acc.merge(season_leaders_rows(
+                        batch.rows().iter().map(|p| (p.uid(), Some(p))),
+                    ));
+                    Ok(())
+                },
+            )
+            .map(ClubAnalyticalResult::Season),
+        ClubAnalysis::Contracts => observation
+            .fold_player_projections(
+                uids,
+                PlayerFields::CONTRACTS,
+                ClubContractSummary::default(),
+                cancel,
+                |acc, batch| {
+                    acc.merge(contract_summary_rows(
+                        batch.rows().iter().map(|p| (p.uid(), Some(p))),
+                        club_uid,
+                        observation.candidate_game_date(),
+                    ));
+                    Ok(())
+                },
+            )
+            .map(ClubAnalyticalResult::Contracts),
+        ClubAnalysis::Squad(formation) => read_club_squad(observation, uids, formation, cancel)
+            .map(|squad| ClubAnalyticalResult::Squad(Box::new(squad))),
     }
 }
 
@@ -468,7 +480,58 @@ pub(super) struct ClubYouthEntry {
     pub(super) advisory_rca: Option<u16>,
 }
 
-pub(super) fn club_youth_cohort(
+#[derive(Default)]
+struct ClubYouthSummary {
+    age_unavailable: usize,
+    evidence_unavailable: usize,
+    eligible: usize,
+    leaders: Vec<ClubYouthEntry>,
+}
+
+impl ClubYouthSummary {
+    fn add(
+        &mut self,
+        roster: &RosterObservation,
+        p: &CandidatePlayer,
+        as_of: NaiveDate,
+        build: &str,
+    ) {
+        let Some(age) = p
+            .editor_values()
+            .and_then(|editor| editor.calendar_age(as_of))
+        else {
+            self.age_unavailable += 1;
+            return;
+        };
+        if age > 21 {
+            return;
+        }
+        self.eligible += 1;
+        let snap = analysis::inspect_live_ability(roster, p, build);
+        let entry = ClubYouthEntry {
+            uid: p.uid(),
+            name: p.name().to_owned(),
+            age,
+            ca: snap.as_ref().and_then(|s| s.ca),
+            pa: snap.as_ref().and_then(|s| s.pa),
+            remaining: snap.as_ref().and_then(|s| s.remaining_potential),
+            advisory_rca: snap.as_ref().and_then(|s| s.advisory_rca),
+        };
+        self.evidence_unavailable +=
+            usize::from(entry.ca.is_none() || entry.pa.is_none() || entry.advisory_rca.is_none());
+        self.leaders.push(entry);
+        self.leaders.sort_by(|a, b| {
+            b.pa.cmp(&a.pa)
+                .then_with(|| b.ca.cmp(&a.ca))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.uid.cmp(&b.uid))
+        });
+        self.leaders.truncate(10);
+    }
+}
+
+#[cfg(test)]
+fn club_youth_cohort(
     roster: &RosterObservation,
     club: &ObservedClub,
     as_of: NaiveDate,
@@ -477,43 +540,86 @@ pub(super) fn club_youth_cohort(
     if roster.mode() != ObservationMode::EditorPreview {
         return None;
     }
-    let mut youth = Vec::new();
-    for &uid in club.player_uids() {
-        let Some(p) = roster.player(uid) else {
-            continue;
-        };
-        let Some(editor) = p.editor_values() else {
-            continue;
-        };
-        let Some(age) = editor.calendar_age(as_of) else {
-            continue;
-        };
-        if age > 21 {
-            continue;
-        }
-        let snap = analysis::inspect_live_ability(roster, p, build);
-        youth.push(ClubYouthEntry {
-            uid,
-            name: p.name().to_owned(),
-            age,
-            ca: snap.as_ref().and_then(|s| s.ca),
-            pa: snap.as_ref().and_then(|s| s.pa),
-            remaining: snap.as_ref().and_then(|s| s.remaining_potential),
-            advisory_rca: snap.as_ref().and_then(|s| s.advisory_rca),
-        });
+    let mut youth = ClubYouthSummary::default();
+    for player in club
+        .player_uids()
+        .iter()
+        .filter_map(|&uid| roster.player(uid))
+    {
+        youth.add(roster, player, as_of, build);
     }
-    youth.sort_by(|a, b| {
-        b.pa.cmp(&a.pa)
-            .then_with(|| b.ca.cmp(&a.ca))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    Some(youth)
+    Some(youth.leaders)
 }
 
 pub(super) struct ClubSquadSummary {
-    pub(super) direct_team_links: usize,
-    pub(super) contract_only_links: usize,
-    pub(super) solution: Solution,
+    direct_team_links: usize,
+    contract_only_links: usize,
+    unavailable_players: usize,
+    solution: Solution,
+    youth: ClubYouthSummary,
+    set_pieces: Vec<SetPieceRoutineSummary>,
+}
+
+struct ClubSquadInput<'a> {
+    optimizer: Optimizer<'a>,
+    direct_team_links: usize,
+    contract_only_links: usize,
+    unavailable_players: usize,
+    youth: ClubYouthSummary,
+}
+
+impl<'a> ClubSquadInput<'a> {
+    fn new(plan: &'a Plan) -> Self {
+        Self {
+            optimizer: Optimizer::new(plan),
+            direct_team_links: 0,
+            contract_only_links: 0,
+            unavailable_players: 0,
+            youth: ClubYouthSummary::default(),
+        }
+    }
+
+    fn add(&mut self, roster: &RosterObservation, p: &CandidatePlayer) {
+        if let Some(link) = p.club() {
+            match link.relation() {
+                ClubRelation::PlayerTeam => self.direct_team_links += 1,
+                ClubRelation::FirstContractTeam => self.contract_only_links += 1,
+            }
+        }
+        let Some((ratings, familiarity)) = roster.ratings_for(p).zip(roster.familiarity_for(p))
+        else {
+            self.unavailable_players += 1;
+            return;
+        };
+        let attrs: BTreeMap<&str, u8> = ratings
+            .filter(|(_, value)| (1..=20).contains(value))
+            .map(|(d, v)| (d.key(), v))
+            .collect();
+        let mut has_familiarity = false;
+        let positions: BTreeSet<&str> = familiarity
+            .inspect(|(_, value)| has_familiarity |= (1..=20).contains(value))
+            .filter(|(_, v)| *v >= 15)
+            .filter_map(|(d, _)| native_pos_to_exact_squad_slot(d.native_code()))
+            .collect();
+        if attrs.is_empty() || !has_familiarity {
+            self.unavailable_players += 1;
+        }
+        self.optimizer
+            .add(p.uid().to_string(), p.name(), &positions, |k| {
+                attrs.get(k).copied()
+            });
+    }
+
+    fn finish(self) -> ClubSquadSummary {
+        ClubSquadSummary {
+            direct_team_links: self.direct_team_links,
+            contract_only_links: self.contract_only_links,
+            unavailable_players: self.unavailable_players,
+            solution: self.optimizer.finish(),
+            youth: self.youth,
+            set_pieces: Vec::new(),
+        }
+    }
 }
 
 /// Exact FM2013 position code aliases matching `squad-formations.json` slot codes.
@@ -535,7 +641,16 @@ fn native_pos_to_exact_squad_slot(native_code: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn club_best_xi(
+fn plan_for(formation: Formation) -> Plan {
+    Plan {
+        formation,
+        locked_slots: BTreeMap::new(),
+        excluded_player_ids: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+fn club_best_xi(
     roster: &RosterObservation,
     club: &ObservedClub,
     formation: Formation,
@@ -543,51 +658,30 @@ pub(super) fn club_best_xi(
     if roster.mode() != ObservationMode::EditorPreview {
         return None;
     }
-    let plan = Plan {
-        formation,
-        locked_slots: BTreeMap::new(),
-        excluded_player_ids: Vec::new(),
-    };
-    let mut opt = Optimizer::new(&plan);
-    let mut direct_team_links = 0usize;
-    let mut contract_only_links = 0usize;
+    let plan = plan_for(formation);
+    let mut input = ClubSquadInput::new(&plan);
     for &uid in club.player_uids() {
-        let Some(p) = roster.player(uid) else {
-            continue;
-        };
-        if let Some(link) = p.club() {
-            match link.relation() {
-                ClubRelation::PlayerTeam => direct_team_links += 1,
-                ClubRelation::FirstContractTeam => contract_only_links += 1,
-            }
+        if let Some(p) = roster.player(uid) {
+            input.add(roster, p);
         }
-        let Some(ratings) = roster.ratings(uid) else {
-            continue;
-        };
-        let Some(fam) = roster.familiarity(uid) else {
-            continue;
-        };
-        let attrs: BTreeMap<&str, u8> = ratings.map(|(d, v)| (d.key(), v)).collect();
-        let positions: BTreeSet<&str> = fam
-            .filter(|(_, v)| *v >= 15)
-            .filter_map(|(d, _)| native_pos_to_exact_squad_slot(d.native_code()))
-            .collect();
-        opt.add(uid.to_string(), p.name(), &positions, |k| {
-            attrs.get(k).copied()
-        });
     }
-    Some(ClubSquadSummary {
-        direct_team_links,
-        contract_only_links,
-        solution: opt.finish(),
-    })
+    Some(input.finish())
 }
 
 pub(super) type SetPieceRoutineSummary = (&'static str, Vec<(String, String, u8)>);
 
-pub(super) fn club_set_piece_summary(
+#[cfg(test)]
+fn club_set_piece_summary(
     roster: &RosterObservation,
     solution: &Solution,
+) -> Vec<SetPieceRoutineSummary> {
+    set_pieces_for_xi(roster, solution, |uid| roster.player(uid))
+}
+
+fn set_pieces_for_xi<'a>(
+    roster: &RosterObservation,
+    solution: &Solution,
+    player: impl Fn(u32) -> Option<&'a CandidatePlayer>,
 ) -> Vec<SetPieceRoutineSummary> {
     if roster.mode() != ObservationMode::EditorPreview || !solution.complete {
         return Vec::new();
@@ -599,7 +693,7 @@ pub(super) fn club_set_piece_summary(
         .filter_map(|a| {
             let uid = a.player_id.parse::<u32>().ok()?;
             let map: BTreeMap<String, u8> = roster
-                .ratings(uid)?
+                .ratings_for(player(uid)?)?
                 .map(|(d, v)| (d.key().to_owned(), v))
                 .collect();
             Some((a.player_id.clone(), a.name.clone(), map))
@@ -612,14 +706,23 @@ pub(super) fn club_set_piece_summary(
         .iter()
         .map(|(id, name, map)| {
             (id.as_str(), name.as_str(), move |k: &str| {
-                map.get(k).copied()
+                // The specialist catalogue uses normalized keys for these FM2013 fields.
+                let key = match k {
+                    "freeKickTaking" => "freekicks",
+                    "longThrows" => "longthrows",
+                    "jumpingReach" => "jumping",
+                    key => key,
+                };
+                map.get(key).copied()
             })
         })
         .collect();
     let prefs = BTreeMap::new();
     let mut out = Vec::new();
     for (routine_id, routine_label) in set_piece::routine_choices() {
-        if let Some(report) = set_piece::plan(routine_id, &prefs, &refs) {
+        if let Some(report) = set_piece::plan(routine_id, &prefs, &refs)
+            && report.complete
+        {
             let picks = report
                 .roles
                 .iter()
@@ -634,6 +737,71 @@ pub(super) fn club_set_piece_summary(
         }
     }
     out
+}
+
+fn read_club_squad(
+    observation: &Observation,
+    uids: &[u32],
+    formation: Formation,
+    cancel: &AtomicBool,
+) -> Result<ClubSquadSummary, PlayerBatchFailure> {
+    let plan = plan_for(formation);
+    let roster = observation.roster();
+    let fields = PlayerFields::RATINGS
+        .with(PlayerFields::BIOGRAPHY)
+        .with(PlayerFields::ABILITY);
+    let input = observation.fold_player_projections(
+        uids,
+        fields,
+        ClubSquadInput::new(&plan),
+        cancel,
+        |input, batch| {
+            for player in batch.rows() {
+                if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                    return Err(LiveError::Cancelled);
+                }
+                input.add(roster, player);
+                input.youth.add(
+                    roster,
+                    player,
+                    observation.candidate_game_date(),
+                    observation.build(),
+                );
+            }
+            Ok(())
+        },
+    )?;
+    let failure = |error| PlayerBatchFailure {
+        error,
+        coverage: PlayerBatchCoverage {
+            requested: uids.len(),
+            processed: uids.len(),
+            rejected: 0,
+        },
+    };
+    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(failure(LiveError::Cancelled));
+    }
+    let mut summary = input.finish();
+    if summary.solution.complete && summary.unavailable_players == 0 {
+        let ids: Vec<_> = summary
+            .solution
+            .lineup
+            .iter()
+            .filter(|a| a.slot.position != "GK")
+            .filter_map(|a| a.player_id.parse::<u32>().ok())
+            .collect();
+        let batch = observation
+            .prepare_players(&ids, PlayerFields::RATINGS)
+            .ok_or_else(|| failure(LiveError::MemoryUnavailable))?
+            .read(cancel)
+            .map_err(failure)?;
+        summary.set_pieces = set_pieces_for_xi(roster, &summary.solution, |uid| batch.player(uid));
+    }
+    observation
+        .validate_current_source(cancel)
+        .map_err(failure)?;
+    Ok(summary)
 }
 
 pub(super) fn apply_club_formation_change(
@@ -655,6 +823,32 @@ pub(super) fn apply_club_formation_change(
 }
 
 impl AppView {
+    pub(super) fn live_analysis_coverage(
+        &self,
+        indexed: usize,
+        coverage: PlayerBatchCoverage,
+        unavailable: Option<usize>,
+        cx: &App,
+    ) -> impl IntoElement {
+        property(
+            self.t(
+                "Indexed / Requested / Processed / Rejected / Unavailable / Unprocessed",
+                "Chỉ mục / Yêu cầu / Đã xử lý / Từ chối / Không khả dụng / Chưa xử lý",
+            )
+            .into(),
+            format!(
+                "{} / {} / {} / {} / {} / {}",
+                indexed,
+                coverage.requested,
+                coverage.processed,
+                coverage.rejected,
+                unavailable.map_or("—".into(), |value| value.to_string()),
+                coverage.unprocessed()
+            ),
+            cx,
+        )
+    }
+
     pub(super) fn live_club_season_summary(
         &self,
         roster: &RosterObservation,
@@ -683,11 +877,9 @@ impl AppView {
                     "Tổng thống kê thi đấu chính thức mùa hiện tại của các cầu thủ đang liên kết với CLB. Có thể gồm số liệu từ CLB cũ trước khi chuyển nhượng giữa mùa; không phải dữ liệu từng trận.",
                 ),
             ))
-            .child(property(
-                self.t("Indexed / Requested / Processed / Rejected / Unavailable / Unprocessed",
-                    "Chỉ mục / Yêu cầu / Đã xử lý / Từ chối / Không khả dụng / Chưa xử lý").into(),
-                format!("{} / {} / {} / 0 / {} / 0", roster.players().len(), club.player_uids().len(), leaders.observed_players, leaders.unavailable_stats_players), cx,
-            ))
+            .child(self.live_analysis_coverage(roster.players().len(), PlayerBatchCoverage {
+                requested: club.player_uids().len(), processed: leaders.observed_players, rejected: 0,
+            }, Some(leaders.unavailable_stats_players), cx))
             .child(div().text_xs().child(self.t(
                 "Sequential source-validated reads; not an atomic game snapshot. Rankings cover available observations only.",
                 "Đọc tuần tự có xác minh nguồn; không phải snapshot nguyên tử. Xếp hạng chỉ gồm các quan sát khả dụng.",
@@ -815,11 +1007,9 @@ impl AppView {
             ));
         };
         let sum = sum.clone();
-        panel = panel.child(property(
-            self.t("Indexed / Requested / Processed / Rejected / Unavailable / Unprocessed",
-                "Chỉ mục / Yêu cầu / Đã xử lý / Từ chối / Không khả dụng / Chưa xử lý").into(),
-            format!("{} / {} / {} / 0 / {} / 0", observation.roster().players().len(), club.player_uids().len(), sum.observed_players, sum.unavailable_contracts), cx,
-        )).child(div().text_xs().child(self.t(
+        panel = panel.child(self.live_analysis_coverage(observation.roster().players().len(), PlayerBatchCoverage {
+            requested: club.player_uids().len(), processed: sum.observed_players, rejected: 0,
+        }, Some(sum.unavailable_contracts), cx)).child(div().text_xs().child(self.t(
             "Sequential source-validated reads; not an atomic game snapshot or a complete payroll liability.",
             "Đọc tuần tự có xác minh nguồn; không phải snapshot nguyên tử hay toàn bộ nghĩa vụ lương.",
         )));
@@ -994,8 +1184,20 @@ impl AppView {
                         }),
                     ),
             );
-        if let Some(summary) = club_best_xi(roster, club, form) {
+        if let Some(ClubAnalyticalResult::Squad(summary)) = &self.live.queries.club_summary
+            && summary.solution.formation == form
+        {
             let sol = &summary.solution;
+            panel = panel.child(self.live_analysis_coverage(
+                roster.players().len(),
+                PlayerBatchCoverage {
+                    requested: club.player_uids().len(),
+                    processed: club.player_uids().len(),
+                    rejected: 0,
+                },
+                Some(summary.unavailable_players),
+                cx,
+            ));
             panel = panel
                 .child(property(
                     self.t(
@@ -1017,21 +1219,32 @@ impl AppView {
                     .into(),
                     format!(
                         "{} · {}",
-                        if sol.complete {
+                        if summary.unavailable_players > 0 {
+                            self.t(
+                                "XI withheld: missing squad inputs",
+                                "Chưa hiện XI: thiếu dữ liệu đội hình",
+                            )
+                        } else if sol.complete {
                             self.t("Complete 11/11", "Đủ 11/11")
                         } else {
                             self.t("Incomplete linked cohort", "Chưa đủ 11 vị trí")
                         },
                         sol.average_role_score
+                            .filter(|_| summary.unavailable_players == 0)
                             .map_or("—".into(), |v| format!("{v:.1}/100"))
                     ),
                     cx,
                 ));
-            if !sol.lineup.is_empty() {
+            if summary.unavailable_players == 0 && !sol.lineup.is_empty() {
                 panel = panel.children(sol.lineup.iter().enumerate().map(|(idx, a)| {
                     let uid = a.player_id.parse::<u32>().ok();
                     let label = format!("{} ({})", a.slot.label(), a.slot.position);
-                    let score = format!("{} · {}/100", a.name, a.role_score);
+                    let score = format!(
+                        "{} · {}/100 · {:.0}%",
+                        a.name,
+                        a.role_score,
+                        a.coverage * 100.
+                    );
                     if let Some(puid) = uid {
                         div()
                             .flex()
@@ -1071,33 +1284,45 @@ impl AppView {
                 cx,
             ));
 
-            let sp = club_set_piece_summary(roster, sol);
-            if !sp.is_empty() {
+            if sol.complete && summary.unavailable_players == 0 {
                 panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
                     "Set-Piece Specialists (MH-10, Best XI Outfield)",
                     "Chuyên gia bóng cố định (MH-10, 10 cầu thủ XI)",
                 )));
-                for (routine_label, picks) in sp {
+                if summary.set_pieces.len() < set_piece::routine_choices().count() {
+                    panel = panel.child(div().text_sm().child(self.t(
+                        "Some routines lack complete verified assignments.",
+                        "Một số bài cố định thiếu dữ liệu để xếp đủ vai trò.",
+                    )));
+                }
+                for (routine_label, picks) in &summary.set_pieces {
                     let summary_str = picks
-                        .into_iter()
+                        .iter()
                         .map(|(role, name, score)| format!("{role}: {name} ({score})"))
                         .collect::<Vec<_>>()
                         .join(" · ");
-                    panel = panel.child(property(routine_label.into(), summary_str, cx));
+                    panel = panel.child(property((*routine_label).into(), summary_str, cx));
                 }
             }
-        }
-        if let Some(youth) = club_youth_cohort(
-            roster,
-            club,
-            observation.candidate_game_date(),
-            observation.build(),
-        ) {
-            panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                "Youth Cohort (Age ≤ 21, MH-14)",
-                "Nhóm cầu thủ trẻ (Tuổi ≤ 21, MH-14)",
-            )));
-            if youth.is_empty() {
+            let youth = &summary.youth;
+            panel = panel
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                    "Youth Cohort (Age ≤ 21, MH-14)",
+                    "Nhóm cầu thủ trẻ (Tuổi ≤ 21, MH-14)",
+                )))
+                .child(property(
+                    self.t(
+                        "Age eligible / Age unavailable / Incomplete ratings",
+                        "Đủ tuổi / Không có tuổi / Thiếu chỉ số",
+                    )
+                    .into(),
+                    format!(
+                        "{} / {} / {}",
+                        youth.eligible, youth.age_unavailable, youth.evidence_unavailable
+                    ),
+                    cx,
+                ));
+            if youth.leaders.is_empty() && youth.age_unavailable == 0 {
                 panel = panel.child(
                     div()
                         .text_sm()
@@ -1108,7 +1333,7 @@ impl AppView {
                         )),
                 );
             } else {
-                panel = panel.children(youth.into_iter().take(10).map(|y| {
+                panel = panel.children(youth.leaders.iter().map(|y| {
                     let uid = y.uid;
                     div()
                         .flex()
@@ -1141,10 +1366,10 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClubContractSummary, ClubSeasonLeaders, ContractClassification,
+        ClubContractSummary, ClubSeasonLeaders, ClubSquadInput, ContractClassification,
         apply_club_formation_change, classify_club_contract, club_best_xi, club_contract_summary,
         club_set_piece_summary, club_youth_cohort, contract_date_text, contract_summary_rows,
-        linked_players_season_leaders, season_leaders_rows, season_stat_text,
+        linked_players_season_leaders, plan_for, season_leaders_rows, season_stat_text,
     };
     use chrono::NaiveDate;
     use managerhub_domain::squad::Formation;
@@ -1605,6 +1830,60 @@ mod tests {
             assert_eq!(leaders.observed_players, count as usize);
             assert_eq!(leaders.top_scorers.len(), 5);
             assert_eq!(leaders.top_scorers[0].0, count);
+        }
+    }
+
+    #[test]
+    fn squad_youth_and_selected_xi_set_pieces_span_multiple_batches() {
+        let club_uid = 100;
+        let as_of = NaiveDate::from_ymd_opt(2012, 11, 14).unwrap();
+        for size in [255, 256, 257, 1_000] {
+            let mut fixtures = full_11_fixtures(club_uid);
+            let mut keeper = fixtures.remove(0);
+            keeper.uid = size;
+            keeper.birth_date = NaiveDate::from_ymd_opt(1993, 1, 1);
+            keeper.ability = Some(AbilitySummary {
+                current_ability: 140,
+                potential_ability: 199,
+            });
+            fixtures.extend((12..size).map(|uid| SyntheticPlayerFixture {
+                uid,
+                name: format!("Reserve {uid}"),
+                birth_date: NaiveDate::from_ymd_opt(1988, 1, 1),
+                positions: vec![("ST", 14)],
+                ratings: full_ratings(8),
+                ..Default::default()
+            }));
+            fixtures.push(keeper);
+            let roster = RosterObservation::synthetic_player_fixture(
+                ObservationMode::EditorPreview,
+                fixtures,
+            );
+            let plan = plan_for(Formation::FourThreeThree);
+            let mut input = ClubSquadInput::new(&plan);
+            let start = std::time::Instant::now();
+            for batch in roster
+                .players()
+                .chunks(managerhub_fm_live::MAX_PLAYER_PROJECTIONS)
+            {
+                for player in batch {
+                    input.add(&roster, player);
+                    input.youth.add(&roster, player, as_of, BUILD);
+                }
+            }
+            let summary = input.finish();
+            eprintln!("squad and youth: {size} identities, {:?}", start.elapsed());
+            assert_eq!(summary.unavailable_players, 0);
+            assert!(summary.solution.complete);
+            assert!(
+                summary
+                    .solution
+                    .lineup
+                    .iter()
+                    .any(|row| row.slot.position == "GK" && row.player_id == size.to_string())
+            );
+            assert_eq!(summary.youth.leaders[0].uid, size);
+            assert!(!club_set_piece_summary(&roster, &summary.solution).is_empty());
         }
     }
 

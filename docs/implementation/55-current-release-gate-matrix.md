@@ -12,6 +12,12 @@ The lazy-query candidate `6a16fd1d20eeeb97a329c4663637f24406b825f3` passed exact
 
 Open work in the 42 rows uses **I** for missing implementation, **D** for missing independent game or data evidence, **A** for missing automation for the outstanding cases, **U** for pending interactive UI or installer acceptance, **O** for missing owner authorization or release sign-off and **E** for environmental constraints. Existing automated coverage includes 3,547 club planning, 830 scouting and 4,294 Matchday differential results, five v1 archive migrations, source/revision guards and the D4 synthetic recovery probe. Existing coverage supports the tested scenarios and boundaries in the reports.
 
+### Bounded analytical queries — 2026-12-15 ICT
+
+The Windows source increment covers all indexed links for Club Finance, Contracts, Season, Squad and Youth through bounded sequential batches. A failed batch discards the affected aggregate. The optimizer uses the existing Rust XI assignment and reports missing inputs. Complete specialist routines are calculated from the selected outfield XI only. Installed and same-career acceptance of this increment remains open. **GPUI remains NO-GO and L5 remains BLOCKED.** [Architecture](43-live-editor-architecture-adr.md#7-live-player-identity-indexing-and-field-queries)
+
+Windows workspace regression passed 284 Rust tests with eight opt-in cases ignored. The debug synthetic squad and youth reducer took 8.94, 6.20, 6.55 and 26.02 ms at 255, 256, 257 and 1,000 identities in one run. These timings start after fixture construction and cover reduction and XI assignment.
+
 ## Desktop migration
 
 | Gate | Status and candidate evidence | Missing functionality and independent verification | Release blocker and minimum next action |
