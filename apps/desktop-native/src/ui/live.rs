@@ -2,9 +2,9 @@
 use super::*;
 use chrono::{Datelike, NaiveDate};
 use managerhub_fm_live::{
-    Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation, FamilyCoverage, ObjectFamily,
-    ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
-    ObservationTicket, ObservedClub, ScanStop, SeasonStatLine,
+    Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
+    ContractObservation, FamilyCoverage, LiveError, ObjectFamily, Observation, ObservationCheck,
+    ObservationMode, ObservationTicket, ObservedClub, ScanStop, SeasonStatLine,
 };
 use managerhub_save_session::live_stats::StatKind;
 
@@ -764,9 +764,8 @@ impl AppView {
             LiveTab::Season,
             LiveTab::Contract,
         ];
-        let content = if self.live.queries.projection_pending() {
-            div().into_any_element()
-        } else { match self.live.tab {
+        let content = match self.live.tab {
+            _ if self.live.queries.projection_pending() => div().into_any_element(),
             LiveTab::Overview => {
                 let mut overview = div()
                     .flex()
@@ -1119,7 +1118,7 @@ impl AppView {
                 .child(self.live_season_stats(StatKind::Player, cx))
                 .into_any_element(),
             LiveTab::Contract => self.live_player_contracts(player, cx).into_any_element(),
-        }};
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -1198,7 +1197,9 @@ impl AppView {
         let page = if search.trim().is_empty() {
             roster.browse("", self.live.offset, LIVE_PAGE_SIZE)
         } else {
-            self.live.queries.player_page(roster, self.live.offset, LIVE_PAGE_SIZE)
+            self.live
+                .queries
+                .player_page(roster, self.live.offset, LIVE_PAGE_SIZE)
         };
         let mut list = div()
             .w(px(380.))
@@ -1285,7 +1286,10 @@ impl AppView {
         } else if search.len() > 512 {
             list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
         } else {
-            list = list.child(self.t("Searching observed players…", "Đang tìm trong danh sách quan sát…"));
+            list = list.child(self.t(
+                "Searching observed players…",
+                "Đang tìm trong danh sách quan sát…",
+            ));
         }
         let detail = self
             .live
@@ -1357,9 +1361,8 @@ impl AppView {
                 )
                 .into_any_element()
         };
-        let content = if self.live.queries.projection_pending() {
-            div().into_any_element()
-        } else { match self.live.club_tab {
+        let content = match self.live.club_tab {
+            _ if self.live.queries.projection_pending() => div().into_any_element(),
             ClubTab::Overview => div().flex().flex_col().gap_1()
                 .child(property("UID".into(), uid.to_string(), cx))
                 .child(property(self.t("Observed player links", "Liên kết cầu thủ quan sát được").into(), club.observed_links().to_string(), cx))
@@ -1448,7 +1451,7 @@ impl AppView {
                 self.t("Training facilities", "Cơ sở tập luyện"), self.t("Youth facilities", "Cơ sở đào tạo trẻ"),
                 self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
             ], cx),
-        }};
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -1886,7 +1889,10 @@ impl AppView {
             let players = diagnostics.player.accepted;
             let dual = diagnostics.player_staff.accepted;
             let partial_players = [ObjectFamily::Player, ObjectFamily::PlayerStaff]
-                .into_iter().any(|family| roster.family_coverage(family) != FamilyCoverage::SelectedMappingsExhausted);
+                .into_iter()
+                .any(|family| {
+                    roster.family_coverage(family) != FamilyCoverage::SelectedMappingsExhausted
+                });
             let stop = match roster.stop() {
                 ScanStop::SelectedMappingsExhausted => {
                     self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")

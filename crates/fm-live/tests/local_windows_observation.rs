@@ -336,19 +336,10 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     collect_pxml(Path::new(&dir), &mut files);
     assert!(!files.is_empty(), "no .pxml files found in {dir}");
 
-    let cancel = AtomicBool::new(false);
-    let Admission::Observed(observation) =
-        discover_with_mode(ObservationMode::EditorPreview, &cancel)
-    else {
-        panic!("expected exactly one running FM2013 process");
-    };
-    let live_date = observation.candidate_game_date();
-    let roster = observation.roster();
-
     let mut fmrte: BTreeMap<u32, BTreeMap<&'static str, Option<i32>>> = BTreeMap::new();
     let mut malformed_files = 0usize;
     let mut invalid_uids = 0usize;
-    let mut date_mismatches = 0usize;
+    let mut reference_dates = BTreeMap::new();
     let mut duplicate_files = 0usize;
     let mut conflicting_duplicates = 0usize;
 
@@ -369,9 +360,8 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
             invalid_uids += 1;
             continue;
         }
-        if tag_str(&xml, "GameDate").and_then(parse_fmrte_date) != Some(live_date) {
-            date_mismatches += 1;
-        }
+        let date = tag_str(&xml, "GameDate").and_then(parse_fmrte_date);
+        *reference_dates.entry(date).or_insert(0_usize) += 1;
         let mut parsed = BTreeMap::new();
         for &(label, xml_tag) in &FIELD_SPECS {
             parsed.insert(label, tag_i32(&xml, xml_tag));
@@ -385,6 +375,22 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
             fmrte.insert(uid, parsed);
         }
     }
+
+    // File preparation is independent of the live source's expiry window.
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(observation) =
+        discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected exactly one running FM2013 process");
+    };
+    let live_date = observation.candidate_game_date();
+    let roster = observation.roster();
+    let date_mismatches: usize = reference_dates
+        .iter()
+        .filter(|(date, _)| **date != Some(live_date))
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(date_mismatches, 0, "GameDate provenance mismatches");
 
     let fmrte_uids: BTreeSet<u32> = fmrte.keys().copied().collect();
     let live_uids: BTreeSet<u32> = roster.players().iter().map(|p| p.uid()).collect();
@@ -420,7 +426,7 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
             Some(
                 observation
                     .prepare_players(&indexed, fields)
-                    .unwrap()
+                    .expect("the unchanged career must remain within the observation window")
                     .read(&cancel)
                     .unwrap(),
             )
@@ -542,7 +548,6 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     assert!(!fmrte.is_empty(), "no valid .pxml records parsed");
     assert_eq!(malformed_files, 0, "malformed .pxml files");
     assert_eq!(invalid_uids, 0, "invalid UIDs in .pxml files");
-    assert_eq!(date_mismatches, 0, "GameDate provenance mismatches");
     assert_eq!(
         conflicting_duplicates, 0,
         "conflicting duplicate .pxml files"
@@ -550,7 +555,8 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     assert!(missing_in_live.is_empty(), "UIDs missing in live scan");
     assert!(
         unexpected_in_live.is_empty(),
-        "unexpected UIDs in live scan"
+        "unexpected UIDs in live scan (up to ten): {:?}",
+        unexpected_in_live.iter().take(10).collect::<Vec<_>>()
     );
     assert_eq!(total_missing, 0, "untested/missing field cells");
     assert_eq!(total_mismatched, 0, "field parity mismatches");
