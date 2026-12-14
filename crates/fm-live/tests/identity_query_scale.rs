@@ -76,6 +76,19 @@ fn measures_identity_queries() {
             assert!(black_box(roster.player((i * 1117) % count + 1)).is_some());
         }
         let lookup_ns = lookup.elapsed().as_nanos() / 10_000;
+        let exact = Instant::now();
+        for i in 0..1000 {
+            let uid = (i * 1117) % count + 1;
+            let input = format!("uid:{uid}");
+            let result = roster
+                .prepare_player_search(&input, None, PlayerOrder::Uid)
+                .unwrap()
+                .run(&cancel)
+                .unwrap();
+            let page = result.page(&roster, 0, 25).unwrap();
+            assert_eq!(black_box(page.rows[0].uid()), uid);
+        }
+        let uid_query_ns = exact.elapsed().as_nanos() / 1000;
         let started = Instant::now();
         let result = roster
             .prepare_player_search("cầu thủ 0", None, PlayerOrder::Uid)
@@ -101,7 +114,7 @@ fn measures_identity_queries() {
         drop(roster);
         let drop_us = release.elapsed().as_micros();
         println!(
-            "{count} index_us={index_us} first_page_us={first_page_us} lookup_avg_ns={lookup_ns} search_us={search_us} page_avg_ns={page_ns} cancel_us={cancel_us} drop_us={drop_us}"
+            "{count} index_us={index_us} first_page_us={first_page_us} lookup_avg_ns={lookup_ns} uid_query_avg_ns={uid_query_ns} search_us={search_us} page_avg_ns={page_ns} cancel_us={cancel_us} drop_us={drop_us}"
         );
     }
 }

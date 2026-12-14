@@ -407,6 +407,26 @@ pub(super) enum ClubAnalyticalResult {
     Squad(Box<ClubSquadSummary>),
 }
 
+impl ClubAnalyticalResult {
+    pub(super) fn coverage(&self) -> (usize, usize) {
+        match self {
+            Self::Season(sum) => (sum.with_stats_container, sum.observed_players),
+            Self::Contracts(sum) => (
+                sum.observed_players - sum.unavailable_contracts,
+                sum.observed_players,
+            ),
+            Self::Squad(sum) => {
+                let processed = sum.direct_team_links + sum.contract_only_links;
+                let checks = 2 * processed + sum.youth.eligible;
+                let unavailable = sum.unavailable_players
+                    + sum.youth.age_unavailable
+                    + sum.youth.evidence_unavailable;
+                (checks.saturating_sub(unavailable), checks)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClubAnalysis {
     Season,

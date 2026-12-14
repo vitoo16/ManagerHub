@@ -427,8 +427,25 @@ pub struct Observation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AcquisitionTiming {
     pub connection: Duration,
+    pub exact_build: Duration,
     pub indexing: Duration,
     pub validation: Duration,
+    pub scan: ScanTiming,
+}
+
+/// Stage elapsed times for a single bounded acquisition. Names and player club
+/// links are measured within player validation. Mapping reads count scan chunks.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ScanTiming {
+    pub markers: Duration,
+    pub region_discovery: Duration,
+    pub mapping_reads: Duration,
+    pub marker_search: Duration,
+    pub player_validation: Duration,
+    pub player_names: Duration,
+    pub player_club_links: Duration,
+    pub other_families: Duration,
+    pub index_construction: Duration,
 }
 
 impl std::fmt::Debug for Observation {
@@ -595,6 +612,46 @@ impl PlayerProjection {
 
     pub fn fields(&self) -> PlayerFields {
         self.fields
+    }
+
+    /// Counts requested field groups with a verified observation, including
+    /// verified empty contract vectors and season containers with zero rows.
+    pub fn field_coverage(&self) -> (usize, usize) {
+        let mut present = 0;
+        let mut expected = 0;
+        for player in self.rows() {
+            let editor = player.editor_values();
+            for (field, known) in [
+                (
+                    PlayerFields::BIOGRAPHY,
+                    editor
+                        .is_some_and(|e| e.birth_date().is_some() || e.primary_nation().is_some()),
+                ),
+                (
+                    PlayerFields::ABILITY,
+                    editor.is_some_and(|e| e.ability().is_some() || e.vitals().is_some()),
+                ),
+                (PlayerFields::RATINGS, editor.is_some()),
+                (
+                    PlayerFields::PERSONALITY,
+                    editor.is_some_and(|e| e.personality().is_some() || e.hidden().is_some()),
+                ),
+                (
+                    PlayerFields::CONTRACTS,
+                    editor.is_some_and(|e| {
+                        !matches!(e.contracts(), ContractObservation::Unavailable)
+                    }),
+                ),
+                (PlayerFields::SEASON, player.season_stats().is_some()),
+                (PlayerFields::COMPETITIVE, player.season_stats().is_some()),
+            ] {
+                if self.fields.contains(field) {
+                    expected += 1;
+                    present += usize::from(known);
+                }
+            }
+        }
+        (present, expected)
     }
 
     pub fn retained_bytes(&self) -> usize {

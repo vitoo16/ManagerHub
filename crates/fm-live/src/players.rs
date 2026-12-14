@@ -1668,7 +1668,22 @@ mod decode {
         last: String,
     }
 
-    fn identity(read: &mut impl FnMut(u32, &mut [u8]) -> bool, person: u32) -> Option<Identity> {
+    fn timed<T>(elapsed: Option<&mut std::time::Duration>, work: impl FnOnce() -> T) -> T {
+        if let Some(elapsed) = elapsed {
+            let start = std::time::Instant::now();
+            let result = work();
+            *elapsed += start.elapsed();
+            result
+        } else {
+            work()
+        }
+    }
+
+    fn identity(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        person: u32,
+        names: Option<&mut std::time::Duration>,
+    ) -> Option<Identity> {
         let uid = word(read, person.checked_add(20)?)?;
         let sid = word(read, person.checked_add(24)?)?;
         if uid == 0
@@ -1678,11 +1693,17 @@ mod decode {
         {
             return None;
         }
+        let (first, last) = timed(names, || {
+            Some((
+                name(read, person.checked_add(92)?)?,
+                name(read, person.checked_add(96)?)?,
+            ))
+        })?;
         Some(Identity {
             uid,
             sid,
-            first: name(read, person.checked_add(92)?)?,
-            last: name(read, person.checked_add(96)?)?,
+            first,
+            last,
         })
     }
 
@@ -1905,7 +1926,7 @@ mod decode {
         if word(read, person)? != marker {
             return None;
         }
-        let before = identity(read, person)?;
+        let before = identity(read, person, None)?;
         let contract_slot = person.checked_add(156)?;
         let club = contract_vector_at(read, contract_slot).and_then(|vector| {
             let first = *vector.slots.first()?;
@@ -1931,7 +1952,7 @@ mod decode {
         } else {
             None
         };
-        if before != identity(read, person)? || word(read, person)? != marker {
+        if before != identity(read, person, None)? || word(read, person)? != marker {
             return None;
         }
         Some(ObservedStaff {
@@ -2339,6 +2360,18 @@ mod decode {
         mode: ObservationMode,
         fields: PlayerFields,
     ) -> Option<(CandidatePlayer, crate::ObjectAnchor)> {
+        candidate_profiled(read, person, marker, kind, profile, mode, (fields, None))
+    }
+
+    pub(crate) fn candidate_profiled(
+        read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+        person: u32,
+        marker: u32,
+        kind: CandidateKind,
+        profile: &crate::Profile,
+        mode: ObservationMode,
+        (fields, mut timing): (PlayerFields, Option<&mut crate::ScanTiming>),
+    ) -> Option<(CandidatePlayer, crate::ObjectAnchor)> {
         let layout = match kind {
             CandidateKind::Player => &profile.native_kinds.player,
             CandidateKind::PlayerStaff => &profile.native_kinds.player_staff,
@@ -2350,7 +2383,11 @@ mod decode {
         }
         let first_name_ptr = pointer(word(read, person.checked_add(92)?)?)?;
         let last_name_ptr = pointer(word(read, person.checked_add(96)?)?)?;
-        let before = identity(read, person)?;
+        let before = identity(
+            read,
+            person,
+            timing.as_deref_mut().map(|scan| &mut scan.player_names),
+        )?;
         let attr_slot = base.checked_add(228)?;
         let attr = pointer(word(read, attr_slot)?)?;
         let mut first = [0u8; 69];
@@ -2360,7 +2397,12 @@ mod decode {
             return None;
         }
         let fields = fields.for_mode(mode);
-        let club = club_link(read, base, person, kind);
+        let club = timed(
+            timing
+                .as_deref_mut()
+                .map(|scan| &mut scan.player_club_links),
+            || club_link(read, base, person, kind),
+        );
         let season = fields.contains(PlayerFields::SEASON);
         let season_stats = if season || fields.contains(PlayerFields::COMPETITIVE) {
             decode_season_stats(read, base, marker, kind, !season).map(Box::new)
@@ -2431,7 +2473,7 @@ mod decode {
                     let index = (offset - 32) as usize;
                     first[index] == second[index] && first[index] <= 100
                 }))
-            || before != identity(read, person)?
+            || before != identity(read, person, timing.map(|scan| &mut scan.player_names))?
             || word(read, person.checked_add(92)?)? != first_name_ptr
             || word(read, person.checked_add(96)?)? != last_name_ptr
             || word(read, attr_slot)? != attr

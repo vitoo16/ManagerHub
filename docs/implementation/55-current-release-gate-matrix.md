@@ -18,6 +18,10 @@ The Windows source increment covers all indexed links for Club Finance, Contract
 
 Windows workspace regression passed 284 Rust tests with eight opt-in cases ignored. The debug synthetic squad and youth reducer took 8.94, 6.20, 6.55 and 26.02 ms at 255, 256, 257 and 1,000 identities in one run. These timings start after fixture construction and cover reduction and XI assignment.
 
+The instrumented release-mode reader found 17,910 players and Nathan's empty contract vector on the 20 November 2014 Career C copy. A sample taken while workspace tests ran measured 47.2 ms for connection, 7.74 s for indexing and 1.4 ms for final validation. Indexing included 2.90 s of mapping reads, 2.06 s of player validation, 1.84 s for other families, 695 ms of marker matching, 188 ms of region discovery and 15 ms of index assembly. Player validation included 1.14 s for names and 580 ms for club links. The scan exhausted its selected mappings with zero chunk faults. This run establishes the timing breakdown under concurrent load. [Performance architecture](09-performance-architecture.md#gpui-live-player-queries)
+
+The query lifecycle increment passed 287 workspace tests with eight opt-in cases ignored. Forced eviction covers both the 256-row and 16 MiB budgets. The release synthetic exact UID query, including request preparation and a result page, averaged 312 ns, 1,349 ns and 964 ns at 10,000, 50,000 and 150,000 identities. Actual input-to-visible timing and interactive cancellation and reload remain separate desktop checks.
+
 ## Desktop migration
 
 | Gate | Status and candidate evidence | Missing functionality and independent verification | Release blocker and minimum next action |

@@ -22,6 +22,7 @@ fn projects_nathan_trial_state_beyond_legacy_limit() {
     };
     let indexed_ms = started.elapsed().as_millis();
     let timing = observation.acquisition_timing();
+    println!("acquisition_stages={timing:?}");
     let roster = observation.roster();
     let identities = roster.players().len();
     assert!(identities > 10_000, "retained only {identities} identities");

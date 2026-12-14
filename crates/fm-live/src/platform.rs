@@ -467,9 +467,11 @@ pub(super) fn observe_bound(
         return Err(LiveError::ProcessChanged);
     }
     require_x86_on_x64(&process)?;
+    let build_started = Instant::now();
     let path = canonical_image(&image_path(&process)?)?;
     let _file = verified_file(&path, profile, cancel)?;
     let base = image_base(&process, candidate, &path, profile, cancel)?;
+    let exact_build = build_started.elapsed();
     if prior.is_some_and(|ticket| {
         ticket.candidate != candidate || ticket.image_path != path || ticket.image_base != base
     }) {
@@ -486,7 +488,7 @@ pub(super) fn observe_bound(
     }
     let candidate_game_date = read_simulation_date(&process, base)?;
     let connected = Instant::now();
-    let (roster, locations) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let (roster, locations, scan) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
     let indexed = Instant::now();
     if read_simulation_date(&process, base)? != candidate_game_date {
         return Err(LiveError::ChangingDate);
@@ -523,8 +525,10 @@ pub(super) fn observe_bound(
         roster,
         timing: AcquisitionTiming {
             connection: connected.duration_since(started),
+            exact_build,
             indexing: indexed.duration_since(connected),
             validation: indexed.elapsed(),
+            scan,
         },
         locations,
     })

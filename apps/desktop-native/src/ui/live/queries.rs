@@ -3,11 +3,26 @@ use managerhub_fm_live::{
     PlayerBatchCoverage, PlayerBatchFailure, PlayerFields, PlayerOrder, PlayerPage,
     PlayerProjection, PlayerSearchResult, RosterObservation, StaffKind,
 };
-use std::{collections::VecDeque, sync::Mutex, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
 const DETAIL_CACHE_BYTES: usize = 16 * 1024 * 1024;
 const DETAIL_CACHE_ROWS: usize = 256;
+
+fn exact_uid_query(query: &str) -> bool {
+    query
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("uid:"))
+}
+
+fn trace_search() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("MANAGERHUB_QA_LIVE_SEARCH_TIMING").is_some())
+}
 
 #[derive(PartialEq, Eq, Clone)]
 struct ProjectionRequest {
@@ -23,11 +38,37 @@ pub(super) struct LiveQueries {
     search_result: Option<PlayerSearchResult>,
     request: Option<ProjectionRequest>,
     pub(super) club_summary: Option<club_modules::ClubAnalyticalResult>,
-    projection_cancel: Option<Arc<AtomicBool>>,
-    projection_error: Option<LiveError>,
-    pub(super) failed_coverage: Option<PlayerBatchCoverage>,
-    cache: VecDeque<(ProjectionRequest, PlayerProjection)>,
+    projection: ProjectionState,
+    cache: DetailCache<PlayerProjection>,
     worker: Arc<Mutex<()>>,
+}
+
+#[derive(Default)]
+enum ProjectionState {
+    #[default]
+    NotLoaded,
+    Loading(Arc<AtomicBool>),
+    Available,
+    Partial,
+    Unavailable,
+    Cancelled,
+    ReadFailed(LiveError, Option<PlayerBatchCoverage>),
+}
+
+impl ProjectionState {
+    fn done(present: usize, expected: usize) -> Self {
+        match (present, expected) {
+            (present, expected) if present == expected => Self::Available,
+            (0, _) => Self::Unavailable,
+            _ => Self::Partial,
+        }
+    }
+
+    fn clear(&mut self) {
+        if let Self::Loading(cancel) = std::mem::take(self) {
+            cancel.store(true, Ordering::Release);
+        }
+    }
 }
 
 fn cancel(slot: &mut Option<Arc<AtomicBool>>) {
@@ -36,35 +77,121 @@ fn cancel(slot: &mut Option<Arc<AtomicBool>>) {
     }
 }
 
+struct CachedDetail<T> {
+    request: ProjectionRequest,
+    value: T,
+    rows: usize,
+    bytes: usize,
+}
+
+struct DetailCache<T> {
+    entries: VecDeque<CachedDetail<T>>,
+    rows: usize,
+    bytes: usize,
+}
+
+impl<T> Default for DetailCache<T> {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+            rows: 0,
+            bytes: 0,
+        }
+    }
+}
+
+impl<T> DetailCache<T> {
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    fn take(&mut self, request: &ProjectionRequest) -> Option<T> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| &entry.request == request)?;
+        let entry = self.entries.remove(index)?;
+        self.rows -= entry.rows;
+        self.bytes -= entry.bytes;
+        Some(entry.value)
+    }
+
+    fn remember(&mut self, request: ProjectionRequest, value: T, rows: usize, bytes: usize) {
+        if rows > DETAIL_CACHE_ROWS || bytes > DETAIL_CACHE_BYTES {
+            return;
+        }
+        self.rows += rows;
+        self.bytes += bytes;
+        self.entries.push_back(CachedDetail {
+            request,
+            value,
+            rows,
+            bytes,
+        });
+        while self.rows > DETAIL_CACHE_ROWS || self.bytes > DETAIL_CACHE_BYTES {
+            let entry = self
+                .entries
+                .pop_front()
+                .expect("cache accounting requires an entry");
+            self.rows -= entry.rows;
+            self.bytes -= entry.bytes;
+        }
+    }
+}
+
 impl LiveQueries {
     pub(super) fn projection_pending(&self) -> bool {
-        self.projection_cancel.is_some() || self.projection_error.is_some()
+        matches!(
+            self.projection,
+            ProjectionState::Loading(_)
+                | ProjectionState::ReadFailed(..)
+                | ProjectionState::Cancelled
+        )
+    }
+
+    pub(super) fn projection_loading(&self) -> bool {
+        matches!(self.projection, ProjectionState::Loading(_))
+    }
+
+    pub(super) fn cancel_projection(&mut self) {
+        if self.projection_loading() {
+            self.projection.clear();
+            self.projection = ProjectionState::Cancelled;
+        }
+    }
+
+    pub(super) fn failed_coverage(&self) -> Option<PlayerBatchCoverage> {
+        match self.projection {
+            ProjectionState::ReadFailed(_, coverage) => coverage,
+            _ => None,
+        }
     }
 
     pub(super) fn can_retry_projection(&self) -> bool {
-        self.projection_cancel.is_none()
-            && matches!(
-                self.projection_error,
-                Some(LiveError::MemoryUnavailable | LiveError::OsFailure)
-            )
+        matches!(
+            self.projection,
+            ProjectionState::Cancelled
+                | ProjectionState::ReadFailed(
+                    LiveError::MemoryUnavailable | LiveError::OsFailure,
+                    _
+                )
+        )
     }
 
     pub(super) fn retry_projection(&mut self) {
         if self.can_retry_projection() {
             self.request = None;
-            self.projection_error = None;
+            self.projection.clear();
         }
     }
 
     pub(super) fn clear(&mut self) {
         cancel(&mut self.search_cancel);
-        cancel(&mut self.projection_cancel);
+        self.projection.clear();
         self.search.clear();
         self.search_result = None;
         self.request = None;
         self.club_summary = None;
-        self.projection_error = None;
-        self.failed_coverage = None;
         self.cache.clear();
     }
 
@@ -75,25 +202,6 @@ impl LiveQueries {
         limit: usize,
     ) -> Option<PlayerPage<'a>> {
         self.search_result.as_ref()?.page(roster, offset, limit)
-    }
-
-    fn remember(&mut self, key: ProjectionRequest, value: PlayerProjection) {
-        self.cache.push_back((key, value));
-        while self
-            .cache
-            .iter()
-            .map(|(_, value)| value.rows().len())
-            .sum::<usize>()
-            > DETAIL_CACHE_ROWS
-            || self
-                .cache
-                .iter()
-                .map(|(_, value)| value.retained_bytes())
-                .sum::<usize>()
-                > DETAIL_CACHE_BYTES
-        {
-            self.cache.pop_front();
-        }
     }
 }
 
@@ -199,6 +307,7 @@ impl AppView {
         if query.is_empty() {
             return;
         }
+        let submitted = trace_search().then(Instant::now);
         let Some(job) = observation
             .roster()
             .prepare_player_search(&text, None, PlayerOrder::Uid)
@@ -208,11 +317,8 @@ impl AppView {
         let cancelled = Arc::new(AtomicBool::new(false));
         let ticket = observation.ticket().clone();
         queries.search_cancel = Some(cancelled.clone());
-        let delay = if query.to_ascii_lowercase().starts_with("uid:") {
-            Duration::ZERO
-        } else {
-            SEARCH_DELAY
-        };
+        let exact = exact_uid_query(query);
+        let delay = if exact { Duration::ZERO } else { SEARCH_DELAY };
         cx.spawn(async move |view, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
@@ -221,12 +327,22 @@ impl AppView {
                 return;
             }
             let worker_cancel = cancelled.clone();
-            let result = cx.background_spawn(async move { job.run(&worker_cancel) }).await;
+            let (result, work) = cx.background_spawn(async move {
+                let started = submitted.map(|_| Instant::now());
+                let result = job.run(&worker_cancel);
+                (result, started.map(|started| started.elapsed()))
+            }).await;
             let _ = view.update(cx, |this, cx| {
                 if !cancelled.load(Ordering::Acquire)
                     && !ticket.expired()
-                    && matches!(&this.live_admission, Some(Admission::Observed(current)) if current.ticket() == &ticket)
+                    && let Some(Admission::Observed(current)) = &this.live_admission
+                    && current.ticket() == &ticket
                 {
+                    if let Some((submitted, work)) = submitted.zip(work) {
+                        let kind = if exact { "uid" } else { "name" };
+                        eprintln!("live_search kind={kind} indexed={} worker_us={} submit_to_publish_us={}",
+                            current.roster().players().len(), work.as_micros(), submitted.elapsed().as_micros());
+                    }
                     this.live.queries.search_result = result.ok();
                     this.live.queries.search_cancel = None;
                     cx.notify();
@@ -244,9 +360,7 @@ impl AppView {
         if target == queries.request {
             return;
         }
-        cancel(&mut queries.projection_cancel);
-        queries.projection_error = None;
-        queries.failed_coverage = None;
+        queries.projection.clear();
         queries.club_summary = None;
         observation.show_player_projection(None);
         let Some(request) = target else {
@@ -260,7 +374,7 @@ impl AppView {
             let snapshot = observation.as_ref().clone();
             let worker = queries.worker.clone();
             let cancelled = Arc::new(AtomicBool::new(false));
-            queries.projection_cancel = Some(cancelled.clone());
+            queries.projection = ProjectionState::Loading(cancelled.clone());
             let ticket = observation.ticket().clone();
             cx.spawn(async move |view, cx| {
                 let worker_cancel = cancelled.clone();
@@ -282,9 +396,12 @@ impl AppView {
                     {
                         return;
                     }
-                    this.live.queries.projection_cancel = None;
                     match result {
-                        Ok(summary) => this.live.queries.club_summary = Some(summary),
+                        Ok(summary) => {
+                            let (available, expected) = summary.coverage();
+                            this.live.queries.projection = ProjectionState::done(available, expected);
+                            this.live.queries.club_summary = Some(summary);
+                        }
                         Err(PlayerBatchFailure { error: error @ (LiveError::ChangingDate | LiveError::CareerChanged
                             | LiveError::ProcessChanged | LiveError::NoStableCareer), .. }) => {
                             this.live_admission = None;
@@ -292,8 +409,7 @@ impl AppView {
                             this.live.stale = Some((ticket, ObservationCheck::Rejected(error)));
                         }
                         Err(failure) => {
-                            this.live.queries.projection_error = Some(failure.error);
-                            this.live.queries.failed_coverage = Some(failure.coverage);
+                            this.live.queries.projection = ProjectionState::ReadFailed(failure.error, Some(failure.coverage));
                         }
                     }
                     cx.notify();
@@ -302,23 +418,13 @@ impl AppView {
             return;
         }
         let Some(job) = observation.prepare_players(&request.uids, request.fields) else {
-            queries.projection_error = Some(LiveError::MemoryUnavailable);
+            queries.projection = ProjectionState::ReadFailed(LiveError::MemoryUnavailable, None);
             return;
         };
-        // Re-evaluate analytical cohorts as one observation per request.
-        let cached = if request.uids.len() <= 2 {
-            queries
-                .cache
-                .iter()
-                .position(|(key, _)| key == &request)
-                .and_then(|index| queries.cache.remove(index))
-                .map(|(_, projection)| projection)
-        } else {
-            None
-        };
+        let cached = queries.cache.take(&request);
         let worker = queries.worker.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
-        queries.projection_cancel = Some(cancelled.clone());
+        queries.projection = ProjectionState::Loading(cancelled.clone());
         let ticket = observation.ticket().clone();
         cx.spawn(async move |view, cx| {
             let worker_cancel = cancelled.clone();
@@ -343,12 +449,19 @@ impl AppView {
                 if observation.ticket() != &ticket || ticket.expired() {
                     return;
                 }
-                this.live.queries.projection_cancel = None;
                 match result {
                     Ok(projection) => {
+                        let (present, expected) = projection.field_coverage();
+                        this.live.queries.projection = ProjectionState::done(present, expected);
                         observation.show_player_projection(Some(projection.clone()));
                         if request.uids.len() <= 2 {
-                            this.live.queries.remember(request, projection);
+                            let rows = projection.rows().len();
+                            let bytes = projection.retained_bytes()
+                                + request.uids.capacity() * std::mem::size_of::<u32>();
+                            this.live
+                                .queries
+                                .cache
+                                .remember(request, projection, rows, bytes);
                         }
                         if this.live.object == LiveObject::Player
                             && this.live.tab == LiveTab::Development
@@ -371,7 +484,9 @@ impl AppView {
                         this.live.invalidate();
                         this.live.stale = Some((ticket, ObservationCheck::Rejected(error)));
                     }
-                    Err(error) => this.live.queries.projection_error = Some(error),
+                    Err(error) => {
+                        this.live.queries.projection = ProjectionState::ReadFailed(error, None)
+                    }
                 }
                 cx.notify();
             });
@@ -380,18 +495,112 @@ impl AppView {
     }
 
     pub(super) fn live_projection_status(&self) -> Option<&'static str> {
-        if self.live.queries.projection_cancel.is_some() {
-            Some(self.t(
+        match self.live.queries.projection {
+            ProjectionState::Loading(_) => Some(self.t(
                 "Reading requested fields…",
                 "Đang đọc các trường được yêu cầu…",
-            ))
-        } else if self.live.queries.projection_error.is_some() {
-            Some(self.t(
-                "Requested fields could not be verified.",
-                "Không xác minh được các trường được yêu cầu.",
-            ))
-        } else {
-            None
+            )),
+            ProjectionState::ReadFailed(..) => Some(self.t(
+                "Read failed. Requested fields could not be verified.",
+                "Đọc thất bại. Không xác minh được các trường yêu cầu.",
+            )),
+            ProjectionState::Cancelled => Some(self.t("Read cancelled.", "Đã hủy đọc.")),
+            ProjectionState::Unavailable => Some(self.t(
+                "Requested fields are unavailable.",
+                "Các trường yêu cầu không khả dụng.",
+            )),
+            ProjectionState::Partial => Some(self.t(
+                "Some requested fields are unavailable.",
+                "Một số trường yêu cầu không khả dụng.",
+            )),
+            ProjectionState::Available | ProjectionState::NotLoaded => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Arc, AtomicBool, DETAIL_CACHE_BYTES, DETAIL_CACHE_ROWS, DetailCache, LiveError,
+        LiveQueries, Ordering, PlayerFields, ProjectionRequest, ProjectionState, exact_uid_query,
+    };
+
+    fn request(uid: u32) -> ProjectionRequest {
+        ProjectionRequest {
+            uids: vec![uid],
+            fields: PlayerFields::RATINGS,
+            club_summary: None,
+        }
+    }
+
+    #[test]
+    fn detail_cache_evicts_and_reclaims_rows_and_bytes() {
+        let mut cache = DetailCache::default();
+        let first = Arc::new(());
+        let first_ref = Arc::downgrade(&first);
+        cache.remember(request(1), first, 1, 64);
+        for uid in 2..=DETAIL_CACHE_ROWS as u32 {
+            cache.remember(request(uid), Arc::new(()), 1, 64);
+        }
+        let next = cache.take(&request(1)).unwrap();
+        cache.remember(request(1), next, 1, 64);
+        cache.remember(request(257), Arc::new(()), 1, 64);
+        assert_eq!(cache.rows, DETAIL_CACHE_ROWS);
+        assert!(cache.take(&request(2)).is_none());
+        assert!(first_ref.upgrade().is_some());
+
+        let large = Arc::new(());
+        let large_ref = Arc::downgrade(&large);
+        cache.remember(request(258), large, 1, DETAIL_CACHE_BYTES);
+        assert_eq!((cache.rows, cache.bytes), (1, DETAIL_CACHE_BYTES));
+        assert!(first_ref.upgrade().is_none());
+        cache.remember(request(259), Arc::new(()), 1, DETAIL_CACHE_BYTES + 1);
+        assert!(cache.take(&request(259)).is_none());
+        cache.clear();
+        assert_eq!((cache.rows, cache.bytes), (0, 0));
+        assert!(large_ref.upgrade().is_none());
+    }
+
+    #[test]
+    fn cancelled_work_stays_cancelled_until_an_explicit_retry_or_new_request() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut queries = LiveQueries {
+            request: Some(request(1)),
+            projection: ProjectionState::Loading(cancel.clone()),
+            ..Default::default()
+        };
+        queries.cancel_projection();
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(queries.can_retry_projection());
+        assert!(queries.request.is_some());
+        queries.retry_projection();
+        assert!(queries.request.is_none());
+        assert!(!queries.can_retry_projection());
+        queries.projection = ProjectionState::ReadFailed(LiveError::AccessDenied, None);
+        assert!(!queries.can_retry_projection());
+        let next = Arc::new(AtomicBool::new(false));
+        queries.projection = ProjectionState::Loading(next.clone());
+        queries.clear();
+        assert!(next.load(Ordering::Acquire));
+        assert!(!queries.projection_pending());
+    }
+
+    #[test]
+    fn coverage_and_exact_ui_query_have_distinct_states() {
+        assert!(matches!(
+            ProjectionState::done(0, 0),
+            ProjectionState::Available
+        ));
+        assert!(matches!(
+            ProjectionState::done(0, 1),
+            ProjectionState::Unavailable
+        ));
+        assert!(matches!(
+            ProjectionState::done(1, 2),
+            ProjectionState::Partial
+        ));
+        assert!(exact_uid_query("UID:28011399"));
+        assert!(!exact_uid_query("28011399"));
+        assert!(!exact_uid_query("Cầu thủ"));
     }
 }

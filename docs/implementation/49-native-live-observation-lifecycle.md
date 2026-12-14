@@ -162,4 +162,6 @@ One worker serializes field requests. Navigation cancels superseded requests and
 
 Club reducers use the same ticket for every batch and verify it again before publication. A rejected batch discards the aggregate and leaves processed, rejected and unprocessed counts. Fields missing on verified identities remain unavailable within an otherwise processed batch. Compact XI scores can outlive individual batches on the worker. Set pieces verify the selected outfield identities in a separate bounded read after optimization.
 
+The view represents pending, available, partially available, unavailable, cancelled and failed reads explicitly. Expiry and stale-source rejections stay in the observation lifecycle. Cancel signals the worker and leaves the request cancelled until the user retries or changes selection. Retry is available for cancellation and transient read failures. Cache entries retain explicit row and byte costs. Insertion evicts least recently used entries as needed, and clearing drops both the cache and active projection.
+
 These observations retain the existing five-second heartbeat and 120-second expiry. The current markers still leave same-file transitions between checks and same-date changes outside the validated sample as open boundaries. [Windows evidence](54-windows-desktop-uat.md#lazy-player-index-and-query-acceptance)

@@ -1961,10 +1961,18 @@ impl AppView {
                 .when_some(self.live_projection_status(), |panel, status| {
                     panel.child(div().text_sm().child(status))
                 })
-                .when_some(self.live.queries.failed_coverage, |panel, coverage| {
+                .when_some(self.live.queries.failed_coverage(), |panel, coverage| {
                     panel.child(self.live_analysis_coverage(
                         observation.roster().players().len(), coverage, None, cx,
                     ))
+                })
+                .when(self.live.queries.projection_loading(), |panel| {
+                    panel.child(Button::new("live-projection-cancel").small()
+                        .label(self.t("Cancel read", "Hủy đọc"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.queries.cancel_projection();
+                            cx.notify();
+                        })))
                 })
                 .when(self.live.queries.can_retry_projection(), |panel| {
                     panel.child(

@@ -138,13 +138,22 @@ fn verified_marker(
     Some(marker)
 }
 
+struct Stage<'a>(&'a mut Duration, Instant);
+
+impl Drop for Stage<'_> {
+    fn drop(&mut self) {
+        *self.0 += self.1.elapsed();
+    }
+}
+
 pub(super) fn scan(
     process: &OwnedHandle,
     base: usize,
     profile: &Profile,
     mode: ObservationMode,
     cancel: &AtomicBool,
-) -> Result<(RosterObservation, Vec<ObjectAnchor>), LiveError> {
+) -> Result<(RosterObservation, Vec<ObjectAnchor>, ScanTiming), LiveError> {
+    let markers_started = Instant::now();
     let types = [
         (
             CandidateKind::Player,
@@ -224,6 +233,10 @@ pub(super) fn scan(
 
     let limits = &profile.limits;
     let started = Instant::now();
+    let mut timing = ScanTiming {
+        markers: markers_started.elapsed(),
+        ..Default::default()
+    };
     let duration = Duration::from_millis(limits.max_duration_ms);
     let mut result = RosterObservation {
         players: std::sync::Arc::default(),
@@ -300,7 +313,11 @@ pub(super) fn scan(
             result.stop = ScanStop::ByteLimit;
             break;
         }
-        let Some(region) = query_region(process, cursor as usize) else {
+        let region = {
+            let _stage = Stage(&mut timing.region_discovery, Instant::now());
+            query_region(process, cursor as usize)
+        };
+        let Some(region) = region else {
             // A failed query is not evidence of exhausted mappings.
             result.stop = ScanStop::QueryFailed;
             break;
@@ -339,13 +356,18 @@ pub(super) fn scan(
             }
             result.attempted_bytes += len as u64;
             // The region may have been remapped while processing a previous chunk.
-            let fresh = query_region(process, cursor as usize);
+            let fresh = {
+                let _stage = Stage(&mut timing.region_discovery, Instant::now());
+                query_region(process, cursor as usize)
+            };
+            let read_started = Instant::now();
             let readable = fresh.as_ref().is_some_and(|current| {
                 current.State == MEM_COMMIT
                     && current.Type == MEM_PRIVATE
                     && current.Protect == PAGE_READWRITE
                     && read_in_region(process, cursor as usize, &mut buffer[..len], current)
             });
+            timing.mapping_reads += read_started.elapsed();
             if !readable {
                 result.read_faults += 1;
                 cursor += len as u64;
@@ -353,6 +375,7 @@ pub(super) fn scan(
             }
             // Gather possible objects from the local mapping buffer first. Only
             // this bounded set triggers reads to validate identities and links.
+            let search_started = Instant::now();
             pending.clear();
             pending.extend(
                 buffer[..len]
@@ -367,8 +390,10 @@ pub(super) fn scan(
                         .then_some((index, value))
                     }),
             );
+            timing.marker_search += search_started.elapsed();
             for &(index, value) in &pending {
                 if staff_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.standalone_staff.encountered += 1;
                     if staff_records.len() >= MAX_STAFF_RECORDS {
                         result.diagnostics.standalone_staff.limit_reached = true;
@@ -407,6 +432,7 @@ pub(super) fn scan(
                     continue;
                 }
                 if stadium_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.stadium.encountered += 1;
                     if stadium_records.len() >= MAX_STADIUM_RECORDS {
                         result.diagnostics.stadium.limit_reached = true;
@@ -443,6 +469,7 @@ pub(super) fn scan(
                     continue;
                 }
                 if nation_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.nation.encountered += 1;
                     if nation_records.len() >= MAX_NATION_RECORDS {
                         result.diagnostics.nation.limit_reached = true;
@@ -479,6 +506,7 @@ pub(super) fn scan(
                     continue;
                 }
                 if comp_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.competition.encountered += 1;
                     if comp_records.len() >= MAX_COMP_RECORDS {
                         result.diagnostics.competition.limit_reached = true;
@@ -516,6 +544,7 @@ pub(super) fn scan(
                     continue;
                 }
                 if team_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.team.encountered += 1;
                     if team_records.len() >= MAX_TEAM_RECORDS {
                         result.diagnostics.team.limit_reached = true;
@@ -572,7 +601,8 @@ pub(super) fn scan(
                     fam.limit_reached = true;
                     continue;
                 }
-                let record = players::candidate_with_anchor(
+                let validation_started = Instant::now();
+                let record = players::candidate_profiled(
                     &mut |address, bytes| {
                         if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                             return false;
@@ -585,8 +615,9 @@ pub(super) fn scan(
                     kind,
                     profile,
                     mode,
-                    PlayerFields::IDENTITY,
+                    (PlayerFields::IDENTITY, Some(&mut timing)),
                 );
+                timing.player_validation += validation_started.elapsed();
                 check_cancel(cancel)?;
                 if started.elapsed() >= duration {
                     result.rejected += 1;
@@ -629,6 +660,7 @@ pub(super) fn scan(
     }
     check_cancel(cancel)?;
     require_running(process)?;
+    let index_started = Instant::now();
     let mut all_anchors = Vec::with_capacity(records.len());
     let mut identities = Vec::with_capacity(records.len());
     for (player, anchor) in records.into_values() {
@@ -687,7 +719,8 @@ pub(super) fn scan(
         .iter()
         .filter(|team| result.clubs.club(team.club_uid()).is_none())
         .count();
-    Ok((result, all_anchors))
+    timing.index_construction = index_started.elapsed();
+    Ok((result, all_anchors, timing))
 }
 
 pub(super) fn project(
