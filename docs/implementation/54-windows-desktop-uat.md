@@ -359,3 +359,53 @@ The programs directory and uninstall key are GPUI-specific. The compatibility st
 D4's opt-in Windows Release probe passed on a generated 64 MiB fixture. Open 192 ms, preview 519 ms, commit 1,082 ms and restore 968 ms. It checked backup and restored digests and did not use a game save. The integrated suite exercised immutable offline open, v1 browser/native archive migrations across five kinds, preference conflicts, corrupt inputs, source/mode boundaries, canonical squad, tactical, development and scouting logic, and Matchday differential behavior. The [42-row matrix](55-current-release-gate-matrix.md) records the remaining acceptance work by type with implementation packages.
 
 Both handoff saves and all three C originals and disposable copies matched their hashes after the trials. Raw screenshots, manifests, logs and save material are private laptop evidence. **GPUI remains NO-GO. L5 remains BLOCKED. Native writes and Auto Match CA remain disabled.**
+
+## Lazy player index and query acceptance
+
+### Exact Windows candidate
+
+Source `6a16fd1d20eeeb97a329c4663637f24406b825f3` passed all 14 `release-native` stages with clean, unchanged source. The run included 340 Playwright cases, 279 Rust tests and five launches in each smoke mode. The first run on `6b3b6e9` stopped at Rust formatting after ten passed stages. The follow-up fixed formatting and moved comparator XML preparation before discovery so corpus I/O cannot consume the live observation window.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| NSIS installer | `eb6fd8d3e3fe5d93d72ccf9a979e95d3d0090f6cf60be2780ebe086d0992bcd4` |
+| GPUI executable | `e0fb02895cdea6c182f6955567c02ff8f30220d8a17c702e5cf2fb121700372a` |
+| Release manifest | `abf62bc851d0fab5c49ed61bebf0e17739112ea38cb385461ac26c10e6f5477b` |
+
+The installed EXE and manifest matched the candidate. Portable no-save p95 startup was 1,226.21 ms with 94.86 MiB maximum mean private and 96.32 MiB sampled peak private. Installed p95 startup was 1,318.73 ms with 94.90 MiB maximum mean private and 96.10 MiB sampled peak private. Both met the 1,500 ms, 200 MiB stable and 350 MiB peak gates. Both smoke modes used PowerShell 7.7.0 under the existing RemoteSigned policy. The local unsigned candidate still requires isolated installer and distribution acceptance.
+
+### Exact-build native reader and independent parity
+
+FM2013 `13.3.3f359652` ran the disposable Career C copies. Both runs exhausted their selected mappings with zero chunk read faults. The byte counts describe target mappings inspected.
+
+| Career date | Indexed players | Connection | Index construction | First useful reader page | Contract cold / cache hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2014-10-21 | 17,912 | 43 ms | 5,149 ms | 5,210 ms | 2.230 / 1.653 ms |
+| 2014-11-20 | 17,910 | 46 ms | 4,480 ms | 4,540 ms | 1.717 / 1.448 ms |
+
+The timed cache hit rechecked the source and object identity. UID 28011399 was found on both dates. The first state showed a Leyton Orient link, a slot from 13 to 27 October and recorded zero with wage applicability unverified. The second showed an empty contract vector and no resolved club link. The independent FM and FMRTE samples from the earlier Career C run establish trial and free-player context. The empty vector retains its own narrower meaning in the installed UI.
+
+The strict changed-reader comparator passed against 16,302 Career A reference files at 14 November 2012 and 15,131 Career B reference files at 17 July 2012. It matched all 4,064 A UIDs and 97,536 cells, and all 5,087 B UIDs and 122,088 cells across the same 24 fields. There were zero missing UIDs, unexpected UIDs, date mismatches, conflicting duplicates or missing comparison cells. FMRTE bulk exports use display names as filenames. Supplementary orderings and UID-specific exports recovered collisions. This evidence covers the compared player scope and field list. The original A/B receipts remain valid for their own builds. All sampled originals and working copies matched their recorded SHA-256 values.
+
+### Installed Career C interaction
+
+- Editor Preview displayed pages 1–25 and 26–50 of the 17,912-player index. Exact UID and mixed-case name queries worked. The later 17,910-player view showed the expected post-trial contract and missing club link. A missing UID was labeled as unobserved in the index. The measured C-Mid Editor click-to-ready upper bound was 5.64 s. The first Editor trial used a UI Automation predicate for static text that timed out, then the visual check confirmed the loaded page.
+- Nathan's lazy Overview, Contract, Season and Development views loaded. Development accepted a budget change. Compare paired Carlos Arias Chicón with Nathan and displayed same-observation deltas. The prior comparison pin was absent on the new observation. Public reacquisition withheld Carlos's exact ratings and biography and continued to show supported season statistics.
+- Leyton Orient displayed 16 observed links. Finance reported 13 positive eligible wages, one unverified zero and £27,292/week over those positive wages. One observed record had invalid dates and one was ambiguous under the existing classifier. The 4-3-3 optimizer filled 11 slots for the observed cohort. The click-through-screenshot upper bounds were approximately 258 ms for Finance and 270 ms for Squad. These are end-to-end visual bounds and the prior independent finance reconciliation applies to its earlier, smaller cohort.
+- Natural expiry and explicit Clear released the displayed roster and analysis. A subsequent connection returned only the new source. The sampled C→C-Mid sequence surfaced a stable-source rejection before successful reacquisition. The FM Select action was logged 10.03 s after the ManagerHub Refresh action. The sequence did not establish overlap with the indexing worker. Attempts to activate Cancel from a separate desktop action arrived after indexing had finished.
+
+The initial 240-second installed-process trace had 1,104 samples and a sampled peak of 118.63 MiB private. The 425-sample attached interval had 107.23 MiB median and 108.88 MiB peak private. The 175-sample no-observation baseline had 94.92 MiB median private. In a separate 75-second Clear and reconnect trace, the brief pre-Clear median was 108.45 MiB and the first post-Clear median was 101.39 MiB. The post-Clear working process includes the renderer and allocator.
+
+### Synthetic scale and remaining evidence
+
+The release-mode Windows benchmark uses address-free synthetic identities. Index construction includes fixture construction. First-page and cached page times measure the in-memory query, and the search is a normalized mixed-language scan. Lookup and cached-page columns are per-operation averages in the stated run.
+
+| Identities | Index construction | First page | Exact UID | Name search | Cached page | Pre-cancelled query | Drop index/result |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 3.607 ms | 5 µs | 52 ns | 2.176 ms | 208 ns | 1 µs | 0.408 ms |
+| 50,000 | 17.707 ms | 7 µs | 536 ns | 11.400 ms | 224 ns | 1 µs | 2.801 ms |
+| 150,000 | 57.194 ms | 16 µs | 858 ns | 32.855 ms | 113 ns | 1 µs | 8.449 ms |
+
+A separate sampled run through all three synthetic sizes peaked at 60.51 MiB private in the benchmark process. The real career for this run held about 18,000 players. A real 50,000–150,000-player source, per-size attached memory and analytical latency, forced detail-cache eviction, mid-projection reload, mid-query cancellation, and two measured reloads across adjacent heartbeats remain open. The source can measure per-batch revalidation and expiry. It has no independently verified same-file generation signal. Global live recruitment and full 27-module acceptance remain open. Raw screenshots, XML and logs stay in private laptop evidence.
+
+**GPUI remains NO-GO. L5 remains BLOCKED. Native writes and Auto Match CA remain disabled.** [Current release matrix](55-current-release-gate-matrix.md)
