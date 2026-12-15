@@ -508,4 +508,18 @@ Clean commit `720303d7412a07ed3c206b528134bee321d043ea`, tree `e0f1bc956ee820222
 | Portable | 989.48 | 94.56 | 96.22 | 0.00% | PASS |
 | Installed | 1128.43 | 94.75 | 96.59 | 0.00% | PASS |
 
-Both binaries checked for Authenticode were unsigned. These smoke receipts cover the exact package with no save loaded. The live min-window and penalty retests remain **BLOCKED** by the reproduced FM2013 launch failure. The earlier installed career evidence remains bound to `ba711cb`. Production remains **NO-GO**, L5 is **BLOCKED**, and native writes and Auto Match CA are disabled.
+Both binaries checked for Authenticode were unsigned. These smoke receipts cover the exact package with no save loaded. The reproduced FM2013 launch failure initially blocked the live minimum-window and penalty retests. The earlier installed career evidence remains bound to `ba711cb`. Production remains **NO-GO**, L5 is **BLOCKED**, and native writes and Auto Match CA are disabled.
+
+## Installed reconnect and pending retests — 2026-12-16 ICT
+
+The installed EXE and manifest matched `720303d`. The owner reopened FM2013. ManagerHub refused the start-screen source until the A working copy had loaded, then admitted 4,064 player identities from the new process for 14 November 2012.
+
+| Test and scope | Result |
+| --- | --- |
+| Minimum live frame, Windows 100%, Dark | **PASS** in EN on `720303d`. At 702 × 512 captured outer pixels, `uid:142525` showed Van Persie within the frame. Tab outlined the row and Enter opened it. **FAIL** in VI in the same frame. The count showed 1–1 / 1 but the localized header and navigation hid the row. The fix removes the duplicate attached-state heading in compact mode and keeps live source details. |
+| U38 penalty split, Career C on 21 October 2014 | **PASS** for two samples on `720303d`. Van Persie, UID 142525, displayed Continental 1 scored / 1 taken, with 2 starts, 4 goals and 180 minutes. Fauré, UID 144248, displayed League 0 scored / 1 taken, with 12 starts and 6 goals, in EN and VI. These agree with the same-date FM evidence. Empty scopes displayed appearances only. Named competition rows, reserve/youth scopes and loan or transfer attribution remain separate. |
+| Career C Editor Preview recruitment | **PASS** on `720303d` for the GK result. The reducer processed 17,912 of 17,912 identities, scored 1,857 and excluded 16,055 as ineligible. Rejected, unavailable and unprocessed counts were zero. The attempt to cancel lost to completion. |
+| C → C-Mid during a bounded ratings fold | **PASS** in the opt-in Windows reader probe. The first 256 rows completed at 6,128 ms. With that fold held open, a fresh check detected the source change at 14,750 ms and the old fold failed with `NoStableCareer` at 14,752 ms. No aggregate was returned from the 257 inputs. This is test-controlled overlap between field batches. Installed GPUI publication timing and a game-owned load generation remain open. |
+| Cancel or replace immediately before projection publication | **PASS** in the deterministic GPUI state test. The exact active worker token can publish. Cancel, clear, a different request and an identical replacement invalidate the older worker. Both detail and analytical publication use the same check. Physical timing at that boundary remains unverified. |
+
+Formatting, strict workspace Clippy, `git diff --check` and the locked workspace suite passed with 292 Rust tests, zero failures and ten opt-in cases ignored. The controlled Windows field-fold probe passed separately. Raw action logs, screenshots and probe timings are retained outside the checkout. The five-second heartbeat and the 256-player batch ceiling are unchanged. The measured FM load brackets still preclude an adjacent-heartbeat rapid pair on this laptop. A direct 200% scale preset and isolated release validation remain open.

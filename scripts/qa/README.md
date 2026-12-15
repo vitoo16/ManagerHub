@@ -66,10 +66,12 @@ Use a disposable career on the supported FM2013 build. The opt-in Windows test r
 ```powershell
 $env:MANAGERHUB_QA_LIFECYCLE = '1'
 try {
-    cargo test --release --locked -p managerhub-fm-live --test windows_lifecycle_probe -- --ignored --nocapture --test-threads=1
+    cargo test --release --locked -p managerhub-fm-live --test windows_lifecycle_probe observe_bounded_lifecycle_during_local_qa -- --ignored --nocapture --test-threads=1
 } finally {
     Remove-Item Env:MANAGERHUB_QA_LIFECYCLE -ErrorAction Ignore
 }
 ```
 
 To sample rejection, switch to the next disposable save after the first matching heartbeat, during the bounded heartbeat window. Check the logged outcome. An unchanged source can complete the stationary trace without a rejection. Store the trace and accompanying desktop timestamps outside the checkout.
+
+For a reload between field batches, use the same opt-in with the test name `reload_rejects_an_in_flight_field_fold`. Prepare the FM file picker for a different disposable snapshot before starting. Select it when the trace marks `reload-window-open`. The test holds the completed first batch for up to 50 seconds and requires a source rejection with the second batch unprocessed and no aggregate returned.

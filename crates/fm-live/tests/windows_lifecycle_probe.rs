@@ -20,6 +20,79 @@ fn check_label(result: ObservationCheck) -> &'static str {
 }
 
 #[test]
+#[ignore = "requires an operator-controlled reload between disposable FM2013 careers"]
+fn reload_rejects_an_in_flight_field_fold() {
+    assert_eq!(std::env::var("MANAGERHUB_QA_LIFECYCLE").as_deref(), Ok("1"));
+    let cancel = AtomicBool::new(false);
+    let origin = Instant::now();
+    let Admission::Observed(observation) =
+        discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected an admitted disposable FM2013 career");
+    };
+    let ticket = observation.ticket();
+    let mut cohort: Vec<_> = observation
+        .roster()
+        .players()
+        .iter()
+        .take(MAX_PLAYER_PROJECTIONS + 1)
+        .map(|player| player.uid())
+        .collect();
+    cohort.sort_unstable();
+    assert_eq!(cohort.len(), MAX_PLAYER_PROJECTIONS + 1);
+
+    let mut reduced = 0;
+    let result = observation.fold_player_projections(
+        &cohort,
+        PlayerFields::RATINGS,
+        (),
+        &cancel,
+        |_, batch| {
+            reduced += batch.rows().len();
+            assert_eq!(reduced, MAX_PLAYER_PROJECTIONS);
+            assert_eq!(
+                check_observation(ticket, &cancel),
+                ObservationCheck::Matched
+            );
+            println!(
+                "event=reload-window-open elapsed_ms={} local_generation={} reduced={reduced}",
+                origin.elapsed().as_millis(),
+                ticket.generation()
+            );
+            let deadline = Instant::now() + Duration::from_secs(50);
+            loop {
+                let outcome = check_observation(ticket, &cancel);
+                if outcome != ObservationCheck::Matched {
+                    assert_ne!(outcome, ObservationCheck::Expired);
+                    println!(
+                        "event=source-changed elapsed_ms={} outcome={}",
+                        origin.elapsed().as_millis(),
+                        check_label(outcome)
+                    );
+                    return Ok(());
+                }
+                assert!(Instant::now() < deadline, "reload was not observed");
+                thread::sleep(Duration::from_millis(250));
+            }
+        },
+    );
+    let error = result.expect_err("the old fold returned a result after source change");
+    assert!(matches!(
+        error.error,
+        LiveError::CareerChanged
+            | LiveError::ChangingDate
+            | LiveError::ProcessChanged
+            | LiveError::NoStableCareer
+    ));
+    assert_eq!(error.coverage.processed, MAX_PLAYER_PROJECTIONS);
+    println!(
+        "event=fold-rejected elapsed_ms={} category={:?} processed={reduced}",
+        origin.elapsed().as_millis(),
+        error.error
+    );
+}
+
+#[test]
 #[ignore = "operator-controlled read-only QA probe for a disposable FM2013 career"]
 fn observe_bounded_lifecycle_during_local_qa() {
     assert_eq!(

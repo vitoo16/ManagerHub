@@ -153,6 +153,12 @@ impl<T> DetailCache<T> {
 }
 
 impl LiveQueries {
+    fn owns_projection(&self, request: &ProjectionRequest, token: &Arc<AtomicBool>) -> bool {
+        matches!(&self.projection, ProjectionState::Loading(active) if Arc::ptr_eq(active, token))
+            && !token.load(Ordering::Acquire)
+            && self.request.as_ref() == Some(request)
+    }
+
     pub(super) fn projection_pending(&self) -> bool {
         matches!(
             self.projection,
@@ -446,9 +452,8 @@ impl AppView {
                     }
                 }).await;
                 let _ = view.update(cx, |this, cx| {
-                    if cancelled.load(Ordering::Acquire)
+                    if !this.live.queries.owns_projection(&request, &cancelled)
                         || ticket.expired()
-                        || this.live.queries.request.as_ref() != Some(&request)
                         || !matches!(&this.live_admission, Some(Admission::Observed(current)) if current.ticket() == &ticket)
                     {
                         return;
@@ -501,9 +506,7 @@ impl AppView {
                 })
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if cancelled.load(Ordering::Acquire)
-                    || this.live.queries.request.as_ref() != Some(&request)
-                {
+                if !this.live.queries.owns_projection(&request, &cancelled) {
                     return;
                 }
                 let Some(Admission::Observed(observation)) = &mut this.live_admission else {
@@ -646,6 +649,30 @@ mod tests {
         queries.clear();
         assert!(next.load(Ordering::Acquire));
         assert!(!queries.projection_pending());
+    }
+
+    #[test]
+    fn only_the_active_worker_can_publish_a_projection() {
+        let requested = request(1);
+        let completed = Arc::new(AtomicBool::new(false));
+        let mut queries = LiveQueries {
+            request: Some(requested.clone()),
+            projection: ProjectionState::Loading(completed.clone()),
+            ..Default::default()
+        };
+        assert!(queries.owns_projection(&requested, &completed));
+
+        // A cancellation after the worker has prepared its reply still rejects publication.
+        queries.cancel_projection();
+        assert!(!queries.owns_projection(&requested, &completed));
+        let replacement = Arc::new(AtomicBool::new(false));
+        queries.projection = ProjectionState::Loading(replacement.clone());
+        assert!(queries.owns_projection(&requested, &replacement));
+        assert!(!queries.owns_projection(&requested, &completed));
+        assert!(!queries.owns_projection(&request(2), &replacement));
+
+        queries.clear();
+        assert!(!queries.owns_projection(&requested, &replacement));
     }
 
     #[test]

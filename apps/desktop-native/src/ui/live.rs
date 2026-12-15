@@ -1879,9 +1879,12 @@ impl AppView {
             Some(Admission::Choose(candidates)) => candidates.as_slice(),
             _ => &[],
         };
+        let compact_observation = compact && observed.is_some() && !expired;
         let mut panel = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3().p_4()
             .when(compact, |panel| panel.gap_2().p_2())
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("FM2013 · Live Editor"))
+            .when(!compact_observation, |panel| panel.child(
+                div().text_xl().font_weight(FontWeight::SEMIBOLD).child("FM2013 · Live Editor")
+            ))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(status))
             .child(div().flex().flex_wrap().gap_2()
                 .child(Button::new("load-game").primary().label(self.t("Load Game", "Kết nối game"))
