@@ -1749,20 +1749,42 @@ mod tests {
 
     #[test]
     fn empty_stat_line_preserves_zero_appearances_without_inventing_match_metrics() {
-        assert_eq!(season_stat_text(SeasonStatLine::default()), "Apps 0");
+        let penalties_label = "Penalties (scored/taken)";
+        assert_eq!(
+            season_stat_text(SeasonStatLine::default(), penalties_label),
+            "Apps 0"
+        );
         let substitute = SeasonStatLine {
             subs: 1,
             minutes: 10,
             ..SeasonStatLine::default()
         };
         assert!(
-            season_stat_text(substitute).starts_with("Apps 0 (1) · G 0 · A 0 · Min 10 · Avg —")
+            season_stat_text(substitute, penalties_label)
+                .starts_with("Apps 0 (1) · G 0 · A 0 · Min 10 · Avg —")
+        );
+        assert!(
+            season_stat_text(substitute, penalties_label).ends_with("Penalties (scored/taken) 0/0")
         );
         let bench_booking = SeasonStatLine {
             yellow_cards: 1,
             ..SeasonStatLine::default()
         };
-        assert!(season_stat_text(bench_booking).contains("YC 1"));
+        assert!(season_stat_text(bench_booking, penalties_label).contains("YC 1"));
+    }
+
+    #[test]
+    fn season_stat_line_prints_penalties_scored_before_attempts() {
+        let line = SeasonStatLine {
+            starts: 1,
+            penalties_scored: 1,
+            penalties_taken: 2,
+            ..SeasonStatLine::default()
+        };
+        assert!(
+            season_stat_text(line, "Phạt đền (ghi bàn/lượt sút)")
+                .ends_with("Phạt đền (ghi bàn/lượt sút) 1/2")
+        );
     }
 
     #[test]

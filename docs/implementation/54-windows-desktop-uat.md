@@ -482,3 +482,13 @@ The installed search trace recorded six exact UID publications during the C-Mid 
 | After Clear and before public reacquisition | 18 | 102.66 | 102.79 | 102.79 |
 
 Clear removed displayed data. The observed decline in private memory describes this sampled process only. Independent FM-owned load generations, atomic snapshots and complete ABA detection remain unverified.
+
+### Follow-up fixes and restart blocker
+
+The installed application rejected its Public observation after FM returned to the start screen. After FM exited, starting a new discovery displayed “No running fm.exe found.” The same verified FM executable then failed to open through its registered Windows launcher and a direct process launch. Windows Application Error events recorded `helper.dll` exception `0xc0000005` for three attempts. Reconnecting to a new FM process and retesting the compact and penalty changes against a real career require FM to reopen.
+
+The independent offline retest opened the verified B working copy in Realism through the native picker at the minimum frame. Player, Staff, Club and Stadium tables rendered, and the Stadium inspector retained explicit unknown owner and missing name provenance. The copy retained its exact hash after closing.
+
+The follow-up moves verbose scan counters and scan totals to the Dashboard when the live workspace is compact. The compact header retains the build, date, observation mode, observed player total and partial-index warning. Live Player Season now displays the existing decoded penalty counts in scored/taken order in EN and VI. It preserves unavailable scopes and the appearances-only display for the wholly empty line. Historical independent comparisons include Van Persie's 1 scored from 1 attempt and Fauré's 0 scored from 1 attempt. [U38 reference comparisons](#release-host-and-acceptance-matrix-execution--2026-12-14-ict)
+
+Follow-up fmt, strict Clippy, Release compilation, `git diff --check` and the workspace suite passed with 291 Rust tests, zero failures and nine opt-in cases ignored. The synthetic debug squad and youth run took 18.82, 7.88, 7.93 and 30.04 ms at 255, 256, 257 and 1,000 identities. The Top-K reducer retained 25 rows from 10,000, 50,000 and 150,000 synthetic scores in 6.60, 43.21 and 114.41 ms. These are individual timings for the bounded test workloads.

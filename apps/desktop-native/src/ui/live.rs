@@ -28,7 +28,7 @@ fn contract_date_text(date: Option<NaiveDate>, unavailable: &str) -> String {
         .map_or_else(|| unavailable.into(), |date| date.to_string())
 }
 
-fn season_stat_text(line: SeasonStatLine) -> String {
+fn season_stat_text(line: SeasonStatLine, penalties_label: &str) -> String {
     if line == SeasonStatLine::default() {
         return "Apps 0".into();
     }
@@ -47,13 +47,15 @@ fn season_stat_text(line: SeasonStatLine) -> String {
         String::new()
     };
     format!(
-        "Apps {apps} · G {} · A {} · Min {} · Avg {avg} · YC {} · RC {} · PoM {}{goalkeeper}",
+        "Apps {apps} · G {} · A {} · Min {} · Avg {avg} · YC {} · RC {} · PoM {}{goalkeeper} · {penalties_label} {}/{}",
         line.goals,
         line.assists,
         line.minutes,
         line.yellow_cards,
         line.red_cards,
         line.player_of_match,
+        line.penalties_scored,
+        line.penalties_taken,
     )
 }
 
@@ -712,7 +714,14 @@ impl AppView {
                 continue;
             };
             any = true;
-            panel = panel.child(property(label.into(), season_stat_text(s), cx));
+            panel = panel.child(property(
+                label.into(),
+                season_stat_text(
+                    s,
+                    self.t("Penalties (scored/taken)", "Phạt đền (ghi bàn/lượt sút)"),
+                ),
+                cx,
+            ));
         }
         if !any {
             panel = panel.child(
@@ -1926,6 +1935,7 @@ impl AppView {
             let diagnostics = roster.diagnostics();
             let players = diagnostics.player.accepted;
             let dual = diagnostics.player_staff.accepted;
+            let show_scan_details = !compact || self.live.object == LiveObject::Dashboard;
             let partial_players = [ObjectFamily::Player, ObjectFamily::PlayerStaff]
                 .into_iter()
                 .any(|family| {
@@ -1944,24 +1954,29 @@ impl AppView {
             panel = panel.child(div().flex().flex_wrap().gap_3().text_sm()
                 .child(format!("PID {} · {} · {}", observation.pid(), observation.build(), observation.candidate_game_date()))
                 .child(if roster.mode() == ObservationMode::EditorPreview { self.t("Editor preview", "Xem trước Editor") } else { self.t("Public inspection", "Quan sát công khai") })
-                .child(format!(
+                .when(!show_scan_details, |summary| summary.child(format!(
+                    "{} {}",
+                    players + dual,
+                    self.t("observed players", "cầu thủ quan sát được")
+                )))
+                .when(show_scan_details, |summary| summary.child(format!(
                     "{players} Player · {dual} PlayerStaff · {} Staff · {} Team · {} Stadium · {} Nation · {} Comp",
                     diagnostics.standalone_staff.accepted + dual,
                     roster.teams().len(),
                     roster.stadiums().len(),
                     roster.nations().len(),
                     roster.competitions().len()
-                ))
+                )))
                 .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ")))
-                .child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.)))
-                .when(!compact || self.live.object == LiveObject::Dashboard, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                .when(show_scan_details, |summary| summary.child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.))))
+                .when(show_scan_details, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
                     "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
                     roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()
                 ))))
-                .when(!compact || self.live.object == LiveObject::Dashboard, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                .when(show_scan_details, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                     "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
                     "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save."))))
-                .child(div().flex().flex_wrap().gap_2()
+                .child(div().flex().flex_wrap().gap_2().when(compact, |tabs| tabs.gap_1())
                     .children([
                         LiveObject::Player,
                         LiveObject::Staff,
