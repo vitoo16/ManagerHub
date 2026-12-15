@@ -340,3 +340,5 @@ The native player index and on-demand field groups support the retained player a
 ### Integrated Windows acceptance (2026-12-15)
 
 Exact `ba711cb` passed the integrated 14-stage run and two five-launch smokes. Installed read-only samples covered MH-01/02/05 lifecycle and identity, MH-04/06 recruitment, MH-07/10/14 linked squad analysis, and MH-13/18/22 trial, public season and scoped finance. The minimum-window roster failure was reproduced under MH-27. Production stays **NO-GO**. Signed and isolated distribution and full module acceptance remain open. L5 remains **BLOCKED**. [Installed report](54-windows-desktop-uat.md#integrated-windows-acceptance-on-ba711cb--2026-12-15-ict) · [Release matrix](55-current-release-gate-matrix.md#integrated-windows-candidate--2026-12-15-ict)
+
+The exact follow-up `720303d` passed 14/14 and both installed and portable smokes for the compact header and penalty display increment. FM2013 relaunch is required for a new live-field and minimum-window retest. [Follow-up receipt](54-windows-desktop-uat.md#exact-follow-up-release-receipt)

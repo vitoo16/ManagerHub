@@ -38,7 +38,7 @@ The clean-source `64470eb` candidate passed the five-launch portable no-save smo
 | D6, L7 | Exact receipt and one same-account appearance preference hash preserved. Installed recruitment processed 17,910 observed identities. | **I / D / A / U / O / E**. Isolated Windows install/upgrade/uninstall and persisted-data recovery, signing and distribution review, all 27 modules and owner acceptance. |
 | D4/D5, L5 | Production writes disabled. | **BLOCKED**. The installed evidence covers read-only operations. Keep Auto Match CA disabled and retain **NO-GO**. |
 
-The follow-up source reduces the compact header height and exposes previously verified penalty counts in the public player season summary. A fresh live desktop retest is pending. The verified FM installation reached the menu and exited, then failed to relaunch with `helper.dll` exception `0xc0000005`. [Follow-up scope and restart blocker](54-windows-desktop-uat.md#follow-up-fixes-and-restart-blocker)
+The follow-up `720303d` reduces the compact header height and exposes previously verified penalty counts in the public player season summary. Its exact integrated `release-native` passed 14/14, including five launches per smoke mode. Installed startup p95 was 1128.43 ms and peak private memory was 96.59 MiB. The fresh live desktop retest is blocked. The verified FM installation reached its menu and exited, then failed to relaunch with `helper.dll` exception `0xc0000005`. [Follow-up scope](54-windows-desktop-uat.md#follow-up-fixes-and-restart-blocker) · [Exact receipt](54-windows-desktop-uat.md#exact-follow-up-release-receipt)
 
 ## Desktop migration
 

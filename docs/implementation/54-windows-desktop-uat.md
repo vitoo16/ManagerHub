@@ -492,3 +492,20 @@ The independent offline retest opened the verified B working copy in Realism thr
 The follow-up moves verbose scan counters and scan totals to the Dashboard when the live workspace is compact. The compact header retains the build, date, observation mode, observed player total and partial-index warning. Live Player Season now displays the existing decoded penalty counts in scored/taken order in EN and VI. It preserves unavailable scopes and the appearances-only display for the wholly empty line. Historical independent comparisons include Van Persie's 1 scored from 1 attempt and Fauré's 0 scored from 1 attempt. [U38 reference comparisons](#release-host-and-acceptance-matrix-execution--2026-12-14-ict)
 
 Follow-up fmt, strict Clippy, Release compilation, `git diff --check` and the workspace suite passed with 291 Rust tests, zero failures and nine opt-in cases ignored. The synthetic debug squad and youth run took 18.82, 7.88, 7.93 and 30.04 ms at 255, 256, 257 and 1,000 identities. The Top-K reducer retained 25 rows from 10,000, 50,000 and 150,000 synthetic scores in 6.60, 43.21 and 114.41 ms. These are individual timings for the bounded test workloads.
+
+### Exact follow-up release receipt
+
+Clean commit `720303d7412a07ed3c206b528134bee321d043ea`, tree `e0f1bc956ee82022284cd54a0e05e218fcc55edc`, passed all 14 `release-native` stages with PowerShell 7.7.0 under `RemoteSigned`. The run retained the 340 Playwright cases and the 291 passing Rust tests. The QA installation opt-in was scoped to the pipeline and removed afterward. Staged and installed hashes matched the following receipt.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Portable and installed EXE | `12cb606f68523152c81d8a6ec8d3b33e3c34838f7943e237215f86237894e78c` |
+| Staged installer | `d6c97f5c851995cd68ff254f3222b21cd94f75cc2c609b4f39c62097425b8483` |
+| Staged and installed manifest | `f1d76d71f4a91619a33a762ed2704f3110d5c57c7312003b800d8d905a9bd769` |
+
+| Five-launch smoke | Startup p95 (ms) | Max mean private (MiB) | Sampled peak private (MiB) | Mean idle CPU | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Portable | 989.48 | 94.56 | 96.22 | 0.00% | PASS |
+| Installed | 1128.43 | 94.75 | 96.59 | 0.00% | PASS |
+
+Both binaries checked for Authenticode were unsigned. These smoke receipts cover the exact package with no save loaded. The live min-window and penalty retests remain **BLOCKED** by the reproduced FM2013 launch failure. The earlier installed career evidence remains bound to `ba711cb`. Production remains **NO-GO**, L5 is **BLOCKED**, and native writes and Auto Match CA are disabled.
