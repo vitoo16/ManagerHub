@@ -58,3 +58,18 @@ $process = Get-Process managerhub-desktop-native
     -Executable 'C:/src/ManagerHub/target/release/managerhub-desktop-native.exe' `
     -OutputFile 'C:/private-qa/managerhub/run-01/active.jsonl' -Seconds 120
 ```
+
+## Bounded reader lifecycle diagnostics
+
+Use a disposable career on the supported FM2013 build. The opt-in Windows test records elapsed times, ManagerHub-local generation, batch counts, cancellation and heartbeat outcomes. It traces the reader process. Use the installed desktop and its separately recorded actions for GPUI publication and cleanup.
+
+```powershell
+$env:MANAGERHUB_QA_LIFECYCLE = '1'
+try {
+    cargo test --release --locked -p managerhub-fm-live --test windows_lifecycle_probe -- --ignored --nocapture --test-threads=1
+} finally {
+    Remove-Item Env:MANAGERHUB_QA_LIFECYCLE -ErrorAction Ignore
+}
+```
+
+To sample rejection, switch to the next disposable save after the first matching heartbeat, during the bounded heartbeat window. Check the logged outcome. An unchanged source can complete the stationary trace without a rejection. Store the trace and accompanying desktop timestamps outside the checkout.

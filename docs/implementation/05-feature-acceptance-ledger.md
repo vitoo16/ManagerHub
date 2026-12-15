@@ -336,3 +336,7 @@ The [subsequent biography cohort](../research/fmrte/22-fm2013-biography-cohort.m
 ### Lazy live player queries (2026-12-14)
 
 The native player index and on-demand field groups support the retained player and linked-club views and reuse the existing domain engines. Career C exercised both trial states beyond the previous 10,000-player cutoff, and the exact-build reader repeated strict 24-field parity on Careers A and B. Existing module acceptance levels still apply alongside the outstanding data, integration and distribution cases. [Module audit](53-live-session-27-module-audit.md#live-player-query-integration), [Windows evidence](54-windows-desktop-uat.md#lazy-player-index-and-query-acceptance), [Release matrix](55-current-release-gate-matrix.md)
+
+### Integrated Windows acceptance (2026-12-15)
+
+Exact `ba711cb` passed the integrated 14-stage run and two five-launch smokes. Installed read-only samples covered MH-01/02/05 lifecycle and identity, MH-04/06 recruitment, MH-07/10/14 linked squad analysis, and MH-13/18/22 trial, public season and scoped finance. The minimum-window roster failure was reproduced under MH-27. Production stays **NO-GO**. Signed and isolated distribution and full module acceptance remain open. L5 remains **BLOCKED**. [Installed report](54-windows-desktop-uat.md#integrated-windows-acceptance-on-ba711cb--2026-12-15-ict) · [Release matrix](55-current-release-gate-matrix.md#integrated-windows-candidate--2026-12-15-ict)

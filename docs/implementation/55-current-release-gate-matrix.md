@@ -26,6 +26,18 @@ The recruitment and compact layout increment `fd0e610` passed strict Clippy and 
 
 The clean-source `64470eb` candidate passed the five-launch portable no-save smoke. Startup p95 was 1,108.39 ms, maximum mean private memory was 95.23 MiB, sampled peak private memory was 96.46 MiB and mean idle CPU was 0.0%. Installed smoke and the integrated `release-native` receipt for this candidate remain open. [Portable receipt summary](54-windows-desktop-uat.md#portable-no-save-smoke-on-the-bounded-query-candidate)
 
+### Integrated Windows candidate — 2026-12-15 ICT
+
+`ba711cbeb89798f48c9b3565e8f766283944269b` passed all 14 integrated `release-native` stages and each five-launch smoke with PowerShell 7.7.0. Portable and installed startup p95 measured 1,184.52 and 1,135.95 ms. Sampled peak private memory measured 96.27 and 96.13 MiB. Exact package hashes and scope are in the [integrated receipt](54-windows-desktop-uat.md#integrated-windows-acceptance-on-ba711cb--2026-12-15-ict).
+
+| Affected gates | Newly observed evidence | Remaining release work |
+| --- | --- | --- |
+| D2, L1–L3, MH-01/02/05 | Repeated exact 24-field A/B parity with full two-way UID equality. Installed A→A, A→B→A, B→B and C→C-Mid dropped outgoing state. Independent test-only reader logged matching heartbeats, cancellation and rejection. | **I / D / A / U / E**. Resolve extra families/relationships and game-owned load identity. Desktop overlap with in-flight work and rapid reload remain open. |
+| L4, MH-10/13/14/22 | Installed Career C trial transition beyond 10,000 identities. Sampled Watford/Boca finance, contracts, three independent Boca goals/apps pairs, 11/11 advisory XI, six set-piece routines and seven youth candidates. | **I / D / A / U**. Verify employment status and wage responsibility, including the independently loan-tagged Boca row. The linked cohort spans FM squad partitions. Separate reserve/youth and named-competition keys, complete payroll, and independently verified staff and facilities fields remain open. |
+| D1, L6, MH-27 | Actual 100/125/150/175% sampled. The minimum-frame UID result was inaccessible at 100% and the compact failure recurred at 175%. Expanded 175% Player tabs, column scrolling and draft dismissal worked in VI/Light. | **I / A / U / E**. Retest the compact correction and complete the profile, keyboard and dialog matrix. Direct 200% is unavailable on the current display. |
+| D6, L7 | Exact receipt and one same-account appearance preference hash preserved. Installed recruitment processed 17,910 observed identities. | **I / D / A / U / O / E**. Isolated Windows install/upgrade/uninstall and persisted-data recovery, signing and distribution review, all 27 modules and owner acceptance. |
+| D4/D5, L5 | Production writes disabled. | **BLOCKED**. The installed evidence covers read-only operations. Keep Auto Match CA disabled and retain **NO-GO**. |
+
 ## Desktop migration
 
 | Gate | Status and candidate evidence | Missing functionality and independent verification | Release blocker and minimum next action |

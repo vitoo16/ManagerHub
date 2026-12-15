@@ -425,3 +425,60 @@ Same-file reload during projection, adjacent-heartbeat reload timing, an indepen
 On 15 December 2026 ICT, Windows staged the unsigned candidate from clean source `64470eb98e36bcabf6c3c7fc1d44b3ad1c3f4e1d`. The staged EXE matched the SHA-256 of the local Release binary used in the desktop checks above. The installer SHA-256 is `7b1418ac2e37daf6c42ce8f82e93778cc8fbf3c2af986adbcb2db37affb3d6f3`. The manifest SHA-256 is `2309b1c5d0e6fa0dfe24d4d52e5a8590abeccd0ce01ffea6e91bca5823b81559`.
 
 The first smoke attempt stopped at the isolation check because an existing ManagerHub window was open. With the idle window closed, the same staged candidate passed the five-launch portable smoke under PowerShell 7.7.0 with `RemoteSigned`. Startup p95 was 1,108.39 ms, maximum mean private memory was 95.23 MiB, sampled peak private memory was 96.46 MiB and mean idle CPU was 0.0%. All four measures met their current budgets. The existing installation was reopened after the test. This receipt covers portable startup and idle operation. Installed smoke and integrated `release-native` for this candidate remain open.
+
+## Integrated Windows acceptance on `ba711cb` — 2026-12-15 ICT
+
+**GPUI production remains NO-GO. L5 remains BLOCKED.** [Draft PR #194](https://github.com/vitoo16/ManagerHub/pull/194)
+
+The exact clean source was `ba711cbeb89798f48c9b3565e8f766283944269b`, tree `71a8e068c12cc36ff7230a5aa4705d530ae74f42`. Standalone fmt, strict Clippy, workspace tests and `git diff --check` passed. The single integrated `release-native` run passed 14/14, including 340 Playwright cases and 290 Rust tests with eight opt-in cases ignored. The QA process scoped and removed the installer opt-in. The explicit smoke host was PowerShell 7.7.0 with `RemoteSigned`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Portable and installed EXE | `93adbd0efa7a125dc5c629639f166aa54a9d9e8c612776415b7b9141a609c6ea` |
+| Staged installer | `d7cb328603ffb150b083645ab0314920b0f9b9af072aae581953b536c2c8c713` |
+| Staged and installed release manifest | `e97b3cf87eba3085fb0dac1e21c3fcb96060ca8f2f0674d6a297885398032629` |
+
+| Five-launch smoke | Startup p95 (ms) | Max mean private (MiB) | Sampled peak private (MiB) | Mean idle CPU | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Portable | 1,184.52 | 94.90 | 96.27 | 0.00% | PASS |
+| Installed | 1,135.95 | 94.90 | 96.13 | 0.00% | PASS |
+
+The installed EXE and manifest hashes matched the receipts. Authenticode reported `NotSigned` on the EXE and installer. The existing appearance preferences file retained its SHA-256 across the same-account installation. Pipeline summary, candidate and smoke receipts, action logs and raw evidence remain in private laptop storage.
+
+### Career scope
+
+FM2013 `13.3.3f359652` loaded the disposable copies. The opt-in comparator on the candidate source reused the independent same-date FMRTE 13.3.3 build 62 exports. Multiple export orders recovered filename collisions. Repeated records agreed and the distinct comparison sets contained zero missing, extra, malformed or invalid UIDs, zero conflicting duplicates and zero date mismatches.
+
+Post-run SHA-256 checks matched the recorded originals, loaded copies and separate verified copies for A, B, C and C-Mid.
+
+| Career | Date | Distinct UID equality | Strict matches across 24 fields |
+| --- | --- | ---: | ---: |
+| A | 2012-11-14 | 4,064 | 97,536 / 97,536 |
+| B | 2012-07-17 | 5,087 | 122,088 / 122,088 |
+
+| Status | Installed journey or gate | Observation |
+| --- | --- | --- |
+| PASS | Nathan Eccleston trial boundary, UID 28011399 | FM showed the Leyton Orient trial and blank salary on 2014-10-21 and no club or Contract tab on 2014-11-20. The installed preview showed one observed slot dated 13–27 October with a recorded zero and unverified wage applicability. The later view showed an empty vector and no linked club. Both exact-source reader probes passed with 17,912 and 17,910 player identities. |
+| PASS | Scoped Club Finance, Contracts, Season, Squad and Youth | Watford processed 63/63 observed links, with 29 positive date-current rows, 20 invalid and 14 ambiguous/loan. The provisional sum was £82,398/week. Boca processed 18/18, with zero rejected, unavailable or unprocessed rows for the sampled views. It displayed £132,133/week from positive date-current rows, five-player leader lists, an 11/11 advisory XI, six selected-XI set-piece routines and seven youth candidates. Boca senior FM samples agreed on Lucas Viatri (9 goals, 19 apps), Gonzalo Bergessio (6, 16 starts + 2 subs) and Juan Manuel Martínez (2, 9). |
+| PASS | Bounded recruitment and mode restriction | Career C-Mid ranked the complete 17,910 observed identities in the goalkeeper run. It scored 1,857 and marked 16,053 position-ineligible, with zero unavailable, rejected or unprocessed rows. The installed Public mode withheld ranking and displayed the Editor Preview requirement. |
+| PASS | Sampled source invalidation | Installed A→A, A→B→A, B→B, C→C-Mid and C-Mid→C removed the outgoing roster, selection or aggregate. The C→C-Mid retest opened the same UID on a fresh observation and verified both the missing comparison baseline and simulator allocation reset. On A→A and B→B the rejected UI was observed within 10.40 and 15.19 s of the FM Select action, respectively. These are screenshot upper bounds and do not locate matched heartbeat boundaries. |
+| FAIL | Player list at the declared minimum | At 100%, Windows clamped the app to a captured 702 × 512 physical frame including decorations. An exact search reported one UID but hid its only row, and a scroll attempt did not reveal it. At actual 175%, the compact session also hid the row and an accessibility click did not open it. Expanding restored access. |
+| PASS, sampled | Supported display presets | Windows 100%, 125%, 150% and 175% were observed directly. At 125% coverage was limited to the compact live shell. At 150% Appearance opened and closed. At 175% the expanded VI/Light view opened Player Season and Simulator, scrolled to column configuration, and cancelled the draft. The session restored Windows to 100% and ManagerHub to EN/Dark. |
+| BLOCKED | Actual 200%, adjacent-heartbeat reload and isolated distribution | The 1920 × 1080 display offered direct presets through 175%. No custom scale or sign-out was used. Standalone FM samples with FMRTE closed bracketed C completion at 10.28–15.03 s and C-Mid at 18.67–23.39 s. These exceeded the five-second watcher interval, so the rapid pair was not attempted on this setup. Isolated installation, signing, licensing and owner release gates remain open. |
+| NOT TESTED | Remaining evidence | Exact desktop overlap with indexing, a field batch, or recruitment, GPUI cancellation immediately before publication, full profile/DPI/keyboard coverage, full Career C FMRTE parity and independent parity across the remaining object families. |
+
+The Boca FM Senior, Reserve and U20 lists are separately selectable. The single-club linked cohort contains examples from those scopes, including a reserve player whom FM marks on loan and whose ManagerHub row has a positive date-current wage. The sampled aggregate establishes observed record eligibility, with liability unresolved. FM separately exposed La Bombonera capacity 49,000 (19,857 seated) and facilities grades, which the installed Club Facilities screen leaves undecoded. Those reference screens support future field verification.
+
+### Timing and isolated diagnostics
+
+The source-level reader recorded 5.10 and 15.54 s of indexing on the Career C dates and 1.96 and 4.77 ms for a cold one-player contract projection. The slower sample overlapped workspace regression work. A separate bounded reader probe on C-Mid measured one 4.29 s index, ten 256-row rating projections and five complete 512-player reductions. Whole fold median was 67.59 ms and nearest-rank p95/max were 70.67 ms. The count-only reducer was below microsecond resolution. The private probe logged eight matching heartbeats before rejecting C-Mid during a switch to A. The cancellation request at the last reducer callback was acknowledged after 33 µs and withheld the reducer output. The observation was dropped on rejection. These timings identify a ManagerHub-local ticket and reader validation stages.
+
+The installed search trace recorded six exact UID publications during the C-Mid run, with a 3.25 ms median and 6.91 ms nearest-rank p95/max for dispatch through publication. This interval excludes input delivery and display paint. The completed 17,910-player recruitment result was confirmed within 9.69 s of Rank input. That ceiling includes desktop sampling overhead.
+
+| Installed private memory segment | Samples | p50 (MiB) | p95 (MiB) | Max (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Before the first attach | 53 | 94.93 | 94.95 | 94.95 |
+| Attached during recruitment and Club views | 280 | 108.93 | 110.54 | 114.93 |
+| After Clear and before public reacquisition | 18 | 102.66 | 102.79 | 102.79 |
+
+Clear removed displayed data. The observed decline in private memory describes this sampled process only. Independent FM-owned load generations, atomic snapshots and complete ABA detection remain unverified.
