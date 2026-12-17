@@ -187,38 +187,278 @@ impl AppView {
                     self.t("Reputation", "Danh tiếng"),
                 ], cx)),
         };
+        let vi = self.language == Language::Vietnamese;
+        let obs_date = observation.candidate_game_date().to_string();
+        let staff_draft_count = self.live.player_draft_count(uid);
+        let staff_saved_count = self.live.player_saved_count(uid);
+        let active_role = self.live.staff_preset_role;
+        let preset_card = div()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.t(
+                                        "Staff Live Editor Presets (Role-Safe Max 200 & Contract)",
+                                        "Preset Nhân sự (Max 200 theo đúng vai trò & Gia hạn HĐ)",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(active_role.preserved_summary(vi)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                Button::new("staff-preset-max-200")
+                                    .small()
+                                    .primary()
+                                    .label(self.t("Max 200 (Role-Safe)", "Max 200 theo vai trò"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let role = this.live.staff_preset_role;
+                                        this.live.apply_staff_role_preset(uid, role);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("staff-preset-renew-3y")
+                                    .small()
+                                    .outline()
+                                    .label(self.t("Renew +3y", "Gia hạn HĐ +3 năm"))
+                                    .on_click(cx.listener({
+                                        let obs_date = obs_date.clone();
+                                        move |this, _, _, cx| {
+                                            this.live
+                                                .apply_renew_contract_preset(uid, &obs_date, 3);
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    StaffPresetRole::ALL
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, role)| {
+                            let btn = Button::new(("staff-role-pick", i))
+                                .xsmall()
+                                .label(role.label(vi))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.staff_preset_role = role;
+                                    cx.notify();
+                                }));
+                            if active_role == role {
+                                btn.primary()
+                            } else {
+                                btn.outline()
+                            }
+                        }),
+                ),
+            )
+            .child(div().flex().flex_wrap().gap_1().children(
+                active_role.boosted_attributes().iter().map(|(k, en, vn)| {
+                    let staged = self.live.draft_value(uid, k, 0);
+                    let lbl = if vi { *vn } else { *en };
+                    let col: Hsla = if staged == 20 {
+                        rgb(0x16a34a).into()
+                    } else {
+                        cx.theme().muted_foreground
+                    };
+                    div()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_sm()
+                        .bg(col.opacity(if self.dark { 0.2 } else { 0.12 }))
+                        .text_xs()
+                        .text_color(cx.theme().foreground)
+                        .child(if staged == 20 {
+                            format!("{lbl}: 20/20")
+                        } else {
+                            format!("{lbl} → 20")
+                        })
+                }),
+            ));
         div()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_2()
             .child(
                 div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(staff.name().to_owned()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "UID {uid} · {}",
-                        if is_dual {
-                            self.t(
-                                "Dual PlayerStaff · Provisional · Read-only",
-                                "Nhân sự kép PlayerStaff · Tạm thời · Chỉ đọc",
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(staff.name().to_owned()),
                             )
-                        } else {
-                            self.t(
-                                "Standalone Staff · Provisional · Read-only",
-                                "Nhân sự độc lập · Tạm thời · Chỉ đọc",
-                            )
-                        }
-                    )),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "UID #{uid} · {}",
+                                        if is_dual { "PlayerStaff" } else { "Staff" }
+                                    )),
+                            ),
+                    )
+                    .child(div().flex().flex_wrap().gap_2().when(is_dual, |bar| {
+                        bar.child(
+                            Button::new("staff-hdr-open-player")
+                                .small()
+                                .outline()
+                                .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(uid);
+                                    cx.notify();
+                                })),
+                        )
+                    })),
             )
+            .child(preset_card)
+            .when(staff_draft_count > 0 || staff_saved_count > 0, |root| {
+                let mut parts: Vec<String> = self
+                    .live
+                    .draft_edits
+                    .iter()
+                    .filter(|((id, _), _)| *id == uid)
+                    .map(|((_, k), v)| format!("{k}={v}"))
+                    .chain(
+                        self.live
+                            .draft_text_edits
+                            .iter()
+                            .filter(|((id, _), _)| *id == uid)
+                            .map(|((_, k), v)| format!("{k}={v}")),
+                    )
+                    .take(5)
+                    .collect();
+                if parts.is_empty() {
+                    parts = self
+                        .live
+                        .saved_edits
+                        .iter()
+                        .filter(|((id, _), _)| *id == uid)
+                        .map(|((_, k), v)| format!("{k}={v}"))
+                        .chain(
+                            self.live
+                                .saved_text_edits
+                                .iter()
+                                .filter(|((id, _), _)| *id == uid)
+                                .map(|((_, k), v)| format!("{k}={v}")),
+                        )
+                        .take(5)
+                        .collect();
+                }
+                let summary = parts.join(" · ");
+                let heading = if staff_draft_count > 0 {
+                    format!(
+                        "{} ({staff_draft_count}): {summary}",
+                        self.t("Unsaved Staff Edits", "Thay đổi nhân sự chưa lưu")
+                    )
+                } else {
+                    format!(
+                        "{} ({staff_saved_count}): {summary}",
+                        self.t("Saved in Live Session", "Đã lưu trong phiên Live")
+                    )
+                };
+                root.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx
+                            .theme()
+                            .primary
+                            .opacity(if self.dark { 0.14 } else { 0.10 }))
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.6))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().primary)
+                                .child(heading),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .when(staff_draft_count > 0, |bar| {
+                                    bar.child(
+                                        Button::new("save-staff-drafts")
+                                            .small()
+                                            .primary()
+                                            .label(self.t(
+                                                "Save Changes (Ctrl+S)",
+                                                "Lưu thay đổi (Ctrl+S)",
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.commit_live_edits(cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("reset-staff-drafts")
+                                        .small()
+                                        .outline()
+                                        .label(self.t("Reset all", "Hoàn tác"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.clear_player_all_edits(uid);
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div().flex().flex_wrap().gap_1().children(
                     [
@@ -267,11 +507,21 @@ impl AppView {
     pub(super) fn live_staff(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
         let roster = observation.roster();
         let search = self.live.staff_search.read(cx).value().to_string();
-        let mut list = div().w(px(380.)).min_h_0().flex().flex_col().gap_2()
+        let mut list = div()
+            .w(px(350.))
+            .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
+            .flex()
+            .flex_col()
+            .gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed staff", "Nhân sự quan sát được")))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                "Standalone ACTUAL_NON_PLAYER and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
-                "Gồm nhân sự độc lập ACTUAL_NON_PLAYER và nhân sự kép PlayerStaff trong lượt quan sát. Chưa giải mã chỉ số huấn luyện và CA/PA nhân sự.")))
+                "Standalone staff and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
+                "Gồm nhân sự độc lập và nhân sự kép PlayerStaff trong lượt quan sát. Chưa giải mã chỉ số huấn luyện và CA/PA nhân sự.")))
             .child(Input::new(&self.live.staff_search).disabled(self.busy));
         if let Some(page) = roster.browse_staff(&search, self.live.staff_offset, LIVE_PAGE_SIZE) {
             let total = page.total;
@@ -288,6 +538,7 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -298,19 +549,21 @@ impl AppView {
                             } else {
                                 "Staff"
                             };
-                            let button = Button::new(("live-staff-row", uid as usize))
-                                .small()
-                                .label(format!("{} · {uid} · {tag}", staff.name()))
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_staff(uid);
-                                    cx.notify();
-                                }));
-                            if self.live.staff_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                            Self::entity_list_row(
+                                ("live-staff-row", uid as usize),
+                                staff.name().to_owned(),
+                                format!("{uid} · {tag}"),
+                                self.live.staff_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if !this.busy {
+                                        this.live.open_staff(uid);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
                         })),
                 )
                 .child(

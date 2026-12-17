@@ -420,6 +420,7 @@ impl LiveAnalysisState {
 
 pub(super) struct ConcreteRoleEval {
     pub(super) position: &'static str,
+    pub(super) role_id: &'static str,
     pub(super) role_title: &'static str,
     pub(super) duty: String,
     pub(super) fit_score: Option<u8>,
@@ -545,6 +546,7 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEv
                 if let Some(scored) = roles::score_duty("FM2013", &target, value) {
                     evals.push(ConcreteRoleEval {
                         position: pos.as_str(),
+                        role_id: choice.id,
                         role_title: choice.title,
                         duty: duty.clone(),
                         fit_score: scored.score,
@@ -564,8 +566,93 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEv
     evals
 }
 
+pub(super) fn concrete_role_duties_for_position(
+    input: &RcaPlayerInput,
+    position: &str,
+) -> Vec<ConcreteRoleEval> {
+    let mut evals = Vec::new();
+    let value = |key: &str| {
+        input
+            .attributes
+            .get(key)
+            .filter(|v| v.fract() == 0.0 && (1.0..=20.0).contains(*v))
+            .map(|v| *v as u8)
+    };
+    let fam = input.positions.get(position).copied().map(|v| v as u8);
+    for choice in roles::role_choices() {
+        if !choice.positions.iter().any(|p| p == position) {
+            continue;
+        }
+        for duty in choice.duties {
+            if let Some(target) = RoleTarget::new(position, choice.id, duty)
+                && let Some(scored) = roles::score_duty("FM2013", &target, value)
+            {
+                evals.push(ConcreteRoleEval {
+                    position: choice
+                        .positions
+                        .iter()
+                        .find(|p| p.as_str() == position)
+                        .map(String::as_str)
+                        .unwrap_or("MC"),
+                    role_id: choice.id,
+                    role_title: choice.title,
+                    duty: duty.clone(),
+                    fit_score: scored.score,
+                    coverage: scored.coverage,
+                    familiarity: fam,
+                });
+            }
+        }
+    }
+    evals.sort_by(|a, b| {
+        b.fit_score
+            .cmp(&a.fit_score)
+            .then_with(|| a.role_title.cmp(b.role_title))
+    });
+    evals
+}
+
+pub(super) type PositionBreakdown = (Vec<(String, u8)>, Vec<(String, u8)>);
+
+/// Top 4 strengths and bottom 4 weaknesses for playing at a specific pitch position.
+pub(super) fn position_strengths_weaknesses(
+    roster: &RosterObservation,
+    player: &CandidatePlayer,
+    position: &str,
+) -> PositionBreakdown {
+    let Some(ratings) = roster.ratings(player.uid()) else {
+        return (Vec::new(), Vec::new());
+    };
+    let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (def.key(), val)).collect();
+    let Some(input) = build_rca_input(roster, player) else {
+        return (Vec::new(), Vec::new());
+    };
+    let pos_roles = concrete_role_duties_for_position(&input, position);
+    let mut keys: Vec<(String, u8)> = Vec::new();
+    if let Some(top) = pos_roles.first()
+        && let Some(target) = RoleTarget::new(top.position, top.role_id, &top.duty)
+        && let Some(scored) = roles::score_duty("FM2013", &target, |k| attr_map.get(k).copied())
+    {
+        for ev in scored.evidence() {
+            if !keys.iter().any(|(k, _)| k == ev.attribute()) {
+                keys.push((ev.attribute().to_owned(), ev.value()));
+            }
+        }
+    }
+    if keys.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut best = keys.clone();
+    best.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    best.truncate(4);
+    let mut weak = keys;
+    weak.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    weak.truncate(4);
+    (best, weak)
+}
+
 impl AppView {
-    fn dispatch_live_dev_action(
+    pub(super) fn dispatch_live_dev_action(
         &mut self,
         expected_key: LiveAnalysisKey,
         uid: u32,
@@ -592,62 +679,579 @@ impl AppView {
         &self,
         observation: &Observation,
         player: &CandidatePlayer,
+        filter_position: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let roster = observation.roster();
+        let expected_key = analysis_key(observation);
+        let p_uid = player.uid();
         let mut panel = div().flex().flex_col().gap_3();
         if let Some(ratings) = roster.ratings(player.uid()) {
             let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (def.key(), val)).collect();
             let ranked = roles::analyze_roles("FM2013", |key| attr_map.get(key).copied());
+            let section_heading = match filter_position {
+                Some(pos) => format!(
+                    "{} ({pos})",
+                    self.t(
+                        "2. Roles & Duties at Selected Position",
+                        "2. Vai trò & Nhiệm vụ tại vị trí đang chọn"
+                    )
+                ),
+                None => self
+                    .t(
+                        "Concrete Position × Role × Duty (Familiarity ≥ 10)",
+                        "Vị trí × Vai trò × Nhiệm vụ cụ thể (Quen thuộc ≥ 10)",
+                    )
+                    .to_owned(),
+            };
             panel = panel
                 .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                     self.t(
-                        "Distinguishes weighted attribute-fit (/100) from positional familiarity (0–20). Read-only advisory; Auto Match CA disabled.",
-                        "Phân biệt rõ độ phù hợp thuộc tính (/100) với độ quen vị trí (0–20). Chỉ đọc tham khảo; khóa Auto Match CA.",
+                        "Click any role below to inspect key attributes and sync the Development Planner.",
+                        "Bấm vào vai trò bên dưới để xem thuộc tính then chốt và tự động đồng bộ phần Phát triển.",
                     ),
                 ))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("Concrete Position × Role × Duty (Familiarity ≥ 10)", "Vị trí × Vai trò × Nhiệm vụ cụ thể (Quen thuộc ≥ 10)")),
+                        .child(section_heading),
                 );
+            let score_badge = |score: Option<u8>| {
+                let Some(s) = score else {
+                    return div()
+                        .flex_none()
+                        .w(px(64.))
+                        .text_right()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("—");
+                };
+                let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+                let scaled = i64::from((u16::from(s) / 5).clamp(1, 20));
+                let tier_color: Hsla = attribute_tier(scaled, false)
+                    .map(|tier| rgb(palette[tier]).into())
+                    .unwrap_or(cx.theme().foreground);
+                div().flex_none().w(px(64.)).flex().justify_end().child(
+                    div()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_sm()
+                        .bg(tier_color.opacity(if self.dark { 0.16 } else { 0.12 }))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tier_color)
+                        .child(format!("{s}/100")),
+                )
+            };
             if let Some(input) = build_rca_input(roster, player) {
-                let concrete = concrete_role_duties(&input);
+                let concrete: Vec<_> = match filter_position {
+                    Some(pos) => {
+                        let by_pos = concrete_role_duties_for_position(&input, pos);
+                        if by_pos.is_empty() {
+                            concrete_role_duties(&input).into_iter().take(10).collect()
+                        } else {
+                            by_pos.into_iter().take(10).collect()
+                        }
+                    }
+                    None => concrete_role_duties(&input).into_iter().take(10).collect(),
+                };
                 if concrete.is_empty() {
                     panel = panel.child(div().text_sm().child(self.t(
                         "No position with familiarity ≥ 10 in this snapshot.",
                         "Không có vị trí nào đạt độ quen thuộc ≥ 10 trong bản chụp này.",
                     )));
                 } else {
-                    panel = panel.children(concrete.into_iter().take(10).map(|item| {
-                        let score_str = item
-                            .fit_score
-                            .map(|s| format!("{s}/100 ({:.0}%)", item.coverage * 100.0))
-                            .unwrap_or_else(|| self.missing_live().into());
+                    let sel_idx = self
+                        .live
+                        .selected_role_idx
+                        .min(concrete.len().saturating_sub(1));
+                    let active_item = &concrete[sel_idx];
+                    let active_score = active_item.fit_score.unwrap_or(0);
+                    let active_fam = active_item.familiarity.unwrap_or(0);
+                    let active_cov = (active_item.coverage * 100.0).round() as u32;
+                    let score_ratio = (f32::from(active_score.min(100)) / 100.0).clamp(0.0, 1.0);
+                    let fam_ratio = (f32::from(active_fam.min(20)) / 20.0).clamp(0.0, 1.0);
+                    let matched_evidence: Vec<(String, u8, u8)> = RoleTarget::new(
+                        active_item.position,
+                        active_item.role_id,
+                        &active_item.duty,
+                    )
+                    .and_then(|target| {
+                        roles::score_duty("FM2013", &target, |key| attr_map.get(key).copied())
+                    })
+                    .map(|r| {
+                        let mut ev: Vec<_> = r
+                            .evidence()
+                            .iter()
+                            .map(|e| {
+                                (
+                                    self.live_attribute_label(e.attribute(), e.attribute()),
+                                    e.value(),
+                                    e.weight(),
+                                )
+                            })
+                            .collect();
+                        ev.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
+                        ev.truncate(12);
+                        ev
+                    })
+                    .unwrap_or_default();
+                    let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+                    let role_spotlight = div()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.55))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .py(px(2.))
+                                                .rounded_sm()
+                                                .bg(cx.theme().primary)
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(cx.theme().primary_foreground)
+                                                .child(active_item.position),
+                                        )
+                                        .child(
+                                            div().text_base().font_weight(FontWeight::BOLD).child(
+                                                format!(
+                                                    "{} ({})",
+                                                    active_item.role_title, active_item.duty
+                                                ),
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t(
+                                        "Click any row below to inspect key attributes",
+                                        "Bấm vào từng dòng bên dưới để xem thuộc tính then chốt",
+                                    )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .justify_between()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(self.t(
+                                                            "Attribute Fit",
+                                                            "Độ phù hợp thuộc tính",
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(cx.theme().primary)
+                                                        .child(format!(
+                                                            "{active_score}/100 ({active_cov}%)"
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .h(px(8.))
+                                                .rounded_full()
+                                                .bg(cx.theme().muted)
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(score_ratio))
+                                                        .rounded_full()
+                                                        .bg(cx.theme().primary),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .justify_between()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(self.t(
+                                                            "Position Familiarity",
+                                                            "Độ quen vị trí",
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .child(format!("{active_fam}/20")),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .h(px(8.))
+                                                .rounded_full()
+                                                .bg(cx.theme().muted)
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(fam_ratio))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x22c55e)),
+                                                ),
+                                        ),
+                                ),
+                        )
+                        .when(!matched_evidence.is_empty(), |card| {
+                            card.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(self.t(
+                                                "Key Role Attributes",
+                                                "Thuộc tính then chốt của vai trò",
+                                            )),
+                                    )
+                                    .child(div().flex().flex_wrap().gap_2().children(
+                                        matched_evidence.into_iter().map(|(name, val, _w)| {
+                                            let tier_col: Hsla =
+                                                attribute_tier(i64::from(val), false)
+                                                    .map(|t| rgb(palette[t]).into())
+                                                    .unwrap_or(cx.theme().foreground);
+                                            div()
+                                                .px_2()
+                                                .py(px(3.))
+                                                .rounded_md()
+                                                .bg(tier_col.opacity(if self.dark {
+                                                    0.16
+                                                } else {
+                                                    0.12
+                                                }))
+                                                .border_1()
+                                                .border_color(tier_col.opacity(0.4))
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(name),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(tier_col)
+                                                        .child(val.to_string()),
+                                                )
+                                        }),
+                                    )),
+                            )
+                        });
+                    panel = panel.child(role_spotlight);
+
+                    let mut table = div()
+                        .flex()
+                        .flex_col()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().sidebar)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py_2()
+                                .bg(cx.theme().muted)
+                                .border_b_1()
+                                .border_color(cx.theme().border)
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(52.))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t("Pos", "Vị trí")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t("Role & Duty", "Vai trò & Nhiệm vụ")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(64.))
+                                        .text_right()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t("Fit", "Điểm")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(62.))
+                                        .text_right()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t("Cov", "Độ phủ")),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(68.))
+                                        .text_right()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t("Fam", "Quen VT")),
+                                ),
+                        );
+                    for (idx, item) in concrete.iter().enumerate() {
+                        let is_selected = idx == sel_idx;
+                        let row_bg = if is_selected {
+                            cx.theme()
+                                .primary
+                                .opacity(if self.dark { 0.16 } else { 0.10 })
+                        } else if idx % 2 == 1 {
+                            cx.theme().muted.opacity(0.45)
+                        } else {
+                            Hsla::transparent_black()
+                        };
                         let fam_str = item
                             .familiarity
-                            .map(|f| format!("Fam {f}/20"))
-                            .unwrap_or_else(|| "Fam —".into());
-                        property(
-                            format!("{} · {} ({})", item.position, item.role_title, item.duty),
-                            format!("{score_str} · {fam_str}"),
-                            cx,
-                        )
-                    }));
+                            .map(|f| format!("{f}/20"))
+                            .unwrap_or_else(|| "—".into());
+                        let row_pos = item.position.to_owned();
+                        let row_role_id = item.role_id.to_owned();
+                        let row_duty = item.duty.clone();
+                        table = table.child(
+                            div()
+                                .id(("role-concrete-row", idx))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .px_3()
+                                .py(px(6.))
+                                .cursor_pointer()
+                                .bg(row_bg)
+                                .hover(|s| s.bg(cx.theme().accent))
+                                .border_b_1()
+                                .border_color(cx.theme().border.opacity(0.55))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.selected_role_idx = idx;
+                                    this.dispatch_live_dev_action(
+                                        expected_key,
+                                        p_uid,
+                                        DevAction::SelectPosition(row_pos.clone()),
+                                        cx,
+                                    );
+                                    this.dispatch_live_dev_action(
+                                        expected_key,
+                                        p_uid,
+                                        DevAction::SelectRole(row_role_id.clone()),
+                                        cx,
+                                    );
+                                    this.dispatch_live_dev_action(
+                                        expected_key,
+                                        p_uid,
+                                        DevAction::SelectDuty(row_duty.clone()),
+                                        cx,
+                                    );
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(52.))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(item.position),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_sm()
+                                        .font_weight(if is_selected {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .child(format!("{} ({})", item.role_title, item.duty)),
+                                )
+                                .child(score_badge(item.fit_score))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(62.))
+                                        .text_right()
+                                        .text_sm()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("{:.0}%", item.coverage * 100.0)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .w(px(68.))
+                                        .text_right()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(fam_str),
+                                ),
+                        );
+                    }
+                    panel = panel.child(table);
                 }
+            }
+            let mut base_table = div()
+                .flex()
+                .flex_col()
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_2()
+                        .bg(cx.theme().muted)
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.t("Role", "Vai trò")),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(64.))
+                                .text_right()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.t("Fit", "Điểm")),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(62.))
+                                .text_right()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.t("Cov", "Độ phủ")),
+                        ),
+                );
+            for (idx, role) in ranked.into_iter().take(10).enumerate() {
+                let row_bg = if idx % 2 == 1 {
+                    cx.theme().muted.opacity(0.45)
+                } else {
+                    Hsla::transparent_black()
+                };
+                base_table = base_table.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .bg(row_bg)
+                        .border_b_1()
+                        .border_color(cx.theme().border.opacity(0.55))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(role.title),
+                        )
+                        .child(score_badge(role.score))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(62.))
+                                .text_right()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("{:.0}%", role.coverage * 100.0)),
+                        ),
+                );
             }
             panel = panel
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
                     "Baseline FM2013 Roles (Attribute Fit)",
                     "Vai trò FM2013 cơ sở (Theo thuộc tính)",
                 )))
-                .children(ranked.into_iter().take(10).map(|role| {
-                    let score_text = role
-                        .score
-                        .map(|s| format!("{s}/100 ({:.0}%)", role.coverage * 100.0))
-                        .unwrap_or_else(|| self.missing_live().into());
-                    property(role.title.into(), score_text, cx)
-                }));
+                .child(base_table);
         } else {
             panel = panel.child(self.t(
                 "Role analysis requires exact attributes (withheld in public Realism mode).",
@@ -1230,26 +1834,158 @@ impl AppView {
                 "Realism công khai (ẩn trường bị hạn chế)",
             )
         };
-        let fam_row = |label: &'static str, f: managerhub_fm_live::FamilyDiagnostics| {
-            property(
-                label.into(),
-                format!(
-                    "{} accepted / {} seen · {} dup · {} rej{}",
-                    f.accepted,
-                    f.encountered,
-                    f.duplicates,
-                    f.rejected,
-                    if f.limit_reached { " · LIMIT" } else { "" }
-                ),
-                cx,
-            )
+        let kpi_card = |label: &'static str, value: String, sub: String, accent: bool| {
+            div()
+                .flex_1()
+                .min_w(px(150.))
+                .p_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(if accent {
+                    cx.theme().primary.opacity(0.55)
+                } else {
+                    cx.theme().border
+                })
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if accent {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().foreground
+                        })
+                        .child(value),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(sub),
+                )
         };
+        let col_head = |label: &'static str, width: f32| {
+            div()
+                .flex_none()
+                .w(px(width))
+                .text_right()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(label)
+        };
+        let col_num = |val: String, width: f32, bold: bool| {
+            div()
+                .flex_none()
+                .w(px(width))
+                .text_right()
+                .text_sm()
+                .font_weight(if bold {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .child(val)
+        };
+        let families = [
+            (self.t("Player", "Cầu thủ"), d.player),
+            (
+                self.t("PlayerStaff (Dual)", "Cầu thủ kiêm Nhân sự"),
+                d.player_staff,
+            ),
+            (
+                self.t("Standalone Staff", "Nhân sự độc lập"),
+                d.standalone_staff,
+            ),
+            (self.t("Team", "Đội bóng"), d.team),
+            (self.t("Stadium", "Sân vận động"), d.stadium),
+            (self.t("Nation", "Quốc gia"), d.nation),
+            (self.t("Competition", "Giải đấu"), d.competition),
+        ];
+        let mut diag_table = div()
+            .flex()
+            .flex_col()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .bg(cx.theme().muted)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t("Entity Family", "Họ đối tượng")),
+                    )
+                    .child(col_head(self.t("Accepted", "Chấp nhận"), 86.))
+                    .child(col_head(self.t("Seen", "Đã thấy"), 86.))
+                    .child(col_head(self.t("Duplicates", "Trùng"), 76.))
+                    .child(col_head(self.t("Rejected", "Bị loại"), 76.)),
+            );
+        for (idx, (label, f)) in families.into_iter().enumerate() {
+            let row_bg = if idx % 2 == 1 {
+                cx.theme().muted.opacity(0.45)
+            } else {
+                Hsla::transparent_black()
+            };
+            let acc = if f.limit_reached {
+                format!("{} (MAX)", f.accepted)
+            } else {
+                f.accepted.to_string()
+            };
+            diag_table = diag_table.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .bg(row_bg)
+                    .border_b_1()
+                    .border_color(cx.theme().border.opacity(0.55))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .child(col_num(acc, 86., true))
+                    .child(col_num(f.encountered.to_string(), 86., false))
+                    .child(col_num(f.duplicates.to_string(), 76., false))
+                    .child(col_num(f.rejected.to_string(), 76., false)),
+            );
+        }
         div()
             .id("live-dashboard-scroll")
             .flex_1()
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
+            .pb_3()
             .flex()
             .flex_col()
             .gap_3()
@@ -1262,96 +1998,154 @@ impl AppView {
                         "Bảng điều khiển Bản chụp & Độ phủ Đồ thị Trực tiếp (MH-26)",
                     )),
             )
-            .child(property(
-                "PID / Build / Date".into(),
-                format!(
-                    "PID {} · {} · {}",
-                    observation.pid(),
-                    observation.build(),
-                    observation.candidate_game_date()
-                ),
-                cx,
-            ))
-            .child(property(
-                self.t("Read mode", "Chế độ đọc").into(),
-                mode_str.into(),
-                cx,
-            ))
-            .child(property(
-                self.t("Native writes", "Ghi trực tiếp native").into(),
-                self.t("Disabled (L5 blocked)", "Đã khóa (L5 bị chặn)")
-                    .into(),
-                cx,
-            ))
-            .child(property(
-                self.t(
-                    "Unique Persons (no PlayerStaff double-count)",
-                    "Tổng nhân sự duy nhất (không trùng PlayerStaff)",
-                )
-                .into(),
-                d.unique_persons().to_string(),
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .child(kpi_card(
+                        self.t("Unique Persons", "Nhân sự duy nhất"),
+                        d.unique_persons().to_string(),
+                        format!(
+                            "{} Player · {} Dual",
+                            d.player.accepted, d.player_staff.accepted
+                        ),
+                        true,
+                    ))
+                    .child(kpi_card(
+                        self.t("Linked Clubs", "CLB liên kết"),
+                        d.clubs_indexed.to_string(),
+                        format!(
+                            "{} {}",
+                            d.clubs_conflicted,
+                            self.t("conflicts", "mâu thuẫn")
+                        ),
+                        false,
+                    ))
+                    .child(kpi_card(
+                        self.t("Teams", "Đội bóng"),
+                        d.team.accepted.to_string(),
+                        format!(
+                            "{} {}",
+                            d.competition.accepted,
+                            self.t("competitions", "giải đấu")
+                        ),
+                        false,
+                    ))
+                    .child(kpi_card(
+                        self.t("Stadiums", "Sân vận động"),
+                        d.stadium.accepted.to_string(),
+                        format!("{} {}", d.nation.accepted, self.t("nations", "quốc gia")),
+                        false,
+                    )),
+            )
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
                 "Per-Family Scan Diagnostics",
                 "Chẩn đoán quét theo từng họ đối tượng",
             )))
-            .child(fam_row("Player", d.player))
-            .child(fam_row("PlayerStaff (Dual)", d.player_staff))
-            .child(fam_row("Standalone Staff", d.standalone_staff))
-            .child(fam_row("Team", d.team))
-            .child(fam_row("Stadium", d.stadium))
-            .child(fam_row("Nation", d.nation))
-            .child(fam_row("Competition", d.competition))
-            .child(property(
-                "Linked Clubs".into(),
-                format!(
-                    "{} indexed · {} conflicted · {} unknown player links · {} conflicted links",
-                    d.clubs_indexed,
-                    d.clubs_conflicted,
-                    d.player_links_unknown,
-                    d.player_links_conflicted
-                ),
-                cx,
-            ))
+            .child(diag_table)
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Relationship Integrity", "Tính toàn vẹn liên kết")),
+                    .flex()
+                    .items_start()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.t("Live Session", "Phiên trực tiếp")),
+                            )
+                            .child(property(
+                                "PID / Build / Date".into(),
+                                format!(
+                                    "PID {} · {} · {}",
+                                    observation.pid(),
+                                    observation.build(),
+                                    observation.candidate_game_date()
+                                ),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Read mode", "Chế độ đọc").into(),
+                                mode_str.into(),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Native writes", "Ghi trực tiếp native").into(),
+                                self.t("Disabled (L5 blocked)", "Đã khóa (L5 bị chặn)")
+                                    .into(),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        self.t("Relationship Integrity", "Tính toàn vẹn liên kết"),
+                                    ),
+                            )
+                            .child(property(
+                                self.t(
+                                    "Unresolved Player / Staff club links",
+                                    "Liên kết CLB chưa rõ (Cầu thủ / Nhân sự)",
+                                )
+                                .into(),
+                                format!(
+                                    "{} / {}",
+                                    d.unresolved_player_clubs, d.unresolved_staff_clubs
+                                ),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Unresolved Comp nations / missing targets",
+                                    "Giải đấu không quốc gia / thiếu mục tiêu",
+                                )
+                                .into(),
+                                format!(
+                                    "{} / {}",
+                                    d.unresolved_comp_nations, d.comp_nation_targets_missing
+                                ),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Teams outside player-linked ClubIndex",
+                                    "Đội ngoài tập CLB liên kết cầu thủ",
+                                )
+                                .into(),
+                                d.team_club_targets_missing.to_string(),
+                                cx,
+                            )),
+                    ),
             )
-            .child(property(
-                self.t(
-                    "Unresolved Player / Staff club links",
-                    "Liên kết CLB chưa rõ (Cầu thủ / Nhân sự)",
-                )
-                .into(),
-                format!(
-                    "{} / {}",
-                    d.unresolved_player_clubs, d.unresolved_staff_clubs
-                ),
-                cx,
-            ))
-            .child(property(
-                self.t(
-                    "Unresolved Competition nations (international) / missing targets",
-                    "Giải đấu không có quốc gia / thiếu mục tiêu",
-                )
-                .into(),
-                format!(
-                    "{} / {}",
-                    d.unresolved_comp_nations, d.comp_nation_targets_missing
-                ),
-                cx,
-            ))
-            .child(property(
-                self.t(
-                    "Teams whose Club UID is outside player-linked ClubIndex",
-                    "Đội có Club UID ngoài tập ClubIndex liên kết cầu thủ",
-                )
-                .into(),
-                d.team_club_targets_missing.to_string(),
-                cx,
-            ))
     }
 }
 
