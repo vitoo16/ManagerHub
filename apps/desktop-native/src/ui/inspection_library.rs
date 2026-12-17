@@ -188,7 +188,7 @@ impl AppView {
                                 .text_color(cx.theme().muted_foreground)
                                 .child(format!(
                                     "{} · {:.2} MiB",
-                                    record.imported_at,
+                                    format_imported_at(&record.imported_at),
                                     record.size as f64 / 1048576.0
                                 )),
                         )
@@ -333,5 +333,39 @@ impl AppView {
                         })),
                 ),
         )
+    }
+}
+
+fn format_imported_at(raw: &str) -> String {
+    if let Some((date, rest)) = raw.split_once('T')
+        && date.len() == 10
+        && let Some(hm) = rest.get(..5)
+        && hm.as_bytes()[2] == b':'
+    {
+        if rest.ends_with('Z') {
+            return format!("{date} {hm} UTC");
+        }
+        return format!("{date} {hm}");
+    }
+    raw.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_imported_at;
+
+    #[test]
+    fn formats_iso_utc_timestamps_for_human_reading() {
+        assert_eq!(
+            format_imported_at("2026-12-12T04:04:28.792Z"),
+            "2026-12-12 04:04 UTC"
+        );
+        assert_eq!(
+            format_imported_at("2026-12-12T15:30:00"),
+            "2026-12-12 15:30"
+        );
+        for raw in ["Unknown", "2026-12-12T12:3ếZ", "2026-12-12Txx"] {
+            assert_eq!(format_imported_at(raw), raw);
+        }
     }
 }

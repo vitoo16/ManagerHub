@@ -131,8 +131,18 @@ impl AppView {
         let reviewing = self.appearance.review.is_some();
         div()
             .flex_none().flex().flex_col().gap_2().p_3()
+            .bg(cx.theme().sidebar)
             .border_b_1().border_color(cx.theme().border)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Portable appearance settings", "Sao lưu thiết lập giao diện")))
+            .child(
+                div().flex().items_center().justify_between().gap_2()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Portable appearance settings", "Sao lưu thiết lập giao diện")))
+                    .child(Button::new("appearance-close").small().label(self.t("Close", "Đóng")).disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.appearance.open = false;
+                            this.appearance.review = None;
+                            cx.notify();
+                        }))),
+            )
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
                 "Browser / Tauri / native JSON. Theme and language apply after confirmation; stored glass is preserved, not rendered as blur.",
                 "JSON Browser / Tauri / native. Chủ đề và ngôn ngữ áp dụng sau xác nhận; thiết lập kính được giữ lại, không tạo hiệu ứng làm mờ."
