@@ -430,6 +430,8 @@ function parseContractBase(r: Fm2013BinaryReader, ctag: number): RawContractReco
   if (r.ver >= 0x753) r.i32();
   const expiresOffset = r.cursor;
   const exp = r.date4();
+  // This placeholder does not establish an actual contract expiry.
+  const expiryUnavailable = exp.dayOfYear === 1 && exp.year === 1900;
   r.date4();
   r.skip(3);
   const nc = r.i32();
@@ -452,13 +454,13 @@ function parseContractBase(r: Fm2013BinaryReader, ctag: number): RawContractReco
   return {
     ctag,
     weeklyWageGbp: wage >= 0 ? wage : null,
-    expiresAt: siDateToIso(exp.dayOfYear, exp.year),
+    expiresAt: expiryUnavailable ? null : siDateToIso(exp.dayOfYear, exp.year),
     joinedAt: siDateToIso(join.dayOfYear, join.year),
     teamRowId: teamRowId >= 0 ? teamRowId : null,
     jobType,
     squadNumber: squadByte >= 1 && squadByte <= 99 ? squadByte : null,
     wageOffset,
-    expiresOffset,
+    expiresOffset: expiryUnavailable ? null : expiresOffset,
     squadNumberOffset
   };
 }

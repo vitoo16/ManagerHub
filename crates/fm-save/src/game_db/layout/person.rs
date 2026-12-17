@@ -53,7 +53,12 @@ fn parse_contract_base(r: &mut GameReader<'_>, tag: u8) -> Result<RawContract, D
     Ok(RawContract {
         tag,
         wage: (wage >= 0).then_some(wage),
-        expires,
+        // The 1900-01-02 value does not represent an observed contract expiry.
+        expires: if expires.day == 1 && expires.year == 1900 {
+            SaveDate::default()
+        } else {
+            expires
+        },
         joined,
         team_row_id: (team >= 0).then_some(team),
         job_type,
@@ -594,4 +599,29 @@ fn skip_other_person(r: &mut GameReader<'_>, tag: i64) -> Result<(), DecodeError
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    #[test]
+    fn contract_expiry_placeholder_is_missing() {
+        let cancel = AtomicBool::new(false);
+        for (day, year, expected) in [
+            (1_u16, 1900_u16, None),
+            (180_u16, 2015_u16, Some("2015-06-30")),
+        ] {
+            let mut contract = [0; 52];
+            contract[12..14].copy_from_slice(&day.to_le_bytes());
+            contract[14..16].copy_from_slice(&year.to_le_bytes());
+            let mut reader = GameReader::new(&contract, &cancel);
+            reader.ver = 0x774;
+            let decoded = parse_contract_base(&mut reader, 0).unwrap();
+            assert_eq!(decoded.expires.iso().as_deref(), expected);
+            assert!(reader.is_empty());
+        }
+    }
 }
