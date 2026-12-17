@@ -696,21 +696,6 @@ impl LiveControls {
             .insert((uid, "fitness:jadedness".into()), 0);
     }
 
-    pub(super) fn apply_renew_contract_preset(
-        &mut self,
-        uid: u32,
-        observed_date: &str,
-        years: i32,
-    ) {
-        let base_year: i32 = observed_date
-            .split('-')
-            .next()
-            .and_then(|y| y.parse().ok())
-            .unwrap_or(2013);
-        let new_expiry = format!("{}-06-30", base_year + years);
-        self.set_draft_text(uid, "contract:expiry".into(), new_expiry);
-    }
-
     pub(super) fn apply_staff_role_preset(&mut self, uid: u32, role: StaffPresetRole) {
         self.staff_preset_role = role;
         // Clear previous staff:* drafts for this staff so switching role never leaks unrelated attributes.
@@ -1435,7 +1420,27 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Div {
         let p_uid = player.uid();
-        let obs_date = observation.candidate_game_date().to_string();
+        let expiry = player.editor_values().and_then(|values| {
+            let ContractObservation::Observed(records) = values.contracts() else {
+                return None;
+            };
+            let [contract] = records.as_slice() else {
+                return None;
+            };
+            if contract.club()? != player.club()?.club()
+                || contract.start_date().is_some_and(|date| date > observation.candidate_game_date())
+            {
+                return None;
+            }
+            contract.expiry_date().filter(|date| {
+                !contract_date_is_unset(*date) && *date >= observation.candidate_game_date()
+            })
+        });
+        let extend = |years: u32| {
+            expiry.and_then(|date| date.checked_add_months(chrono::Months::new(years * 12)))
+        };
+        let three = extend(3);
+        let five = extend(5);
         let renewed = self
             .live
             .draft_text(p_uid, "contract:expiry")
@@ -1468,12 +1473,12 @@ impl AppView {
                                 match &renewed {
                                     Some(date) => format!(
                                         "{}: {date}",
-                                        self.t("Scheduled new expiry", "Ngày hết hạn mới đã đặt")
+                                        self.t("Proposed expiry", "Ngày hết hạn dự kiến")
                                     ),
                                     None => self
                                         .t(
-                                            "Extend contract expiry by +3 or +5 years from game date.",
-                                            "Gia hạn ngày hết hạn hợp đồng thêm +3 hoặc +5 năm kể từ ngày game.",
+                                            "Preview an extension from one active contract with a known expiry.",
+                                            "Cần đúng một hợp đồng còn hiệu lực với CLB hiện tại và có ngày hết hạn rõ ràng.",
                                         )
                                         .to_owned(),
                                 },
@@ -1486,12 +1491,11 @@ impl AppView {
                             .child(
                                 Button::new("player-renew-3y")
                                     .small()
-                                    .primary()
-                                    .label(self.t("Renew +3y", "Gia hạn +3 năm"))
-                                    .on_click(cx.listener({
-                                        let obs_date = obs_date.clone();
-                                        move |this, _, _, cx| {
-                                            this.live.apply_renew_contract_preset(p_uid, &obs_date, 3);
+                                    .disabled(three.is_none())
+                                    .label(self.t("Preview +3y", "Thử +3 năm"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(date) = three {
+                                            this.live.set_draft_text(p_uid, "contract:expiry".into(), date.to_string());
                                             cx.notify();
                                         }
                                     })),
@@ -1499,11 +1503,13 @@ impl AppView {
                             .child(
                                 Button::new("player-renew-5y")
                                     .small()
-                                    .outline()
-                                    .label(self.t("Renew +5y", "Gia hạn +5 năm"))
+                                    .disabled(five.is_none())
+                                    .label(self.t("Preview +5y", "Thử +5 năm"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.apply_renew_contract_preset(p_uid, &obs_date, 5);
-                                        cx.notify();
+                                        if let Some(date) = five {
+                                            this.live.set_draft_text(p_uid, "contract:expiry".into(), date.to_string());
+                                            cx.notify();
+                                        }
                                     })),
                             ),
                     ),
@@ -2872,7 +2878,6 @@ impl AppView {
                 .into_any_element(),
         };
         let p_uid = player.uid();
-        let obs_date = observation.candidate_game_date().to_string();
         let draft_count = self.live.player_draft_count(p_uid);
         let has_fitness_preset = self
             .live
@@ -2985,9 +2990,10 @@ impl AppView {
                             .disabled(roster.mode() != ObservationMode::EditorPreview)
                             .small()
                             .outline()
-                            .label(self.t("Renew +3y", "Gia hạn HĐ +3 năm"))
+                            .label(self.t("Review renewal", "Xem gia hạn"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.apply_renew_contract_preset(p_uid, &obs_date, 3);
+                                this.live.tab = LiveTab::Contract;
+                                this.sync_live_queries(cx);
                                 cx.notify();
                             })),
                     )
