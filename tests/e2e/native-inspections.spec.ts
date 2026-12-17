@@ -111,6 +111,7 @@ async function host(page:Page, initial:Snapshot|null, options:{readFailure?:bool
         if(command==='read_native_player_library')return {token:'0'.repeat(64),items:[],pending:[]};
         if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:'dark',glass:'on',locale:'en'};
         if(command==='write_native_preferences')return (args as {value:unknown}).value;
+        if (command === 'native_recovery_status' || command === 'refresh_native_recovery') return {state:'not_initialized'};
         if(command==='selected_save')return null;
         if(command==='pick_save'){verifiedPicks.push(args);return null;}
         if(command==='plugin:event|listen')return 1;

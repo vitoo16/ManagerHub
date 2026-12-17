@@ -190,7 +190,6 @@ impl AppView {
         let vi = self.language == Language::Vietnamese;
         let obs_date = observation.candidate_game_date().to_string();
         let staff_draft_count = self.live.player_draft_count(uid);
-        let staff_saved_count = self.live.player_saved_count(uid);
         let active_role = self.live.staff_preset_role;
         let preset_card = div()
             .p_3()
@@ -360,8 +359,8 @@ impl AppView {
                     })),
             )
             .child(preset_card)
-            .when(staff_draft_count > 0 || staff_saved_count > 0, |root| {
-                let mut parts: Vec<String> = self
+            .when(staff_draft_count > 0, |root| {
+                let parts: Vec<String> = self
                     .live
                     .draft_edits
                     .iter()
@@ -376,35 +375,11 @@ impl AppView {
                     )
                     .take(5)
                     .collect();
-                if parts.is_empty() {
-                    parts = self
-                        .live
-                        .saved_edits
-                        .iter()
-                        .filter(|((id, _), _)| *id == uid)
-                        .map(|((_, k), v)| format!("{k}={v}"))
-                        .chain(
-                            self.live
-                                .saved_text_edits
-                                .iter()
-                                .filter(|((id, _), _)| *id == uid)
-                                .map(|((_, k), v)| format!("{k}={v}")),
-                        )
-                        .take(5)
-                        .collect();
-                }
                 let summary = parts.join(" · ");
-                let heading = if staff_draft_count > 0 {
-                    format!(
+                let heading = format!(
                         "{} ({staff_draft_count}): {summary}",
                         self.t("Unsaved Staff Edits", "Thay đổi nhân sự chưa lưu")
-                    )
-                } else {
-                    format!(
-                        "{} ({staff_saved_count}): {summary}",
-                        self.t("Saved in Live Session", "Đã lưu trong phiên Live")
-                    )
-                };
+                    );
                 root.child(
                     div()
                         .px_3()
@@ -438,11 +413,11 @@ impl AppView {
                                             .small()
                                             .primary()
                                             .label(self.t(
-                                                "Save Changes (Ctrl+S)",
-                                                "Lưu thay đổi (Ctrl+S)",
+                                                "Check apply status (Ctrl+S)",
+                                                "Kiểm tra khả năng ghi (Ctrl+S)",
                                             ))
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.commit_live_edits(cx);
+                                                this.check_live_apply(cx);
                                             })),
                                     )
                                 })
@@ -450,7 +425,7 @@ impl AppView {
                                     Button::new("reset-staff-drafts")
                                         .small()
                                         .outline()
-                                        .label(self.t("Reset all", "Hoàn tác"))
+                                        .label(self.t("Clear local overrides", "Xóa điều chỉnh cục bộ"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.live.clear_player_all_edits(uid);
                                             cx.notify();
@@ -500,24 +475,20 @@ impl AppView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .pb_4()
                     .child(content),
             )
     }
 
-    pub(super) fn live_staff(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn live_staff(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let roster = observation.roster();
         let search = self.live.staff_search.read(cx).value().to_string();
-        let mut list = div()
-            .w(px(350.))
-            .min_h_0()
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
-            .flex()
-            .flex_col()
-            .gap_2()
+        let mut list = div().min_h_0().flex().flex_col().gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed staff", "Nhân sự quan sát được")))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                 "Standalone staff and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
@@ -614,12 +585,6 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 }

@@ -695,6 +695,7 @@ test('saves Plan A/B per export, restores after reload, rejects another career a
   await page.keyboard.press('Control+k');
   await page.getByRole('dialog', { name: 'Quick navigation' })
     .getByRole('button', { name: /Squad Planner/ }).click();
+  await expect(page.getByText(/different-career\.csv · 11 players/)).toBeVisible();
   await page.getByRole('button', { name: 'Restore saved plans' }).click();
   await expect(page.getByText('No saved plans found for this exact player export.')).toBeVisible();
 });

@@ -1,5 +1,13 @@
 # Windows desktop UAT
 
+## Native release smoke
+
+Set `MANAGERHUB_SMOKE_POWERSHELL` to the absolute path of an installed Windows PowerShell 5.1 or stable PowerShell 7 executable (7.4 or later in the 7.x series). Without an override, native staging selects Windows PowerShell 5.1 from the Windows system directory. The invoked host must allow the repository smoke script under its existing policy. Before packaging, staging verifies that the script can run and that the required CIM, TCP inventory and Windows UI Automation facilities are available. Both smoke modes use the verified executable and record its effective policy and scope settings in their receipts. The selected host initializes its own module path.
+
+Run `node scripts/local-ci.mjs --profile release-native` on the clean committed candidate. The installed smoke also requires `MANAGERHUB_QA_INSTALL=1` on a QA-owned account.
+
+## Interactive desktop checks
+
 Use an unlocked Windows desktop, the actual release executable and disposable copies of the approved careers. Run the automation module from Codex `node_repl` with the Windows Computer Use plugin. Screenshot and action-log output belongs in a private directory outside the checkout. The app's native memory access and save behavior are outside this driver's scope.
 
 ```js
@@ -50,3 +58,20 @@ $process = Get-Process managerhub-desktop-native
     -Executable 'C:/src/ManagerHub/target/release/managerhub-desktop-native.exe' `
     -OutputFile 'C:/private-qa/managerhub/run-01/active.jsonl' -Seconds 120
 ```
+
+## Bounded reader lifecycle diagnostics
+
+Use a disposable career on the supported FM2013 build. The opt-in Windows test records elapsed times, ManagerHub-local generation, batch counts, cancellation and heartbeat outcomes. It traces the reader process. Use the installed desktop and its separately recorded actions for GPUI publication and cleanup.
+
+```powershell
+$env:MANAGERHUB_QA_LIFECYCLE = '1'
+try {
+    cargo test --release --locked -p managerhub-fm-live --test windows_lifecycle_probe observe_bounded_lifecycle_during_local_qa -- --ignored --nocapture --test-threads=1
+} finally {
+    Remove-Item Env:MANAGERHUB_QA_LIFECYCLE -ErrorAction Ignore
+}
+```
+
+To sample rejection, switch to the next disposable save after the first matching heartbeat, during the bounded heartbeat window. Check the logged outcome. An unchanged source can complete the stationary trace without a rejection. Store the trace and accompanying desktop timestamps outside the checkout.
+
+For a reload between field batches, use the same opt-in with the test name `reload_rejects_an_in_flight_field_fold`. Prepare the FM file picker for a different disposable snapshot before starting. Select it when the trace marks `reload-window-open`. The test holds the completed first batch for up to 50 seconds and requires a source rejection with the second batch unprocessed and no aggregate returned.

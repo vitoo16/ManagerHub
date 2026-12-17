@@ -21,6 +21,8 @@ Use `release-native` for the GPUI candidate and `release-legacy` for the retaine
 
 ## Minimum acceptance case inventory
 
+The [current release-gate matrix](55-current-release-gate-matrix.md#live-editor) reconciles candidate evidence and remaining blockers for each L gate alongside the independent desktop migration and module requirements. L5 remains **BLOCKED** pending safety evidence and separate explicit owner authorization.
+
 | Case | Action & expected result |
 | --- | --- |
 | ATT-01 | FM closed: Load Game returns no-process with recovery. |
@@ -65,3 +67,23 @@ remaining field comparisons.
 L5 native Passing, Apply Changes, FM Save Game persistence and separate
 Undo certification remain **BLOCKED**. PERF-01/02 and RELEASE-01 remain
 open. [Windows P0 evidence](../research/fmrte/26-fm2013-live-career-marker.md#windows-p0-follow-up-on-2026-12-09).
+
+## Laptop acceptance evidence — 2026-12-13 ICT
+
+The laptop repeated same-career and cross-career invalidation on `a2ee485`. The tested A reload cleared the selected profile, comparison baseline and development scenario. The rapid pair and a game-owned load generation remain open. The laptop also provided an independently confirmed dual-club loan, a youth expiry sentinel, a domestic cup comparison and a distinct reserve comparison. Windows exposed direct scaling through 175%. L5 remains blocked, Auto Match CA remains disabled, and GPUI release remains **NO-GO**. [Laptop evidence and candidate scope](54-windows-desktop-uat.md#laptop-acceptance-follow-up--2026-12-13-ict)
+
+## Windows release tooling and current acceptance — 2026-12-14 ICT
+
+The explicit smoke host produced an integrated 14/14 receipt on `a692617` with PowerShell 7.7.0 and unchanged resource and integrity checks. The final exact clean-source candidate `a21b60d823e6d0d8da8d8769463e31ac8427818c` also passed 14/14, with 340 Playwright cases, 278 Rust tests, and five launches per smoke mode. Career C adds an independent U20 trial and missing-expiry reference, an after-trial free-player comparison and U38 same-date competition, goalkeeper, substitution, penalty and international evidence. The 10,000-player bound prevented the post-trial ManagerHub profile comparison. The directly supported 175% Windows preset received interactive coverage. A real 200% display and a disposable installer environment are still required. L5 stays **BLOCKED** and Auto Match CA stays disabled. [Exact receipts, retests and limits](54-windows-desktop-uat.md#release-host-and-acceptance-matrix-execution--2026-12-14-ict) · [Current matrix](55-current-release-gate-matrix.md)
+
+## Lazy player queries — 2026-12-14 ICT
+
+The exact-build reader resolved Nathan Eccleston (UID 28011399) on both disposable Career C states. The 21 October 2014 sample shows a contract expiring 27 October with recorded raw wage 0. The 20 November sample shows the same UID with an empty contract vector and no club link. Independent FM and FMRTE evidence from the prior run supplies the trial and free-player context. The changed reader passed the strict 24-field comparisons for 4,064 Career A UIDs and 5,087 Career B UIDs.
+
+These results close the sampled 10,000-player lookup failure. L2, L3, L4 and L6 retain the broader mapping, consistency and workload cases. L5 remains **BLOCKED**, Auto Match CA remains disabled, and GPUI remains **NO-GO**. [Exact Windows evidence](54-windows-desktop-uat.md#lazy-player-index-and-query-acceptance)
+
+## Integrated Windows acceptance — 2026-12-15 ICT
+
+Exact `ba711cb` passed 14/14 and both five-launch smokes. Its installed binary repeated the trial transition, completed the sampled roster/Club/Recruitment journeys, and cleared source-bound UI during A→A, A→B→A, B→B and C→C-Mid. The same-source reader repeated strict A/B parity. The actual DPI samples exposed a minimum-window roster defect. Full DPI, exact work-overlap timing, game-owned load generation, isolated installation and reviewed signed distribution are still required. L5 remains **BLOCKED**, native writes and Auto Match CA stay disabled, and release remains **NO-GO**. [Exact receipts, desktop cases and limitations](54-windows-desktop-uat.md#integrated-windows-acceptance-on-ba711cb--2026-12-15-ict)
+
+On 16 December, the installed `720303d` reattached to a new FM process. Its live season summary matched two independently recorded penalty splits. Minimum-window UID results passed in EN and were hidden in VI. The compact layout correction addresses that failure. Controlled Windows reader and GPUI state tests cover a cross-career change between field batches and rejection of an obsolete projection worker at publication. Actual 200% and the adjacent-heartbeat transition remain open. [Candidate retests](54-windows-desktop-uat.md#installed-reconnect-and-pending-retests--2026-12-16-ict)

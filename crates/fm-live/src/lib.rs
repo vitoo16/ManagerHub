@@ -28,10 +28,11 @@ pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use players::SyntheticPlayerFixture;
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
-    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyDiagnostics,
-    GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObservedCompetition,
-    ObservedContract, ObservedNation, ObservedStadium, ObservedStaff, ObservedTeam,
-    PersonalityAttributes, PlayerPage, PlayerSeasonStats, PlayerVitals, PositionDefinition,
+    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyCoverage,
+    FamilyDiagnostics, GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObjectFamily,
+    ObservedCompetition, ObservedContract, ObservedNation, ObservedStadium, ObservedStaff,
+    ObservedTeam, PersonalityAttributes, PlayerFields, PlayerOrder, PlayerPage, PlayerSearch,
+    PlayerSearchResult, PlayerSeasonStats, PlayerUidLookup, PlayerVitals, PositionDefinition,
     RosterObservation, ScanStop, SeasonStatLine, StadiumPage, StaffEditorValues, StaffFacet,
     StaffKind, StaffPage, TeamPage,
 };
@@ -413,20 +414,38 @@ pub enum ObservationCheck {
     Rejected(LiveError),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LiveWriteReport {
-    pub applied: usize,
-    pub skipped_unmapped: Vec<String>,
-    pub failed: Vec<String>,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 pub struct Observation {
     ticket: ObservationTicket,
     build: String,
     roster: RosterObservation,
-    #[cfg(any(windows, test))]
-    player_anchors: std::collections::BTreeMap<u32, ObjectAnchor>,
+    timing: AcquisitionTiming,
+    #[cfg(windows)]
+    locations: Vec<ObjectAnchor>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcquisitionTiming {
+    pub connection: Duration,
+    pub exact_build: Duration,
+    pub indexing: Duration,
+    pub validation: Duration,
+    pub scan: ScanTiming,
+}
+
+/// Stage elapsed times for a single bounded acquisition. Names and player club
+/// links are measured within player validation. Mapping reads count scan chunks.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ScanTiming {
+    pub markers: Duration,
+    pub region_discovery: Duration,
+    pub mapping_reads: Duration,
+    pub marker_search: Duration,
+    pub player_validation: Duration,
+    pub player_names: Duration,
+    pub player_club_links: Duration,
+    pub other_families: Duration,
+    pub index_construction: Duration,
 }
 
 impl std::fmt::Debug for Observation {
@@ -434,8 +453,255 @@ impl std::fmt::Debug for Observation {
         f.debug_struct("Observation")
             .field("ticket", &self.ticket)
             .field("build", &self.build)
-            .field("roster", &self.roster)
-            .finish_non_exhaustive()
+            .field("players", &self.roster.players().len())
+            .finish()
+    }
+}
+
+pub const MAX_PLAYER_PROJECTIONS: usize = 256;
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerBatchCoverage {
+    pub requested: usize,
+    pub processed: usize,
+    pub rejected: usize,
+}
+
+impl PlayerBatchCoverage {
+    pub fn unprocessed(self) -> usize {
+        self.requested - self.processed - self.rejected
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerBatchFailure {
+    pub error: LiveError,
+    pub coverage: PlayerBatchCoverage,
+}
+
+// The transport limit applies per batch, never to the total requested cohort.
+// The accumulator is returned only after every batch and final validation succeed.
+fn fold_bounded_player_batches<T>(
+    uids: &[u32],
+    mut accumulator: T,
+    cancel: &AtomicBool,
+    mut consume: impl FnMut(&mut T, &[u32]) -> Result<(), LiveError>,
+    validate_final: impl FnOnce() -> Result<(), LiveError>,
+) -> Result<T, LiveError> {
+    check_cancel(cancel)?;
+    let mut previous = None;
+    for batch in uids.chunks(MAX_PLAYER_PROJECTIONS) {
+        check_cancel(cancel)?;
+        for &uid in batch {
+            if uid == 0 || previous.is_some_and(|last| last >= uid) {
+                return Err(LiveError::MemoryUnavailable);
+            }
+            previous = Some(uid);
+        }
+        consume(&mut accumulator, batch)?;
+        check_cancel(cancel)?;
+    }
+    validate_final()?;
+    check_cancel(cancel)?;
+    Ok(accumulator)
+}
+
+#[cfg(test)]
+mod bounded_batch_tests {
+    use super::*;
+
+    #[test]
+    fn complete_cohorts_are_not_truncated_at_the_transport_limit() {
+        for size in [0u32, 255, 256, 257, 1_000, 10_000, 50_000, 150_000] {
+            let uids: Vec<_> = (1..=size).collect();
+            let cancel = AtomicBool::new(false);
+            let result = fold_bounded_player_batches(
+                &uids,
+                (0usize, 0u64),
+                &cancel,
+                |(processed, sum), batch| {
+                    assert!(batch.len() <= MAX_PLAYER_PROJECTIONS);
+                    *processed += batch.len();
+                    *sum += batch.iter().map(|&uid| u64::from(uid)).sum::<u64>();
+                    Ok(())
+                },
+                || Ok(()),
+            )
+            .unwrap();
+            let n = u64::from(size);
+            assert_eq!(result, (size as usize, n * (n + 1) / 2));
+        }
+    }
+
+    #[test]
+    fn cancellation_and_source_failure_prevent_final_publication() {
+        let uids: Vec<_> = (1..=1_000).collect();
+        let cancel = AtomicBool::new(false);
+        let mut batches = 0;
+        let result = fold_bounded_player_batches(
+            &uids,
+            (),
+            &cancel,
+            |_, _| {
+                batches += 1;
+                cancel.store(true, Ordering::Release);
+                Ok(())
+            },
+            || panic!("cancelled query must not reach final validation"),
+        );
+        assert_eq!(result, Err(LiveError::Cancelled));
+        assert_eq!(batches, 1);
+        cancel.store(false, Ordering::Release);
+        assert_eq!(
+            fold_bounded_player_batches(
+                &uids,
+                (),
+                &cancel,
+                |_, _| Ok(()),
+                || { Err(LiveError::CareerChanged) }
+            ),
+            Err(LiveError::CareerChanged)
+        );
+    }
+
+    #[test]
+    fn duplicate_across_batch_boundary_is_rejected() {
+        let mut uids: Vec<_> = (1..=257).collect();
+        uids[256] = 256;
+        let cancel = AtomicBool::new(false);
+        assert_eq!(
+            fold_bounded_player_batches(
+                &uids,
+                (),
+                &cancel,
+                |_, _| Ok(()),
+                || { panic!("invalid cohort must not publish") }
+            ),
+            Err(LiveError::MemoryUnavailable)
+        );
+    }
+}
+
+/// A request bound to one observation. The native locators stay in the reader.
+pub struct PlayerProjectionJob {
+    ticket: ObservationTicket,
+    fields: PlayerFields,
+    #[cfg(windows)]
+    targets: Vec<(ObjectAnchor, CandidatePlayer)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerProjection {
+    ticket: ObservationTicket,
+    fields: PlayerFields,
+    rows: std::sync::Arc<[CandidatePlayer]>,
+    sampled_at: Instant,
+}
+
+impl PlayerProjection {
+    pub fn player(&self, uid: u32) -> Option<&CandidatePlayer> {
+        self.rows
+            .binary_search_by_key(&uid, CandidatePlayer::uid)
+            .ok()
+            .map(|index| &self.rows[index])
+    }
+
+    pub fn rows(&self) -> &[CandidatePlayer] {
+        &self.rows
+    }
+
+    pub fn fields(&self) -> PlayerFields {
+        self.fields
+    }
+
+    /// Counts requested field groups with a verified observation, including
+    /// verified empty contract vectors and season containers with zero rows.
+    pub fn field_coverage(&self) -> (usize, usize) {
+        let mut present = 0;
+        let mut expected = 0;
+        for player in self.rows() {
+            let editor = player.editor_values();
+            for (field, known) in [
+                (
+                    PlayerFields::BIOGRAPHY,
+                    editor
+                        .is_some_and(|e| e.birth_date().is_some() || e.primary_nation().is_some()),
+                ),
+                (
+                    PlayerFields::ABILITY,
+                    editor.is_some_and(|e| e.ability().is_some() || e.vitals().is_some()),
+                ),
+                (PlayerFields::RATINGS, editor.is_some()),
+                (
+                    PlayerFields::PERSONALITY,
+                    editor.is_some_and(|e| e.personality().is_some() || e.hidden().is_some()),
+                ),
+                (
+                    PlayerFields::CONTRACTS,
+                    editor.is_some_and(|e| {
+                        !matches!(e.contracts(), ContractObservation::Unavailable)
+                    }),
+                ),
+                (PlayerFields::SEASON, player.season_stats().is_some()),
+                (PlayerFields::COMPETITIVE, player.season_stats().is_some()),
+            ] {
+                if self.fields.contains(field) {
+                    expected += 1;
+                    present += usize::from(known);
+                }
+            }
+        }
+        (present, expected)
+    }
+
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self
+                .rows
+                .iter()
+                .map(CandidatePlayer::retained_bytes)
+                .sum::<usize>()
+    }
+}
+
+impl PlayerProjectionJob {
+    pub fn read(self, cancel: &AtomicBool) -> Result<PlayerProjection, LiveError> {
+        self.read_cached(None, cancel)
+    }
+
+    /// Cached rows can be reused only as a whole batch for a matching ticket.
+    pub fn read_cached(
+        self,
+        cached: Option<PlayerProjection>,
+        cancel: &AtomicBool,
+    ) -> Result<PlayerProjection, LiveError> {
+        check_cancel(cancel)?;
+        #[cfg(windows)]
+        {
+            let cached = cached.filter(|cached| {
+                cached.ticket == self.ticket
+                    && cached.fields == self.fields
+                    && cached.sampled_at.elapsed() < Duration::from_secs(5)
+                    && cached
+                        .rows
+                        .iter()
+                        .map(CandidatePlayer::uid)
+                        .eq(self.targets.iter().map(|(anchor, _)| anchor.uid))
+            });
+            let sampled_at = Instant::now();
+            let rows = platform::project_players(&self, cached.is_some(), cancel)?;
+            Ok(cached.unwrap_or(PlayerProjection {
+                ticket: self.ticket,
+                fields: self.fields,
+                rows,
+                sampled_at,
+            }))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (self.ticket, self.fields, cached);
+            Err(LiveError::UnsupportedPlatform)
+        }
     }
 }
 
@@ -460,21 +726,115 @@ impl Observation {
         self.ticket.date()
     }
 
-    /// Apply verified player edits directly to the running FM2013 process memory
-    /// with fail-closed PID/career/anchor re-verification and post-write readback.
-    pub fn apply_player_edits(
+    pub fn acquisition_timing(&self) -> AcquisitionTiming {
+        self.timing
+    }
+
+    /// Reduce a sorted, unique cohort through sequential bounded projections.
+    /// The reducer must retain only the required summary, not detailed player rows.
+    /// This is a sequence of source-validated observations, not an atomic game snapshot.
+    /// A read or source failure rejects the entire result. Run on a cancellable worker.
+    pub fn fold_player_projections<T>(
         &self,
-        edits: &[(u32, String, i32)],
-    ) -> Result<LiveWriteReport, LiveError> {
+        uids: &[u32],
+        fields: PlayerFields,
+        initial: T,
+        cancel: &AtomicBool,
+        mut reduce: impl FnMut(&mut T, &PlayerProjection) -> Result<(), LiveError>,
+    ) -> Result<T, PlayerBatchFailure> {
+        let mut coverage = PlayerBatchCoverage {
+            requested: uids.len(),
+            processed: 0,
+            rejected: 0,
+        };
+        let result = fold_bounded_player_batches(
+            uids,
+            initial,
+            cancel,
+            |accumulator, batch| {
+                let outcome = (|| {
+                    check_cancel(cancel)?;
+                    if self.ticket.expired() {
+                        return Err(LiveError::ChangingDate);
+                    }
+                    let job = self
+                        .prepare_players(batch, fields)
+                        .ok_or(LiveError::MemoryUnavailable)?;
+                    let projection = job.read(cancel)?;
+                    if !projection
+                        .rows()
+                        .iter()
+                        .map(CandidatePlayer::uid)
+                        .eq(batch.iter().copied())
+                    {
+                        return Err(LiveError::MemoryUnavailable);
+                    }
+                    reduce(accumulator, &projection)
+                })();
+                match outcome {
+                    Ok(()) => coverage.processed += batch.len(),
+                    Err(LiveError::MemoryUnavailable | LiveError::OsFailure) => {
+                        coverage.rejected += batch.len();
+                    }
+                    Err(_) => {}
+                }
+                outcome
+            },
+            || self.validate_current_source(cancel),
+        );
+        result.map_err(|error| PlayerBatchFailure { error, coverage })
+    }
+
+    pub fn validate_current_source(&self, cancel: &AtomicBool) -> Result<(), LiveError> {
+        match check_observation(self.ticket(), cancel) {
+            ObservationCheck::Matched => check_cancel(cancel),
+            ObservationCheck::DateChanged(_) | ObservationCheck::Expired => {
+                Err(LiveError::ChangingDate)
+            }
+            ObservationCheck::Rejected(error) => Err(error),
+        }
+    }
+
+    pub fn prepare_players(
+        &self,
+        uids: &[u32],
+        fields: PlayerFields,
+    ) -> Option<PlayerProjectionJob> {
+        if uids.is_empty() || uids.len() > MAX_PLAYER_PROJECTIONS || self.ticket.expired() {
+            return None;
+        }
         #[cfg(windows)]
+        let targets = {
+            let mut uids = uids.to_vec();
+            uids.sort_unstable();
+            uids.dedup();
+            uids.into_iter()
+                .map(|uid| {
+                    let index = self
+                        .locations
+                        .binary_search_by_key(&uid, |anchor| anchor.uid)
+                        .ok()?;
+                    Some((self.locations[index], self.roster.players()[index].clone()))
+                })
+                .collect::<Option<Vec<_>>>()?
+        };
+        Some(PlayerProjectionJob {
+            ticket: self.ticket.clone(),
+            fields: fields.for_mode(self.ticket.mode()),
+            #[cfg(windows)]
+            targets,
+        })
+    }
+
+    pub fn show_player_projection(&mut self, projection: Option<PlayerProjection>) -> bool {
+        if projection
+            .as_ref()
+            .is_some_and(|details| details.ticket != self.ticket || self.ticket.expired())
         {
-            platform::apply_player_edits(self, edits)
+            return false;
         }
-        #[cfg(not(windows))]
-        {
-            let _ = edits;
-            Err(LiveError::UnsupportedPlatform)
-        }
+        self.roster.projection = projection;
+        true
     }
 }
 

@@ -339,9 +339,9 @@ impl AppView {
 fn format_imported_at(raw: &str) -> String {
     if let Some((date, rest)) = raw.split_once('T')
         && date.len() == 10
-        && rest.len() >= 5
+        && let Some(hm) = rest.get(..5)
+        && hm.as_bytes()[2] == b':'
     {
-        let hm = &rest[..5];
         if rest.ends_with('Z') {
             return format!("{date} {hm} UTC");
         }
@@ -364,6 +364,8 @@ mod tests {
             format_imported_at("2026-12-12T15:30:00"),
             "2026-12-12 15:30"
         );
-        assert_eq!(format_imported_at("Unknown"), "Unknown");
+        for raw in ["Unknown", "2026-12-12T12:3ếZ", "2026-12-12Txx"] {
+            assert_eq!(format_imported_at(raw), raw);
+        }
     }
 }

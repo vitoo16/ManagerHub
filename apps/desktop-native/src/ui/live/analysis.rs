@@ -11,7 +11,7 @@ use managerhub_fm_live::{AttributeCategory, RosterObservation};
 use std::collections::BTreeMap;
 
 pub(super) const ALL_POSITIONS: &[&str] = &[
-    "GK", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
+    "GK", "SW", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
 ];
 const BUDGET_PRESETS: &[u8] = &[5, 10, 15, 20, 30, development::MAX_POINTS];
 const BENCHMARK_PRESETS: &[u8] = &[12, 14, 16, 18, 20];
@@ -95,7 +95,15 @@ impl LiveDevState {
             .copied()
             .max_by_key(|pos| input.positions.get(*pos).copied().unwrap_or(0.0) as u8)
             .unwrap_or("MC");
-        self.select_position(best_pos);
+        self.select_best(input, best_pos);
+    }
+
+    fn select_best(&mut self, input: &RcaPlayerInput, pos: &str) {
+        self.select_position(pos);
+        if let Some(best) = concrete_role_duties_for_position(input, pos).first() {
+            self.select_role(best.role_id);
+            self.select_duty(&best.duty);
+        }
     }
 
     pub(super) fn select_position(&mut self, pos: &str) {
@@ -333,7 +341,7 @@ impl LiveAnalysisState {
         // Always initialize persistent state for the authoritative player BEFORE applying any action.
         self.dev.ensure_player_defaults(&input, target_uid);
         match action {
-            DevAction::SelectPosition(pos) => self.dev.select_position(&pos),
+            DevAction::SelectPosition(pos) => self.dev.select_best(&input, &pos),
             DevAction::SelectRole(role_id) => self.dev.select_role(&role_id),
             DevAction::SelectDuty(duty) => self.dev.select_duty(&duty),
             DevAction::SetBenchmark(bm) => self.dev.set_benchmark(bm),
@@ -436,8 +444,8 @@ pub(super) fn build_rca_input(
         return None;
     }
     let values = player.editor_values()?;
-    let ratings = roster.ratings(player.uid())?;
-    let familiarity = roster.familiarity(player.uid())?;
+    let ratings = roster.ratings_for(player)?;
+    let familiarity = roster.familiarity_for(player)?;
     let mut attributes = BTreeMap::new();
     let mut left_foot = None;
     let mut right_foot = None;
@@ -618,19 +626,14 @@ pub(super) type PositionBreakdown = (Vec<(String, u8)>, Vec<(String, u8)>);
 pub(super) fn position_strengths_weaknesses(
     roster: &RosterObservation,
     player: &CandidatePlayer,
-    position: &str,
+    view: &LiveDevState,
 ) -> PositionBreakdown {
     let Some(ratings) = roster.ratings(player.uid()) else {
         return (Vec::new(), Vec::new());
     };
     let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (def.key(), val)).collect();
-    let Some(input) = build_rca_input(roster, player) else {
-        return (Vec::new(), Vec::new());
-    };
-    let pos_roles = concrete_role_duties_for_position(&input, position);
     let mut keys: Vec<(String, u8)> = Vec::new();
-    if let Some(top) = pos_roles.first()
-        && let Some(target) = RoleTarget::new(top.position, top.role_id, &top.duty)
+    if let Some(target) = view.target()
         && let Some(scored) = roles::score_duty("FM2013", &target, |k| attr_map.get(k).copied())
     {
         for ev in scored.evidence() {
@@ -644,9 +647,11 @@ pub(super) fn position_strengths_weaknesses(
     }
     let mut best = keys.clone();
     best.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    best.retain(|(_, value)| *value >= view.benchmark);
     best.truncate(4);
     let mut weak = keys;
     weak.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    weak.retain(|(_, value)| *value < view.benchmark);
     weak.truncate(4);
     (best, weak)
 }
@@ -673,6 +678,42 @@ impl AppView {
                 cx.notify();
             }
         }
+    }
+
+    fn describe_role(
+        &self,
+        active: &ConcreteRoleEval,
+        rows: &[ConcreteRoleEval],
+        attributes: &BTreeMap<&str, u8>,
+    ) -> String {
+        let Some(score) = active.fit_score else {
+            return self.t("Insufficient evidence for this duty.", "Chưa đủ dữ liệu để phân tích nhiệm vụ này.").to_owned();
+        };
+        let (action, keys) = match active.role_id {
+            "advanced-forward" | "poacher" => (self.t("Run behind and finish", "Chạy sau lưng hàng thủ và dứt điểm"), ["offTheBall", "finishing"]),
+            "deep-lying-forward" => (self.t("Drop between the lines and link play", "Lùi giữa hai tuyến, nhận bóng rồi phối hợp"), ["firstTouch", "passing"]),
+            "target-forward" => (self.t("Compete for direct passes", "Tranh chấp bóng dài và làm tường"), ["strength", "heading"]),
+            "complete-forward" => (self.t("Alternate link play and finishing", "Luân phiên làm bóng và dứt điểm"), ["firstTouch", "finishing"]),
+            "defensive-forward" => (self.t("Close down the first pass", "Áp sát từ đường chuyền đầu tiên"), ["workRate", "teamwork"]),
+            "trequartista" | "advanced-playmaker" | "deep-playmaker" => (self.t("Find space to create", "Tìm khoảng trống để kiến tạo"), ["vision", "passing"]),
+            "winger" | "wing-back" => (self.t("Stretch play and deliver crosses", "Bám biên và đưa bóng vào trong"), ["pace", "crossing"]),
+            "inside-forward" => (self.t("Cut inside and threaten goal", "Cắt vào trung lộ để đe dọa khung thành"), ["dribbling", "finishing"]),
+            _ => (self.t("Check the key demands below", "Đối chiếu các yêu cầu chính bên dưới"), ["", ""]),
+        };
+        let mut parts = vec![format!("{} · {action}", self.t("Tactical hypothesis", "Giả thuyết chiến thuật"))];
+        for key in keys {
+            if let Some(value) = attributes.get(key).filter(|v| (1..=20).contains(*v)) {
+                parts.push(format!("{} {value}/20", self.live_attribute_label(key, key)));
+            }
+        }
+        if let Some((other, baseline)) = rows.iter()
+            .filter(|r| r.position == active.position && r.role_id != active.role_id)
+            .filter_map(|r| r.fit_score.map(|v| (r, v)))
+            .max_by_key(|(_, v)| *v)
+        {
+            parts.push(format!("{} {} ({}) {:+}/100", self.t("Compared with", "So với"), other.role_title, other.duty, i16::from(score) - i16::from(baseline)));
+        }
+        parts.join(" · ")
     }
 
     pub(super) fn live_player_roles_tab(
@@ -745,14 +786,7 @@ impl AppView {
             };
             if let Some(input) = build_rca_input(roster, player) {
                 let concrete: Vec<_> = match filter_position {
-                    Some(pos) => {
-                        let by_pos = concrete_role_duties_for_position(&input, pos);
-                        if by_pos.is_empty() {
-                            concrete_role_duties(&input).into_iter().take(10).collect()
-                        } else {
-                            by_pos.into_iter().take(10).collect()
-                        }
-                    }
+                    Some(pos) => concrete_role_duties_for_position(&input, pos),
                     None => concrete_role_duties(&input).into_iter().take(10).collect(),
                 };
                 if concrete.is_empty() {
@@ -761,10 +795,11 @@ impl AppView {
                         "Không có vị trí nào đạt độ quen thuộc ≥ 10 trong bản chụp này.",
                     )));
                 } else {
-                    let sel_idx = self
-                        .live
-                        .selected_role_idx
-                        .min(concrete.len().saturating_sub(1));
+                    let view = self.live.analysis.dev_view_for_player(&input, p_uid);
+                    let sel_idx = concrete
+                        .iter()
+                        .position(|row| row.role_id == view.role_id && row.duty == view.duty && row.position == view.position)
+                        .unwrap_or(0);
                     let active_item = &concrete[sel_idx];
                     let active_score = active_item.fit_score.unwrap_or(0);
                     let active_fam = active_item.familiarity.unwrap_or(0);
@@ -797,6 +832,7 @@ impl AppView {
                     })
                     .unwrap_or_default();
                     let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+                    let explanation = self.describe_role(active_item, &concrete, &attr_map);
                     let role_spotlight = div()
                         .p_3()
                         .rounded(cx.theme().radius)
@@ -878,7 +914,7 @@ impl AppView {
                                                         .font_weight(FontWeight::BOLD)
                                                         .text_color(cx.theme().primary)
                                                         .child(format!(
-                                                            "{active_score}/100 ({active_cov}%)"
+                                                            "{} ({active_cov}%)", active_item.fit_score.map_or_else(|| "—".to_owned(), |v| format!("{v}/100"))
                                                         )),
                                                 ),
                                         )
@@ -921,7 +957,7 @@ impl AppView {
                                                 .child(
                                                     div()
                                                         .font_weight(FontWeight::BOLD)
-                                                        .child(format!("{active_fam}/20")),
+                                                        .child(active_item.familiarity.map_or_else(|| "—".to_owned(), |v| format!("{v}/20"))),
                                                 ),
                                         )
                                         .child(
@@ -941,6 +977,7 @@ impl AppView {
                                         ),
                                 ),
                         )
+                        .child(div().text_sm().child(explanation))
                         .when(!matched_evidence.is_empty(), |card| {
                             card.child(
                                 div()
@@ -1095,7 +1132,6 @@ impl AppView {
                                 .border_b_1()
                                 .border_color(cx.theme().border.opacity(0.55))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.selected_role_idx = idx;
                                     this.dispatch_live_dev_action(
                                         expected_key,
                                         p_uid,
@@ -2153,7 +2189,8 @@ impl AppView {
 mod tests {
     use super::{
         DevAction, FeasibilityWarning, LiveAnalysisState, LiveDevState, build_rca_input,
-        concrete_role_duties, inspect_live_ability, strengths_and_weaknesses,
+        ALL_POSITIONS, concrete_role_duties, concrete_role_duties_for_position, inspect_live_ability,
+        position_strengths_weaknesses, strengths_and_weaknesses,
     };
     use managerhub_domain::roles;
     use managerhub_fm_live::{
@@ -2491,6 +2528,28 @@ mod tests {
     }
 
     #[test]
+    fn pitch_and_planner_share_all_concrete_positions_and_selected_duty() {
+        let roster = synthetic_roster(ObservationMode::EditorPreview);
+        let player = roster.player(1001).unwrap();
+        let input = build_rca_input(&roster, player).unwrap();
+        let mut view = LiveDevState::default();
+        for &position in ALL_POSITIONS {
+            view.select_best(&input, position);
+            let choices = concrete_role_duties_for_position(&input, position);
+            assert_eq!(view.position, position);
+            assert_eq!(view.role_id, choices[0].role_id);
+            assert_eq!(view.duty, choices[0].duty);
+            assert!(choices.iter().all(|row| row.position == position));
+        }
+        view.select_role("deep-lying-forward");
+        view.select_duty("support");
+        let (strong, weak) = position_strengths_weaknesses(&roster, player, &view);
+        assert!(strong.iter().all(|(_, v)| *v >= view.benchmark));
+        assert!(weak.iter().all(|(_, v)| *v < view.benchmark));
+        assert!(strong.iter().chain(&weak).all(|(k, _)| k != "finishing"));
+    }
+
+    #[test]
     fn dev_action_ownership_covers_first_open_role_duty_before_position_switching_and_stale_rejection()
      {
         let editor_roster = synthetic_roster(ObservationMode::EditorPreview);
@@ -2525,8 +2584,11 @@ mod tests {
 
         // 2. Fresh state for AMC youth (uid 1003): selecting Duty BEFORE Position initializes AMC
         state.dev.reset_scenario();
+        let youth = editor_roster.player(1003).expect("youth");
+        let input = build_rca_input(&editor_roster, youth).expect("youth ratings");
+        let selected = state.dev_view_for_player(&input, 1003);
         let amc_first = roles::role_choices()
-            .find(|c| c.positions.iter().any(|p| p == "AMC"))
+            .find(|c| c.id == selected.role_id)
             .expect("AMC role");
         let amc_duty = amc_first
             .duties

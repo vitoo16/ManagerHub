@@ -1,10 +1,93 @@
 #![cfg(windows)]
 
 use managerhub_fm_live::{
-    Admission, ObservationCheck, ObservationMode, check_observation, discover, discover_with_mode,
+    Admission, MAX_PLAYER_PROJECTIONS, ObservationCheck, ObservationMode, PlayerFields,
+    check_observation, discover, discover_with_mode,
 };
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
+
+#[test]
+#[ignore = "requires the requested disposable FM2013 career and the expected Nathan trial state"]
+fn projects_nathan_trial_state_beyond_legacy_limit() {
+    use managerhub_fm_live::ContractObservation;
+
+    let cancel = AtomicBool::new(false);
+    let expected = std::env::var("MANAGERHUB_NATHAN_TRIAL").unwrap();
+    let started = Instant::now();
+    let Admission::Observed(observation) =
+        discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected a loaded FM2013 career");
+    };
+    let indexed_ms = started.elapsed().as_millis();
+    let timing = observation.acquisition_timing();
+    println!("acquisition_stages={timing:?}");
+    let roster = observation.roster();
+    let identities = roster.players().len();
+    assert!(identities > 10_000, "retained only {identities} identities");
+    let uid = 28011399;
+    let identity = roster
+        .player(uid)
+        .expect("Nathan UID absent from the observed index");
+    assert!(identity.editor_values().is_none() && identity.season_stats().is_none());
+    let first_page = roster.browse("", 0, 25).unwrap();
+    assert_eq!(first_page.total, identities);
+    let first_page_ms = started.elapsed().as_millis();
+    let cold = Instant::now();
+    let selected = observation
+        .prepare_players(&[uid], PlayerFields::CONTRACTS)
+        .unwrap()
+        .read(&cancel)
+        .unwrap();
+    let cold_us = cold.elapsed().as_micros();
+    let warm = Instant::now();
+    let cached = observation
+        .prepare_players(&[uid], PlayerFields::CONTRACTS)
+        .unwrap()
+        .read_cached(Some(selected.clone()), &cancel)
+        .unwrap();
+    let cached_us = warm.elapsed().as_micros();
+    assert_eq!(cached, selected);
+    let player = selected.player(uid).unwrap();
+    assert_eq!(player.name(), "Nathan Eccleston");
+    let contract = player.editor_values().unwrap().contracts();
+    let contract_state = match contract {
+        ContractObservation::Unavailable => "unavailable",
+        ContractObservation::EmptyVector => "empty",
+        ContractObservation::Observed(_) => "observed",
+    };
+    println!(
+        "date={} identities={identities} stop={:?} bytes={} faults={} admission_ms={indexed_ms} first_page_ms={first_page_ms} connection_ms={} indexing_ms={} validation_ms={} cold_us={cold_us} cached_us={cached_us} contract={contract_state} linked={}",
+        observation.candidate_game_date(),
+        roster.stop(),
+        roster.attempted_bytes(),
+        roster.read_faults(),
+        timing.connection.as_millis(),
+        timing.indexing.as_millis(),
+        timing.validation.as_millis(),
+        player.club().is_some()
+    );
+    match expected.as_str() {
+        "before" => {
+            assert_eq!(observation.candidate_game_date().to_string(), "2014-10-21");
+            let ContractObservation::Observed(rows) = contract else {
+                panic!("expected the observed trial contract");
+            };
+            assert!(rows.iter().any(|slot| {
+                slot.expiry_date()
+                    .is_some_and(|date| date.to_string() == "2014-10-27")
+                    && slot.weekly_wage_gbp() == Some(0)
+            }));
+        }
+        "after" => {
+            assert_eq!(observation.candidate_game_date().to_string(), "2014-11-20");
+            assert!(player.club().is_none());
+            assert!(matches!(contract, ContractObservation::EmptyVector));
+        }
+        _ => panic!("use MANAGERHUB_NATHAN_TRIAL=before or after"),
+    }
+}
 
 #[test]
 #[ignore = "requires a running supported FM2013 executable with a loaded career on Windows"]
@@ -114,41 +197,50 @@ fn reads_editor_preview_ability_hidden_personality_and_vitals() {
             let mut with_assists = 0usize;
             let mut with_clean_sheets = 0usize;
             let mut with_wage = 0usize;
-            for player in roster.players() {
-                let editor = player.editor_values().expect("editor values missing");
-                if editor.ability().is_some() {
-                    with_ability += 1;
-                }
-                if editor.hidden().is_some() {
-                    with_hidden += 1;
-                }
-                if editor.personality().is_some() {
-                    with_personality += 1;
-                }
-                if editor.vitals().is_some() {
-                    with_vitals += 1;
-                }
-                if let Some(stats) = player.season_stats() {
-                    with_season_stats += 1;
-                    if let Some(comp) = stats.competitive {
-                        if comp.appearances() > 0 {
-                            with_comp_apps += 1;
-                        }
-                        if comp.goals > 0 {
-                            with_goals += 1;
-                        }
-                        if comp.assists > 0 {
-                            with_assists += 1;
-                        }
-                        if comp.clean_sheets > 0 {
-                            with_clean_sheets += 1;
+            let identities: Vec<_> = roster.players().iter().map(|p| p.uid()).collect();
+            for chunk in identities.chunks(MAX_PLAYER_PROJECTIONS) {
+                let projection = observation
+                    .prepare_players(chunk, PlayerFields::ALL)
+                    .unwrap()
+                    .read(&cancel)
+                    .unwrap();
+                for player in projection.rows() {
+                    let editor = player.editor_values().expect("editor values missing");
+                    if editor.ability().is_some() {
+                        with_ability += 1;
+                    }
+                    if editor.hidden().is_some() {
+                        with_hidden += 1;
+                    }
+                    if editor.personality().is_some() {
+                        with_personality += 1;
+                    }
+                    if editor.vitals().is_some() {
+                        with_vitals += 1;
+                    }
+                    if let Some(stats) = player.season_stats() {
+                        with_season_stats += 1;
+                        if let Some(comp) = stats.competitive {
+                            if comp.appearances() > 0 {
+                                with_comp_apps += 1;
+                            }
+                            if comp.goals > 0 {
+                                with_goals += 1;
+                            }
+                            if comp.assists > 0 {
+                                with_assists += 1;
+                            }
+                            if comp.clean_sheets > 0 {
+                                with_clean_sheets += 1;
+                            }
                         }
                     }
-                }
-                if let managerhub_fm_live::ContractObservation::Observed(rows) = editor.contracts()
-                    && rows.iter().any(|c| c.weekly_wage_gbp().is_some())
-                {
-                    with_wage += 1;
+                    if let managerhub_fm_live::ContractObservation::Observed(rows) =
+                        editor.contracts()
+                        && rows.iter().any(|c| c.weekly_wage_gbp().is_some())
+                    {
+                        with_wage += 1;
+                    }
                 }
             }
             let hb_start = Instant::now();
@@ -245,19 +337,10 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     collect_pxml(Path::new(&dir), &mut files);
     assert!(!files.is_empty(), "no .pxml files found in {dir}");
 
-    let cancel = AtomicBool::new(false);
-    let Admission::Observed(observation) =
-        discover_with_mode(ObservationMode::EditorPreview, &cancel)
-    else {
-        panic!("expected exactly one running FM2013 process");
-    };
-    let live_date = observation.candidate_game_date();
-    let roster = observation.roster();
-
     let mut fmrte: BTreeMap<u32, BTreeMap<&'static str, Option<i32>>> = BTreeMap::new();
     let mut malformed_files = 0usize;
     let mut invalid_uids = 0usize;
-    let mut date_mismatches = 0usize;
+    let mut reference_dates = BTreeMap::new();
     let mut duplicate_files = 0usize;
     let mut conflicting_duplicates = 0usize;
 
@@ -278,9 +361,8 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
             invalid_uids += 1;
             continue;
         }
-        if tag_str(&xml, "GameDate").and_then(parse_fmrte_date) != Some(live_date) {
-            date_mismatches += 1;
-        }
+        let date = tag_str(&xml, "GameDate").and_then(parse_fmrte_date);
+        *reference_dates.entry(date).or_insert(0_usize) += 1;
         let mut parsed = BTreeMap::new();
         for &(label, xml_tag) in &FIELD_SPECS {
             parsed.insert(label, tag_i32(&xml, xml_tag));
@@ -294,6 +376,22 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
             fmrte.insert(uid, parsed);
         }
     }
+
+    // File preparation is independent of the live source's expiry window.
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(observation) =
+        discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected exactly one running FM2013 process");
+    };
+    let live_date = observation.candidate_game_date();
+    let roster = observation.roster();
+    let date_mismatches: usize = reference_dates
+        .iter()
+        .filter(|(date, _)| **date != Some(live_date))
+        .map(|(_, count)| count)
+        .sum();
+    assert_eq!(date_mismatches, 0, "GameDate provenance mismatches");
 
     let fmrte_uids: BTreeSet<u32> = fmrte.keys().copied().collect();
     let live_uids: BTreeSet<u32> = roster.players().iter().map(|p| p.uid()).collect();
@@ -315,82 +413,102 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
         per_field.insert(label, FieldStats::default());
     }
 
-    for (&uid, ref_fields) in &fmrte {
-        let player = roster.player(uid);
-        let editor = player.and_then(|p| p.editor_values());
-        let ability = editor.and_then(|e| e.ability());
-        let hidden = editor.and_then(|e| e.hidden());
-        let pers = editor.and_then(|e| e.personality());
-        let vitals = editor.and_then(|e| e.vitals());
+    let uids = fmrte.keys().copied().collect::<Vec<_>>();
+    let fields = PlayerFields::ABILITY.with(PlayerFields::PERSONALITY);
+    for batch in uids.chunks(MAX_PLAYER_PROJECTIONS) {
+        let indexed = batch
+            .iter()
+            .copied()
+            .filter(|&uid| roster.player(uid).is_some())
+            .collect::<Vec<_>>();
+        let projection = if indexed.is_empty() {
+            None
+        } else {
+            Some(
+                observation
+                    .prepare_players(&indexed, fields)
+                    .expect("the unchanged career must remain within the observation window")
+                    .read(&cancel)
+                    .unwrap(),
+            )
+        };
+        for &uid in batch {
+            let ref_fields = &fmrte[&uid];
+            let player = projection.as_ref().and_then(|rows| rows.player(uid));
+            let editor = player.and_then(|p| p.editor_values());
+            let ability = editor.and_then(|e| e.ability());
+            let hidden = editor.and_then(|e| e.hidden());
+            let pers = editor.and_then(|e| e.personality());
+            let vitals = editor.and_then(|e| e.vitals());
 
-        let native_vals: [(&'static str, Option<i32>); 24] = [
-            ("CA", ability.map(|a| i32::from(a.current_ability))),
-            ("PA", ability.map(|a| i32::from(a.potential_ability))),
-            ("Consistency", hidden.map(|h| i32::from(h.consistency))),
-            ("Dirtiness", hidden.map(|h| i32::from(h.dirtiness))),
-            (
-                "ImportantMatches",
-                hidden.map(|h| i32::from(h.important_matches)),
-            ),
-            (
-                "InjuryProneness",
-                hidden.map(|h| i32::from(h.injury_proneness)),
-            ),
-            ("Versatility", hidden.map(|h| i32::from(h.versatility))),
-            ("Adaptability", pers.map(|p| i32::from(p.adaptability))),
-            ("Ambition", pers.map(|p| i32::from(p.ambition))),
-            ("Loyalty", pers.map(|p| i32::from(p.loyalty))),
-            ("Pressure", pers.map(|p| i32::from(p.pressure))),
-            (
-                "Professionalism",
-                pers.map(|p| i32::from(p.professionalism)),
-            ),
-            ("Sportsmanship", pers.map(|p| i32::from(p.sportsmanship))),
-            ("Temperament", pers.map(|p| i32::from(p.temperament))),
-            ("Controversy", pers.map(|p| i32::from(p.controversy))),
-            ("Height", vitals.map(|v| i32::from(v.height_cm))),
-            ("Weight", vitals.map(|v| i32::from(v.weight_kg))),
-            (
-                "HomeReputation",
-                vitals.map(|v| i32::from(v.home_reputation)),
-            ),
-            (
-                "CurrentReputation",
-                vitals.map(|v| i32::from(v.current_reputation)),
-            ),
-            (
-                "WorldReputation",
-                vitals.map(|v| i32::from(v.world_reputation)),
-            ),
-            ("IntCaps", vitals.map(|v| i32::from(v.int_caps))),
-            ("IntGoals", vitals.map(|v| i32::from(v.int_goals))),
-            ("U21Caps", vitals.map(|v| i32::from(v.u21_caps))),
-            ("U21Goals", vitals.map(|v| i32::from(v.u21_goals))),
-        ];
-        for (label, native) in native_vals {
-            let st = per_field.get_mut(label).unwrap();
-            st.expected += 1;
-            let ref_val = ref_fields.get(label).copied().flatten();
-            if ref_val.is_some() {
-                st.ref_avail += 1;
-            }
-            if native.is_some() {
-                st.native_avail += 1;
-            }
-            match (ref_val, native) {
-                (Some(r), Some(n)) => {
-                    st.compared += 1;
-                    if r == n {
-                        st.matched += 1;
-                    } else {
-                        st.mismatched += 1;
-                    }
+            let native_vals: [(&'static str, Option<i32>); 24] = [
+                ("CA", ability.map(|a| i32::from(a.current_ability))),
+                ("PA", ability.map(|a| i32::from(a.potential_ability))),
+                ("Consistency", hidden.map(|h| i32::from(h.consistency))),
+                ("Dirtiness", hidden.map(|h| i32::from(h.dirtiness))),
+                (
+                    "ImportantMatches",
+                    hidden.map(|h| i32::from(h.important_matches)),
+                ),
+                (
+                    "InjuryProneness",
+                    hidden.map(|h| i32::from(h.injury_proneness)),
+                ),
+                ("Versatility", hidden.map(|h| i32::from(h.versatility))),
+                ("Adaptability", pers.map(|p| i32::from(p.adaptability))),
+                ("Ambition", pers.map(|p| i32::from(p.ambition))),
+                ("Loyalty", pers.map(|p| i32::from(p.loyalty))),
+                ("Pressure", pers.map(|p| i32::from(p.pressure))),
+                (
+                    "Professionalism",
+                    pers.map(|p| i32::from(p.professionalism)),
+                ),
+                ("Sportsmanship", pers.map(|p| i32::from(p.sportsmanship))),
+                ("Temperament", pers.map(|p| i32::from(p.temperament))),
+                ("Controversy", pers.map(|p| i32::from(p.controversy))),
+                ("Height", vitals.map(|v| i32::from(v.height_cm))),
+                ("Weight", vitals.map(|v| i32::from(v.weight_kg))),
+                (
+                    "HomeReputation",
+                    vitals.map(|v| i32::from(v.home_reputation)),
+                ),
+                (
+                    "CurrentReputation",
+                    vitals.map(|v| i32::from(v.current_reputation)),
+                ),
+                (
+                    "WorldReputation",
+                    vitals.map(|v| i32::from(v.world_reputation)),
+                ),
+                ("IntCaps", vitals.map(|v| i32::from(v.int_caps))),
+                ("IntGoals", vitals.map(|v| i32::from(v.int_goals))),
+                ("U21Caps", vitals.map(|v| i32::from(v.u21_caps))),
+                ("U21Goals", vitals.map(|v| i32::from(v.u21_goals))),
+            ];
+            for (label, native) in native_vals {
+                let st = per_field.get_mut(label).unwrap();
+                st.expected += 1;
+                let ref_val = ref_fields.get(label).copied().flatten();
+                if ref_val.is_some() {
+                    st.ref_avail += 1;
                 }
-                _ => st.missing += 1,
+                if native.is_some() {
+                    st.native_avail += 1;
+                }
+                match (ref_val, native) {
+                    (Some(r), Some(n)) => {
+                        st.compared += 1;
+                        if r == n {
+                            st.matched += 1;
+                        } else {
+                            st.mismatched += 1;
+                        }
+                    }
+                    _ => st.missing += 1,
+                }
             }
         }
     }
-
     let total_expected: usize = per_field.values().map(|s| s.expected).sum();
     let total_compared: usize = per_field.values().map(|s| s.compared).sum();
     let total_matched: usize = per_field.values().map(|s| s.matched).sum();
@@ -431,7 +549,6 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     assert!(!fmrte.is_empty(), "no valid .pxml records parsed");
     assert_eq!(malformed_files, 0, "malformed .pxml files");
     assert_eq!(invalid_uids, 0, "invalid UIDs in .pxml files");
-    assert_eq!(date_mismatches, 0, "GameDate provenance mismatches");
     assert_eq!(
         conflicting_duplicates, 0,
         "conflicting duplicate .pxml files"
@@ -439,7 +556,8 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     assert!(missing_in_live.is_empty(), "UIDs missing in live scan");
     assert!(
         unexpected_in_live.is_empty(),
-        "unexpected UIDs in live scan"
+        "unexpected UIDs in live scan (up to ten): {:?}",
+        unexpected_in_live.iter().take(10).collect::<Vec<_>>()
     );
     assert_eq!(total_missing, 0, "untested/missing field cells");
     assert_eq!(total_mismatched, 0, "field parity mismatches");

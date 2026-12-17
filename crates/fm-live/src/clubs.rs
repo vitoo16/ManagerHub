@@ -2,9 +2,9 @@
 //! It is neither a complete club database nor a team/squad membership claim.
 
 use crate::LinkedObject;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, feature = "test-fixtures"))]
 use crate::{CandidatePlayer, ClubRelation};
-#[cfg(any(windows, test))]
+#[cfg(any(windows, test, feature = "test-fixtures"))]
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub struct ClubPage<'a> {
 }
 
 impl ClubIndex {
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, test, feature = "test-fixtures"))]
     pub(crate) fn build(players: &[CandidatePlayer]) -> Self {
         let mut index = Self::default();
         let mut rows = BTreeMap::<u32, ObservedClub>::new();

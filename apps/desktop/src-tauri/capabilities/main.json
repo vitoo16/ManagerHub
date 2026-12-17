@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Only the local primary renderer may request a read-only source selection, bounded mode-projected record queries and session-only Editor drafts, scoped user artifact storage, dialog-selected CSV/JSON exports and typed appearance settings.",
+  "description": "Only the local primary renderer may request a read-only source selection, bounded mode-projected record queries and session-only Editor drafts, scoped user artifact storage, dialog-selected CSV/JSON exports and typed appearance settings, and read-only recovery inventory status.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -13,6 +13,8 @@
     "allow-finish-native-export",
     "allow-abort-native-export",
     "allow-selected-save",
+    "allow-native-recovery-status",
+    "allow-refresh-native-recovery",
     "allow-read-native-preferences",
     "allow-write-native-preferences",
     "allow-read-native-inspections",

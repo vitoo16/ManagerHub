@@ -100,6 +100,8 @@ test('native shell shares mode and managed club, disposes private records and ex
     let selected: Selection | null = null;
     let revision = 0;
     let picks = 0;
+    let recoveryReads = 0;
+    let recoveryRefreshed = false;
     const cacheProbe = { expected: '', action: 'cancel', requests: [] as string[], recordReads: 0 };
     Object.assign(window, {__mhCacheProbe: cacheProbe});
     Object.defineProperty(window, 'isTauri', { value: true });
@@ -114,6 +116,16 @@ test('native shell shares mode and managed club, disposes private records and ex
         if (command === 'write_native_preferences') return args.value;
         if (command === 'read_native_player_library') return {token:'0'.repeat(64),items:[],pending:[]};
         if (command === 'read_native_inspections') return {token:'0'.repeat(64),records:[]};
+        if (command === 'native_recovery_status') {
+          if (Object.keys(args).length) throw 'invalid_query';
+          return recoveryRefreshed ? {state:'attention_required',entries:2}
+            : ++recoveryReads === 1 ? {state:'scanning'} : {state:'not_initialized'};
+        }
+        if (command === 'refresh_native_recovery') {
+          if (Object.keys(args).length) throw 'invalid_query';
+          recoveryRefreshed = true;
+          return {state:'scanning'};
+        }
         if (command === 'selected_save') return selected;
         if (command === 'pick_save') {
           if (args.expectedSha256 !== undefined) {
@@ -241,6 +253,12 @@ test('native shell shares mode and managed club, disposes private records and ex
   }, { attributes, positions, ranking, dutyScore, sourceBudget, proposedBudget, hiddenPlaying });
   await page.goto('/#/saves');
   const panel = page.locator('.native-save-selection');
+  const recovery = panel.getByRole('region', {name:'Native recovery inventory'});
+  await expect(recovery.getByRole('status')).toHaveText('No native recovery inventory has been initialized.');
+  await recovery.getByRole('button', {name:'Refresh recovery inventory'}).click();
+  await expect(recovery.getByRole('status')).toHaveText('Unverified recovery entries: 2. Retain them for review.');
+  await expect(recovery).toContainText('original-save writing and recovery remain disabled');
+  await expect(recovery.getByRole('button')).toHaveCount(1);
   await panel.getByRole('button', { name: 'Open local .fm' }).click();
   await expect(panel).toContainText('career.fm');
   await expect(page.locator('.file-drop')).toHaveCount(0);

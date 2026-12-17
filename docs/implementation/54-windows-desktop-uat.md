@@ -271,3 +271,255 @@ The workload included natural expiry, refresh and reconnect, player profile and 
 The historical stale-date failure and legacy U51 failure remain recorded above. U44 passed on the later installed candidate. Open dimensions include live contract edge fixtures, two reloads inside one heartbeat, 200% DPI and unverified statistics scopes. These and the applicable D0–D6 and L0–L7 gates keep the GPUI release **NO-GO**. Native writers and Auto Match CA remain disabled. U51 remains **FAIL** under `release-legacy`.
 
 The automation accessibility tree initially kept reporting the Name / UID field after Tab. Reviewing the baseline focus ring and re-running on the installed executable showed actual keyboard movement and successful reorder. The experimental keyboard change was dropped. Its local release-native verification attempts are historical only. The first stopped on Clippy's test-module placement rule after Playwright reported 339 initial passes and one test retried successfully (`2026-12-12T21-59-20-463Z-release-native`). The second passed through Clippy and was stopped before packaging when the installed UI disproved the suspected keyboard regression (`2026-12-12T22-05-26-094Z-release-native`). The original candidate is still installed and its exact-source 14/14 receipt above governs this report.
+
+## Acceptance gap follow-up — 2026-12-13 ICT
+
+The installed executable, both installed notice files, manifest and staged installer matched the approved candidate and each of the six original, private and working-career checks matched its baseline. The manifest inventories 379 dependency graph entries and records `distributionLicenseReview=false`. Authenticode reported `NotSigned` on the installed executable and the staged installer. The exact candidate and the 14/14 `release-native` receipt remain applicable. No new application build or installation was required for this follow-up.
+
+| Case | Current disposition and additional evidence | Remaining blocker |
+| --- | --- | --- |
+| U27 | The historical installed same-career trial recorded a **loading screen** about 3.13 seconds after Select. It supplied neither a completed reload duration nor a pair of completed reloads between installed heartbeat checks. The exact FM file's bounded static inspection traced two utility constructor callers and the cleanup vtable entry. | Fresh timed desktop trial and durable game-owned load-generation verification. Another foreground application prevented the FM2013 activation after one rediscovery and retry (`failed to activate captured window`). [Static results](../research/fmrte/26-fm2013-live-career-marker.md#bounded-static-load-generation-follow-up--2026-12-13-ict) |
+| U20 | Installed samples above retain Manchester United's 47 current/22 invalid and Watford's 29 current/20 invalid/14 ambiguous-or-loan. Watford's £82,398 is scoped to 29 positive current amounts; its 18/8/3 expiry buckets reconcile to those 29 current linked contracts. FM independently shows Iwelumo and Hall as active; the older Chalobah comparison is offline loan evidence. The Rust classifier also has controlled coverage of expiry, future, unknown and zero-wage inputs. | A representative live row and independent FM contract evidence for expired, future, missing, unverified, zero and unavailable. Invalid and ambiguous aggregates need per-row reference identities. A real expiration or start-date boundary with before/after club classification remains unobserved. |
+| U38 | Retained screens were rechecked for Paul Robinson, UID 106585, Career A, 14 November. Senior overview matches the installed summary on 5 appearances (2 starts and 3 substitute appearances in ManagerHub), 1 goal, cards 1/0 and 7.07. The FM Stats screen scoped to English Reserves Group 2 shows 4 starts, 0 subs, 0 goals, 1 assist, 310 minutes, cards 5/2, 1 PoM and 6.97. The installed Friendlies row shows 7 starts, 1 substitute appearance, 0 goals, 1 assist, 537 minutes, cards 6/2, 1 PoM and 7.00. These two rows differ in games and minutes. The existing decoder has six aggregate buckets and no competition/team key for either row. | Keep the reserve row outside senior totals and leave the Friendlies scope uncertified. Independently reconcile the player's fixture/competition assignments, plus domestic cup, international missing fields, penalties, goalkeeper, loan and zero/unavailable samples. Penalties taken/scored are checked in the decoder but were not displayed by the candidate's public summary. |
+| U34 | The original 100/125/150% receipts remain intact. The previous Windows monitor preset list topped out at 175%. Current user permissions did not allow querying Hyper-V guests for an independent Windows desktop. | A 200%-capable Windows QA display or an already available independent guest. Retest Player/Club sections, statistics controls, simulator, keyboard, scrolling, dialogs, layout and locale/theme there. |
+
+The [consolidated D0–D6, L0–L7 and MH-01..MH-27 matrix](55-current-release-gate-matrix.md) records the tested source, evidence, current scope, missing functionality, independent verification and minimum next action. Production remains **NO-GO**. Security closure, signing, distribution review and isolated installer/data migration gates remain open. The prior Tauri U51 failure retains its separate release-legacy scope.
+
+## Laptop acceptance follow-up — 2026-12-13 ICT
+
+The laptop checkout started clean at the handoff `5c4ead65ef1935f81ff04f3fa97fc3f7e3034a64`. The QA ZIP SHA-256 matched `d00efc86cdcef56e7ecf8e37602e5c1ce801ee9a753b7950ce18346d8f780e5d` before extraction, and all 27,766 manifest entries matched their sizes and SHA-256 values. The original QA candidate `a2ee4857e7afd1eb7a0e88bd2012e1995b31bbd1` was installed per user using the verified setup. Its installed executable and manifest matched the receipt above. The bundled 14/14 and two five-launch smoke receipts continue to apply to that executable. The laptop FM2013 binary matched `13.3.3f359652` and its approved hash above. FMRTE build 62 loaded the same build and reported the Career B cohort of 5,087 players. Only disposable working copies were loaded in FM2013. Both verified copies and both working copies matched their hashes after the trials.
+
+| Case | Laptop evidence on the original installed candidate | Remaining evidence |
+| --- | --- | --- |
+| U27 | A→A showed Loading Game in three frames. The last loading image was written 6.630 s after the first loading image and the first completed-career image 7.751 s after the first. The tool's capture limit stopped that sampling call before its action timestamp was written. A→B sent the input during 0–0.259 s, still showed Loading Game in the capture requested at 5.107 s (returned at 8.240 s), and showed B in the capture requested at 8.506 s (returned at 10.326 s). Times are relative to input dispatch for A→B and bound visual observations. The old roster and profile controls disappeared on both transitions. After A→A, a new observation and explicit reopening showed Compare unpinned and the simulator reset from an altered 105→116 RCA to 105→105. FMRTE emitted a reload notice during A→B. | The installed UI exposes the initial matched status and stale transition, with no timestamp for each successful heartbeat. The runs did not place both reloads within an observed adjacent-heartbeat pair. The UI timings and FMRTE notice leave game-owned load generation open. |
+| U20 | On B (2012-07-17), Watford's 63 linked players split into 29 current, 20 invalid-date and 14 ambiguous/loan, with £82,398/week from the 29 positive eligible wages and expiry buckets 18/8/3/0. FM2013 independently confirmed Chalobah (`28058513`) on loan from Chelsea to Watford. FMRTE confirmed both ranges against ManagerHub (Chelsea 2012-01-05 to 2014-06-30 and Watford 2012-07-17 to 2013-01-02). The loan is excluded by the multiple-club rule. The three displays used GBP, USD and EUR, so the loan pay amounts were outside the comparison. On B, live Jakubiak (`29105425`) showed the unset expiry `1900-01-02` despite FM2013 showing 2014-06-30. On A, FM2013 showed Craig Gordon (`5200647`) without a club or salary and ManagerHub showed an empty contract vector with no club link. Anderson's purported future PSG move was an enquiry in FM2013. | A linked missing-contract row, live expired/future/unverified cases, live eligible zero and missing wages, independent reconciliation of every included wage, and a same-career date-boundary sample remain open. Watford payroll refers to the observed eligible cohort. |
+| U34 | The laptop's 1920 × 1080 display exposed direct Scale presets of 100%, 125%, 150% and 175%. The original 100% was confirmed after closing the selector. | Direct 200% remains blocked on this display. The existing 100/125/150% Player and statistics controls evidence remains applicable to the original candidate. |
+| U38 | On A (2012-11-14), Anderson (`320552`) matched Capital One Cup after deselecting the reserve competition in FM2013. One start, 120 minutes, 7.10 and zeros for goals, assists, yellow/red cards and PoM matched. FM's substitute count was zero and its penalties scored/taken were 0/0. Paul Robinson (`106585`) matched FM's senior overview and the shared fields of FM Non Competitive versus ManagerHub Friendlies (7 starts, 1 substitute appearance, 0 goals, 1 assist, cards 6/2, 1 PoM and 7.00). English Reserves Group 2 was a separate 4 starts and 310 minutes at 6.97. The Form view was unavailable for this player. On B, Chalobah's preseason FM overview showed zero appearances with blank derivative fields. ManagerHub showed zero total appearances and left the competition row table unavailable. | ManagerHub does not show the scored/taken penalty split. The matched Non Competitive fields do not resolve its match composition or the FM reserve competition table, or independently match the 537-minute ManagerHub Friendlies value. Retain the prior scoped Rooney international and Buffon goalkeeper comparisons and keep wider scope certification open. |
+
+Private screenshots and timed observations were saved outside the checkout with `@oai/sky` and `scripts/qa/windows-desktop.mjs`.
+
+A separate B→B trial ran while the laptop was compiling and running browser tests. The 22.116–25.707 s capture still showed loading. The first completed-career capture was requested at 41.860 s and returned at 45.323 s, with the old observation already cleared in the intervening ManagerHub capture. This establishes the sampled limits under that workload.
+
+A private bounded contract probe reused the exact-build read-only roster path to find comparison candidates on the two stationary saves. It was used as a search aid and to recompute Watford's 29/20/14 split, £82,398/week, and nearest eligible expiry of 2013-06-30. A fresh probe found 4,064 players and B found 5,087. No linked missing, expired, future, unverified, or eligible zero/unknown wage sample was found in the examined B roster. Career A's James Chambers (`120537`) independently showed `$0` and blank expiry in FM2013. The live probe saw zero with an unset expiry, outside eligible payroll. Craig Gordon's missing wage belongs to an unattached player. The retained career dates supplied no nearby eligible Watford expiry for a before/after trial.
+
+### Corrected candidate and release check
+
+Commit `7c0c6b499b386f5b4bee4d7662785d09c9f381e3` applies the FM2013 unset date rule to the live contract label and excludes such dates from payroll eligibility. The regression covers the exact `1900-01-02` placeholder, a missing date, a valid expiry, and exclusion when an unset value appears on either side of the contract. Commit `f3fae93a2992aa855693bbceb98ff02017401a11` also makes the mobile Plan A/B test wait for the new source before Restore. The previous run reproduced a timing failure in both the first attempt and its retry. The synchronized case passed three isolated mobile runs and the full suite passed 340/340.
+
+On exact clean commit `f3fae93a2992aa855693bbceb98ff02017401a11` (tree `284a03ea21105d99ea0c6033fd79edf85bf5ae2c`), `release-native` completed 13/14 stages, including strict Clippy and 277 Rust tests (6 opt-in tests ignored). The last stage built and staged the candidate. Windows PowerShell 5.1 rejected `gpui-smoke.ps1` under the laptop's execution policy. The saved pipeline summary has `acceptanceEligible=false`. The same unmodified smoke script completed separately under the available PowerShell 7 with its existing `RemoteSigned` policy, using the same staged candidate and budgets. The exact hash-verified setup completed the per-user install before the installed smoke.
+
+| Artifact or smoke | Verified result |
+| --- | --- |
+| Installer SHA-256 | `56a6d4a27586f3c35439593765ba43ee57166acf10de9c8eb7edbe0d4f839f4a` |
+| Installed EXE SHA-256 | `2613739cb36d1b235c3956440d606b8cff81620c52d0e2d21cfd7638daf2661b` |
+| Installed manifest SHA-256 | `212ae70a377899fd72c0d4702cb74e2dd329cbe931ad65fb098aa175c45f031a` |
+| Separate portable no-save smoke | **PASS, 5 launches**. Startup p95 909.55 ms, max mean private 94.70 MiB, sampled peak private 96.17 MiB, sampled mean idle CPU 0%. |
+| Separate installed no-save smoke | **PASS, 5 launches**. Startup p95 923.49 ms, max mean private 94.59 MiB, sampled peak private 96.69 MiB, sampled mean idle CPU 0%. |
+
+**Installed U20 defect retest passed** on the corrected candidate at Career B's 2012-07-17 date. Jakubiak's expiry showed `Not decoded`, while his 2012-07-01 start and provisional £55/week remained visible. Chalobah's two contract ranges remained intact. Watford still showed 29 current, 20 invalid dates, 14 ambiguous/loan, and £82,398/week from the 29 positive current wages. The actual FM youth expiry still requires a verified decoder source. The new executable and installer are unsigned. GPUI remains **NO-GO**. L5 remains **BLOCKED**, Auto Match CA is disabled, and U51 retains its separate legacy failure.
+
+## Release host and acceptance matrix execution — 2026-12-14 ICT
+
+### Exact clean-source receipts
+
+The Windows test used Node 24.22.3, pinned Rust/MSVC and NSIS 3.12. Native staging selected the local PowerShell 7.7.0 executable explicitly. The effective policy was `RemoteSigned` from `LocalMachine`. `MachinePolicy`, `UserPolicy`, `Process` and `CurrentUser` were `Undefined`. The candidate receipt and both mode receipts record the exact executable path and host evidence. The child reconstructs its normal module paths and keeps the inherited execution policy settings. Preflight executes the actual script and verifies the required CIM, TCP inventory and UI Automation facilities before packaging. Windows PowerShell 5.1.26100.9818 parsed the script and its existing `Restricted` policy rejected execution in the deliberate negative check. [Microsoft module-path behavior](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_psmodulepath) · [Microsoft execution policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)
+
+| Run | Exact clean source | Integrated result | Portable and installed no-save smoke |
+| --- | --- | --- | --- |
+| Host correction | `a6926177394263a7674b0baea01f3a347a3fc4d6` | **14/14 PASS**, `2026-12-13T21-21-25-093Z-release-native`. EXE SHA-256 matched W byte-for-byte. | Portable 5/5, p95 1225.44 ms, stable 94.88 MiB, peak 96.42 MiB, idle CPU 0%. Installed 5/5, p95 1403.50 ms, stable 94.90 MiB, peak 96.27 MiB, idle CPU 0%. |
+| Wage and statistics corrections | `a21b60d823e6d0d8da8d8769463e31ac8427818c` | **14/14 PASS**, `2026-12-13T21-58-54-317Z-release-native`, 340 Playwright and 278 Rust tests (six opt-in cases ignored). `acceptanceEligible=true`; `productionAccepted=false`. The start/end source and pinned inputs matched. | Portable 5/5, p95 1259.15 ms, stable 94.95 MiB, peak 96.40 MiB, idle CPU 0%. Installed 5/5, p95 1374.44 ms, stable 94.86 MiB, peak 96.26 MiB, idle CPU 0%. |
+
+The exact `a692617` installer SHA-256 was `6b5dd6bcaaef15c27268d5f76fff6978b3d27099e5889f6d75531695cf0e5f92` and installed manifest SHA-256 was `d514711eace518967b4cb95963c61a75ef259451fe11178c72a38b8715219ddf`. The `265c66d` development attempt was interrupted after a focused Rust check found a missing test import. The corrected focused Live Club suite passed 5/5. The `f3fae93` historical 13/14 and its separate smoke results remain recorded above.
+
+| Final candidate artifact | SHA-256 |
+| --- | --- |
+| Staged setup | `874d304f2b0b4905f3b82573bb3de9d8be7479ff6480571e9dba97fea0c56a57` |
+| Installed EXE | `241feccf9379890b312684005effba51e50cefa8a82568bb5b3550865b31f21e` |
+| Installed release manifest | `28f10cfc820c86caba362caba0096d7d53632bc8e07560ba0e84d30f201b95d7` |
+
+### Installed data and accessibility
+
+| Case | Verified observation | Remaining gate |
+| --- | --- | --- |
+| U20 | FM2013 `13.3.3f359652` on disposable Career C, 2014-10-21, showed Nathan Eccleston (`28011399`) on trial with Leyton Orient and a blank salary. FMRTE build 62 showed the same link and 2014-10-13 to 2014-10-27 dates. Its contract screen showed €0/week and labeled the slot Youth Contract. On `a692617`, ManagerHub showed £0/week and counted one zero in the nine-player Leyton Orient linked cohort. The six positive date-current rows totaled £12,190/week. The corrected projection keeps the stored zero visible with applicability unverified and outside payroll; an unavailable wage stays distinct. On 2014-11-20 in the next same-career save, FM showed no club or salary and fresh FMRTE showed the same UID as a free player with no Contract tab. ManagerHub hit its 10,000-player record limit on that capture and did not list the UID. Joel Castro Pereira (`28085583`) showed blank youth expiry in both FM and ManagerHub at 2014-10-21. | FM and FMRTE independently show the trial transition. An in-cohort expired or future employment row, a verified payable zero, eligible missing wage, full youth expiry provenance, validated loan liability and complete payroll reconciliation still need fixtures. |
+| U38 | Van Persie (`142525`) matched the isolated European Champions Cup row (2 starts, 4 goals, 0 assists, 180 minutes, 8.90, 1 PoM and 0 cards). A bounded raw decode matched FM's explicit 1 scored / 1 taken. His separate FM International overview and ManagerHub season scope matched 8 starts, 5 goals, 1 assist and 7.47. The English Community Shield row matched the domestic cup overview on 1 start, 0 goals, 0 assists and 5.30. FM's Qualifying-only row had 2 starts and 3 goals. Fauré's FM league overview showed Pens `1(0)`; the bounded decoder returned 0 scored / 1 taken along with 12 starts and 6 goals. His detail page did not provide a competition row. Amos (`28000902`) matched FM Non Competitive 6 starts + 1 sub, 8 conceded, 1 clean sheet and 6.80. FM English Reserves Group 1 remained separately 3 starts, 270 minutes, 3 conceded, 1 clean sheet and 6.77. Pereira matched the 5 starts + 1 sub, 5 conceded, 2 clean sheets and 6.90 Non Competitive aggregate while his FM club squad was Under 18s. Eccleston matched 0 starts + 1 sub, 0 goals/assists/cards/PoM and unavailable rating in League. FM's 0-appearance international scope left match metrics blank. The corrected UI uses Non-competitive aggregate and shows a completely empty decoded scope with appearances only. | Product-level penalty display, decoded per-team/per-competition and reserve/youth rows, friendly membership, transfer/loan attribution and unobserved minutes remain open. Reserve and youth match composition requires its own evidence. |
+| U27 | C→C-Mid cleared the active observation during loading. Both independent FMRTE views showed the same savegame number across the two calendar snapshots. FMRTE's old profile still showed the trial until a fresh load. The exact-build file-only trace distinguished utility construction and lookup from a proven per-load publication. | No game-owned generation is qualified. Keep the measured reload timing brackets above and omit another rapid-pair trial until a viable observed heartbeat measurement exists. |
+| U34 | On the W executable, the direct Windows 175% sample exercised Player, Club and live stats controls, scrolled the simulator and changed Tackling by +1 in a disposable scenario, used the actual offline picker with Enter, scrolled an offline table, and used Tab/Enter to add Starts to a column draft then cancelled. VI/EN and Dark/Light worked and were restored. Screenshot sizes were about 1,091 × 617 restored and 1,097 × 569 maximized. Windows was restored to 100%. | The current 1,100 × 640 logical minimum prevented a separate narrow-width trial on this display. Real 200% remains blocked. |
+
+On the final installed `a21b60d` at 175%, Eccleston displayed a recorded 0 with wage applicability unverified. His League line retained 0 starts + 1 sub, 0 goals/assists and no rating, while the empty international row displayed only 0 appearances. Ben Amos displayed Non-competitive aggregate with the independently matched goalkeeper totals. Leyton Orient's new bounded sample had 14 linked records, 13 current by date and one ambiguous. Twelve positive wages totaled £26,292/week, one recorded zero had unverified applicability and none were unavailable. A separate bounded recomputation agreed with that cohort and total. The earlier nine-player sample and its £12,190 total have their own coverage. The 2014-11-20 search on the final build again could not reach the Eccleston UID within its 10,000-player observation. Direct 175% startup could leave the restored title partly offscreen, and the longer finance classification line extended past its narrow viewport. Keyboard maximize restored the frame. Windows was restored to 100% after the retest.
+
+### Installation, distribution and independently executed matrix work
+
+The locked native graph contained 379 name/version rows (374 third-party declarations and five workspace packages). All 374 third-party entries had notice headers. Fifteen had no top-level notice text, including GPUI Kit 0.12.0, several AccessKit crates and Rust I18n crates. The extracted Be Vietnam Pro OFL text matched the vendored notice byte-for-byte and is included beside the EXE. The graph included `option-ext@0.2.0` (MPL-2.0) via `dirs-sys` and the app's `dirs@7`. The package included its license text. The cached MPL crate archive matched the Cargo.lock checksum. The distribution review still needs a recipient-facing corresponding-source route for any distributed covered code and resolution of the fifteen notice entries. NSIS 3.12 was checked separately from Cargo. The setup uses its LZMA stub, which NSIS lists under CPL 1.0. The pinned tool's COPYING is available for the installer-specific redistribution review. [MPL 2.0 §3.2](https://www.mozilla.org/en-US/MPL/2.0/) · [SIL OFL](https://openfontlicense.org/) · [NSIS licensing](https://nsis.sourceforge.io/License)
+
+Authenticode returned `NotSigned` for the final setup and installed EXE. The available user and machine stores supplied no code-signing certificate with a private key. The project's trusted signature and timestamp gate requires an already authorized signing identity and verification; it remains blocked at zero cost in the available environment. The laptop runs Windows 11 Home Single Language, has no Windows Sandbox executable, and the current account is non-elevated. No disposable QA account or authorized Windows guest was available. Clean install, network-disconnected startup, locked EXE, interruption and rollback, uninstall/reinstall and isolated retention remain **BLOCKED**. [Microsoft SignTool prerequisites](https://learn.microsoft.com/en-us/windows/win32/seccrypto/using-signtool-to-sign-a-file) · [Windows Sandbox editions](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/#windows-edition-and-licensing-requirements)
+
+The programs directory and uninstall key are GPUI-specific. The compatibility stores deliberately share `com.managerhub.desktop/settings-v1` and `artifacts-v1` with Tauri. NSIS limits installer and uninstaller paths to the GPUI program directory, shortcut and registration. Full application-data isolation is an open compatibility decision because the migration contract also preserves earlier artifacts. An isolated acceptance trial must verify the shared stores, the Tauri-specific runtime state and the GPUI installation independently. For the per-user update on this test laptop, both sampled settings files retained their SHA-256 values across installation. Earlier installed UAT and this check supply same-account evidence.
+
+D4's opt-in Windows Release probe passed on a generated 64 MiB fixture. Open 192 ms, preview 519 ms, commit 1,082 ms and restore 968 ms. It checked backup and restored digests and did not use a game save. The integrated suite exercised immutable offline open, v1 browser/native archive migrations across five kinds, preference conflicts, corrupt inputs, source/mode boundaries, canonical squad, tactical, development and scouting logic, and Matchday differential behavior. The [42-row matrix](55-current-release-gate-matrix.md) records the remaining acceptance work by type with implementation packages.
+
+Both handoff saves and all three C originals and disposable copies matched their hashes after the trials. Raw screenshots, manifests, logs and save material are private laptop evidence. **GPUI remains NO-GO. L5 remains BLOCKED. Native writes and Auto Match CA remain disabled.**
+
+## Lazy player index and query acceptance
+
+### Exact Windows candidate
+
+Source `6a16fd1d20eeeb97a329c4663637f24406b825f3` passed all 14 `release-native` stages with clean, unchanged source. The run included 340 Playwright cases, 279 Rust tests and five launches in each smoke mode. The first run on `6b3b6e9` stopped at Rust formatting after ten passed stages. The follow-up fixed formatting and moved comparator XML preparation before discovery so corpus I/O cannot consume the live observation window.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| NSIS installer | `eb6fd8d3e3fe5d93d72ccf9a979e95d3d0090f6cf60be2780ebe086d0992bcd4` |
+| GPUI executable | `e0fb02895cdea6c182f6955567c02ff8f30220d8a17c702e5cf2fb121700372a` |
+| Release manifest | `abf62bc851d0fab5c49ed61bebf0e17739112ea38cb385461ac26c10e6f5477b` |
+
+The installed EXE and manifest matched the candidate. Portable no-save p95 startup was 1,226.21 ms with 94.86 MiB maximum mean private and 96.32 MiB sampled peak private. Installed p95 startup was 1,318.73 ms with 94.90 MiB maximum mean private and 96.10 MiB sampled peak private. Both met the 1,500 ms, 200 MiB stable and 350 MiB peak gates. Both smoke modes used PowerShell 7.7.0 under the existing RemoteSigned policy. The local unsigned candidate still requires isolated installer and distribution acceptance.
+
+### Exact-build native reader and independent parity
+
+FM2013 `13.3.3f359652` ran the disposable Career C copies. Both runs exhausted their selected mappings with zero chunk read faults. The byte counts describe target mappings inspected.
+
+| Career date | Indexed players | Connection | Index construction | First useful reader page | Contract cold / cache hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2014-10-21 | 17,912 | 43 ms | 5,149 ms | 5,210 ms | 2.230 / 1.653 ms |
+| 2014-11-20 | 17,910 | 46 ms | 4,480 ms | 4,540 ms | 1.717 / 1.448 ms |
+
+The timed cache hit rechecked the source and object identity. UID 28011399 was found on both dates. The first state showed a Leyton Orient link, a slot from 13 to 27 October and recorded zero with wage applicability unverified. The second showed an empty contract vector and no resolved club link. The independent FM and FMRTE samples from the earlier Career C run establish trial and free-player context. The empty vector retains its own narrower meaning in the installed UI.
+
+The strict changed-reader comparator passed against 16,302 Career A reference files at 14 November 2012 and 15,131 Career B reference files at 17 July 2012. It matched all 4,064 A UIDs and 97,536 cells, and all 5,087 B UIDs and 122,088 cells across the same 24 fields. There were zero missing UIDs, unexpected UIDs, date mismatches, conflicting duplicates or missing comparison cells. FMRTE bulk exports use display names as filenames. Supplementary orderings and UID-specific exports recovered collisions. This evidence covers the compared player scope and field list. The original A/B receipts remain valid for their own builds. All sampled originals and working copies matched their recorded SHA-256 values.
+
+### Installed Career C interaction
+
+- Editor Preview displayed pages 1–25 and 26–50 of the 17,912-player index. Exact UID and mixed-case name queries worked. The later 17,910-player view showed the expected post-trial contract and missing club link. A missing UID was labeled as unobserved in the index. The measured C-Mid Editor click-to-ready upper bound was 5.64 s. The first Editor trial used a UI Automation predicate for static text that timed out, then the visual check confirmed the loaded page.
+- Nathan's lazy Overview, Contract, Season and Development views loaded. Development accepted a budget change. Compare paired Carlos Arias Chicón with Nathan and displayed same-observation deltas. The prior comparison pin was absent on the new observation. Public reacquisition withheld Carlos's exact ratings and biography and continued to show supported season statistics.
+- Leyton Orient displayed 16 observed links. Finance reported 13 positive eligible wages, one unverified zero and £27,292/week over those positive wages. One observed record had invalid dates and one was ambiguous under the existing classifier. The 4-3-3 optimizer filled 11 slots for the observed cohort. The click-through-screenshot upper bounds were approximately 258 ms for Finance and 270 ms for Squad. These are end-to-end visual bounds and the prior independent finance reconciliation applies to its earlier, smaller cohort.
+- Natural expiry and explicit Clear released the displayed roster and analysis. A subsequent connection returned only the new source. The sampled C→C-Mid sequence surfaced a stable-source rejection before successful reacquisition. The FM Select action was logged 10.03 s after the ManagerHub Refresh action. The sequence did not establish overlap with the indexing worker. Attempts to activate Cancel from a separate desktop action arrived after indexing had finished.
+
+The initial 240-second installed-process trace had 1,104 samples and a sampled peak of 118.63 MiB private. The 425-sample attached interval had 107.23 MiB median and 108.88 MiB peak private. The 175-sample no-observation baseline had 94.92 MiB median private. In a separate 75-second Clear and reconnect trace, the brief pre-Clear median was 108.45 MiB and the first post-Clear median was 101.39 MiB. The post-Clear working process includes the renderer and allocator.
+
+### Synthetic scale and remaining evidence
+
+The release-mode Windows benchmark uses address-free synthetic identities. Index construction includes fixture construction. First-page and cached page times measure the in-memory query, and the search is a normalized mixed-language scan. Lookup and cached-page columns are per-operation averages in the stated run.
+
+| Identities | Index construction | First page | Exact UID | Name search | Cached page | Pre-cancelled query | Drop index/result |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 3.607 ms | 5 µs | 52 ns | 2.176 ms | 208 ns | 1 µs | 0.408 ms |
+| 50,000 | 17.707 ms | 7 µs | 536 ns | 11.400 ms | 224 ns | 1 µs | 2.801 ms |
+| 150,000 | 57.194 ms | 16 µs | 858 ns | 32.855 ms | 113 ns | 1 µs | 8.449 ms |
+
+A separate sampled run through all three synthetic sizes peaked at 60.51 MiB private in the benchmark process. The real career for this run held about 18,000 players. A real 50,000–150,000-player source, per-size attached memory and analytical latency, forced detail-cache eviction, mid-projection reload, mid-query cancellation, and two measured reloads across adjacent heartbeats remain open. The source can measure per-batch revalidation and expiry. It has no independently verified same-file generation signal. Global live recruitment and full 27-module acceptance remain open. Raw screenshots, XML and logs stay in private laptop evidence.
+
+**GPUI remains NO-GO. L5 remains BLOCKED. Native writes and Auto Match CA remain disabled.** [Current release matrix](55-current-release-gate-matrix.md)
+
+## Bounded query and compact desktop follow-up
+
+The Windows workspace advanced through the bounded summary increment `afbdd4d`, club analytics `f02eb70`, query lifecycle and scanner timing `d3cbe51`, and recruitment and compact layout `fd0e61073c8a0ae1082bdfc45b83ae46d00071ef`. Strict Clippy passed at each increment. The final workspace run passed 290 Rust tests with zero failures and eight opt-in tests ignored. The local x86-64 MSVC Release executable used for this follow-up had SHA-256 `93adbd0efa7a125dc5c629639f166aa54a9d9e8c612776415b7b9141a609c6ea`.
+
+- On the 20 November 2014 disposable Career C copy, Release GPUI connected to the 17,910-player observation. Ten exact UID queries across Nathan Eccleston and Carlos Arias Chicón produced the expected row through the real GPUI search flow. UI Automation supplied the text. Median submit-to-publication was 3.49 ms, all samples were between 2.65 and 5.24 ms, and the worker median was 5.5 μs. Two name-query samples took 216.58 and 217.50 ms including the name-search debounce. These intervals use the in-app instrumentation and exclude input dispatch and screen paint.
+- Global Editor Preview recruitment processed all 17,910 identities for the goalkeeper slot, scored 1,857 and marked 16,053 ineligible by position. The Top 25 was available. Cancel removed the result and offered Retry. Retry republished results for the same observation within a 13.52 s input-through-capture bound. Filtering to verified links outside Boca Juniors excluded 18 players at the selected club and 2,414 without a verified link, processed all 15,478 requested identities and scored 1,596.
+- At a window width of about 960 physical pixels, the compact layout opened and returned from the Nathan profile, retained the UID query and displayed the verified empty contract vector. The Development Simulator controls were reachable. Boca Juniors processed all 18 linked players, filled 11 slots, showed all six set-piece routines for the selected players and identified seven youth candidates. The set-piece and youth sections were reached by scrolling. Natural expiry and explicit Clear both removed the active results. The run used the local Release binary and left the existing installation and display scaling in place.
+
+Same-file reload during projection, adjacent-heartbeat reload timing, an independent renewed A/B comparison, full DPI 200% behavior and the integrated installed release gates remain open for this increment. **GPUI remains NO-GO. L5 remains BLOCKED. Native writes and Auto Match CA remain disabled.** [Current release matrix](55-current-release-gate-matrix.md)
+
+### Portable no-save smoke on the bounded-query candidate
+
+On 15 December 2026 ICT, Windows staged the unsigned candidate from clean source `64470eb98e36bcabf6c3c7fc1d44b3ad1c3f4e1d`. The staged EXE matched the SHA-256 of the local Release binary used in the desktop checks above. The installer SHA-256 is `7b1418ac2e37daf6c42ce8f82e93778cc8fbf3c2af986adbcb2db37affb3d6f3`. The manifest SHA-256 is `2309b1c5d0e6fa0dfe24d4d52e5a8590abeccd0ce01ffea6e91bca5823b81559`.
+
+The first smoke attempt stopped at the isolation check because an existing ManagerHub window was open. With the idle window closed, the same staged candidate passed the five-launch portable smoke under PowerShell 7.7.0 with `RemoteSigned`. Startup p95 was 1,108.39 ms, maximum mean private memory was 95.23 MiB, sampled peak private memory was 96.46 MiB and mean idle CPU was 0.0%. All four measures met their current budgets. The existing installation was reopened after the test. This receipt covers portable startup and idle operation. Installed smoke and integrated `release-native` for this candidate remain open.
+
+## Integrated Windows acceptance on `ba711cb` — 2026-12-15 ICT
+
+**GPUI production remains NO-GO. L5 remains BLOCKED.** [Draft PR #194](https://github.com/vitoo16/ManagerHub/pull/194)
+
+The exact clean source was `ba711cbeb89798f48c9b3565e8f766283944269b`, tree `71a8e068c12cc36ff7230a5aa4705d530ae74f42`. Standalone fmt, strict Clippy, workspace tests and `git diff --check` passed. The single integrated `release-native` run passed 14/14, including 340 Playwright cases and 290 Rust tests with eight opt-in cases ignored. The QA process scoped and removed the installer opt-in. The explicit smoke host was PowerShell 7.7.0 with `RemoteSigned`.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Portable and installed EXE | `93adbd0efa7a125dc5c629639f166aa54a9d9e8c612776415b7b9141a609c6ea` |
+| Staged installer | `d7cb328603ffb150b083645ab0314920b0f9b9af072aae581953b536c2c8c713` |
+| Staged and installed release manifest | `e97b3cf87eba3085fb0dac1e21c3fcb96060ca8f2f0674d6a297885398032629` |
+
+| Five-launch smoke | Startup p95 (ms) | Max mean private (MiB) | Sampled peak private (MiB) | Mean idle CPU | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Portable | 1,184.52 | 94.90 | 96.27 | 0.00% | PASS |
+| Installed | 1,135.95 | 94.90 | 96.13 | 0.00% | PASS |
+
+The installed EXE and manifest hashes matched the receipts. Authenticode reported `NotSigned` on the EXE and installer. The existing appearance preferences file retained its SHA-256 across the same-account installation. Pipeline summary, candidate and smoke receipts, action logs and raw evidence remain in private laptop storage.
+
+### Career scope
+
+FM2013 `13.3.3f359652` loaded the disposable copies. The opt-in comparator on the candidate source reused the independent same-date FMRTE 13.3.3 build 62 exports. Multiple export orders recovered filename collisions. Repeated records agreed and the distinct comparison sets contained zero missing, extra, malformed or invalid UIDs, zero conflicting duplicates and zero date mismatches.
+
+Post-run SHA-256 checks matched the recorded originals, loaded copies and separate verified copies for A, B, C and C-Mid.
+
+| Career | Date | Distinct UID equality | Strict matches across 24 fields |
+| --- | --- | ---: | ---: |
+| A | 2012-11-14 | 4,064 | 97,536 / 97,536 |
+| B | 2012-07-17 | 5,087 | 122,088 / 122,088 |
+
+| Status | Installed journey or gate | Observation |
+| --- | --- | --- |
+| PASS | Nathan Eccleston trial boundary, UID 28011399 | FM showed the Leyton Orient trial and blank salary on 2014-10-21 and no club or Contract tab on 2014-11-20. The installed preview showed one observed slot dated 13–27 October with a recorded zero and unverified wage applicability. The later view showed an empty vector and no linked club. Both exact-source reader probes passed with 17,912 and 17,910 player identities. |
+| PASS | Scoped Club Finance, Contracts, Season, Squad and Youth | Watford processed 63/63 observed links, with 29 positive date-current rows, 20 invalid and 14 ambiguous/loan. The provisional sum was £82,398/week. Boca processed 18/18, with zero rejected, unavailable or unprocessed rows for the sampled views. It displayed £132,133/week from positive date-current rows, five-player leader lists, an 11/11 advisory XI, six selected-XI set-piece routines and seven youth candidates. Boca senior FM samples agreed on Lucas Viatri (9 goals, 19 apps), Gonzalo Bergessio (6, 16 starts + 2 subs) and Juan Manuel Martínez (2, 9). |
+| PASS | Bounded recruitment and mode restriction | Career C-Mid ranked the complete 17,910 observed identities in the goalkeeper run. It scored 1,857 and marked 16,053 position-ineligible, with zero unavailable, rejected or unprocessed rows. The installed Public mode withheld ranking and displayed the Editor Preview requirement. |
+| PASS | Sampled source invalidation | Installed A→A, A→B→A, B→B, C→C-Mid and C-Mid→C removed the outgoing roster, selection or aggregate. The C→C-Mid retest opened the same UID on a fresh observation and verified both the missing comparison baseline and simulator allocation reset. On A→A and B→B the rejected UI was observed within 10.40 and 15.19 s of the FM Select action, respectively. These are screenshot upper bounds and do not locate matched heartbeat boundaries. |
+| FAIL | Player list at the declared minimum | At 100%, Windows clamped the app to a captured 702 × 512 physical frame including decorations. An exact search reported one UID but hid its only row, and a scroll attempt did not reveal it. At actual 175%, the compact session also hid the row and an accessibility click did not open it. Expanding restored access. |
+| PASS, sampled | Supported display presets | Windows 100%, 125%, 150% and 175% were observed directly. At 125% coverage was limited to the compact live shell. At 150% Appearance opened and closed. At 175% the expanded VI/Light view opened Player Season and Simulator, scrolled to column configuration, and cancelled the draft. The session restored Windows to 100% and ManagerHub to EN/Dark. |
+| BLOCKED | Actual 200%, adjacent-heartbeat reload and isolated distribution | The 1920 × 1080 display offered direct presets through 175%. No custom scale or sign-out was used. Standalone FM samples with FMRTE closed bracketed C completion at 10.28–15.03 s and C-Mid at 18.67–23.39 s. These exceeded the five-second watcher interval, so the rapid pair was not attempted on this setup. Isolated installation, signing, licensing and owner release gates remain open. |
+| NOT TESTED | Remaining evidence | Exact desktop overlap with indexing, a field batch, or recruitment, GPUI cancellation immediately before publication, full profile/DPI/keyboard coverage, full Career C FMRTE parity and independent parity across the remaining object families. |
+
+The Boca FM Senior, Reserve and U20 lists are separately selectable. The single-club linked cohort contains examples from those scopes, including a reserve player whom FM marks on loan and whose ManagerHub row has a positive date-current wage. The sampled aggregate establishes observed record eligibility, with liability unresolved. FM separately exposed La Bombonera capacity 49,000 (19,857 seated) and facilities grades, which the installed Club Facilities screen leaves undecoded. Those reference screens support future field verification.
+
+### Timing and isolated diagnostics
+
+The source-level reader recorded 5.10 and 15.54 s of indexing on the Career C dates and 1.96 and 4.77 ms for a cold one-player contract projection. The slower sample overlapped workspace regression work. A separate bounded reader probe on C-Mid measured one 4.29 s index, ten 256-row rating projections and five complete 512-player reductions. Whole fold median was 67.59 ms and nearest-rank p95/max were 70.67 ms. The count-only reducer was below microsecond resolution. The private probe logged eight matching heartbeats before rejecting C-Mid during a switch to A. The cancellation request at the last reducer callback was acknowledged after 33 µs and withheld the reducer output. The observation was dropped on rejection. These timings identify a ManagerHub-local ticket and reader validation stages.
+
+The installed search trace recorded six exact UID publications during the C-Mid run, with a 3.25 ms median and 6.91 ms nearest-rank p95/max for dispatch through publication. This interval excludes input delivery and display paint. The completed 17,910-player recruitment result was confirmed within 9.69 s of Rank input. That ceiling includes desktop sampling overhead.
+
+| Installed private memory segment | Samples | p50 (MiB) | p95 (MiB) | Max (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Before the first attach | 53 | 94.93 | 94.95 | 94.95 |
+| Attached during recruitment and Club views | 280 | 108.93 | 110.54 | 114.93 |
+| After Clear and before public reacquisition | 18 | 102.66 | 102.79 | 102.79 |
+
+Clear removed displayed data. The observed decline in private memory describes this sampled process only. Independent FM-owned load generations, atomic snapshots and complete ABA detection remain unverified.
+
+### Follow-up fixes and restart blocker
+
+The installed application rejected its Public observation after FM returned to the start screen. After FM exited, starting a new discovery displayed “No running fm.exe found.” The same verified FM executable then failed to open through its registered Windows launcher and a direct process launch. Windows Application Error events recorded `helper.dll` exception `0xc0000005` for three attempts. Reconnecting to a new FM process and retesting the compact and penalty changes against a real career require FM to reopen.
+
+The independent offline retest opened the verified B working copy in Realism through the native picker at the minimum frame. Player, Staff, Club and Stadium tables rendered, and the Stadium inspector retained explicit unknown owner and missing name provenance. The copy retained its exact hash after closing.
+
+The follow-up moves verbose scan counters and scan totals to the Dashboard when the live workspace is compact. The compact header retains the build, date, observation mode, observed player total and partial-index warning. Live Player Season now displays the existing decoded penalty counts in scored/taken order in EN and VI. It preserves unavailable scopes and the appearances-only display for the wholly empty line. Historical independent comparisons include Van Persie's 1 scored from 1 attempt and Fauré's 0 scored from 1 attempt. [U38 reference comparisons](#release-host-and-acceptance-matrix-execution--2026-12-14-ict)
+
+Follow-up fmt, strict Clippy, Release compilation, `git diff --check` and the workspace suite passed with 291 Rust tests, zero failures and nine opt-in cases ignored. The synthetic debug squad and youth run took 18.82, 7.88, 7.93 and 30.04 ms at 255, 256, 257 and 1,000 identities. The Top-K reducer retained 25 rows from 10,000, 50,000 and 150,000 synthetic scores in 6.60, 43.21 and 114.41 ms. These are individual timings for the bounded test workloads.
+
+### Exact follow-up release receipt
+
+Clean commit `720303d7412a07ed3c206b528134bee321d043ea`, tree `e0f1bc956ee82022284cd54a0e05e218fcc55edc`, passed all 14 `release-native` stages with PowerShell 7.7.0 under `RemoteSigned`. The run retained the 340 Playwright cases and the 291 passing Rust tests. The QA installation opt-in was scoped to the pipeline and removed afterward. Staged and installed hashes matched the following receipt.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Portable and installed EXE | `12cb606f68523152c81d8a6ec8d3b33e3c34838f7943e237215f86237894e78c` |
+| Staged installer | `d6c97f5c851995cd68ff254f3222b21cd94f75cc2c609b4f39c62097425b8483` |
+| Staged and installed manifest | `f1d76d71f4a91619a33a762ed2704f3110d5c57c7312003b800d8d905a9bd769` |
+
+| Five-launch smoke | Startup p95 (ms) | Max mean private (MiB) | Sampled peak private (MiB) | Mean idle CPU | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Portable | 989.48 | 94.56 | 96.22 | 0.00% | PASS |
+| Installed | 1128.43 | 94.75 | 96.59 | 0.00% | PASS |
+
+Both binaries checked for Authenticode were unsigned. These smoke receipts cover the exact package with no save loaded. The reproduced FM2013 launch failure initially blocked the live minimum-window and penalty retests. The earlier installed career evidence remains bound to `ba711cb`. Production remains **NO-GO**, L5 is **BLOCKED**, and native writes and Auto Match CA are disabled.
+
+## Installed reconnect and pending retests — 2026-12-16 ICT
+
+The installed EXE and manifest matched `720303d`. The owner reopened FM2013. ManagerHub refused the start-screen source until the A working copy had loaded, then admitted 4,064 player identities from the new process for 14 November 2012.
+
+| Test and scope | Result |
+| --- | --- |
+| Minimum live frame, Windows 100%, Dark | **PASS** in EN on `720303d`. At 702 × 512 captured outer pixels, `uid:142525` showed Van Persie within the frame. Tab outlined the row and Enter opened it. **FAIL** in VI in the same frame. The count showed 1–1 / 1 but the localized header and navigation hid the row. The fix removes the duplicate attached-state heading in compact mode and keeps live source details. |
+| U38 penalty split, Career C on 21 October 2014 | **PASS** for two samples on `720303d`. Van Persie, UID 142525, displayed Continental 1 scored / 1 taken, with 2 starts, 4 goals and 180 minutes. Fauré, UID 144248, displayed League 0 scored / 1 taken, with 12 starts and 6 goals, in EN and VI. These agree with the same-date FM evidence. Empty scopes displayed appearances only. Named competition rows, reserve/youth scopes and loan or transfer attribution remain separate. |
+| Career C Editor Preview recruitment | **PASS** on `720303d` for the GK result. The reducer processed 17,912 of 17,912 identities, scored 1,857 and excluded 16,055 as ineligible. Rejected, unavailable and unprocessed counts were zero. The attempt to cancel lost to completion. |
+| C → C-Mid during a bounded ratings fold | **PASS** in the opt-in Windows reader probe. The first 256 rows completed at 6,128 ms. With that fold held open, a fresh check detected the source change at 14,750 ms and the old fold failed with `NoStableCareer` at 14,752 ms. No aggregate was returned from the 257 inputs. This is test-controlled overlap between field batches. Installed GPUI publication timing and a game-owned load generation remain open. |
+| Cancel or replace immediately before projection publication | **PASS** in the deterministic GPUI state test. The exact active worker token can publish. Cancel, clear, a different request and an identical replacement invalidate the older worker. Both detail and analytical publication use the same check. Physical timing at that boundary remains unverified. |
+
+Formatting, strict workspace Clippy, `git diff --check` and the locked workspace suite passed with 292 Rust tests, zero failures and ten opt-in cases ignored. The controlled Windows field-fold probe passed separately. Raw action logs, screenshots and probe timings are retained outside the checkout. The five-second heartbeat and the 256-player batch ceiling are unchanged. The measured FM load brackets still preclude an adjacent-heartbeat rapid pair on this laptop. A direct 200% scale preset and isolated release validation remain open.

@@ -55,3 +55,30 @@ The [Windows UAT matrix](54-windows-desktop-uat.md#module-acceptance) records ac
 - MH-22 and MH-27 gained four matched GBP/week wage samples and installed statistics layout and keyboard evidence at 100%, 125% and 150% Windows scale. Additional contract cases, undecoded statistics scopes and 200% Windows scale remain open. The installed resource traces include formation changes and simulator activity.
 
 The [installed retest](54-windows-desktop-uat.md#installed-candidate-interactive-retest--2026-12-12-to-2026-12-13-ict) records scope and remaining dimensions. The strict Editor field comparison covers the stated reference contract. Module acceptance states and write policy stay at their existing levels.
+
+The [consolidated per-module release matrix](55-current-release-gate-matrix.md#module-acceptance) ties each of the 27 rows to the installed candidate, existing source evidence, remaining functionality and required independent verification. This includes offline behavior, stored data migration and unresolved graph coverage.
+
+## Windows laptop acceptance follow-up — 2026-12-13 ICT
+
+- MH-01, MH-05 and MH-25 gained laptop evidence for clearing a sampled old roster, selected profile, pinned comparison and edited simulator across reload and reacquisition. The adjacent-heartbeat limit remains open.
+- MH-13 and MH-22 gained an independent two-contract loan reference, dates for both slots, a real unset-date case, and a bounded recomputation of the Watford eligible wage total. Eligible zero/unknown pay and other contract boundaries remain open.
+- MH-18 gained a same-day Capital One Cup row, a matched FM Non Competitive sample and separately observed reserve rows. The match composition and penalty split remain open. MH-27's laptop display check found 175% as the highest direct preset. The 200% matrix remains open.
+
+[Windows laptop evidence and candidate receipt](54-windows-desktop-uat.md#laptop-acceptance-follow-up--2026-12-13-ict)
+
+## Candidate acceptance execution — 2026-12-14 ICT
+
+- MH-01/05/25 retain the measured sampled lifecycle and stale scenario evidence. The C reload invalidated a P observation. Reused savegame metadata and bounded static follow-up leave the game-owned generation requirement open.
+- MH-13/14/22 now have a real trial-versus-wage distinction and an unavailable youth expiry match. The revised finance projection preserves a raw zero while leaving wage applicability unverified and summing only positive values for eligible rows. FM and FMRTE confirm the after-trial change, with ManagerHub's wider cohort unresolved.
+- MH-18 independently matched C competition, international, substitute and goalkeeper aggregate fields. The UI labels the broader scope Non-competitive aggregate. Reserve and youth rows, actual friendly membership and the penalty UI remain open. Reader-level penalty fields were independently sampled.
+- MH-27 passed the exercised English/Vietnamese, dark/light, profile, simulator, panel scroll, column draft and dialog flows at direct 175%. The 200% and isolated compatibility-store gates remain open.
+
+The final exact clean-source candidate `a21b60d823e6d0d8da8d8769463e31ac8427818c` also passed 14/14, with 340 Playwright cases, 278 Rust tests, and five launches per smoke mode. The [consolidated matrix](55-current-release-gate-matrix.md) assigns missing implementation, independent data, automation, UI, owner and environment evidence by row. The existing offline stores, shared Rust domain engines and mode rules remain the implementation boundaries for the outstanding packages. L5 remains blocked and GPUI remains **NO-GO**. [Installed results](54-windows-desktop-uat.md#release-host-and-acceptance-matrix-execution--2026-12-14-ict)
+
+## Live player query integration
+
+The GPUI player, comparison, development, club and dual-staff views consume the same live observation. Player pages use identity rows (MH-01/05). The selected player, roles, comparison and Development Simulator request the input groups required by their existing engines (MH-06/09/11/14/15/25). Club Squad, set pieces, youth and finance start from the linked cohort (MH-07/10/11/13/14/22). Player Season uses the supported scopes, and club leaders read the competitive aggregate (MH-18). These adapters preserve observation mode and the sampled nature of the links and wages.
+
+Standalone staff still uses its existing bounded admission fields. Several rows in the matrix still use offline, historical or broader input contracts and have no equivalent live projection. The 15 December Windows source tests cover club streaming for Squad, Youth, Finance, Contracts and Season. Set-piece analysis reuses the FM2013 linked-cohort XI and reads ten selected outfield identities. Global Live Recruitment ranks a selected slot over the observed Editor Preview index with club-link prefilters. Live shortlist persistence, transfer economics, independent large-career recruitment coverage and acceptance of all 27 modules remain open. [Current matrix](55-current-release-gate-matrix.md#module-acceptance), [Windows measurements](54-windows-desktop-uat.md#lazy-player-index-and-query-acceptance)
+
+The integrated `ba711cb` package exercised complete observed cohorts for Boca Club analytics and Career C-Mid goalkeeper recruitment. The independently captured Boca Senior, Reserve and U20 fixture distinguishes observed club links from actual team membership. The installed finance view included a positive date-current record for a player independently marked on loan, keeping pay responsibility unresolved. The sampled linked-player goal/appearance agreement and scope boundaries are recorded with the exact package. [Installed Club and Recruitment evidence](54-windows-desktop-uat.md#career-scope)

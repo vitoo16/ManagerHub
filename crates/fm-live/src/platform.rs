@@ -22,7 +22,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{FILE_SHARE_READ, GetDriveTypeW},
     System::{
         Diagnostics::{
-            Debug::{ReadProcessMemory, WriteProcessMemory},
+            Debug::ReadProcessMemory,
             ToolHelp::{
                 CreateToolhelp32Snapshot, MODULEENTRY32W, Module32FirstW, Module32NextW,
                 PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPMODULE,
@@ -36,8 +36,8 @@ use windows_sys::Win32::{
         },
         Threading::{
             GetProcessTimes, IsWow64Process2, OpenProcess, PROCESS_QUERY_INFORMATION,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_OPERATION, PROCESS_VM_READ,
-            PROCESS_VM_WRITE, QueryFullProcessImageNameW, WaitForSingleObject,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
+            WaitForSingleObject,
         },
     },
 };
@@ -458,6 +458,7 @@ pub(super) fn observe_bound(
     prior: Option<&ObservationTicket>,
     cancel: &AtomicBool,
 ) -> Result<Observation, LiveError> {
+    let started = Instant::now();
     check_cancel(cancel)?;
     let expected = candidate.creation_ticks?;
     let profile = profile()?;
@@ -466,9 +467,11 @@ pub(super) fn observe_bound(
         return Err(LiveError::ProcessChanged);
     }
     require_x86_on_x64(&process)?;
+    let build_started = Instant::now();
     let path = canonical_image(&image_path(&process)?)?;
     let _file = verified_file(&path, profile, cancel)?;
     let base = image_base(&process, candidate, &path, profile, cancel)?;
+    let exact_build = build_started.elapsed();
     if prior.is_some_and(|ticket| {
         ticket.candidate != candidate || ticket.image_path != path || ticket.image_base != base
     }) {
@@ -484,8 +487,9 @@ pub(super) fn observe_bound(
         require_same_incarnation(&ticket.incarnation, &roots_before, &mut read)?;
     }
     let candidate_game_date = read_simulation_date(&process, base)?;
-    let (roster, anchors, player_anchors) =
-        roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let connected = Instant::now();
+    let (roster, locations, scan) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let indexed = Instant::now();
     if read_simulation_date(&process, base)? != candidate_game_date {
         return Err(LiveError::ChangingDate);
     }
@@ -496,7 +500,7 @@ pub(super) fn observe_bound(
     }
     let incarnation = IncarnationSnapshot {
         roots: roots_after,
-        anchors,
+        anchors: select_object_anchors(&locations),
     };
     if !incarnation.anchors.is_empty() {
         let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
@@ -519,192 +523,15 @@ pub(super) fn observe_bound(
         },
         build: profile.build.clone(),
         roster,
-        player_anchors,
+        timing: AcquisitionTiming {
+            connection: connected.duration_since(started),
+            exact_build,
+            indexing: indexed.duration_since(connected),
+            validation: indexed.elapsed(),
+            scan,
+        },
+        locations,
     })
-}
-
-#[allow(unsafe_code)]
-fn open_write(pid: u32) -> Result<OwnedHandle, LiveError> {
-    let rights = SYNCHRONIZE
-        | PROCESS_QUERY_INFORMATION
-        | PROCESS_VM_READ
-        | PROCESS_VM_WRITE
-        | PROCESS_VM_OPERATION;
-    // SAFETY: scalar arguments, non-inheritable handle; used only for owner-authorized live edits
-    // after PID, creation_ticks, image_base, career_marker, and ObjectAnchor re-verification.
-    owned(unsafe { OpenProcess(rights, 0, pid) })
-}
-
-#[allow(unsafe_code)]
-fn write_remote(process: &OwnedHandle, address: u32, bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return false;
-    }
-    let addr = address as usize;
-    let Some(region) = query_region(process, addr) else {
-        return false;
-    };
-    let start = region.BaseAddress as usize;
-    let Some(end) = addr.checked_add(bytes.len()) else {
-        return false;
-    };
-    let Some(limit) = start.checked_add(region.RegionSize) else {
-        return false;
-    };
-    if region.State != MEM_COMMIT
-        || addr < start
-        || end > limit
-        || !matches!(
-            region.Protect,
-            PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY
-        )
-    {
-        return false;
-    }
-    let mut written = 0usize;
-    // SAFETY: `process` is a live owned handle, `bytes` is a valid slice, and `written` is a
-    // valid out-pointer; region writability was verified immediately above.
-    let ok = unsafe {
-        WriteProcessMemory(
-            process.as_raw_handle(),
-            addr as *mut _,
-            bytes.as_ptr().cast(),
-            bytes.len(),
-            &mut written,
-        )
-    };
-    ok != 0 && written == bytes.len()
-}
-
-/// Apply verified player edits directly to the running FM2013 process memory.
-/// Every edit re-verifies PID, process creation time, career marker, and the player's
-/// ObjectAnchor before writing, and performs post-write readback verification.
-pub(super) fn apply_player_edits(
-    observation: &Observation,
-    edits: &[(u32, String, i32)],
-) -> Result<LiveWriteReport, LiveError> {
-    let ticket = &observation.ticket;
-    let expected_ticks = ticket.candidate.creation_ticks?;
-    let profile = profile()?;
-    let process = open_write(ticket.candidate.pid)?;
-    if creation_ticks(&process)? != expected_ticks {
-        return Err(LiveError::ProcessChanged);
-    }
-    require_x86_on_x64(&process)?;
-    let base = ticket.image_base;
-    verify_mapped_image_base(&process, base)?;
-    require_same_career(
-        ticket.career_marker,
-        read_career_marker(&process, base, profile)?,
-    )?;
-
-    let mut report = LiveWriteReport::default();
-    let roster = &observation.roster;
-
-    for (uid, key, val) in edits {
-        let Some(anchor) = observation.player_anchors.get(uid) else {
-            report.skipped_unmapped.push(format!("#{uid}:{key}"));
-            continue;
-        };
-        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
-        if !verify_object_anchor(&mut read, anchor) {
-            report
-                .failed
-                .push(format!("#{uid}:{key} (anchor mismatch)"));
-            continue;
-        }
-
-        if key == "CA" {
-            let target = (*val).clamp(0, 200) as i16;
-            let Some(ca_addr) = anchor.base.checked_add(336) else {
-                report.failed.push(format!("#{uid}:CA"));
-                continue;
-            };
-            let encoded = players::decode::encode_ca_mode3(target, ca_addr);
-            if !write_remote(&process, ca_addr, &encoded.to_le_bytes()) {
-                report.failed.push(format!("#{uid}:CA (write failed)"));
-                continue;
-            }
-            let mut rb = [0u8; 2];
-            if read_remote(&process, ca_addr, &mut rb)
-                && players::decode::decode_ca_mode3(u16::from_le_bytes(rb), ca_addr) == target
-            {
-                report.applied += 1;
-            } else {
-                report.failed.push(format!("#{uid}:CA (readback mismatch)"));
-            }
-        } else if key == "PA" {
-            let target = (*val).clamp(0, 200) as i16;
-            let Some(pa_addr) = anchor.base.checked_add(338) else {
-                report.failed.push(format!("#{uid}:PA"));
-                continue;
-            };
-            let encoded = players::decode::encode_pa_mode3(target, pa_addr);
-            if !write_remote(&process, pa_addr, &encoded.to_le_bytes()) {
-                report.failed.push(format!("#{uid}:PA (write failed)"));
-                continue;
-            }
-            let mut rb = [0u8; 2];
-            if read_remote(&process, pa_addr, &mut rb)
-                && players::decode::decode_pa_mode3(u16::from_le_bytes(rb), pa_addr) == target
-            {
-                report.applied += 1;
-            } else {
-                report.failed.push(format!("#{uid}:PA (readback mismatch)"));
-            }
-        } else if let Some(pos_code) = key.strip_prefix("pos:") {
-            let Some(pos_def) = roster
-                .positions
-                .iter()
-                .find(|p| p.native_code() == pos_code)
-            else {
-                report.skipped_unmapped.push(format!("#{uid}:{key}"));
-                continue;
-            };
-            let target = (*val).clamp(1, 20) as u8;
-            let Some(pos_addr) = anchor.attr.checked_add(pos_def.offset) else {
-                report.failed.push(format!("#{uid}:{key}"));
-                continue;
-            };
-            if !write_remote(&process, pos_addr, &[target]) {
-                report.failed.push(format!("#{uid}:{key} (write failed)"));
-                continue;
-            }
-            let mut rb = [0u8; 1];
-            if read_remote(&process, pos_addr, &mut rb) && rb[0] == target {
-                report.applied += 1;
-            } else {
-                report
-                    .failed
-                    .push(format!("#{uid}:{key} (readback mismatch)"));
-            }
-        } else if let Some(attr_def) = roster.attributes.iter().find(|a| a.key() == key) {
-            let target_display = (*val).clamp(1, 20) as u8;
-            let raw = (target_display * 5).clamp(1, 100);
-            let Some(attr_addr) = anchor.attr.checked_add(attr_def.offset) else {
-                report.failed.push(format!("#{uid}:{key}"));
-                continue;
-            };
-            if !write_remote(&process, attr_addr, &[raw]) {
-                report.failed.push(format!("#{uid}:{key} (write failed)"));
-                continue;
-            }
-            let mut rb = [0u8; 1];
-            if read_remote(&process, attr_addr, &mut rb)
-                && ((rb[0] + 2) / 5).max(1) == target_display
-            {
-                report.applied += 1;
-            } else {
-                report
-                    .failed
-                    .push(format!("#{uid}:{key} (readback mismatch)"));
-            }
-        } else {
-            report.skipped_unmapped.push(format!("#{uid}:{key}"));
-        }
-    }
-
-    Ok(report)
 }
 
 /// Check the originally selected process, fixed image fields, global database
@@ -715,39 +542,67 @@ pub(super) fn check_observation(
     cancel: &AtomicBool,
 ) -> Result<NaiveDate, LiveError> {
     check_cancel(cancel)?;
+    let process = open(ticket.candidate.pid, true)?;
+    check_bound_observation(&process, ticket, cancel)
+}
+
+fn check_bound_observation(
+    process: &OwnedHandle,
+    ticket: &ObservationTicket,
+    cancel: &AtomicBool,
+) -> Result<NaiveDate, LiveError> {
+    check_cancel(cancel)?;
     let candidate = ticket.candidate;
     let expected = candidate.creation_ticks?;
     let profile = profile()?;
-    let process = open(candidate.pid, true)?;
-    if creation_ticks(&process)? != expected {
+    if creation_ticks(process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
-    require_x86_on_x64(&process)?;
+    require_x86_on_x64(process)?;
     let base = ticket.image_base;
-    verify_mapped_image_base(&process, base)?;
+    verify_mapped_image_base(process, base)?;
     check_cancel(cancel)?;
     require_same_career(
         ticket.career_marker,
-        read_career_marker(&process, base, profile)?,
+        read_career_marker(process, base, profile)?,
     )?;
-    let roots = read_root_incarnation(&process, base)?;
+    let roots = read_root_incarnation(process, base)?;
     {
-        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        let mut read = |addr, bytes: &mut [u8]| read_remote(process, addr, bytes);
         require_same_incarnation(&ticket.incarnation, &roots, &mut read)?;
     }
-    let current_date = read_simulation_date(&process, base)?;
+    let current_date = read_simulation_date(process, base)?;
     require_same_career(
         ticket.career_marker,
-        read_career_marker(&process, base, profile)?,
+        read_career_marker(process, base, profile)?,
     )?;
-    if read_root_incarnation(&process, base)? != roots {
+    if read_root_incarnation(process, base)? != roots {
         return Err(LiveError::CareerChanged);
     }
-    if creation_ticks(&process)? != expected {
+    if creation_ticks(process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
     check_cancel(cancel)?;
     Ok(current_date)
+}
+
+pub(super) fn project_players(
+    job: &PlayerProjectionJob,
+    cached: bool,
+    cancel: &AtomicBool,
+) -> Result<std::sync::Arc<[CandidatePlayer]>, LiveError> {
+    let ticket = &job.ticket;
+    let process = open(ticket.pid(), true)?;
+    let verify_source = || {
+        if ticket.expired() || check_bound_observation(&process, ticket, cancel)? != ticket.date() {
+            return Err(LiveError::ChangingDate);
+        }
+        Ok(())
+    };
+    verify_source()?;
+    let rows = roster::project(&process, job, profile()?, cached, cancel)?;
+    verify_source()?;
+    Ok(rows.into())
 }
 
 #[cfg(test)]

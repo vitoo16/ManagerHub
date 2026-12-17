@@ -2,11 +2,15 @@
 use super::*;
 
 impl AppView {
-    pub(super) fn live_nations(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn live_nations(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let roster = observation.roster();
         let search = self.live.nation_search.read(cx).value().to_string();
         let mut list = div()
-            .w(px(350.))
             .min_h_0()
             .p_3()
             .rounded(cx.theme().radius)
@@ -63,6 +67,7 @@ impl AppView {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.live.nation_selected = Some(uid);
+                                    this.live.compact_detail = true;
                                     cx.notify();
                                 },
                             ))
@@ -162,24 +167,18 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 
     pub(super) fn live_competitions(
         &self,
         observation: &Observation,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let roster = observation.roster();
         let search = self.live.comp_search.read(cx).value().to_string();
         let mut list = div()
-            .w(px(350.))
             .min_h_0()
             .p_3()
             .rounded(cx.theme().radius)
@@ -237,6 +236,7 @@ impl AppView {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.live.comp_selected = Some(uid);
+                                    this.live.compact_detail = true;
                                     cx.notify();
                                 },
                             ))
@@ -363,20 +363,18 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 
-    pub(super) fn live_teams(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn live_teams(
+        &self,
+        observation: &Observation,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let roster = observation.roster();
         let search = self.live.team_search.read(cx).value().to_string();
         let mut list = div()
-            .w(px(350.))
             .min_h_0()
             .p_3()
             .rounded(cx.theme().radius)
@@ -438,6 +436,7 @@ impl AppView {
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.live.team_selected = Some(uid);
+                                    this.live.compact_detail = true;
                                     cx.notify();
                                 },
                             ))
@@ -551,12 +550,6 @@ impl AppView {
                         .into_any_element()
                 },
             );
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .gap_4()
-            .child(list)
-            .child(detail)
+        self.live_split(list, detail, compact, cx)
     }
 }

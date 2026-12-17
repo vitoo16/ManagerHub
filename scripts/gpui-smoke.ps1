@@ -1,10 +1,46 @@
-﻿param(
-    [Parameter(Mandatory = $true)][string]$ReleaseDirectory,
-    [switch]$Installed,
-    [ValidateRange(3, 20)][int]$Runs = 5
+﻿[CmdletBinding(DefaultParameterSetName = 'Smoke')]
+param(
+    [Parameter(Mandatory = $true, ParameterSetName = 'Smoke')][string]$ReleaseDirectory,
+    [Parameter(ParameterSetName = 'Smoke')][switch]$Installed,
+    [Parameter(ParameterSetName = 'Smoke')][ValidateRange(3, 20)][int]$Runs = 5,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Preflight')][switch]$HostPreflight
 )
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'BLOCKED: Windows desktop is required.' }
+# The Node runner decodes stdout as UTF-8, including paths from Windows PowerShell 5.1.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+function Get-SmokeHost {
+    $scopes = [ordered]@{}
+    foreach ($entry in Get-ExecutionPolicy -List) {
+        $scopes[$entry.Scope.ToString()] = $entry.ExecutionPolicy.ToString()
+    }
+    [pscustomobject]@{
+        executablePath = (Get-Process -Id $PID).Path
+        version = $PSVersionTable.PSVersion.ToString()
+        edition = $PSVersionTable.PSEdition
+        executionPolicy = (Get-ExecutionPolicy).ToString()
+        executionPolicyScopes = [pscustomobject]$scopes
+    }
+}
+if ($HostPreflight) {
+    $hostEvidence = Get-SmokeHost
+    if ($hostEvidence.executionPolicy -notin @('AllSigned', 'RemoteSigned', 'Unrestricted')) {
+        throw "BLOCKED: unsupported effective smoke execution policy $($hostEvidence.executionPolicy)."
+    }
+    if ([Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+        throw 'BLOCKED: the native smoke requires a single-threaded apartment.'
+    }
+    $null = Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256
+    $null = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -Property ProcessId,ParentProcessId,Name
+    $null = Get-CimInstance Win32_Processor -Property Name
+    $null = Get-CimInstance Win32_ComputerSystem -Property TotalPhysicalMemory
+    $null = Get-NetTCPConnection -State Listen
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $null = [System.Windows.Automation.AutomationElement], [System.Windows.Automation.PropertyCondition],
+        [System.Windows.Automation.TreeScope]
+    $hostEvidence | ConvertTo-Json -Depth 3 -Compress
+    return
+}
 if (Get-Process -Name 'managerhub-desktop-native' -ErrorAction SilentlyContinue) {
     throw 'Close existing ManagerHub Native windows before the isolated smoke test.'
 }
@@ -13,6 +49,19 @@ $receiptPath = Join-Path $stage 'candidate-receipt.json'
 $manifestPath = Join-Path $stage 'payload\release-manifest.json'
 $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$hostEvidence = Get-SmokeHost
+if ($receipt.smokeHost) {
+    foreach ($field in @('executablePath', 'version', 'edition', 'executionPolicy')) {
+        if ($hostEvidence.$field -ne $receipt.smokeHost.$field) {
+            throw "Native smoke host no longer matches preflight: $field"
+        }
+    }
+    foreach ($scope in @('MachinePolicy', 'UserPolicy', 'Process', 'CurrentUser', 'LocalMachine')) {
+        if ($hostEvidence.executionPolicyScopes.$scope -ne $receipt.smokeHost.executionPolicyScopes.$scope) {
+            throw "Native smoke execution policy no longer matches preflight: $scope"
+        }
+    }
+}
 function Get-Sha([string]$Path) {
     (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
@@ -158,6 +207,7 @@ $report = [pscustomobject]@{
     sourceHead = $manifest.source.head
     binarySha256 = Get-Sha $exe
     installed = [bool]$Installed
+    smokeHost = $hostEvidence
     osVersion = [Environment]::OSVersion.Version.ToString()
     logicalProcessors = [Environment]::ProcessorCount
     hardware = [pscustomobject]@{

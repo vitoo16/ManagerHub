@@ -45,6 +45,7 @@ async function installHost(page:Page,staged=false) {
         if(command==='write_native_preferences')return args.value;
         if(command==='read_native_inspections')return {token:'0'.repeat(64),records:[]};
         if(command==='read_native_player_library')return {token:'0'.repeat(64),items:[],pending:[]};
+        if (command === 'native_recovery_status' || command === 'refresh_native_recovery') return {state:'not_initialized'};
         if(command==='selected_save')return active;
         if(command==='pick_save'){
           const id=String(++revision);
