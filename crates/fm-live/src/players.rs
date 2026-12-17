@@ -112,7 +112,7 @@ pub struct AttributeDefinition {
     source_name: String,
     category: AttributeCategory,
     #[cfg(any(windows, test))]
-    offset: u32,
+    pub(crate) offset: u32,
 }
 
 impl AttributeDefinition {
@@ -133,7 +133,7 @@ pub struct PositionDefinition {
     key: String,
     native_code: String,
     #[cfg(any(windows, test))]
-    offset: u32,
+    pub(crate) offset: u32,
 }
 
 impl PositionDefinition {
@@ -1227,7 +1227,7 @@ impl RosterObservation {
 }
 
 #[cfg(any(windows, test))]
-mod decode {
+pub(crate) mod decode {
     use super::*;
     use serde::Deserialize;
 
@@ -1798,18 +1798,32 @@ mod decode {
 
     const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
 
-    fn decode_ca_mode3(raw: u16, eff_addr: u32) -> i16 {
+    pub(crate) fn decode_ca_mode3(raw: u16, eff_addr: u32) -> i16 {
         let shift = eff_addr & 15;
         let step1 = !raw.rotate_left(shift);
         let step2 = step1.rotate_right(12) ^ 47_114;
         step2.rotate_left(shift) as i16
     }
 
-    fn decode_pa_mode3(raw: u16, eff_addr: u32) -> i16 {
+    pub(crate) fn encode_ca_mode3(ca: i16, eff_addr: u32) -> u16 {
+        let shift = eff_addr & 15;
+        let step2 = (ca as u16).rotate_right(shift);
+        let step1 = (step2 ^ 47_114).rotate_left(12);
+        (!step1).rotate_right(shift)
+    }
+
+    pub(crate) fn decode_pa_mode3(raw: u16, eff_addr: u32) -> i16 {
         let shift = eff_addr & 15;
         let step1 = !(raw ^ 51_768);
         let step2 = step1.rotate_right(14) ^ 20_102;
         step2.rotate_left(shift) as i16
+    }
+
+    pub(crate) fn encode_pa_mode3(pa: i16, eff_addr: u32) -> u16 {
+        let shift = eff_addr & 15;
+        let step2 = (pa as u16).rotate_right(shift);
+        let step1 = (step2 ^ 20_102).rotate_left(14);
+        (!step1) ^ 51_768
     }
 
     fn ability_and_vitals(
@@ -3109,6 +3123,20 @@ mod decode {
                     expected,
                     "contains_ci diverged for haystack={haystack:?} query={raw_query:?}"
                 );
+            }
+        }
+
+        #[test]
+        fn ca_and_pa_mode3_encoders_roundtrip_all_values_and_alignments() {
+            for addr in 0x1000_0000u32..0x1000_0010u32 {
+                for ca in 0i16..=200 {
+                    let raw = encode_ca_mode3(ca, addr);
+                    assert_eq!(decode_ca_mode3(raw, addr), ca, "CA {ca} at {addr:#x}");
+                }
+                for pa in -10i16..=200 {
+                    let raw = encode_pa_mode3(pa, addr);
+                    assert_eq!(decode_pa_mode3(raw, addr), pa, "PA {pa} at {addr:#x}");
+                }
             }
         }
     }

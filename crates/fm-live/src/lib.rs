@@ -413,11 +413,30 @@ pub enum ObservationCheck {
     Rejected(LiveError),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveWriteReport {
+    pub applied: usize,
+    pub skipped_unmapped: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Observation {
     ticket: ObservationTicket,
     build: String,
     roster: RosterObservation,
+    #[cfg(any(windows, test))]
+    player_anchors: std::collections::BTreeMap<u32, ObjectAnchor>,
+}
+
+impl std::fmt::Debug for Observation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Observation")
+            .field("ticket", &self.ticket)
+            .field("build", &self.build)
+            .field("roster", &self.roster)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Observation {
@@ -439,6 +458,23 @@ impl Observation {
 
     pub fn candidate_game_date(&self) -> NaiveDate {
         self.ticket.date()
+    }
+
+    /// Apply verified player edits directly to the running FM2013 process memory
+    /// with fail-closed PID/career/anchor re-verification and post-write readback.
+    pub fn apply_player_edits(
+        &self,
+        edits: &[(u32, String, i32)],
+    ) -> Result<LiveWriteReport, LiveError> {
+        #[cfg(windows)]
+        {
+            platform::apply_player_edits(self, edits)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = edits;
+            Err(LiveError::UnsupportedPlatform)
+        }
     }
 }
 

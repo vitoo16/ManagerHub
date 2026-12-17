@@ -135,13 +135,19 @@ fn verified_marker(
     Some(marker)
 }
 
+pub(super) type ScanOutput = (
+    RosterObservation,
+    Vec<ObjectAnchor>,
+    std::collections::BTreeMap<u32, ObjectAnchor>,
+);
+
 pub(super) fn scan(
     process: &OwnedHandle,
     base: usize,
     profile: &Profile,
     mode: ObservationMode,
     cancel: &AtomicBool,
-) -> Result<(RosterObservation, Vec<ObjectAnchor>), LiveError> {
+) -> Result<ScanOutput, LiveError> {
     let types = [
         (
             CandidateKind::Player,
@@ -585,6 +591,7 @@ pub(super) fn scan(
     check_cancel(cancel)?;
     require_running(process)?;
     let mut all_anchors = Vec::with_capacity(records.len());
+    let mut player_anchors = std::collections::BTreeMap::new();
     result.players = Vec::with_capacity(records.len());
     for (player, anchor) in records.into_values() {
         if staff_records.remove(&player.uid()).is_some() {
@@ -597,6 +604,7 @@ pub(super) fn scan(
         if player.club().is_none() {
             result.diagnostics.unresolved_player_clubs += 1;
         }
+        player_anchors.insert(player.uid(), anchor);
         result.players.push(player);
         all_anchors.push(anchor);
     }
@@ -642,5 +650,5 @@ pub(super) fn scan(
         .iter()
         .filter(|team| result.clubs.club(team.club_uid()).is_none())
         .count();
-    Ok((result, anchors))
+    Ok((result, anchors, player_anchors))
 }
