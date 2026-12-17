@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Build a Windows-only, local, unsigned native candidate from a committed tree.
-// No publish, no installation, no changes to existing user data.
+// No publish or user-data migration. Installed smoke is opt-in on a QA-owned Windows account.
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { TARGET, PACKAGE, NSIS_VERSION, sha256, checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource } from './gpui-release-lib.mjs';
+import { prepareSmokeHost } from './gpui-smoke-host.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = path => readFileSync(join(root, path));
@@ -48,7 +49,14 @@ async function main() {
     throw new Error('BLOCKED: x64 Windows with the pinned Rust/MSVC and NSIS toolchains is required.');
   }
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--smoke')) throw new Error('Usage: node scripts/gpui-stage-release.mjs [--smoke]');
+  const installedSmoke = args.includes('--installed-smoke');
+  if (args.some(arg => !['--smoke', '--installed-smoke'].includes(arg)) ||
+      new Set(args).size !== args.length || (installedSmoke && !args.includes('--smoke'))) {
+    throw new Error('Usage: node scripts/gpui-stage-release.mjs [--smoke [--installed-smoke]]');
+  }
+  if (installedSmoke && process.env.MANAGERHUB_QA_INSTALL !== '1') {
+    throw new Error('BLOCKED: installed smoke requires MANAGERHUB_QA_INSTALL=1 on a QA-owned Windows account.');
+  }
   for (const key of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'RUSTC', 'RUSTC_WRAPPER',
     'RUSTC_WORKSPACE_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER', 'CARGO_BUILD_RUSTFLAGS',
     'RUSTUP_TOOLCHAIN', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS']) {
@@ -56,6 +64,8 @@ async function main() {
   }
   const before = source();
   if (!before.clean) throw new Error('Refusing native candidate from a dirty worktree.');
+  const smokeHost = args.includes('--smoke') && prepareSmokeHost(join(root, 'scripts/gpui-smoke.ps1'), root);
+  if (smokeHost) console.log('Native smoke host: ' + JSON.stringify(smokeHost.receipt));
   const rust = command('rustc', ['-Vv']);
   const pin = /^channel\s*=\s*"([\d.]+)"$/mu.exec(read('rust-toolchain.toml').toString())?.[1];
   if (!pin || !rust.split(/\r?\n/u).includes('release: ' + pin) || !rust.split(/\r?\n/u).includes('host: ' + TARGET)) {
@@ -121,10 +131,18 @@ async function main() {
     installer: { name: 'ManagerHub-Native-Setup.exe', bytes: statSync(setup).size, sha256: sha256(setupBytes) },
     manifestSha256: sha256(readFileSync(manifestPath)),
     runtimeAcceptance: 'not-run',
+    ...(smokeHost && { smokeHost: smokeHost.receipt }),
   }, null, 2) + '\n', { flag: 'wx' });
   console.log('Local GPUI installer candidate: ' + stage);
-  if (args.includes('--smoke')) {
-    console.log(command('powershell.exe', ['-NoProfile', '-File', join(root, 'scripts/gpui-smoke.ps1'), '-ReleaseDirectory', stage]));
+  if (smokeHost) console.log(smokeHost.run(stage));
+  if (installedSmoke) {
+    // The portable smoke has already checked process-tree cleanup. Install only
+    // the newly built candidate, never discover or reuse an older installer.
+    assertSameSource(before, source());
+    if (sha256(readFileSync(setup)) !== sha256(setupBytes)) throw new Error('Installer changed before QA installation.');
+    execFileSync(setup, ['/S'], { cwd: stage, windowsHide: true, timeout: 120_000, stdio: 'inherit' });
+    console.log(smokeHost.run(stage, true));
+    assertSameSource(before, source());
   }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -44,6 +44,11 @@ pub(crate) const DRAFT_PAGE_SIZE: usize = 25;
 
 pub(crate) enum Request {
     ReadPreferences,
+    ReadLiveStatsLayouts,
+    WriteLiveStatsLayouts {
+        expected: Option<managerhub_save_session::live_stats::Layouts>,
+        value: managerhub_save_session::live_stats::Layouts,
+    },
     AppearanceBackup(AppearanceAction),
     Inspections(InspectionAction),
     PlayerLibrary(PlayerLibraryAction),
@@ -52,6 +57,10 @@ pub(crate) enum Request {
         expected: Option<managerhub_save_session::preferences::Preferences>,
         value: managerhub_save_session::preferences::Preferences,
     },
+    DiscoverLive(managerhub_fm_live::ObservationMode),
+    ObserveLive(managerhub_fm_live::Candidate),
+    RefreshLive(managerhub_fm_live::ObservationTicket),
+    ForgetLive,
     Open(PathBuf),
     AttachLanguage {
         id: String,
@@ -213,7 +222,10 @@ pub(crate) enum Response {
     HistoricalLibrary(Box<HistoricalView>),
     HistoricalClosed,
     Preferences(Option<managerhub_save_session::preferences::Preferences>),
+    LiveStatsLayouts(Option<managerhub_save_session::live_stats::Layouts>),
     AppearanceBackup(AppearanceResult),
+    LiveAdmission(managerhub_fm_live::Admission),
+    LiveCleared,
     Selection(Box<Selection>),
     Page(SessionIdentityPage),
     Squad {
@@ -262,6 +274,8 @@ pub(crate) enum Response {
 #[derive(Default)]
 pub(crate) struct Workspace {
     session: SelectionSession,
+    live_candidates: Vec<managerhub_fm_live::Candidate>,
+    live_ticket: Option<managerhub_fm_live::ObservationTicket>,
     player_library: player_library::PlayerLibraryState,
     historical_library: historical_library::HistoricalState,
     pending_inspection_archive: Option<inspection_library::PendingArchive>,
@@ -313,6 +327,49 @@ impl Workspace {
         }
         Ok(())
     }
+    fn accept_live(
+        &mut self,
+        result: managerhub_fm_live::Admission,
+        cancelled: &AtomicBool,
+    ) -> Response {
+        use managerhub_fm_live::{Admission, LiveError};
+        self.live_candidates.clear();
+        self.live_ticket = None;
+        if cancelled.load(Ordering::Acquire) {
+            return Response::LiveAdmission(Admission::Rejected(LiveError::Cancelled));
+        }
+        match &result {
+            Admission::Choose(candidates) => self.live_candidates.clone_from(candidates),
+            Admission::Observed(observation) => {
+                self.live_ticket = Some(observation.ticket().clone())
+            }
+            _ => {}
+        }
+        Response::LiveAdmission(result)
+    }
+
+    /// Periodic read-only status check. It does not go through execute's
+    /// unrelated view invalidation or create an active SelectionSession.
+    pub(crate) fn check_live(
+        &mut self,
+        ticket: &managerhub_fm_live::ObservationTicket,
+        cancel: &AtomicBool,
+    ) -> managerhub_fm_live::ObservationCheck {
+        use managerhub_fm_live::{LiveError, ObservationCheck};
+        if self.session.selected().is_some() || self.live_ticket.as_ref() != Some(ticket) {
+            return ObservationCheck::Rejected(LiveError::ProcessChanged);
+        }
+        let result = managerhub_fm_live::check_observation(ticket, cancel);
+        // A changed date or age limit retains only the ticket for an explicit
+        // refresh. Other failures require the user to select a process again.
+        if matches!(result, ObservationCheck::Rejected(error)
+            if !matches!(error, LiveError::ChangingDate | LiveError::Cancelled))
+        {
+            self.live_ticket = None;
+        }
+        result
+    }
+
     pub(crate) fn execute(
         &mut self,
         request: Request,
@@ -326,6 +383,8 @@ impl Workspace {
             Request::PlayerLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::ReadLiveStatsLayouts
+                | Request::WriteLiveStatsLayouts { .. }
                 | Request::AppearanceBackup(_)
         ) {
             self.player_library = Default::default();
@@ -335,17 +394,61 @@ impl Workspace {
             Request::HistoricalLibrary(_)
                 | Request::ReadPreferences
                 | Request::WritePreferences { .. }
+                | Request::ReadLiveStatsLayouts
+                | Request::WriteLiveStatsLayouts { .. }
                 | Request::AppearanceBackup(_)
         ) {
             self.historical_library = Default::default();
         }
         match request {
+            Request::DiscoverLive(mode) => {
+                self.live_candidates.clear();
+                self.live_ticket = None;
+                // Never leave the old offline index masquerading as a live database.
+                if self.session.selected().is_some() {
+                    return Err(SessionError::InvalidQuery);
+                }
+                let result = managerhub_fm_live::discover_with_mode(mode, cancelled);
+                Ok(self.accept_live(result, cancelled))
+            }
+            Request::ObserveLive(candidate) => {
+                let candidates = std::mem::take(&mut self.live_candidates);
+                if self.session.selected().is_some() || !candidates.contains(&candidate) {
+                    return Err(SessionError::StaleSelection);
+                }
+                self.live_ticket = None;
+                let result = managerhub_fm_live::observe(candidate, cancelled);
+                Ok(self.accept_live(result, cancelled))
+            }
+            Request::RefreshLive(ticket) => {
+                if self.session.selected().is_some() || self.live_ticket.as_ref() != Some(&ticket) {
+                    return Err(SessionError::StaleSelection);
+                }
+                self.live_ticket = None;
+                let result = managerhub_fm_live::refresh_observation(&ticket, cancelled);
+                Ok(self.accept_live(result, cancelled))
+            }
+            Request::ForgetLive => {
+                self.live_candidates.clear();
+                self.live_ticket = None;
+                Ok(Response::LiveCleared)
+            }
             Request::HistoricalLibrary(action) => self.historical_library(action),
             Request::PlayerLibrary(action) => self.player_library(action),
             Request::Inspections(action) => Ok(Response::Inspections(Box::new(
                 self.inspection_library(action)?,
             ))),
             Request::AppearanceBackup(action) => self.appearance_backup(action),
+            Request::ReadLiveStatsLayouts => Ok(Response::LiveStatsLayouts(
+                managerhub_save_session::live_stats::read(&self.preferences_root()?)?,
+            )),
+            Request::WriteLiveStatsLayouts { expected, value } => Ok(Response::LiveStatsLayouts(
+                Some(managerhub_save_session::live_stats::write(
+                    &self.preferences_root()?,
+                    expected,
+                    value,
+                )?),
+            )),
             Request::ReadPreferences => Ok(Response::Preferences(
                 managerhub_save_session::preferences::read(&self.preferences_root()?)?,
             )),
@@ -357,6 +460,8 @@ impl Workspace {
                 )?,
             ))),
             Request::Open(path) => {
+                self.live_candidates.clear();
+                self.live_ticket = None;
                 if self.session.has_pending_drafts() {
                     return Err(SessionError::PendingDrafts);
                 }
@@ -4885,6 +4990,122 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), b"invalid");
         assert!(workspace.session.selected().is_none());
         assert!(!dir.path().join("artifacts-v1").exists());
+    }
+
+    #[test]
+    fn live_stats_layout_preferences_are_independent_and_restart_safe() {
+        use managerhub_save_session::live_stats::{Layouts, Metric, StatKind};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("artifacts-v1");
+        let cancel = AtomicBool::new(false);
+        let mut first = Workspace {
+            artifact_root: Some(root.clone()),
+            ..Default::default()
+        };
+        let mut second = Workspace {
+            artifact_root: Some(root.clone()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            first
+                .execute(Request::ReadLiveStatsLayouts, &cancel)
+                .unwrap(),
+            Response::LiveStatsLayouts(None)
+        ));
+        let mut value = Layouts::default();
+        value
+            .replace(StatKind::Player, vec![Metric::Assists, Metric::Goals])
+            .unwrap();
+        assert!(
+            matches!(first.execute(Request::WriteLiveStatsLayouts { expected: None, value: value.clone() }, &cancel).unwrap(),
+            Response::LiveStatsLayouts(Some(saved)) if saved == value)
+        );
+        assert!(matches!(
+            second.execute(
+                Request::WriteLiveStatsLayouts {
+                    expected: None,
+                    value: Layouts::default()
+                },
+                &cancel
+            ),
+            Err(SessionError::StorageConflict)
+        ));
+        assert!(
+            matches!(second.execute(Request::ReadLiveStatsLayouts, &cancel).unwrap(),
+            Response::LiveStatsLayouts(Some(saved)) if saved == value)
+        );
+        assert!(matches!(
+            second.execute(Request::ReadPreferences, &cancel).unwrap(),
+            Response::Preferences(None)
+        ));
+        assert!(first.session.selected().is_none());
+        assert!(second.session.selected().is_none());
+        assert!(first.live_ticket.is_none());
+        assert!(second.live_ticket.is_none());
+        assert!(!root.exists());
+        assert!(
+            dir.path()
+                .join("settings-v1/live-stats-layouts.json")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn late_cancel_rejects_live_admission_at_workspace_boundary() {
+        use managerhub_fm_live::{Admission, LiveError};
+        let mut workspace = Workspace::default();
+        let cancelled = AtomicBool::new(false);
+        assert!(matches!(
+            workspace.accept_live(Admission::NoProcess, &cancelled),
+            Response::LiveAdmission(Admission::NoProcess)
+        ));
+        cancelled.store(true, Ordering::Release);
+        for result in [Admission::NoProcess, Admission::Choose(Vec::new())] {
+            assert!(matches!(
+                workspace.accept_live(result, &cancelled),
+                Response::LiveAdmission(Admission::Rejected(LiveError::Cancelled))
+            ));
+            assert!(workspace.live_candidates.is_empty());
+            assert!(workspace.live_ticket.is_none());
+            assert!(workspace.session.selected().is_none());
+        }
+        assert!(matches!(
+            workspace.execute(Request::ForgetLive, &AtomicBool::new(false)),
+            Ok(Response::LiveCleared)
+        ));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn live_discovery_does_not_create_an_offline_or_live_selection() {
+        let mut workspace = Workspace::default();
+        let cancel = AtomicBool::new(false);
+        assert!(matches!(
+            workspace
+                .execute(
+                    Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public),
+                    &cancel
+                )
+                .unwrap(),
+            Response::LiveAdmission(managerhub_fm_live::Admission::Rejected(
+                managerhub_fm_live::LiveError::UnsupportedPlatform
+            ))
+        ));
+        assert!(workspace.session.selected().is_none());
+        assert!(workspace.live_candidates.is_empty());
+        assert!(workspace.live_ticket.is_none());
+        assert!(matches!(
+            workspace.execute(Request::ForgetLive, &cancel),
+            Ok(Response::LiveCleared)
+        ));
+        cancel.store(true, Ordering::Release);
+        assert!(matches!(
+            workspace.execute(
+                Request::DiscoverLive(managerhub_fm_live::ObservationMode::Public),
+                &cancel
+            ),
+            Err(SessionError::Cancelled)
+        ));
     }
 
     #[test]

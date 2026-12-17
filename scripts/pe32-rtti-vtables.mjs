@@ -1,11 +1,30 @@
 import { createHash } from 'node:crypto';
 
+const MAX_FILE_BYTES = 64 * 1024 * 1024;
+const validName = name => typeof name === 'string' && name.length <= 96 && /^\.\?AV[A-Za-z0-9_@$]+@@$/u.test(name);
+const fail = code => { throw new RangeError(code); };
+
 /** File-only MSVC x86 RTTI research, with no assembly loading or target execution. */
 export function findPe32RttiVtables(bytes, { decoratedName, subobjectOffset }) {
-  const fail = code => { throw new RangeError(code); };
-  if (!Buffer.isBuffer(bytes) || bytes.length < 64 || bytes.length > 64 * 1024 * 1024) fail('invalid_file_size');
-  if (typeof decoratedName !== 'string' || decoratedName.length > 96 || !/^\.\?AV[A-Za-z0-9_@$]+@@$/u.test(decoratedName) ||
-      !Number.isSafeInteger(subobjectOffset) || subobjectOffset < 0 || subobjectOffset > 65536) fail('invalid_type_selection');
+  if (!validName(decoratedName) || !Number.isSafeInteger(subobjectOffset) ||
+      subobjectOffset < 0 || subobjectOffset > 65536) fail('invalid_type_selection');
+  return scanPe32Rtti(bytes, { decoratedName, subobjectOffset, keywords: null, limit: 64 });
+}
+
+/**
+ * Inventory matching names and every validated subobject displacement in a
+ * single bounded scan. The strings are research selectors, never type admission.
+ * Unmatched or absent candidates are not proof a native object does not exist.
+ */
+export function inventoryPe32RttiVtables(bytes, { keywords }) {
+  if (!Array.isArray(keywords) || keywords.length < 1 || keywords.length > 12 ||
+      !keywords.every(keyword => typeof keyword === 'string' && /^[A-Z0-9_]{3,32}$/u.test(keyword)) ||
+      new Set(keywords).size !== keywords.length) fail('invalid_inventory_keywords');
+  return scanPe32Rtti(bytes, { decoratedName: null, subobjectOffset: null, keywords, limit: 512 });
+}
+
+function scanPe32Rtti(bytes, { decoratedName, subobjectOffset, keywords, limit }) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 64 || bytes.length > MAX_FILE_BYTES) fail('invalid_file_size');
   function bounds(offset, size) {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset + size > bytes.length) fail('truncated_pe');
     return offset;
@@ -42,20 +61,34 @@ export function findPe32RttiVtables(bytes, { decoratedName, subobjectOffset }) {
   }
   const at = rva => u32(mapped(rva).offset);
   const readonly = sections.filter(s => (s.flags & 0x40000000) && !(s.flags & 0xa0000000));
-  const needle = Buffer.from(decoratedName + '\0', 'ascii'), descriptors = new Set();
+  const inventory = keywords !== null;
+  const needle = Buffer.from(inventory ? '.?AV' : decoratedName + '\0', 'ascii');
+  const descriptors = new Map();
   for (const section of sections.filter(s => (s.flags & 0x40000000) && !(s.flags & 0x20000000))) {
     const raw = bytes.subarray(section.rawOffset, section.rawOffset + section.rawSize);
     for (let position = raw.indexOf(needle); position !== -1; position = raw.indexOf(needle, position + 1)) {
       if (position < 8 || (section.rva + position - 8) % 4 !== 0) continue;
-      descriptors.add(section.rva + position - 8);
-      if (descriptors.size > 64) fail('type_descriptor_limit');
+      let name = decoratedName;
+      if (inventory) {
+        // Never search arbitrarily far for a NUL terminator or decode a
+        // truncated/malformed string as a class name.
+        const bounded = raw.subarray(position, position + 97);
+        const end = bounded.indexOf(0);
+        if (end < 0) continue;
+        name = bounded.subarray(0, end).toString('latin1');
+        if (!validName(name) || !keywords.some(keyword => name.toUpperCase().includes(keyword))) continue;
+      }
+      descriptors.set(section.rva + position - 8, name);
+      if (descriptors.size > limit) fail('type_descriptor_limit');
     }
   }
   const locators = new Map();
   for (const section of readonly) {
     for (let relative = 12; relative + 8 <= section.rawSize; relative += 4) {
       const p = section.rawOffset + relative, typeDescriptorRva = u32(p) - preferredImageBase;
-      if (!descriptors.has(typeDescriptorRva) || u32(p - 12) !== 0 || u32(p - 8) !== subobjectOffset) continue;
+      const name = descriptors.get(typeDescriptorRva), displacement = u32(p - 8);
+      if (!name || u32(p - 12) !== 0 || displacement > 65536 ||
+          (!inventory && displacement !== subobjectOffset)) continue;
       try {
         const hierarchyRva = u32(p + 4) - preferredImageBase;
         if (at(hierarchyRva) !== 0 || at(hierarchyRva + 4) > 7) continue;
@@ -67,8 +100,9 @@ export function findPe32RttiVtables(bytes, { decoratedName, subobjectOffset }) {
         if (at(selfBase) !== typeDescriptorRva + preferredImageBase) continue;
         const locatorRva = section.rva + relative - 12;
         locators.set(locatorRva + preferredImageBase, { locatorRva, typeDescriptorRva,
-          hierarchyRva, constructorDisplacement: u32(p - 4) });
-        if (locators.size > 64) fail('locator_limit');
+          hierarchyRva, constructorDisplacement: u32(p - 4), decoratedName: name,
+          subobjectOffset: displacement });
+        if (locators.size > limit) fail('locator_limit');
       } catch (error) {
         if (error.message === 'locator_limit') throw error;
         // A word resembling a TypeDescriptor reference is not necessarily RTTI.
@@ -84,12 +118,15 @@ export function findPe32RttiVtables(bytes, { decoratedName, subobjectOffset }) {
       try {
         if (!firstFunctionRvas.every(rva => (mapped(rva, 1).section.flags & 0x20000000) !== 0)) continue;
       } catch { continue; }
-      candidates.push({ decoratedName, subobjectOffset, ...locator, markerRva: section.rva + relative + 4,
+      candidates.push({ ...locator, markerRva: section.rva + relative + 4,
         markerFileOffset: p + 4, firstFunctionRvas });
-      if (candidates.length > 64) fail('vtable_limit');
+      if (candidates.length > limit) fail('vtable_limit');
     }
   }
   return { fileSha256: createHash('sha256').update(bytes).digest('hex'), fileBytes: bytes.length,
     preferredImageBase, imageSize, typeDescriptorCount: descriptors.size, locatorCount: locators.size,
-    candidates, scope: 'file-backed-pe32-msvc-rtti-only', runtimeVerified: false };
+    candidates,
+    ...(inventory ? { typeNameCandidates: [...new Set(descriptors.values())].sort() } : {}),
+    scope: inventory ? 'file-backed-pe32-msvc-rtti-inventory-only' : 'file-backed-pe32-msvc-rtti-only',
+    runtimeVerified: false };
 }

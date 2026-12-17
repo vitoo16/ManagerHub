@@ -5,6 +5,8 @@
 
 > **2026-11-30:** [Rust-first desktop ADR](../implementation/25-rust-desktop-architecture-adr.md) adopts installed Windows/local-file workflows. [Migration contract](../implementation/26-rust-desktop-feature-preservation.md) preserves all 27 modules and existing functionality. Scope below is still the product requirement, not proof of shipped support.
 
+> **2026-12-08:** [ADR 43](../implementation/43-live-editor-architecture-adr.md) makes the running FM2013 career the primary source and live Apply Changes the certified editor action. [P05 object profiles UX](05-live-object-profiles-ux.md) adds mandatory actual in-game detail/season statistics and custom metric columns for Player, Staff, Club and Stadium. All 27 IDs and seven phases remain; offline file/historical analysis stays a distinct source. No new capability certification.
+
 ## Six product pillars, 27 modules
 
 Every feature has a stable ID so engineering and design docs can cross-reference it. "Needs" means data must be demonstrably available; absence yields a supported partial mode or clear empty state.
@@ -13,11 +15,11 @@ Every feature has a stable ID so engineering and design docs can cross-reference
 
 | ID | Module | Must-have capabilities | Data / acceptance |
 |---|---|---|---|
-| MH-01 | Save Manager & Reader | User-selected local import, format/build detection, multiple careers, import diagnostics, historical snapshots, coverage per domain | Never mutate original; unknown binary family -> Unsupported, no invented squad |
-| MH-02 | Player Database & Advanced Explorer | Player search/filter, nationality, positions/foot, CA/PA when verified, technical/mental/physical/hidden attributes, contracts, comparisons, exports | Every field has source/version; null != 0; privacy modes apply |
-| MH-03 | Advanced Save Editor | FMRTE13-grade player/staff/club/finance/stadium editing, presets, mass edit, Undo/Redo draft overlay, semantic diff preview, and certified local direct Save (Ctrl+S) plus lossless `Save As .fm` copy writer | Certified exact-build/field `afe` v4 decoder + `HMAC-SHA512` writer with independent reparse and actual-game validation; original `.fm` immutable until explicit consent + verified temp candidate, backup and safe replacement; disabled in Realism mode and on unverified builds/editions |
+| MH-01 | Live Game Manager & Reader | Load Game connects to the already-loaded local FM2013 career; exact-build/process admission, shared session, refresh/detach/reconnect, coverage, separate offline/historical import | No required file chooser or reload; stale/unsupported/ambiguous sources fail closed; no invented data |
+| MH-02 | Object Database & Advanced Explorer | Player/Staff/Club/Stadium and retained Team/Nation/Competition lists and type-specific detailed profiles; relationship navigation, actual public game fields, season/competition stats including Goals/Assists, customizable columns, contracts, comparisons, exports; verified restricted fields in Editor | [P05](05-live-object-profiles-ux.md) field inventory and source/visibility per field; observed zero != unknown; no modern-edition or historical/live confusion |
+| MH-03 | Advanced Live Editor | Player/staff/club/finance/stadium object-aware editing, presets, mass edit, draft Undo/Redo, exact semantic diff and certified live Apply Changes (Ctrl+S) in already-running FM2013; FM2013 saves its own career; optional retained offline file operations separately gated | Exact executable/build/entity/field/operation L5 certification, independent same-game readback without reload, consent and stale/partial conflict guards; no live write from Realism or unknown build; original-file D4/D5 gates remain separate |
 | MH-04 | Development History | Multi-snapshot CA/attribute graphs, seasonal progress, minutes and interventions, trends and cautions | Same player identity, scale, game version and chronology verified; model changes flagged |
-| MH-05 | Data Integrity & Compatibility | Adapter matrix, corruption checks, field coverage/lineage, immutable copies, parser diagnostics | Prevent unsupported writes; full provenance and recovery |
+| MH-05 | Data Integrity & Compatibility | Edition/build and live identity admission, coverage/lineage, stale/detach detection, decoder diagnostics and separate offline immutable copies | Prevent unsupported/stale writes; full provenance and recovery |
 
 ### II — Football Intelligence: Technical decisions and tactical coherence
 

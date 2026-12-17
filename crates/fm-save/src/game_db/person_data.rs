@@ -60,6 +60,20 @@ pub(super) struct RawContract {
     pub squad_number: Option<u8>,
 }
 
+impl RawContract {
+    fn expiry_for_person(self, birth_date: SaveDate) -> Option<String> {
+        if self.expires.year <= 1900 {
+            return None;
+        }
+        let expiry = self.expires.iso()?;
+        let birth_date = birth_date.iso();
+        birth_date
+            .as_ref()
+            .is_none_or(|birth| &expiry >= birth)
+            .then_some(expiry)
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PersonJob {
     pub team_row_id: i32,
@@ -400,14 +414,19 @@ pub struct ContractDetail {
     squad_number: Option<u8>,
 }
 impl ContractDetail {
-    fn project(raw: RawContract, db: &DatabaseIndex, club_uid: Option<i32>) -> Self {
+    fn project(
+        raw: RawContract,
+        birth_date: SaveDate,
+        db: &DatabaseIndex,
+        club_uid: Option<i32>,
+    ) -> Self {
         Self {
             club_uid,
             club_name: club_uid
                 .and_then(|uid| db.organizations.club_name(uid))
                 .map(str::to_owned),
             weekly_wage_gbp: raw.wage,
-            expires_at: raw.expires.iso(),
+            expires_at: raw.expiry_for_person(birth_date),
             joined_at: raw.joined.iso(),
             is_loan: raw.tag == 1,
             job_type: raw.job_type,
@@ -670,7 +689,8 @@ impl DatabaseIndex {
                 .map(str::to_owned),
             club_name,
             weekly_wage_gbp: contract.and_then(|contract| contract.wage),
-            contract_expires_at: contract.and_then(|contract| contract.expires.iso()),
+            contract_expires_at: contract
+                .and_then(|contract| contract.expiry_for_person(bio.birth_date)),
             facts,
         })
     }
@@ -727,7 +747,9 @@ impl DatabaseIndex {
         let (_, row) = self.players.get(uid)?;
         Some(PublicContract {
             wage: row.contract.and_then(|c| c.wage),
-            expiry: row.contract.and_then(|c| c.expires.iso()),
+            expiry: row
+                .contract
+                .and_then(|contract| contract.expiry_for_person(row.biography.birth_date)),
             loaned: row.loaned,
         })
     }
@@ -809,9 +831,9 @@ impl DatabaseIndex {
             int_goals: row.int_goals,
             is_loaned_in: row.loaned,
             parent_club_uid: row.parent_club_uid,
-            contract: row
-                .contract
-                .map(|raw| ContractDetail::project(raw, self, identity.club_uid)),
+            contract: row.contract.map(|raw| {
+                ContractDetail::project(raw, row.biography.birth_date, self, identity.club_uid)
+            }),
             private: (mode == ReadMode::Editor).then(|| PlayerPrivate {
                 actual_ca: a.ca,
                 potential_ability: a.pa,
@@ -843,9 +865,9 @@ impl DatabaseIndex {
                 values.extend(ratings(&data, STAFF_SCALED, staff_rating));
                 values
             }),
-            contract: row
-                .contract
-                .map(|raw| ContractDetail::project(raw, self, identity.club_uid)),
+            contract: row.contract.map(|raw| {
+                ContractDetail::project(raw, row.biography.birth_date, self, identity.club_uid)
+            }),
             private: (mode == ReadMode::Editor).then_some(StaffPrivate {
                 staff_ca: a.ca,
                 staff_pa: a.pa,
@@ -859,7 +881,52 @@ impl DatabaseIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::calendar_age;
+    use super::{RawContract, SaveDate, calendar_age};
+
+    #[test]
+    fn contract_expiry_cannot_predate_birth() {
+        let birth = SaveDate {
+            day: 239,
+            year: 1996,
+        };
+        let mut contract = RawContract {
+            tag: 0,
+            wage: Some(55),
+            expires: SaveDate { day: 1, year: 1900 },
+            joined: SaveDate::default(),
+            team_row_id: None,
+            job_type: 0,
+            squad_number: None,
+        };
+
+        assert_eq!(contract.expiry_for_person(birth), None);
+        // SI youth/unset contract sentinel (1900-01-02 / 1900-01-01) must remain unavailable
+        // even when a person's birth date is absent.
+        assert_eq!(contract.expiry_for_person(SaveDate::default()), None);
+        contract.expires = SaveDate { day: 0, year: 1900 };
+        assert_eq!(contract.expiry_for_person(SaveDate::default()), None);
+        // Valid loan expiry (e.g. Chalobah 2013-01-02) is preserved.
+        contract.tag = 1;
+        contract.expires = SaveDate { day: 1, year: 2013 };
+        assert_eq!(
+            contract.expiry_for_person(birth).as_deref(),
+            Some("2013-01-02")
+        );
+        contract.tag = 0;
+        contract.expires = SaveDate {
+            day: 180,
+            year: 2014,
+        };
+        assert_eq!(
+            contract.expiry_for_person(birth).as_deref(),
+            Some("2014-06-30")
+        );
+        assert_eq!(
+            contract.expiry_for_person(SaveDate::default()).as_deref(),
+            Some("2014-06-30")
+        );
+    }
+
     #[test]
     fn completed_calendar_years_follow_leap_anniversary() {
         assert_eq!(calendar_age("1992-02-29", "2013-02-28"), Some(20));
