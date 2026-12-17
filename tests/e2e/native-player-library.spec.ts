@@ -87,6 +87,7 @@ async function host(page:Page,initial:Snapshot|null,options:{failCopy?:boolean;f
         if(command.endsWith('_native_export'))return (window as unknown as NativeExportWindow).__mhNativeExport(command,args,options);
       if(command==='read_native_preferences')return {schema:'managerhub.preferences.v1',theme:locale==='vi'?'light':'dark',glass:'on',locale};
       if(command==='write_native_preferences')return (args as {value:unknown}).value;
+      if (command === 'native_recovery_status' || command === 'refresh_native_recovery') return {state:'not_initialized'};
       if(command==='selected_save')return null;
       if(command==='read_native_inspections')return {token:'0'.repeat(64),records:[]};
       if(command==='plugin:event|listen')return 1;
