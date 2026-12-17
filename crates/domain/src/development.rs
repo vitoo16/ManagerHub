@@ -1,4 +1,5 @@
 //! Read-only hypothetical attribute development. No game transaction capability.
+pub mod pathway;
 use crate::{
     rca::{RcaPlayerInput, RcaSummary, attribute_weight, evaluate_player_rca, summarize_report},
     roles::{RoleTarget, ScoredRole, resolve_duty},

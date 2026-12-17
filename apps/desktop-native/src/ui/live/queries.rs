@@ -256,7 +256,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
                     }
                     profile
                 }
-                LiveTab::Tactics if editor => profile,
+                LiveTab::Tactics if editor => profile.with(PlayerFields::PERSONALITY),
                 _ => return None,
             }
         }

@@ -1,6 +1,8 @@
 //! Source-bound Live Editor analysis views (MH-06, MH-09, MH-12, MH-14/MH-25, MH-26).
 //! Strictly reuses `managerhub_domain::{rca, roles, development}` with zero duplicate
 //! engines, zero native writes, and complete Public/Realism mode isolation.
+mod guide;
+
 use super::*;
 use managerhub_domain::{
     development::{self, Allocation, DevelopmentResult, Scenario},
@@ -143,6 +145,9 @@ impl LiveDevState {
     }
 
     pub(super) fn select_duty(&mut self, duty: &str) {
+        if self.duty == duty {
+            return;
+        }
         if RoleTarget::new(&self.position, &self.role_id, duty).is_some() {
             self.duty = duty.to_owned();
             self.overrides.clear();
@@ -436,6 +441,19 @@ pub(super) struct ConcreteRoleEval {
     pub(super) familiarity: Option<u8>,
 }
 
+fn model_key(native: &str) -> &str {
+    match native {
+        "creativity" => "vision",
+        "workrate" => "workRate",
+        "influence" => "leadership",
+        "jumping" => "jumpingReach",
+        "aerialAbility" => "aerialReach",
+        "freekicks" => "freeKickTaking",
+        "longthrows" => "longThrows",
+        _ => native,
+    }
+}
+
 pub(super) fn build_rca_input(
     roster: &RosterObservation,
     player: &CandidatePlayer,
@@ -453,7 +471,7 @@ pub(super) fn build_rca_input(
         if !(1..=20).contains(&val) {
             continue;
         }
-        match def.key() {
+        match model_key(def.key()) {
             "leftFoot" => left_foot = Some(f64::from(val)),
             "rightFoot" => right_foot = Some(f64::from(val)),
             key => {
@@ -631,7 +649,7 @@ pub(super) fn position_strengths_weaknesses(
     let Some(ratings) = roster.ratings(player.uid()) else {
         return (Vec::new(), Vec::new());
     };
-    let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (def.key(), val)).collect();
+    let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (model_key(def.key()), val)).collect();
     let mut keys: Vec<(String, u8)> = Vec::new();
     if let Some(target) = view.target()
         && let Some(scored) = roles::score_duty("FM2013", &target, |k| attr_map.get(k).copied())
@@ -680,40 +698,15 @@ impl AppView {
         }
     }
 
-    fn describe_role(
-        &self,
-        active: &ConcreteRoleEval,
-        rows: &[ConcreteRoleEval],
-        attributes: &BTreeMap<&str, u8>,
-    ) -> String {
-        let Some(score) = active.fit_score else {
-            return self.t("Insufficient evidence for this duty.", "Chưa đủ dữ liệu để phân tích nhiệm vụ này.").to_owned();
-        };
-        let (action, keys) = match active.role_id {
-            "advanced-forward" | "poacher" => (self.t("Run behind and finish", "Chạy sau lưng hàng thủ và dứt điểm"), ["offTheBall", "finishing"]),
-            "deep-lying-forward" => (self.t("Drop between the lines and link play", "Lùi giữa hai tuyến, nhận bóng rồi phối hợp"), ["firstTouch", "passing"]),
-            "target-forward" => (self.t("Compete for direct passes", "Tranh chấp bóng dài và làm tường"), ["strength", "heading"]),
-            "complete-forward" => (self.t("Alternate link play and finishing", "Luân phiên làm bóng và dứt điểm"), ["firstTouch", "finishing"]),
-            "defensive-forward" => (self.t("Close down the first pass", "Áp sát từ đường chuyền đầu tiên"), ["workRate", "teamwork"]),
-            "trequartista" | "advanced-playmaker" | "deep-playmaker" => (self.t("Find space to create", "Tìm khoảng trống để kiến tạo"), ["vision", "passing"]),
-            "winger" | "wing-back" => (self.t("Stretch play and deliver crosses", "Bám biên và đưa bóng vào trong"), ["pace", "crossing"]),
-            "inside-forward" => (self.t("Cut inside and threaten goal", "Cắt vào trung lộ để đe dọa khung thành"), ["dribbling", "finishing"]),
-            _ => (self.t("Check the key demands below", "Đối chiếu các yêu cầu chính bên dưới"), ["", ""]),
-        };
-        let mut parts = vec![format!("{} · {action}", self.t("Tactical hypothesis", "Giả thuyết chiến thuật"))];
-        for key in keys {
-            if let Some(value) = attributes.get(key).filter(|v| (1..=20).contains(*v)) {
-                parts.push(format!("{} {value}/20", self.live_attribute_label(key, key)));
-            }
-        }
-        if let Some((other, baseline)) = rows.iter()
-            .filter(|r| r.position == active.position && r.role_id != active.role_id)
-            .filter_map(|r| r.fit_score.map(|v| (r, v)))
-            .max_by_key(|(_, v)| *v)
-        {
-            parts.push(format!("{} {} ({}) {:+}/100", self.t("Compared with", "So với"), other.role_title, other.duty, i16::from(score) - i16::from(baseline)));
-        }
-        parts.join(" · ")
+    fn describe_role(&self, active: &ConcreteRoleEval) -> String {
+        let (_, en, vi) = guide::role(active.role_id);
+        let (extra_en, extra_vi) = guide::supplement(active.role_id, &active.duty);
+        format!(
+            "{}\n{} · {}",
+            self.t(en, vi),
+            guide::duty(&active.duty, self.vi()),
+            self.t(extra_en, extra_vi),
+        )
     }
 
     pub(super) fn live_player_roles_tab(
@@ -728,8 +721,8 @@ impl AppView {
         let p_uid = player.uid();
         let mut panel = div().flex().flex_col().gap_3();
         if let Some(ratings) = roster.ratings(player.uid()) {
-            let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (def.key(), val)).collect();
-            let ranked = roles::analyze_roles("FM2013", |key| attr_map.get(key).copied());
+            let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (model_key(def.key()), val)).collect();
+
             let section_heading = match filter_position {
                 Some(pos) => format!(
                     "{} ({pos})",
@@ -787,7 +780,7 @@ impl AppView {
             if let Some(input) = build_rca_input(roster, player) {
                 let concrete: Vec<_> = match filter_position {
                     Some(pos) => concrete_role_duties_for_position(&input, pos),
-                    None => concrete_role_duties(&input).into_iter().take(10).collect(),
+                    None => concrete_role_duties(&input),
                 };
                 if concrete.is_empty() {
                     panel = panel.child(div().text_sm().child(self.t(
@@ -832,7 +825,7 @@ impl AppView {
                     })
                     .unwrap_or_default();
                     let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
-                    let explanation = self.describe_role(active_item, &concrete, &attr_map);
+                    let explanation = self.describe_role(active_item);
                     let role_spotlight = div()
                         .p_3()
                         .rounded(cx.theme().radius)
@@ -867,10 +860,7 @@ impl AppView {
                                         )
                                         .child(
                                             div().text_base().font_weight(FontWeight::BOLD).child(
-                                                format!(
-                                                    "{} ({})",
-                                                    active_item.role_title, active_item.duty
-                                                ),
+                                                self.t(active_item.role_title, guide::role(active_item.role_id).0),
                                             ),
                                         ),
                                 )
@@ -1031,263 +1021,56 @@ impl AppView {
                                     )),
                             )
                         });
-                    panel = panel.child(role_spotlight);
-
-                    let mut table = div()
-                        .flex()
-                        .flex_col()
-                        .rounded(cx.theme().radius)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().sidebar)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py_2()
-                                .bg(cx.theme().muted)
-                                .border_b_1()
-                                .border_color(cx.theme().border)
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(52.))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t("Pos", "Vị trí")),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t("Role & Duty", "Vai trò & Nhiệm vụ")),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(64.))
-                                        .text_right()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t("Fit", "Điểm")),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(62.))
-                                        .text_right()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t("Cov", "Độ phủ")),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(68.))
-                                        .text_right()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t("Fam", "Quen VT")),
-                                ),
-                        );
+                    let mut seen = std::collections::BTreeSet::new();
+                    let mut choices = div().flex().flex_wrap().gap_2();
+                    let mut duties = div().flex().flex_wrap().items_center().gap_2();
                     for (idx, item) in concrete.iter().enumerate() {
-                        let is_selected = idx == sel_idx;
-                        let row_bg = if is_selected {
-                            cx.theme()
-                                .primary
-                                .opacity(if self.dark { 0.16 } else { 0.10 })
-                        } else if idx % 2 == 1 {
-                            cx.theme().muted.opacity(0.45)
-                        } else {
-                            Hsla::transparent_black()
-                        };
-                        let fam_str = item
-                            .familiarity
-                            .map(|f| format!("{f}/20"))
-                            .unwrap_or_else(|| "—".into());
-                        let row_pos = item.position.to_owned();
-                        let row_role_id = item.role_id.to_owned();
-                        let row_duty = item.duty.clone();
-                        table = table.child(
-                            div()
-                                .id(("role-concrete-row", idx))
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_3()
-                                .py(px(6.))
-                                .cursor_pointer()
-                                .bg(row_bg)
-                                .hover(|s| s.bg(cx.theme().accent))
-                                .border_b_1()
-                                .border_color(cx.theme().border.opacity(0.55))
+                        let selected = item.role_id == active_item.role_id
+                            && item.position == active_item.position;
+                        if seen.insert((item.position, item.role_id)) {
+                            let role = item.role_id;
+                            let pos = item.position;
+                            let duty = item.duty.clone();
+                            let title = self.t(item.role_title, guide::role(role).0);
+                            let label = item.fit_score.map_or_else(|| title.to_owned(), |score| format!("{title} · {score}"));
+                            let btn = Button::new(("role-group", idx))
+                                .small()
+                                .label(label)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.dispatch_live_dev_action(
-                                        expected_key,
-                                        p_uid,
-                                        DevAction::SelectPosition(row_pos.clone()),
-                                        cx,
-                                    );
-                                    this.dispatch_live_dev_action(
-                                        expected_key,
-                                        p_uid,
-                                        DevAction::SelectRole(row_role_id.clone()),
-                                        cx,
-                                    );
-                                    this.dispatch_live_dev_action(
-                                        expected_key,
-                                        p_uid,
-                                        DevAction::SelectDuty(row_duty.clone()),
-                                        cx,
-                                    );
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(52.))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().primary)
-                                        .child(item.position),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_sm()
-                                        .font_weight(if is_selected {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .child(format!("{} ({})", item.role_title, item.duty)),
-                                )
-                                .child(score_badge(item.fit_score))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(62.))
-                                        .text_right()
-                                        .text_sm()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!("{:.0}%", item.coverage * 100.0)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .w(px(68.))
-                                        .text_right()
-                                        .text_sm()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(fam_str),
-                                ),
-                        );
+                                    if selected {
+                                        return;
+                                    }
+                                    this.dispatch_live_dev_action(expected_key, p_uid,
+                                        DevAction::SelectPosition(pos.to_owned()), cx);
+                                    this.dispatch_live_dev_action(expected_key, p_uid,
+                                        DevAction::SelectRole(role.to_owned()), cx);
+                                    this.dispatch_live_dev_action(expected_key, p_uid,
+                                        DevAction::SelectDuty(duty.clone()), cx);
+                                }));
+                            choices = choices.child(if selected { btn.primary() } else { btn.outline() });
+                        }
+                        if selected {
+                            let duty = item.duty.clone();
+                            let btn = Button::new(("role-duty", idx))
+                                .small()
+                                .label(guide::duty(&duty, self.vi()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.dispatch_live_dev_action(expected_key, p_uid,
+                                        DevAction::SelectDuty(duty.clone()), cx);
+                                }));
+                            duties = duties.child(if idx == sel_idx { btn.primary() } else { btn.ghost() })
+                                .child(score_badge(item.fit_score));
+                        }
                     }
-                    panel = panel.child(table);
+                    panel = panel.child(choices)
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                            "Each role shows its best duty score. Select a duty to inspect the differences.",
+                            "Điểm bên cạnh vai trò là điểm nhiệm vụ cao nhất. Chọn nhiệm vụ để xem khác biệt."
+                        )))
+                        .child(duties)
+                        .child(role_spotlight);
                 }
             }
-            let mut base_table = div()
-                .flex()
-                .flex_col()
-                .rounded(cx.theme().radius)
-                .border_1()
-                .border_color(cx.theme().border)
-                .bg(cx.theme().sidebar)
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_2()
-                        .bg(cx.theme().muted)
-                        .border_b_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Role", "Vai trò")),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(64.))
-                                .text_right()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Fit", "Điểm")),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(62.))
-                                .text_right()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Cov", "Độ phủ")),
-                        ),
-                );
-            for (idx, role) in ranked.into_iter().take(10).enumerate() {
-                let row_bg = if idx % 2 == 1 {
-                    cx.theme().muted.opacity(0.45)
-                } else {
-                    Hsla::transparent_black()
-                };
-                base_table = base_table.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .bg(row_bg)
-                        .border_b_1()
-                        .border_color(cx.theme().border.opacity(0.55))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .child(role.title),
-                        )
-                        .child(score_badge(role.score))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(62.))
-                                .text_right()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!("{:.0}%", role.coverage * 100.0)),
-                        ),
-                );
-            }
-            panel = panel
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                    "Baseline FM2013 Roles (Attribute Fit)",
-                    "Vai trò FM2013 cơ sở (Theo thuộc tính)",
-                )))
-                .child(base_table);
         } else {
             panel = panel.child(self.t(
                 "Role analysis requires exact attributes (withheld in public Realism mode).",
@@ -1486,8 +1269,8 @@ impl AppView {
         panel = panel
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Read-only hypothetical simulator using canonical FM2013 development engine. Retraining hypotheses allowed independently of current familiarity. Auto Match CA & native writes disabled.",
-                    "Mô phỏng phát triển chỉ đọc bằng engine FM2013 chuẩn. Hỗ trợ giả lập tập vị trí mới độc lập độ quen hiện tại. Khóa Auto Match CA và ghi trực tiếp.",
+                    "Switch roles to compare a new training plan. The three-season forecast limits growth by age, workload and potential.",
+                    "Đổi vai trò để thử lộ trình mới. Dự phóng ba mùa có giới hạn theo tuổi, tải tập và tiềm năng.",
                 ),
             ))
             // Position selector (supports positional retraining)
@@ -1537,7 +1320,7 @@ impl AppView {
                         let active = cur_role == role_id;
                         let btn = Button::new(("live-dev-role", i))
                             .xsmall()
-                            .label(choice.title)
+                            .label(self.t(choice.title, guide::role(choice.id).0))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dispatch_live_dev_action(
                                     expected_key,
@@ -1567,7 +1350,7 @@ impl AppView {
                         let active = cur_duty == *duty;
                         let btn = Button::new(("live-dev-duty", i))
                             .xsmall()
-                            .label(duty.clone())
+                            .label(guide::duty(duty, self.vi()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dispatch_live_dev_action(
                                     expected_key,
@@ -1664,6 +1447,65 @@ impl AppView {
                     ),
             );
 
+        let pathway = player.editor_values().and_then(|values| {
+            let context = development::pathway::Context {
+                age: values.calendar_age(observation.candidate_game_date())?,
+                size: values.vitals()
+                    .filter(|v| v.height_cm > 0 && v.weight_kg > 0)
+                    .map(|v| (v.height_cm, v.weight_kg)),
+                susceptibility: values.hidden().map(|v| v.injury_proneness)
+                    .filter(|v| (1..=20).contains(v)),
+                budget: cur_budget,
+            };
+            development::pathway::project(&input, &dev_view.scenario()?, context, observation.build())
+        });
+        panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+            "Three-season outlook · simulated CA", "Lộ trình ba mùa · CA giả lập",
+        )));
+        if let Some(seasons) = pathway {
+            if let (Some(ca), Some(pa)) = (input.actual_ca, input.potential_ability) {
+                panel = panel.child(div().text_sm().child(format!(
+                    "{} · CA {ca:.0} / PA {pa:.0}",
+                    self.t("Current profile", "Hồ sơ hiện tại")
+                )));
+            }
+            for (index, season) in seasons.iter().enumerate() {
+                let changes = season.changes.iter().map(|&(key, from, to)| {
+                    format!("{} {from} → {to}", self.live_attribute_label(key, key))
+                }).collect::<Vec<_>>().join(" · ");
+                let changes = if changes.is_empty() {
+                    self.t("Maintain current level", "Duy trì mức hiện tại").to_owned()
+                } else {
+                    changes
+                };
+                let ca = season.virtual_ca;
+                let fit = season.fit.map_or_else(|| "—".to_owned(), |n| format!("{n}/100"));
+                panel = panel.child(property(
+                    format!("{} {} · {} {}", self.t("Season", "Mùa"), index + 1,
+                        self.t("Age", "Tuổi"), season.age),
+                    format!("CA {ca} · {} {fit} · {changes}", self.t("Fit", "Phù hợp")), cx,
+                ));
+            }
+            for (condition, en, vi) in [
+                (seasons.iter().any(|s| s.maintenance), "Physical maintenance takes priority at older ages.", "Ở tuổi cao hơn, ưu tiên duy trì thể lực."),
+                (seasons.iter().any(|s| s.demanding_build), "High power profile. Avoid stacking strength and speed gains.", "Thể chất mạnh. Hạn chế tăng đồng thời sức mạnh và tốc độ."),
+                (seasons.iter().any(|s| s.cautious), "Conservative load due to missing data or higher injury susceptibility.", "Giảm tải vì thiếu dữ liệu hoặc cầu thủ có chỉ số dễ chấn thương cao."),
+                (true, "Illustrative estimates from advisory RCA changes, capped by PA. No game changes.", "Ước tính theo thay đổi RCA tham khảo, tối đa bằng PA. Không ghi vào game."),
+            ] {
+                if condition {
+                    panel = panel.child(div().text_xs().child(self.t(en, vi)));
+                }
+            }
+        } else {
+            panel = panel.child(self.t(
+                "Insufficient age, CA, PA or reliable role data for a projection.",
+                "Chưa đủ tuổi, CA, PA hoặc dữ liệu vai trò đáng tin cậy để dự phóng.",
+            ));
+        }
+        panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+            "Manual targets · separate from the seasonal estimate",
+            "Mục tiêu tự đặt · tách riêng với dự phóng theo mùa",
+        )));
         let ability_snap = inspect_live_ability(roster, player, observation.build());
         if let Some((res, warnings)) = dev_view.evaluate(&input, observation.build()) {
             panel = panel
@@ -2351,6 +2193,9 @@ mod tests {
         assert!(!input.attributes.contains_key("leftFoot"));
         assert!(!input.attributes.contains_key("rightFoot"));
         assert_eq!(input.attributes.get("passing"), Some(&14.0));
+        for key in ["vision", "workRate", "leadership", "jumpingReach"] {
+            assert_eq!(input.attributes.get(key), Some(&14.0));
+        }
         assert_eq!(input.positions.get("MC"), Some(&20.0));
         assert_eq!(input.positions.get("AMC"), Some(&15.0));
         assert_eq!(input.actual_ca, Some(140.0));
