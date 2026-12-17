@@ -1,5 +1,7 @@
 # S05 — CA/PA and advanced player editor (future gated)
 
+> **2026-12-08:** primary editing now targets the running FM2013 session under [ADR 43](../implementation/43-live-editor-architecture-adr.md) and [L0–L7](../implementation/44-live-editor-acceptance.md). CA/PA, RCA and ordinary/hidden display remain distinct, explicit live operations are gated independently of offline writer D5, and public season statistics plus contracts are mandatory separate object detail UX in [P05](../product/05-live-object-profiles-ux.md). No write capability is promoted.
+
 **Status:** reversible draft editing is implemented, experimental copy writer is not production-certified (see [ledger](../implementation/05-feature-acceptance-ledger.md)). The [Rust desktop ADR](../implementation/25-rust-desktop-architecture-adr.md) supersedes older copy-only target wording. The save contains proprietary binary structures; read-only decoder support does not automatically confer edit/write support. FMRTE live-game memory editing is a distinct pathway from static .fm file rewriting.
 
 Display Actual CA/PA only when verified and authorized by edition/build adapter. Estimated CA and Role Fit are ManagerHub's calculations and not editable FM fields. `Role editing` may mean tactical selection, position familiarity, role-weight settings or hidden native data; model these separately.
