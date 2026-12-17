@@ -31,14 +31,45 @@ pub struct SessionSquad {
     comparison: Comparison,
 }
 
+impl SessionSquad {
+    /// Bounded native presentation access; does not expose the underlying repository.
+    pub fn solutions(&self) -> &[Solution; 2] {
+        &self.solutions
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn comparison(&self) -> &Comparison {
+        &self.comparison
+    }
+    pub fn roster_counts(&self) -> (usize, usize) {
+        (self.total, self.unknown_positions)
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RosterChoice {
-    player_id: String,
-    name: String,
-    position: String,
-    score: Option<u8>,
-    coverage: Option<f64>,
+    pub player_id: String,
+    pub name: String,
+    pub position: String,
+    pub score: Option<u8>,
+    pub coverage: Option<f64>,
+}
+
+/// Keep only the first 60 ordered candidates, without materializing the roster.
+pub(super) fn retain_top_candidate<T>(
+    records: &mut Vec<T>,
+    choice: T,
+    precedes: impl Fn(&T, &T) -> bool,
+) {
+    let at = records.partition_point(|r| precedes(r, &choice));
+    if at < 60 {
+        records.insert(at, choice);
+        if records.len() > 60 {
+            records.pop();
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +83,27 @@ pub struct SessionSquadCandidates {
     search: String,
     records: Vec<RosterChoice>,
     total: usize,
+}
+
+impl SessionSquadCandidates {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn formation(&self) -> Formation {
+        self.formation
+    }
+    pub fn slot_id(&self) -> Option<&str> {
+        self.slot_id.as_deref()
+    }
+    pub fn search(&self) -> &str {
+        &self.search
+    }
+    pub fn records(&self) -> &[RosterChoice] {
+        &self.records
+    }
+    pub fn total(&self) -> usize {
+        self.total
+    }
 }
 
 type LineupPlayer<'a> = (
@@ -155,6 +207,28 @@ impl ActiveSelection {
         plans: &[Plan],
         additions: &[Option<i32>],
         source_only: bool,
+        observe: impl FnMut(
+            i32,
+            &WorkingFootball<'_>,
+            &BTreeSet<&'static str>,
+        ) -> Result<(), SessionError>,
+    ) -> Result<(usize, usize, Vec<Solution>), SessionError> {
+        self.evaluate_optimizers(
+            club_uid,
+            plans.iter().map(Optimizer::new).collect(),
+            additions,
+            source_only,
+            observe,
+        )
+    }
+
+    /// All solver variants consume the same indexed football projection.
+    pub(super) fn evaluate_optimizers(
+        &self,
+        club_uid: Option<i32>,
+        mut solvers: Vec<Optimizer<'_>>,
+        additions: &[Option<i32>],
+        source_only: bool,
         mut observe: impl FnMut(
             i32,
             &WorkingFootball<'_>,
@@ -173,7 +247,6 @@ impl ActiveSelection {
                 self.football(uid)
             }
         };
-        let mut solvers: Vec<_> = plans.iter().map(Optimizer::new).collect();
         for uid in self
             .index
             .edit_candidates(EntityKind::Player, String::new(), club_uid, None)
@@ -448,18 +521,12 @@ impl SelectionSession {
                 coverage: scored.map(|r| r.coverage),
             };
             // Stable bounded sorted list. Never retain the full search result.
-            let at = records.partition_point(|r| {
+            retain_top_candidate(&mut records, choice, |r, choice| {
                 r.score > choice.score
                     || (r.score == choice.score
                         && (r.name.as_str(), r.player_id.as_str())
                             <= (choice.name.as_str(), choice.player_id.as_str()))
             });
-            if at < 60 {
-                records.insert(at, choice);
-                if records.len() > 60 {
-                    records.pop();
-                }
-            }
         }
         Ok(SessionSquadCandidates {
             id: id.to_owned(),
@@ -483,6 +550,14 @@ pub struct SessionTactical {
     report: managerhub_domain::tactical::Report,
 }
 
+impl SessionTactical {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn report(&self) -> &managerhub_domain::tactical::Report {
+        &self.report
+    }
+}
 impl SelectionSession {
     /// Only source-bound, unique, eligible player IDs for the selected revision can
     /// enable collective diagnostics. Empty lineup represents an infeasible XI.
@@ -520,6 +595,23 @@ pub struct SessionSetPiece {
     plan: Option<managerhub_domain::set_piece::Report>,
 }
 
+impl SessionSetPiece {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn formation(&self) -> Formation {
+        self.formation
+    }
+    pub fn routine(&self) -> &str {
+        &self.routine
+    }
+    pub fn preferences(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.preferences
+    }
+    pub fn report(&self) -> Option<&managerhub_domain::set_piece::Report> {
+        self.plan.as_ref()
+    }
+}
 impl SelectionSession {
     pub fn set_piece(
         &self,

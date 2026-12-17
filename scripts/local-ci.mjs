@@ -36,7 +36,8 @@ try { startingGit = gitState(); } catch {
   console.error('Unable to resolve Git source identity. Run Local CI inside a committed repository.');
   process.exit(2);
 }
-if (profile === 'release' && !startingGit.clean) {
+const releaseProfile = ['release', 'release-native', 'release-legacy'].includes(profile);
+if (releaseProfile && !startingGit.clean) {
   console.error('Refusing Release on a dirty worktree. Commit or restore changes before acceptance.');
   process.exit(2);
 }
@@ -55,7 +56,7 @@ const runDir = join(directory, 'runs', stamp + '-' + profile);
 mkdirSync(runDir, { recursive: true });
 const report = {
   repository: config.repository, profile, startedAt: new Date().toISOString(),
-  finishedAt: null, success: false, acceptanceEligible: false, node: process.version, platform: process.platform,
+  finishedAt: null, success: false, acceptanceEligible: false, productionAccepted: false, node: process.version, platform: process.platform,
   source: { gitHead: startingGit.head, branch: startingGit.branch, cleanAtStart: startingGit.clean,
     cleanAtEnd: null, sameGitHeadAtEnd: null, sameBranchAtEnd: null,
     ciConfigSha256: initialConfigSha256, packageLockSha256: initialLockSha256, nativeInputSha256: initialNativeInputs,
@@ -69,7 +70,7 @@ function runStage(stage, number) {
     const file = createWriteStream(join(runDir, logfile));
     const logHash = createHash('sha256');
     const write = (data) => { logHash.update(data); file.write(data); };
-    const env = { ...process.env, CI: '1', ...config.env, ...stage.env };
+    const env = { ...process.env, CI: 'true', ...config.env, ...stage.env };
     if (stage.id === 'desktop-mobile-e2e') delete env.NO_COLOR;
     console.log('\n>>> ' + stage.id + ': ' + stage.command);
     const child = spawn(stage.command, {
@@ -127,7 +128,7 @@ async function main() {
       failed = true;
     }
     if (report.source.sameGitHeadAtEnd === false || report.source.sameBranchAtEnd === false ||
-        report.source.sameInputsAtEnd === false) failed = true;
+        report.source.sameInputsAtEnd === false || (releaseProfile && report.source.cleanAtEnd !== true)) failed = true;
     report.finishedAt = new Date().toISOString();
     report.success = !failed && report.stages.every((stage) => stage.status === 'passed');
     report.acceptanceEligible = report.success && report.source.cleanAtStart && report.source.cleanAtEnd &&

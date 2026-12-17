@@ -29,5 +29,7 @@ if(action==='generate'){
   const roundtrip=await readInspectionArchive(await createInspectionArchive(result.records));
   assert.deepEqual(roundtrip.records,source.records);
   assert.equal(roundtrip.archive.sha256,source.archive.sha256);
+  const nativeArchive=await readInspectionArchive(await readFile(join(root,'native-archive.json'),'utf8'));
+  assert.deepEqual(nativeArchive.records,source.records);
   console.log('Browser archive accepted by actual Rust store; Rust readback matches TypeScript archive records and SHA-256.');
 }else throw new Error('Unknown archive oracle action');

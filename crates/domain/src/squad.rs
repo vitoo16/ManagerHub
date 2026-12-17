@@ -1,5 +1,10 @@
 //! Whole-XI constrained assignment using the same edition-specific role catalogue.
-use crate::roles::{RoleFit, baseline_role_fit};
+use crate::{
+    opposition::{PRIORITY_BONUS_MAX, Priority, ValidatedPriority, validate_priority},
+    roles::{RoleFit, baseline_role_fit},
+};
+mod depth;
+pub use depth::{ReserveDepth, ReserveDepthBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -71,6 +76,12 @@ pub struct Coverage {
 }
 
 impl Coverage {
+    pub fn slot(&self) -> &Slot {
+        self.slot
+    }
+    pub fn eligible_candidates(&self) -> usize {
+        self.eligible_candidates
+    }
     pub fn scored_candidates(&self) -> usize {
         self.scored_candidates
     }
@@ -86,6 +97,121 @@ pub struct Solution {
     pub average_role_score: Option<f64>,
     pub reason: Option<String>,
     model: &'static str,
+}
+
+/// Complete XI from the canonical formation, with no duplicate identity or slot.
+pub(crate) fn complete_unique_xi(solution: &Solution) -> bool {
+    solution.complete
+        && solution.lineup.len() == XI
+        && solution
+            .lineup
+            .iter()
+            .map(|a| &a.player_id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            == XI
+        && solution.lineup.iter().all(|a| !a.player_id.is_empty())
+        && slots(solution.formation).iter().all(|slot| {
+            solution
+                .lineup
+                .iter()
+                .any(|row| std::ptr::eq(row.slot, slot))
+        })
+}
+
+/// Validated explicit rest scenario. Existing target pins are never removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RotationBlocked {
+    IncompleteSource,
+    InvalidSelection,
+    ConflictingPins,
+    ExclusionLimit,
+}
+
+/// Only the newly selected exclusions; target formation and constraints stay
+/// unchanged. A rest choice is an instruction, not measured player readiness.
+pub fn rotation_selected_exclusions<'a>(
+    source: &'a Solution,
+    target: &Plan,
+    selected_ids: &[String],
+) -> Result<Vec<&'a Assignment>, RotationBlocked> {
+    if !complete_unique_xi(source) {
+        return Err(RotationBlocked::IncompleteSource);
+    }
+    if selected_ids.is_empty() || selected_ids.len() > XI {
+        return Err(RotationBlocked::InvalidSelection);
+    }
+    let selected: BTreeSet<_> = selected_ids.iter().map(String::as_str).collect();
+    if selected.len() != selected_ids.len()
+        || selected
+            .iter()
+            .any(|id| !source.lineup.iter().any(|row| row.player_id == *id))
+    {
+        return Err(RotationBlocked::InvalidSelection);
+    }
+    let mut added = Vec::with_capacity(selected.len());
+    for a in source
+        .lineup
+        .iter()
+        .filter(|a| selected.contains(a.player_id.as_str()))
+    {
+        if target.locked_slots.values().any(|id| id == &a.player_id) {
+            return Err(RotationBlocked::ConflictingPins);
+        }
+        if !target.excluded_player_ids.contains(&a.player_id) {
+            added.push(a);
+        }
+    }
+    if target.excluded_player_ids.len().saturating_add(added.len()) > MAX_EXCLUSIONS {
+        return Err(RotationBlocked::ExclusionLimit);
+    }
+    Ok(added)
+}
+
+/// Full-XI rest remains a convenience action using the same selected-rest rule.
+pub fn rotation_exclusions<'a>(
+    source: &'a Solution,
+    target: &Plan,
+) -> Result<Vec<&'a Assignment>, RotationBlocked> {
+    let ids: Vec<_> = source
+        .lineup
+        .iter()
+        .take(XI)
+        .map(|row| row.player_id.clone())
+        .collect();
+    rotation_selected_exclusions(source, target, &ids)
+}
+
+#[derive(Debug)]
+pub struct RotationUsage<'a> {
+    pub two_starts: Vec<&'a Assignment>,
+    pub only_a: usize,
+    pub only_b: usize,
+    pub distinct: usize,
+}
+
+/// Identity overlap of two hypothetical XIs, even with different formations.
+/// These are planned starts, not actual appearances, minutes or fitness.
+pub fn rotation_usage<'a>(a: &'a Solution, b: &Solution) -> Option<RotationUsage<'a>> {
+    if !complete_unique_xi(a) || !complete_unique_xi(b) {
+        return None;
+    }
+    let two_starts: Vec<_> = a
+        .lineup
+        .iter()
+        .filter(|row| {
+            b.lineup
+                .iter()
+                .any(|other| other.player_id == row.player_id)
+        })
+        .collect();
+    let only_a = XI - two_starts.len();
+    Some(RotationUsage {
+        two_starts,
+        only_a,
+        only_b: only_a,
+        distinct: XI + only_a,
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -167,6 +293,7 @@ struct Row {
     name: String,
     scores: [u8; XI],
     coverage: [f64; XI],
+    priority_value: Option<u8>,
 }
 
 const UNKNOWN: u8 = u8::MAX;
@@ -175,6 +302,7 @@ const UNKNOWN: u8 = u8::MAX;
 /// Retain all scored columns to preserve the existing rectangular Hungarian tie behavior.
 pub struct Optimizer<'a> {
     plan: &'a Plan,
+    priority: Option<ValidatedPriority>,
     excluded: BTreeSet<&'a str>,
     rows: Vec<Row>,
     pins_present: BTreeMap<String, String>,
@@ -187,6 +315,7 @@ impl<'a> Optimizer<'a> {
     pub fn new(plan: &'a Plan) -> Self {
         Self {
             plan,
+            priority: None,
             excluded: plan
                 .excluded_player_ids
                 .iter()
@@ -207,6 +336,16 @@ impl<'a> Optimizer<'a> {
         }
     }
 
+    /// Opt-in lane objective: sum ordinary role fit plus up to 20 bonus points
+    /// per targeted slot, proportional to the selected known 1–20 attribute.
+    /// The published role score remains unmodified. Missing priority evidence
+    /// makes that edge unavailable, not a zero bonus.
+    pub fn with_priority(plan: &'a Plan, priority: &Priority) -> Option<Self> {
+        let mut optimizer = Self::new(plan);
+        optimizer.priority = Some(validate_priority(plan.formation, priority)?);
+        Some(optimizer)
+    }
+
     /// The authoritative index supplies each unique source identity exactly once.
     pub fn add(
         &mut self,
@@ -224,12 +363,23 @@ impl<'a> Optimizer<'a> {
             self.pins_present.insert(id.clone(), name.to_owned());
         }
         let formation = slots(self.plan.formation);
+        let priority_value = self
+            .priority
+            .and_then(|p| value(p.key))
+            .filter(|v| (1..=20).contains(v));
         let mut fits: [Option<RoleFit>; XI] = [None; XI];
         for (i, slot) in formation.iter().enumerate() {
             if !positions.contains(slot.position.as_str()) {
                 continue;
             }
             self.diagnostics[i].eligible_candidates += 1;
+            if self
+                .priority
+                .is_some_and(|p| p.slots.contains(&slot.id.as_str()))
+                && priority_value.is_none()
+            {
+                continue;
+            }
             let prior = (0..i).find_map(|j| {
                 (formation[j].role_id == slot.role_id)
                     .then_some(fits[j])
@@ -248,6 +398,7 @@ impl<'a> Optimizer<'a> {
                 name: name.to_owned(),
                 scores: fits.map(|fit| fit.and_then(|f| f.score).unwrap_or(UNKNOWN)),
                 coverage: fits.map(|fit| fit.map_or(0.0, |f| f.coverage)),
+                priority_value,
             });
         }
     }
@@ -318,6 +469,17 @@ impl<'a> Optimizer<'a> {
                 .ok()
                 .is_none_or(|j| self.rows[j].scores[index] == UNKNOWN)
             {
+                if self
+                    .priority
+                    .is_some_and(|p| p.slots.contains(&slot.as_str()))
+                {
+                    return failed(
+                        base,
+                        format!(
+                            "Pinned player {name} lacks position, role or selected priority attribute evidence for {slot}."
+                        ),
+                    );
+                }
                 return failed(
                     base,
                     format!(
@@ -344,6 +506,19 @@ impl<'a> Optimizer<'a> {
             }
             if row.scores[i] == UNKNOWN {
                 BLOCKED
+            } else if let Some(priority) = self.priority {
+                // Exact integer scale (19) preserves the baseline role sum.
+                // Bonus max 20 on target slots only, never part of role_score.
+                let bonus_max = i32::from(PRIORITY_BONUS_MAX);
+                let bonus = if priority.slots.contains(&slot.id.as_str()) {
+                    let Some(value) = row.priority_value else {
+                        return BLOCKED;
+                    };
+                    bonus_max * (i32::from(value) - 1)
+                } else {
+                    0
+                };
+                (100 + bonus_max) * 19 - 19 * i32::from(row.scores[i]) - bonus
             } else {
                 100 - i32::from(row.scores[i])
             }
@@ -466,7 +641,7 @@ fn match_slots(m: usize, cost: impl Fn(usize, usize) -> i32) -> Option<[usize; X
 pub struct Comparison {
     comparable: bool,
     pub changed_slots: Option<usize>,
-    changed_players: Option<usize>,
+    pub changed_players: Option<usize>,
     pub role_fit_delta: Option<f64>,
     explanation: &'static str,
 }

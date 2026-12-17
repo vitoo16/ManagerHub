@@ -1,5 +1,7 @@
 > **2026-10-27 update:** Canonical visual and motion rules: [Apple-inspired Liquid Glass + GSAP](../implementation/03-liquid-glass-motion-spec.md). Taste v2 includes dashboard and analytics app-screen rules in `references/app-screens.md`; use them with Impeccable and Vercel. For application surfaces rely on Impeccable, Vercel guidelines and ManagerHub Motion/Data UX skills.
 
+> **2026-12-08:** [P05 live object profiles and customizable season statistics](05-live-object-profiles-ux.md) extends this design system. Persistent live career context replaces the file selection as primary workflow; object-specific dense views, actual public performance statistics in both modes, detailed contracts and custom per-type columns are mandatory. Preserve GPUI native, typography, tier colors and accessibility; no copied proprietary layout.
+
 > **Taste v2 (verified upstream):** supports dashboards and app screens with dedicated `references/app-screens.md` and `library/app.json`. For ManagerHub apply its **app-screen workflow**, not marketing landing layouts. See `.agents/SKILLS-SOURCES.md`.
 
 # P02 — ManagerHub Design System / UI-UX Product Brief
@@ -9,7 +11,9 @@
 ## Experience principle
 ManagerHub should feel like a well-run football analysis department, **not** a marketing landing page or gambling dashboard. Optimize for scanning, comparing and making defensible decisions. Four priorities: (1) accurate labeled data, (2) tactical spatial context, (3) explainable recommendations, (4) fluid but restrained interactions.
 
-Reference frameworks:
+For the owner-approved GPUI Kit native renderer (2026-12-04), these are semantic and UX requirements, not dependencies on CSS, DOM, React or GSAP. Use GPUI components, native focus, bounded virtual lists and the existing font/tier palette. Retain equivalent user journeys and validate Windows DPI/accessibility; the existing web design remains the reference until native parity.
+
+Reference frameworks (existing renderer):
 - Vercel Web Interface Guidelines for accessibility/interaction correctness.
 - Taste v2 app-screen workflow for dashboard and analytics, using its dedicated rules and app inspector; public-page recipes are not for dense operational UI.
 - Impeccable for deliberate shaping, critique, audit, hardening and final polish.

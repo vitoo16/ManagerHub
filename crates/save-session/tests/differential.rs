@@ -2401,6 +2401,96 @@ fn native_squads_match_decoded_browser_career_and_club_projections() {
 }
 
 #[test]
+fn native_selected_rotation_reuses_exact_club_plans_and_guards() {
+    use managerhub_domain::squad::{Formation, rotation_selected_exclusions, rotation_usage};
+    let fixtures = fixtures();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let initial = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .id
+        .clone();
+    let id = session
+        .set_context(&initial, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let mut plans = default_squad_plans();
+    plans[1] = plans[0].clone();
+    let baseline = session.squad(&id, plans.clone()).unwrap();
+    assert!(baseline.solutions()[0].complete && baseline.solutions()[1].complete);
+    assert_eq!(
+        rotation_usage(&baseline.solutions()[0], &baseline.solutions()[1])
+            .unwrap()
+            .two_starts
+            .len(),
+        11
+    );
+    let a = &baseline.solutions()[0];
+    let chosen: Vec<_> = a.lineup[..3]
+        .iter()
+        .map(|row| row.player_id.clone())
+        .collect();
+    let pin = &a.lineup[4];
+    plans[1]
+        .locked_slots
+        .insert(pin.slot.id.clone(), pin.player_id.clone());
+    plans[1].excluded_player_ids.push(chosen[0].clone());
+    let additional = rotation_selected_exclusions(a, &plans[1], &chosen).unwrap();
+    assert_eq!(additional.len(), 2);
+    plans[1]
+        .excluded_player_ids
+        .extend(additional.into_iter().map(|row| row.player_id.clone()));
+    let result = session.squad(&id, plans.clone()).unwrap();
+    let [after_a, after_b] = result.solutions();
+    assert_eq!(json!(after_a), json!(a));
+    assert!(
+        after_b.complete
+            && after_b
+                .lineup
+                .iter()
+                .all(|a| !chosen.contains(&a.player_id))
+    );
+    assert!(
+        after_b
+            .lineup
+            .iter()
+            .any(|a| a.player_id == pin.player_id && a.slot.id == pin.slot.id)
+    );
+    let usage = rotation_usage(after_a, after_b).unwrap();
+    assert!(usage.two_starts.len() <= 8);
+    assert_eq!(usage.only_a + usage.only_b + 2 * usage.two_starts.len(), 22);
+    plans[1].formation = Formation::FourTwoThreeOne;
+    let mixed = session.squad(&id, plans.clone()).unwrap();
+    let [a, b] = mixed.solutions();
+    assert!(a.complete && b.complete);
+    assert!(b.lineup.iter().all(|a| !chosen.contains(&a.player_id)));
+    assert!(rotation_usage(a, b).is_some());
+    assert!(mixed.comparison().role_fit_delta.is_none());
+    let foreign = session
+        .set_context(&id, ReadMode::Realism, Some(9029))
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.squad(&id, plans.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    // Saved/restore instructions reject foreign references; the existing raw
+    // optimizer API represents an impossible foreign pin as an incomplete XI.
+    assert!(matches!(
+        session.validate_squad_plans(&foreign, plans.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    let out_of_scope = session.squad(&foreign, plans).unwrap();
+    assert!(!out_of_scope.solutions()[1].complete && out_of_scope.solutions()[1].lineup.is_empty());
+    assert!(!session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
 fn native_squad_uses_revisioned_staged_positions_and_realism_source() {
     use managerhub_domain::drafts::DraftValue;
     use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, Formation};
@@ -3379,6 +3469,311 @@ fn native_matchday_matches_decoded_browser_oracle_and_bounds() {
 }
 
 #[test]
+fn native_opposition_matchups_match_browser_oracle_and_preserve_source_projections() {
+    use managerhub_domain::drafts::DraftValue;
+    use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, MatchdayRequest};
+    let fixtures = fixtures();
+    let fixture = fixtures.manifest["fixtures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["file"] == "matchday-boundaries.fm")
+        .unwrap();
+    let path = fixtures.path("matchday-boundaries.fm");
+    let original = hash(&fs::read(&path).unwrap());
+    let mut session = SelectionSession::default();
+    let mut selection = session
+        .select(open_selected_path(&path, &AtomicBool::new(false)).unwrap())
+        .unwrap()
+        .clone();
+    let mut wire = Vec::new();
+    let mut trials = Vec::new();
+    for case in fixture["opponentMatchupCases"].as_array().unwrap() {
+        let uid = case["clubUid"].as_i64().unwrap() as i32;
+        selection = session
+            .set_context(&selection.id, ReadMode::Realism, Some(uid))
+            .unwrap()
+            .clone();
+        let request = case["request"].clone();
+        let response = session
+            .matchday(
+                &selection.id,
+                serde_json::from_value(request.clone()).unwrap(),
+            )
+            .unwrap();
+        for (lane, attribute) in [
+            ("own-left-attack", "pace"),
+            ("own-right-attack", "dribbling"),
+            ("own-central-attack", "heading"),
+            ("midfield", "passing"),
+            ("opponent-left-attack", "tackling"),
+            ("opponent-right-attack", "acceleration"),
+            ("opponent-central-attack", "strength"),
+        ] {
+            let mut trial_request = request.clone();
+            trial_request["kind"] = json!("opponent_trial");
+            trial_request["priority"] = json!({"lane":lane, "attribute":attribute});
+            let trial = session
+                .matchday(
+                    &selection.id,
+                    serde_json::from_value(trial_request.clone()).unwrap(),
+                )
+                .unwrap();
+            trials.push(json!({"selection":selection,"request":trial_request,"response":trial,"expected":case["expected"]}));
+        }
+        wire.push(json!({"selection":selection,"request":request,"response":response,"expected":case["expected"]}));
+    }
+    let wire_path = fixtures
+        .directory
+        .path()
+        .join("opposition-matchups-wire.json");
+    fs::write(&wire_path, serde_json::to_vec(&wire).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-opposition-matchups.mjs")
+            .arg(wire_path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let trial_path = fixtures
+        .directory
+        .path()
+        .join("opposition-trials-wire.json");
+    fs::write(&trial_path, serde_json::to_vec(&trials).unwrap()).unwrap();
+    assert!(
+        Command::new("node")
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg("tests/native/validate-opposition-priority.mjs")
+            .arg(&trial_path)
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let realism = session
+        .set_context(&selection.id, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let id = |uid| format!("{}:{uid}", &original[..12]);
+    let plan = json!({"formation":"4-3-3","lockedSlots":{"lw":id(50008)},"excludedPlayerIds":[]});
+    let request: MatchdayRequest = serde_json::from_value(
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"B"}),
+    )
+    .unwrap();
+    let mut trial_json = json!(request);
+    trial_json["kind"] = json!("opponent_trial");
+    trial_json["priority"] = json!({"lane":"own-left-attack","attribute":"pace"});
+    let trial_request: MatchdayRequest = serde_json::from_value(trial_json.clone()).unwrap();
+    let trial_baseline =
+        json!(session.matchday(&realism, trial_request.clone()).unwrap())["data"].clone();
+    assert!(
+        trial_baseline["trial"]["alternative"]["complete"]
+            .as_bool()
+            .unwrap()
+    );
+    for key in ["currentAbility", "passing"] {
+        let mut invalid = trial_json.clone();
+        invalid["priority"]["attribute"] = json!(key);
+        assert!(matches!(
+            session.matchday(&realism, serde_json::from_value(invalid).unwrap()),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    let mut invalid = trial_json.clone();
+    invalid["priority"]["lane"] = json!("unknown");
+    assert!(serde_json::from_value::<MatchdayRequest>(invalid).is_err());
+    let baseline = json!(session.matchday(&realism, request.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline["active"], "B");
+    let lane = |result: &Value| {
+        result["lanes"][0]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == "pace")
+            .unwrap()
+            .clone()
+    };
+    let original_pace = lane(&baseline);
+    assert_eq!(baseline["lanes"][0]["ownSlots"], json!(["lw"]));
+    assert_eq!(baseline["lanes"][0]["opponentSlots"], json!(["rb"]));
+    assert_ne!(original_pace["own"][0], 1);
+    assert_ne!(original_pace["opponent"][0], 1);
+    let other_rb = baseline["opposition"]["solution"]["lineup"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["slot"]["id"] == "rb")
+        .unwrap()["playerId"]
+        .as_str()
+        .unwrap()
+        .split_once(':')
+        .unwrap()
+        .1
+        .parse::<i32>()
+        .unwrap();
+    assert!(other_rb == 50026 || other_rb == 50037);
+    for invalid in [
+        json!({"kind":"opponent_matchups","uid":9030,"formation":"4-3-3","plan":plan,"active":"A"}),
+        json!({"kind":"opponent_matchups","uid":i32::MAX,"formation":"4-3-3","plan":plan,"active":"A"}),
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":{"formation":"4-3-3","lockedSlots":{"rb":id(other_rb)},"excludedPlayerIds":[]},"active":"A"}),
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(other_rb)]},"active":"A"}),
+    ] {
+        assert!(matches!(
+            session.matchday(&realism, serde_json::from_value(invalid).unwrap()),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    for invalid in [
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"C"}),
+        json!({"kind":"opponent_matchups","uid":9029,"formation":"4-3-3","plan":plan,"active":"A","hidden":true}),
+    ] {
+        assert!(serde_json::from_value::<MatchdayRequest>(invalid).is_err());
+    }
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let preview = session
+        .preview_draft(
+            &editor,
+            vec![
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50008,
+                    field: "attributes.pace".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: other_rb,
+                    field: "attributes.pace".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: other_rb,
+                    field: "positions.DR".into(),
+                    value: DraftValue::Number(1),
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        json!(session.matchday(&editor, request.clone()).unwrap())["data"],
+        baseline
+    );
+    assert_eq!(
+        json!(session.matchday(&editor, trial_request.clone()).unwrap())["data"],
+        trial_baseline
+    );
+    let applied = session
+        .apply_draft(&editor, &preview.token)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.matchday(&editor, trial_request.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let trial_staged =
+        json!(session.matchday(&applied, trial_request.clone()).unwrap())["data"].clone();
+    assert_eq!(
+        trial_staged["baseline"]["opposition"],
+        trial_baseline["baseline"]["opposition"]
+    );
+    let selected = trial_staged["trial"]["lane"]["attributes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["key"] == "pace")
+        .unwrap();
+    assert_eq!(selected["own"], json!([1]));
+    assert_eq!(
+        selected["opponent"],
+        trial_baseline["trial"]["lane"]["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["key"] == "pace")
+            .unwrap()["opponent"]
+    );
+    let staged = json!(session.matchday(&applied, request.clone()).unwrap())["data"].clone();
+    assert_eq!(staged["opposition"], baseline["opposition"]);
+    let pace = lane(&staged);
+    assert_eq!(pace["own"], json!([1]));
+    assert_eq!(pace["opponent"], original_pace["opponent"]);
+    assert_eq!(
+        pace["difference"].as_f64().unwrap(),
+        1.0 - original_pace["opponentMean"].as_f64().unwrap()
+    );
+    assert!(matches!(
+        session.matchday(&editor, request.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    let realism = session
+        .set_context(&applied, ReadMode::Realism, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&realism, request.clone()).unwrap())["data"],
+        baseline
+    );
+    assert_eq!(
+        json!(session.matchday(&realism, trial_request.clone()).unwrap())["data"],
+        trial_baseline
+    );
+    let editor = session
+        .set_context(&realism, ReadMode::Editor, Some(9030))
+        .unwrap()
+        .id
+        .clone();
+    let undone = session
+        .draft_action(&editor, DraftAction::Undo)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&undone, request.clone()).unwrap())["data"],
+        baseline
+    );
+    // Undo deliberately retains redo history; only explicit discard clears it.
+    assert!(session.has_pending_drafts());
+    let cleared = session
+        .draft_action(&undone, DraftAction::Discard)
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        json!(session.matchday(&cleared, request.clone()).unwrap())["data"],
+        baseline
+    );
+    assert_eq!(
+        json!(session.matchday(&cleared, trial_request.clone()).unwrap())["data"],
+        trial_baseline
+    );
+    let all = session
+        .set_context(&cleared, ReadMode::Realism, None)
+        .unwrap()
+        .id
+        .clone();
+    assert!(matches!(
+        session.matchday(&all, request),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.matchday(&all, trial_request),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(!session.has_pending_drafts());
+    assert_eq!(hash(&fs::read(&path).unwrap()), original);
+}
+
+#[test]
 fn native_matchday_hypotheses_and_editor_source_isolation() {
     use managerhub_domain::drafts::DraftValue;
     use managerhub_save_session::{DraftAction, DraftEntity, DraftInput, MatchdayRequest};
@@ -3407,6 +3802,35 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         serde_json::from_value(json!({"kind":"training","plan":plan,"benchmark":20})).unwrap();
     let review: MatchdayRequest =
         serde_json::from_value(json!({"kind":"review","plan":plan,"active":"B"})).unwrap();
+    let reserves: MatchdayRequest =
+        serde_json::from_value(json!({"kind":"reserves","plan":plan})).unwrap();
+    let baseline_reserves =
+        json!(session.matchday(&realism, reserves.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline_reserves["rows"].as_array().unwrap().len(), 11);
+    assert!(
+        baseline_reserves["rows"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["playerId"] == id(50011))
+    );
+    let trial: MatchdayRequest = serde_json::from_value(
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":id(50011)}),
+    )
+    .unwrap();
+    let baseline_trial = json!(session.matchday(&realism, trial.clone()).unwrap())["data"].clone();
+    assert_eq!(baseline_trial["solution"]["complete"], true);
+    assert_eq!(baseline_trial["comparison"]["changedSlots"], 1);
+    assert_eq!(baseline_trial["incoming"][0]["playerId"], id(50011));
+    assert_eq!(baseline_trial["absent"][0]["playerId"], id(50000));
+    assert_eq!(baseline_trial["releasedPins"], json!(["gk"]));
+    assert_eq!(
+        baseline_trial["solution"]["lineup"]
+            .as_array()
+            .unwrap()
+            .len(),
+        11
+    );
     let baseline_training =
         json!(session.matchday(&realism, training.clone()).unwrap())["data"].clone();
     let baseline_review =
@@ -3446,6 +3870,11 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!({"kind":"opponent","uid":i32::MAX,"formation":"4-3-3"}),
         json!({"kind":"leadership","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(50022)]}}),
         json!({"kind":"leadership","plan":{"formation":"4-3-3","lockedSlots":{"forged":id(50000)},"excludedPlayerIds":[]}}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":id(50000)}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":id(50022)}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"gk","reserveId":"forged"}),
+        json!({"kind":"reserve_trial","plan":plan,"slotId":"forged","reserveId":id(50011)}),
+        json!({"kind":"reserve_trial","plan":{"formation":"4-3-3","lockedSlots":{"gk":id(50000)},"excludedPlayerIds":[id(50011)]},"slotId":"gk","reserveId":id(50011)}),
         json!({"kind":"contingency","plan":plan,"absentIds":[],"strategy":"preserve-slots"}),
         json!({"kind":"contingency","plan":plan,"absentIds":[id(50000),id(50000)],"strategy":"reorganize"}),
         json!({"kind":"contingency","plan":plan,"absentIds":[id(50011)],"strategy":"reorganize"}),
@@ -3457,6 +3886,7 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
             Err(SessionError::InvalidQuery)
         ));
     }
+    assert!(matches!(session.matchday(&realism, serde_json::from_value(json!({"kind":"reserves","plan":{"formation":"4-3-3","lockedSlots":{},"excludedPlayerIds":[id(50022)]}})).unwrap()), Err(SessionError::InvalidQuery)));
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9030))
         .unwrap()
@@ -3476,6 +3906,18 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
                     kind: DraftEntity::Player,
                     uid: 50000,
                     field: "attributes.leadership".into(),
+                    value: DraftValue::Number(20),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50011,
+                    field: "positions.GK".into(),
+                    value: DraftValue::Number(1),
+                },
+                DraftInput {
+                    kind: DraftEntity::Player,
+                    uid: 50011,
+                    field: "positions.DL".into(),
                     value: DraftValue::Number(20),
                 },
                 DraftInput {
@@ -3501,11 +3943,41 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!(session.matchday(&editor, training.clone()).unwrap())["data"],
         baseline_training
     );
+    assert_eq!(
+        json!(session.matchday(&editor, reserves.clone()).unwrap())["data"],
+        baseline_reserves
+    );
+    assert_eq!(
+        json!(session.matchday(&editor, trial.clone()).unwrap())["data"],
+        baseline_trial
+    );
     let applied = session
         .apply_draft(&editor, &preview.token)
         .unwrap()
         .id
         .clone();
+    let staged_reserves =
+        json!(session.matchday(&applied, reserves.clone()).unwrap())["data"].clone();
+    assert_ne!(staged_reserves, baseline_reserves);
+    assert!(
+        !staged_reserves["rows"][0]["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["playerId"] == id(50011))
+    );
+    assert!(matches!(
+        session.matchday(&editor, reserves.clone()),
+        Err(SessionError::StaleSelection)
+    ));
+    assert!(matches!(
+        session.matchday(&applied, trial.clone()),
+        Err(SessionError::InvalidQuery)
+    ));
+    assert!(matches!(
+        session.matchday(&editor, trial.clone()),
+        Err(SessionError::StaleSelection)
+    ));
     let staged_training =
         json!(session.matchday(&applied, training.clone()).unwrap())["data"].clone();
     assert_ne!(staged_training, baseline_training);
@@ -3552,6 +4024,14 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
         json!(session.matchday(&realism, training.clone()).unwrap())["data"],
         baseline_training
     );
+    assert_eq!(
+        json!(session.matchday(&realism, reserves.clone()).unwrap())["data"],
+        baseline_reserves
+    );
+    assert_eq!(
+        json!(session.matchday(&realism, trial.clone()).unwrap())["data"],
+        baseline_trial
+    );
     let editor = session
         .set_context(&realism, ReadMode::Editor, Some(9030))
         .unwrap()
@@ -3573,6 +4053,14 @@ fn native_matchday_hypotheses_and_editor_source_isolation() {
     assert_eq!(
         json!(session.matchday(&undone, review).unwrap())["data"],
         baseline_review
+    );
+    assert_eq!(
+        json!(session.matchday(&undone, reserves).unwrap())["data"],
+        baseline_reserves
+    );
+    assert_eq!(
+        json!(session.matchday(&undone, trial).unwrap())["data"],
+        baseline_trial
     );
     assert_eq!(hash(&fs::read(&path).unwrap()), original);
 }
@@ -4333,6 +4821,43 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
         ),
         Err(SessionError::StaleSelection)
     ));
+    let record_id = renamed["id"].as_str().unwrap();
+    let review = session
+        .preview_development_rebase(
+            &staged,
+            uid,
+            &root,
+            &changed.revision,
+            changed.token.as_deref(),
+            record_id,
+        )
+        .unwrap();
+    assert!(review.scenario.is_some());
+    assert_eq!(review.rows.len(), 1);
+    assert_eq!(review.rows[0].key, "passing");
+    assert_eq!(review.rows[0].current, Some(next as u8));
+    assert_eq!(review.rows[0].previous_target, Some(target));
+    assert_eq!(review.rows[0].proposed, Some(target.max(next as u8)));
+    assert_eq!(
+        review.rows[0].status,
+        if i32::from(target) <= next {
+            managerhub_save_session::DevelopmentRebaseStatus::Satisfied
+        } else {
+            managerhub_save_session::DevelopmentRebaseStatus::Retained
+        }
+    );
+    assert_eq!(
+        json!(
+            session
+                .read_development_library(&staged, uid, &root)
+                .unwrap()
+        ),
+        json!(changed)
+    );
+    assert!(matches!(
+        session.preview_development_rebase(&staged, uid, &root, &changed.revision, None, record_id),
+        Err(SessionError::StorageConflict)
+    ));
     let mut rebased = renamed.clone();
     rebased["id"] = json!("plan-rebased");
     rebased["revision"] = json!(changed.revision);
@@ -4341,6 +4866,7 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
     } else {
         json!({"passing":target})
     };
+    assert_eq!(json!(review.scenario.unwrap()), rebased["scenario"]);
     let both = session
         .write_development_library(
             &staged,
@@ -4351,7 +4877,18 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
             &library(vec![rebased, renamed]).to_string(),
         )
         .unwrap();
-    let wire = json!({"uid":uid,"age":age,"source":source,"current":current,"changedSource":changed_source,"changed":changed,"both":both});
+    let (archive, exported) = session
+        .export_development_archive(
+            &staged,
+            uid,
+            &root,
+            &both.revision,
+            both.token.as_deref().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(json!(exported), json!(both));
+    let wire = json!({"uid":uid,"age":age,"source":source,"current":current,"changedSource":changed_source,"changed":changed,"both":both,"archive":archive});
+    let browser_path = temp.path().join("browser-backup.json");
     let wire_path = temp.path().join("development-library-wire.json");
     fs::write(&wire_path, wire.to_string()).unwrap();
     assert!(
@@ -4359,16 +4896,249 @@ fn native_development_library_matches_v1_binding_and_preserves_explicit_revision
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .arg("tests/native/validate-development-library-ipc.mjs")
             .arg(&wire_path)
+            .arg(&browser_path)
             .status()
             .unwrap()
             .success()
     );
 
+    // Real TS output, not a hand-authored copy of the Browser envelope.
+    let browser_backup = fs::read_to_string(&browser_path).unwrap();
+    let destination = temp.path().join("migration");
+    let (reviewed, prior) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &destination,
+            &both.revision,
+            None,
+            &browser_path,
+        )
+        .unwrap();
+    assert_eq!(reviewed.incoming(), both.records().unwrap());
+    assert!(prior.raw.is_none());
+    assert!(!destination.exists());
+    assert_ne!(reviewed.incoming()[1].revision, both.revision);
+    // Input changes after review cannot change the frozen import.
+    fs::write(&browser_path, "not the reviewed file").unwrap();
+    let migrated = session
+        .confirm_development_archive(&staged, uid, &destination, reviewed)
+        .unwrap();
+    assert_eq!(json!(migrated), json!(both));
+    fs::write(&browser_path, &browser_backup).unwrap();
+    assert!(matches!(
+        session.review_development_archive(
+            &staged,
+            uid,
+            &destination,
+            &both.revision,
+            migrated.token.as_deref(),
+            &browser_path
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+
+    let candidate_root = temp.path().join("candidate");
+    let bad_path = temp.path().join("invalid.json");
+    let mut bad_envelope: Value = serde_json::from_str(&browser_backup).unwrap();
+    bad_envelope["sha256"] = json!("0".repeat(64));
+    let mut wrong_kind: Value = serde_json::from_str(&browser_backup).unwrap();
+    wrong_kind["kind"] = json!("squad_plans");
+    let mut wrong_scope: Value = serde_json::from_str(both.raw.as_ref().unwrap()).unwrap();
+    wrong_scope["scope"] = json!("0".repeat(64));
+    let duplicate_nested = both
+        .raw
+        .as_ref()
+        .unwrap()
+        .replace("\"passing\":", "\"passing\":0,\"passing\":");
+    assert_ne!(duplicate_nested, *both.raw.as_ref().unwrap());
+    for bad in [
+        bad_envelope.to_string(),
+        wrong_kind.to_string(),
+        wrong_scope.to_string(),
+        duplicate_nested,
+        " ".repeat(384_513),
+        archive.replacen("\"kind\":", "\"kind\":\"development_library\",\"kind\":", 1),
+        library(vec![]).to_string(),
+    ] {
+        fs::write(&bad_path, bad).unwrap();
+        assert!(
+            session
+                .review_development_archive(
+                    &staged,
+                    uid,
+                    &candidate_root,
+                    &both.revision,
+                    None,
+                    &bad_path
+                )
+                .is_err()
+        );
+        assert!(!candidate_root.exists());
+    }
+    let other_snapshot = session
+        .read_development_library(&staged, other, &candidate_root)
+        .unwrap();
+    assert!(matches!(
+        session.review_development_archive(
+            &staged,
+            other,
+            &candidate_root,
+            &other_snapshot.revision,
+            None,
+            &browser_path
+        ),
+        Err(SessionError::InvalidQuery)
+    ));
+
+    // Legacy raw JSON remains importable; the review cannot be moved to another root.
+    fs::write(&bad_path, both.raw.as_ref().unwrap()).unwrap();
+    let (raw_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            None,
+            &bad_path,
+        )
+        .unwrap();
+    assert!(matches!(
+        session.confirm_development_archive(&staged, uid, &destination, raw_review),
+        Err(SessionError::StaleSelection)
+    ));
+    let (race_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            None,
+            &bad_path,
+        )
+        .unwrap();
+    let existing = session
+        .write_development_library(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            None,
+            both.raw.as_ref().unwrap(),
+        )
+        .unwrap();
+    assert!(matches!(
+        session.confirm_development_archive(&staged, uid, &candidate_root, race_review),
+        Err(SessionError::StorageConflict)
+    ));
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(candidate_root.join("development.lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    assert!(matches!(
+        session.write_development_library(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            existing.token.as_deref(),
+            both.raw.as_ref().unwrap()
+        ),
+        Err(SessionError::StorageConflict)
+    ));
+    lock.unlock().unwrap();
+
+    // The merge is bounded as a whole and preserves the previous bytes on failure.
+    let full = library(
+        (0..19)
+            .map(|i| {
+                let mut record = serde_json::to_value(&both.records().unwrap()[0]).unwrap();
+                record["id"] = json!(format!("full-{i}"));
+                record
+            })
+            .collect(),
+    );
+    let full_snapshot = session
+        .write_development_library(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            existing.token.as_deref(),
+            &full.to_string(),
+        )
+        .unwrap();
+    assert!(matches!(
+        session.review_development_archive(
+            &staged,
+            uid,
+            &candidate_root,
+            &both.revision,
+            full_snapshot.token.as_deref(),
+            &bad_path
+        ),
+        Err(SessionError::StorageLimit)
+    ));
+    assert_eq!(
+        json!(
+            session
+                .read_development_library(&staged, uid, &candidate_root)
+                .unwrap()
+        ),
+        json!(full_snapshot)
+    );
+    // Non-conflicting merge retains existing rows and incoming revision/identity.
+    let merge_root = temp.path().join("merge");
+    let solo = library(vec![full["records"][0].clone()]);
+    let solo_snapshot = session
+        .write_development_library(
+            &staged,
+            uid,
+            &merge_root,
+            &both.revision,
+            None,
+            &solo.to_string(),
+        )
+        .unwrap();
+    let (merge_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &merge_root,
+            &both.revision,
+            solo_snapshot.token.as_deref(),
+            &bad_path,
+        )
+        .unwrap();
+    let merged = session
+        .confirm_development_archive(&staged, uid, &merge_root, merge_review)
+        .unwrap();
+    assert_eq!(
+        merged.records().unwrap(),
+        [both.records().unwrap(), solo_snapshot.records().unwrap()].concat()
+    );
+
+    let (stale_review, _) = session
+        .review_development_archive(
+            &staged,
+            uid,
+            &temp.path().join("stale"),
+            &both.revision,
+            None,
+            &bad_path,
+        )
+        .unwrap();
     let undone = session
         .draft_action(&staged, DraftAction::Undo)
         .unwrap()
         .id
         .clone();
+    assert!(matches!(
+        session.confirm_development_archive(&undone, uid, &temp.path().join("stale"), stale_review),
+        Err(SessionError::StaleSelection)
+    ));
     assert_eq!(
         session
             .read_development_library(&undone, uid, &root)

@@ -1,8 +1,23 @@
 //! Opt-in game-export rosters, not decoded career facts. Only the chosen roster crosses IPC.
+mod import;
+mod planning;
+mod shortlist;
+mod squad_record;
+pub use import::read_export_path;
+pub use planning::{
+    ImportedReserveTrial, ImportedReserves, ImportedSlotCandidate, ImportedSquad,
+    ImportedSquadCandidates, ReserveTrialRequest, RosterAnalysis,
+};
+pub use shortlist::{
+    ImportedRoleComparison, ImportedShortlistAction, ImportedShortlistRow, ImportedShortlistView,
+};
+pub use squad_record::{ImportedSquadStorage, ImportedSquadStorageAction, SquadBackupPreview};
+
 use crate::{
     SessionError,
     artifacts::{lock_catalogue, persist_record, read_record, regular_file, timestamp},
 };
+use managerhub_domain::roles::{RoleFit, ScoredRole, analyze_roles, baseline_role_fit};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, MapAccess, Visitor},
@@ -21,6 +36,8 @@ const LOCK: &str = "catalogue.lock";
 const MAX_COUNT: usize = 20;
 const MAX_MANIFEST_BYTES: usize = 256 * 1024;
 pub const MAX_ROSTER_BYTES: usize = 48 * 1024 * 1024;
+const ARCHIVE_SCHEMA: &str = "managerhub.player-export-archive.v1";
+const MAX_ARCHIVE_BYTES: usize = MAX_ROSTER_BYTES + 256;
 const MAX_PLAYERS: usize = 20_000;
 // The exported attribute vocabulary is a wire-format allowlist, not another scoring model.
 const ATTRIBUTES: &[&str] = &[
@@ -103,15 +120,15 @@ fn unique_attributes<'de, D: Deserializer<'de>>(d: D) -> Result<BTreeMap<String,
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Summary {
-    id: String,
-    saved_at: String,
-    file_name: String,
-    imported_at: String,
-    player_count: usize,
-    attribute_count: usize,
+    pub id: String,
+    pub saved_at: String,
+    pub file_name: String,
+    pub imported_at: String,
+    pub player_count: usize,
+    pub attribute_count: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Player {
     id: String,
@@ -130,7 +147,7 @@ struct Player {
     verification: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Dataset {
     file_name: String,
@@ -143,7 +160,7 @@ struct Dataset {
     potential_ability_available: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Record {
     id: String,
@@ -170,9 +187,9 @@ struct Catalogue {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    token: String,
-    items: Vec<Summary>,
-    pending: Vec<Summary>,
+    pub token: String,
+    pub items: Vec<Summary>,
+    pub pending: Vec<Summary>,
 }
 
 #[derive(Deserialize)]
@@ -217,15 +234,19 @@ fn valid_catalogue(c: &Catalogue) -> bool {
             .iter()
             .all(|s| valid_summary(s) && ids.insert(&s.id))
 }
-fn validate(raw: &str) -> Result<Summary, SessionError> {
+fn parse_record(raw: &str) -> Result<(Record, Summary), SessionError> {
     if raw.is_empty() || raw.len() > MAX_ROSTER_BYTES {
         return Err(SessionError::StorageLimit);
     }
     let record: Record = serde_json::from_str(raw).map_err(|_| SessionError::InvalidQuery)?;
+    let summary = validate_record(&record)?;
+    Ok((record, summary))
+}
+fn validate_record(record: &Record) -> Result<Summary, SessionError> {
     let d = &record.dataset;
     let summary = Summary {
-        id: record.id,
-        saved_at: record.saved_at,
+        id: record.id.clone(),
+        saved_at: record.saved_at.clone(),
         file_name: d.file_name.clone(),
         imported_at: d.imported_at.clone(),
         player_count: d.players.len(),
@@ -262,6 +283,10 @@ fn validate(raw: &str) -> Result<Summary, SessionError> {
         return Err(SessionError::InvalidQuery);
     }
     Ok(summary)
+}
+
+fn validate(raw: &str) -> Result<Summary, SessionError> {
+    parse_record(raw).map(|(_, summary)| summary)
 }
 
 fn roster_path(root: &Path, id: &str) -> PathBuf {
@@ -465,12 +490,19 @@ pub fn import_archive(
     save(root, expected, raw, false)
 }
 
-pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
+fn open_record(
+    root: &Path,
+    requested: &str,
+    expected: Option<&str>,
+) -> Result<(String, Record, Summary), SessionError> {
     if !valid_id(requested) {
         return Err(SessionError::InvalidQuery);
     }
     let _lock = lock_catalogue(root, LOCK)?;
-    let (_, c) = load(root)?.ok_or(SessionError::InvalidQuery)?;
+    let (token, c) = load(root)?.ok_or(SessionError::InvalidQuery)?;
+    if expected.is_some_and(|expected| expected != token) {
+        return Err(SessionError::StorageConflict);
+    }
     if !c.pending.is_empty() {
         return Err(SessionError::StorageConflict);
     }
@@ -481,11 +513,323 @@ pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
         .ok_or(SessionError::InvalidQuery)?;
     let raw = read_record(root, &roster_path(root, requested), MAX_ROSTER_BYTES)?
         .ok_or(SessionError::InvalidQuery)?;
-    if digest(&raw) != e.sha256 || validate(&raw)? != e.summary {
+    let (record, summary) = parse_record(&raw)?;
+    if digest(&raw) != e.sha256 || summary != e.summary {
         return Err(SessionError::InvalidQuery);
     }
     // Preserve exact JSON property order for existing browser roster fingerprints.
-    Ok(raw)
+    Ok((raw, record, summary))
+}
+
+pub fn open(root: &Path, requested: &str) -> Result<String, SessionError> {
+    open_record(root, requested, None).map(|(raw, _, _)| raw)
+}
+
+/// Pointer-free public projections of a single selected export roster.
+#[derive(Debug, Clone)]
+pub struct PlayerRow {
+    pub id: String,
+    pub name: String,
+    pub position: Option<String>,
+    pub age: Option<u8>,
+    pub club: Option<String>,
+    pub nationality: Option<String>,
+    pub role_fit: Option<RoleFit>,
+}
+
+impl From<&Player> for PlayerRow {
+    fn from(p: &Player) -> Self {
+        Self {
+            id: p.id.clone(),
+            name: p.name.clone(),
+            position: p.position.clone(),
+            age: p.age,
+            club: p.club.clone(),
+            nationality: p.nationality.clone(),
+            role_fit: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RosterPage {
+    pub query: String,
+    pub role: Option<String>,
+    pub summary: Summary,
+    pub total: usize,
+    pub offset: usize,
+    pub rows: Vec<PlayerRow>,
+}
+
+#[derive(Debug)]
+pub struct PlayerDetail {
+    pub row: PlayerRow,
+    pub attributes: BTreeMap<String, u8>,
+    pub roles: Vec<ScoredRole<'static>>,
+}
+
+// Only the selected filter/role is retained; no second copy of player data.
+struct RankedRoster {
+    query: String,
+    role: String,
+    ranks: Vec<(usize, RoleFit)>,
+}
+
+pub struct OpenRoster {
+    pub summary: Summary,
+    data: Dataset,
+    ranked: Option<RankedRoster>,
+    shortlist: shortlist::State,
+    pending_squad_backup: Option<crate::artifacts::Archive>,
+}
+
+pub fn open_roster(root: &Path, id: &str, expected: &str) -> Result<OpenRoster, SessionError> {
+    let (raw, record, summary) = open_record(root, id, Some(expected))?;
+    let shortlist = shortlist::State::new(shortlist::roster_digest(&raw), expected.to_owned());
+    Ok(OpenRoster {
+        summary,
+        data: record.dataset,
+        ranked: None,
+        shortlist,
+        pending_squad_backup: None,
+    })
+}
+
+// Export only user-chosen new files, never inside the app-private store.
+fn export_imported_file(
+    root: &Path,
+    path: &Path,
+    extension: &str,
+    raw: &str,
+) -> Result<(), SessionError> {
+    use crate::file_export::{ExportSlot, MAX_EXPORT_CHUNK};
+    let private = root.parent().ok_or(SessionError::InvalidPath)?;
+    let mut slot = ExportSlot::default();
+    let receipt = slot.begin(path, extension, raw.len(), private)?;
+    for chunk in raw.as_bytes().chunks(MAX_EXPORT_CHUNK) {
+        slot.append(&receipt, chunk)?;
+    }
+    slot.finish(&receipt)?;
+    Ok(())
+}
+
+fn roster_query(query: &str, offset: usize) -> Result<String, SessionError> {
+    if query.encode_utf16().count() > 120 || offset > MAX_PLAYERS || !offset.is_multiple_of(50) {
+        return Err(SessionError::InvalidQuery);
+    }
+    Ok(query.trim().to_lowercase())
+}
+
+fn matches_query(player: &Player, query: &str) -> bool {
+    query.is_empty()
+        || [&player.name, &player.id]
+            .iter()
+            .any(|s| s.to_lowercase().contains(query))
+        || player
+            .club
+            .as_ref()
+            .is_some_and(|s| s.to_lowercase().contains(query))
+}
+
+impl OpenRoster {
+    pub fn page(&mut self, query: &str, offset: usize) -> Result<RosterPage, SessionError> {
+        let normalized = roster_query(query, offset)?;
+        self.ranked = None;
+        let mut total = 0;
+        let mut rows = Vec::new();
+        for player in &self.data.players {
+            if matches_query(player, &normalized) {
+                if total >= offset && rows.len() < 50 {
+                    rows.push(PlayerRow::from(player));
+                }
+                total += 1;
+            }
+        }
+        if offset > 0 && offset >= total {
+            return Err(SessionError::InvalidQuery);
+        }
+        Ok(RosterPage {
+            query: query.to_owned(),
+            role: None,
+            summary: self.summary.clone(),
+            total,
+            offset,
+            rows,
+        })
+    }
+
+    /// Rank an explicitly selected imported roster by FM2013 reference attributes only.
+    /// Export positions are display text, not verified familiarity or eligibility.
+    pub fn ranked_page(
+        &mut self,
+        query: &str,
+        offset: usize,
+        role: &str,
+    ) -> Result<RosterPage, SessionError> {
+        let normalized = roster_query(query, offset)?;
+        // Validate the role even for an empty filter; never accept an unknown model.
+        if baseline_role_fit("FM2013", role, |_| None).is_none() {
+            return Err(SessionError::InvalidQuery);
+        }
+        if self
+            .ranked
+            .as_ref()
+            .is_none_or(|r| r.query != normalized || r.role != role)
+        {
+            self.ranked = None;
+            let mut ranks: Vec<_> = self
+                .data
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, player)| matches_query(player, &normalized))
+                .map(|(index, player)| {
+                    baseline_role_fit("FM2013", role, |key| player.attributes.get(key).copied())
+                        .map(|fit| (index, fit))
+                        .ok_or(SessionError::InvalidQuery)
+                })
+                .collect::<Result<_, _>>()?;
+            // Unscorable records remain visible after scored records. A source-row
+            // tie-break keeps pages deterministic, including identical observations.
+            ranks.sort_unstable_by(|(ai, a), (bi, b)| {
+                b.score
+                    .cmp(&a.score)
+                    .then_with(|| b.coverage.total_cmp(&a.coverage))
+                    .then_with(|| ai.cmp(bi))
+            });
+            self.ranked = Some(RankedRoster {
+                query: normalized,
+                role: role.to_owned(),
+                ranks,
+            });
+        }
+        let ranked = self.ranked.as_ref().ok_or(SessionError::InvalidQuery)?;
+        let total = ranked.ranks.len();
+        if offset > 0 && offset >= total {
+            return Err(SessionError::InvalidQuery);
+        }
+        let rows = ranked
+            .ranks
+            .iter()
+            .skip(offset)
+            .take(50)
+            .map(|(index, fit)| {
+                let mut row = PlayerRow::from(&self.data.players[*index]);
+                row.role_fit = Some(*fit);
+                row
+            })
+            .collect();
+        Ok(RosterPage {
+            query: query.to_owned(),
+            role: Some(role.to_owned()),
+            summary: self.summary.clone(),
+            total,
+            offset,
+            rows,
+        })
+    }
+
+    pub fn detail(&self, id: &str) -> Result<PlayerDetail, SessionError> {
+        let player = self
+            .data
+            .players
+            .iter()
+            .find(|p| p.id == id)
+            .ok_or(SessionError::InvalidQuery)?;
+        Ok(PlayerDetail {
+            row: PlayerRow::from(player),
+            attributes: player.attributes.clone(),
+            roles: analyze_roles("FM2013", |key| player.attributes.get(key).copied()),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveEnvelope {
+    schema: String,
+    sha256: String,
+    record: Box<serde_json::value::RawValue>,
+}
+
+pub struct PlayerArchive {
+    pub summary: Summary,
+    raw: Box<serde_json::value::RawValue>,
+    hash: String,
+    warnings: Vec<String>,
+}
+
+pub struct PlayerArchiveReview {
+    pub summary: Summary,
+    pub duplicate: bool,
+    pub warnings: Vec<String>,
+}
+
+fn envelope(raw: &str, sha: &str) -> String {
+    format!(r#"{{"schema":"{ARCHIVE_SCHEMA}","sha256":"{sha}","record":{raw}}}"#)
+}
+
+pub fn read_archive_path(path: &Path) -> Result<PlayerArchive, SessionError> {
+    let raw = crate::read_bounded_json_path(path, MAX_ARCHIVE_BYTES)?;
+    let archive: ArchiveEnvelope =
+        serde_json::from_str(&raw).map_err(|_| SessionError::InvalidQuery)?;
+    let record = archive.record.get();
+    if archive.schema != ARCHIVE_SCHEMA
+        || !hash(&archive.sha256)
+        || digest(record) != archive.sha256
+        || envelope(record, &archive.sha256) != raw
+        || !crate::portable_json::compact_record(record)
+    {
+        return Err(SessionError::InvalidQuery);
+    }
+    let (parsed, summary) = parse_record(record)?;
+    Ok(PlayerArchive {
+        summary,
+        raw: archive.record,
+        hash: archive.sha256,
+        warnings: parsed.dataset.warnings,
+    })
+}
+
+impl PlayerArchive {
+    pub fn review(
+        &self,
+        root: &Path,
+        expected: Option<&str>,
+    ) -> Result<PlayerArchiveReview, SessionError> {
+        let catalogue = compare(root, expected)?;
+        if !catalogue.pending.is_empty() {
+            return Err(SessionError::StorageConflict);
+        }
+        let existing = catalogue
+            .entries
+            .iter()
+            .find(|e| e.summary.id == self.summary.id);
+        let duplicate = match existing {
+            Some(e) if e.summary == self.summary && e.sha256 == self.hash => true,
+            Some(_) => return Err(SessionError::StorageConflict),
+            None if catalogue.entries.len() >= MAX_COUNT => return Err(SessionError::StorageLimit),
+            None => false,
+        };
+        Ok(PlayerArchiveReview {
+            summary: self.summary.clone(),
+            duplicate,
+            warnings: self.warnings.clone(),
+        })
+    }
+
+    pub fn import(self, root: &Path, expected: Option<&str>) -> Result<Snapshot, SessionError> {
+        import_archive(root, expected, self.raw.get(), &self.hash)
+    }
+}
+
+pub fn export_archive(root: &Path, id: &str, expected: &str) -> Result<String, SessionError> {
+    let (raw, _, _) = open_record(root, id, Some(expected))?;
+    if !crate::portable_json::compact_record(&raw) {
+        return Err(SessionError::InvalidQuery);
+    }
+    let sha = digest(&raw);
+    Ok(envelope(&raw, &sha))
 }
 
 #[cfg(test)]
@@ -504,6 +848,132 @@ mod tests {
     }
     fn raw(key: &str) -> String {
         record(key).to_string()
+    }
+
+    #[test]
+    fn portable_envelope_requires_exact_browser_compact_spellings() {
+        let dir = tempdir().unwrap();
+        let raw = raw("portable");
+        let path = dir.path().join("archive.json");
+        fs::write(&path, envelope(&raw, &digest(&raw))).unwrap();
+        assert_eq!(read_archive_path(&path).unwrap().summary.id, "portable");
+        let escaped = raw.replace("Nguyễn", "Nguy\\u1ec5n");
+        let pretty = serde_json::to_string_pretty(&record("portable")).unwrap();
+        for invalid in [escaped, pretty] {
+            fs::write(&path, envelope(&invalid, &digest(&invalid))).unwrap();
+            assert!(matches!(
+                read_archive_path(&path),
+                Err(SessionError::InvalidQuery)
+            ));
+        }
+    }
+
+    #[test]
+    fn opened_roster_pages_remain_bounded_without_redecoding() {
+        let dir = tempdir().unwrap();
+        let mut payload = record("paged");
+        let template = payload["dataset"]["players"][0].clone();
+        payload["dataset"]["players"] = json!(
+            (0..123)
+                .map(|i| {
+                    let mut player = template.clone();
+                    player["id"] = json!(format!("row-{i}"));
+                    player["name"] = json!(format!("Nguyễn {i}"));
+                    player
+                })
+                .collect::<Vec<_>>()
+        );
+        let saved = save(dir.path(), None, &payload.to_string(), false).unwrap();
+        let mut roster = open_roster(dir.path(), "paged", &saved.token).unwrap();
+        assert_eq!(roster.page("", 0).unwrap().rows.len(), 50);
+        assert_eq!(roster.page("", 50).unwrap().rows.len(), 50);
+        let last = roster.page("", 100).unwrap();
+        assert_eq!((last.rows.len(), last.total), (23, 123));
+        assert_eq!(last.rows[0].id, "row-100");
+        assert_eq!(roster.page("NGUYỄN 12", 0).unwrap().total, 4);
+        assert!(roster.page("", 150).is_err());
+        assert!(roster.page("", 1).is_err());
+        fs::write(roster_path(dir.path(), "paged"), "broken").unwrap();
+        assert_eq!(roster.detail("row-100").unwrap().attributes["passing"], 12);
+        assert!(export_archive(dir.path(), "paged", &saved.token).is_err());
+    }
+
+    #[test]
+    fn ranking_retains_unknowns_and_stable_page_order_with_one_cache() {
+        let dir = tempdir().unwrap();
+        let mut payload = record("ranked");
+        let template = payload["dataset"]["players"][0].clone();
+        let role = "advanced-forward";
+        let attributes = managerhub_domain::roles::score_baseline(role, |_| Some(20)).unwrap();
+        let keys: Vec<_> = attributes
+            .evidence()
+            .iter()
+            .map(|e| e.attribute())
+            .collect();
+        payload["dataset"]["attributeColumns"] = json!(keys);
+        payload["dataset"]["players"] = json!(
+            (0..123)
+                .map(|i| {
+                    let mut player = template.clone();
+                    player["id"] = json!(format!("row-{i}"));
+                    player["name"] = json!(format!("Nguyễn {i}"));
+                    // Higher score late in the source; identical scores preserve source order;
+                    // unknown rows remain visible and are never turned into zeroes.
+                    player["attributes"] = if i < 2 {
+                        json!({})
+                    } else {
+                        let value = if i >= 100 { 20 } else { 1 };
+                        serde_json::to_value(
+                            keys.iter()
+                                .map(|key| (*key, value))
+                                .collect::<BTreeMap<_, _>>(),
+                        )
+                        .unwrap()
+                    };
+                    player
+                })
+                .collect::<Vec<_>>()
+        );
+        let saved = save(dir.path(), None, &payload.to_string(), false).unwrap();
+        let mut roster = open_roster(dir.path(), "ranked", &saved.token).unwrap();
+        let first = roster.ranked_page("", 0, role).unwrap();
+        assert_eq!(first.rows.len(), 50);
+        assert_eq!(first.total, 123);
+        assert_eq!(first.rows[0].id, "row-100");
+        assert_eq!(first.rows[0].role_fit.unwrap().score, Some(100));
+        assert_eq!(first.rows[23].id, "row-2");
+        assert_eq!(first.rows[23].role_fit.unwrap().score, Some(0));
+        let cache = roster.ranked.as_ref().unwrap().ranks.as_ptr();
+        let second = roster.ranked_page("", 50, role).unwrap();
+        let tail = roster.ranked_page("", 100, role).unwrap();
+        assert_eq!(roster.ranked.as_ref().unwrap().ranks.as_ptr(), cache);
+        assert_eq!(second.rows.len(), 50);
+        assert_eq!(tail.rows.len(), 23);
+        assert_eq!(tail.rows[21].id, "row-0");
+        assert_eq!(tail.rows[21].role_fit.unwrap().score, None);
+        assert_eq!(tail.rows[22].id, "row-1");
+        let ids: HashSet<_> = first
+            .rows
+            .iter()
+            .chain(&second.rows)
+            .chain(&tail.rows)
+            .map(|r| &r.id)
+            .collect();
+        assert_eq!(ids.len(), 123);
+        assert!(roster.ranked_page("", 150, role).is_err());
+        assert!(roster.ranked_page("", 1, role).is_err());
+        assert!(roster.ranked_page("no match", 0, "bad-role").is_err());
+        assert_eq!(roster.ranked_page("NGUYỄN 12", 0, role).unwrap().total, 4);
+        assert_eq!(roster.ranked_page("no match", 0, role).unwrap().total, 0);
+        let detail = roster.detail("row-0").unwrap();
+        assert!(
+            detail
+                .roles
+                .iter()
+                .all(|r| r.score.is_none() && r.coverage == 0.)
+        );
+        assert!(roster.page("", 0).unwrap().rows[0].role_fit.is_none());
+        assert!(roster.ranked.is_none()); // source browse unchanged
     }
 
     #[test]
@@ -794,6 +1264,25 @@ mod tests {
         let s = save(dir.path(), None, &raw, false).unwrap();
         assert_eq!(s.items[0].player_count, MAX_PLAYERS);
         assert_eq!(open(dir.path(), "large").unwrap(), raw);
+        drop(raw);
+        let mut roster = open_roster(dir.path(), "large", &s.token).unwrap();
+        let first = roster.ranked_page("", 0, "advanced-forward").unwrap();
+        let last = roster
+            .ranked_page("", MAX_PLAYERS - 50, "advanced-forward")
+            .unwrap();
+        assert_eq!((first.total, last.total), (MAX_PLAYERS, MAX_PLAYERS));
+        assert_eq!(
+            last.rows.last().unwrap().id,
+            format!("export-row-{}", MAX_PLAYERS - 1)
+        );
+        assert!(
+            first
+                .rows
+                .iter()
+                .chain(&last.rows)
+                .all(|r| r.role_fit.unwrap().score == Some(58))
+        );
+        assert_eq!(roster.ranked.as_ref().unwrap().ranks.len(), MAX_PLAYERS);
         // Exact output remains one roster and list remains a tiny summary.
         assert!(serde_json::to_string(&s).unwrap().len() < 1024);
     }

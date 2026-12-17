@@ -424,7 +424,54 @@ for (const { file, spec } of cases) {
         }))});
     }
   }
-  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases, clubPlanningCases, matchdayCases,
+  // Independent opposition oracle: use the browser-decoded players and
+  // canonical TypeScript optimizer, then pair the explicit mirrored slot IDs.
+  const opponentMatchupCases = [];
+  if (file === 'matchday-boundaries.fm') {
+    const wide = ['acceleration','pace','dribbling','tackling','anticipation'];
+    const central = ['heading','jumpingReach','strength','positioning','anticipation'];
+    const middle = ['passing','firstTouch','technique','decisions','workRate'];
+    const midfield = f => f==='4-3-3'?['lcm','cm','rcm']:['ldm','rdm','am'];
+    const rosterFor = uid => scoutRoster.filter(p => p.clubUid === uid);
+    const formations = ['4-3-3','4-2-3-1'];
+    const mean = values => values.every(v => v !== null) ? values.reduce((total,v)=>total+v,0)/values.length : null;
+    for (const clubUid of [9030,9029,9028]) for (const uid of [9030,9029,9028].filter(uid=>uid!==clubUid)) {
+      const club = gameDb.clubs.find(c=>c.uid===uid);
+      const roster = rosterFor(clubUid), other = rosterFor(uid);
+      for (const ownFormation of formations) for (const formation of formations) {
+        const unconstrained = {formation:ownFormation,lockedSlots:{},excludedPlayerIds:[]};
+        const baseline = optimizeSquad(roster,ownFormation,unconstrained);
+        const alternative = baseline.complete ? {...unconstrained,lockedSlots:{gk:baseline.lineup[0].playerId},
+          excludedPlayerIds:[baseline.lineup.at(-1).playerId]} : unconstrained;
+        for (const [active,plan] of [['A',unconstrained],['B',alternative]]) {
+          const own = optimizeSquad(roster,ownFormation,plan);
+          const solution = optimizeSquad(other,formation);
+          const lanes = own.complete && solution.complete ? [
+            ['own-left-attack',['lw'],['rb'],wide], ['own-right-attack',['rw'],['lb'],wide],
+            ['own-central-attack',['st'],['lcb','rcb'],central],
+            ['midfield',midfield(ownFormation),midfield(formation),middle],
+            ['opponent-left-attack',['rb'],['lw'],wide], ['opponent-right-attack',['lb'],['rw'],wide],
+            ['opponent-central-attack',['lcb','rcb'],['st'],central]
+          ].map(([lane,ownSlots,opponentSlots,keys])=>{
+            const values = (team,xi,slots,key) => slots.map(slot=>{
+              const value = team.find(p=>p.id===xi.lineup.find(a=>a.slot.id===slot).playerId).attributes[key];
+              return Number.isInteger(value)&&value>=1&&value<=20?value:null;
+            });
+            const attributes = keys.map(key=>{
+              const a = values(roster,own,ownSlots,key), b = values(other,solution,opponentSlots,key);
+              const ownMean = mean(a), opponentMean = mean(b);
+              return {key,own:a,opponent:b,ownMean,opponentMean,difference:ownMean===null||opponentMean===null?null:ownMean-opponentMean};
+            });
+            return {lane,ownSlots,opponentSlots,attributes};
+          }) : null;
+          const {fullName,shortName,playerCount} = club;
+          opponentMatchupCases.push({clubUid,request:{kind:'opponent_matchups',uid,formation,plan,active},
+            expected:{active,own,opposition:{club:{uid,fullName,shortName,playerCount},solution},lanes}});
+        }
+      }
+    }
+  }
+  manifest.push({ file, sha256: sha(bytes), size: bytes.length, compressed: container.compressed, members, database, identities, personDetails, personLists, organizationDetails, managedHumans, batchPresets, abilityBudgets, squadScopes, scoutCases, clubPlanningCases, matchdayCases, opponentMatchupCases,
     summary: summary ? { databaseLabel: summary.dbString, gameVersion: summary.gameVersion, gameDate: summary.gameDate } : null });
 }
 await writeFile(join(directory, 'manifest.json'), JSON.stringify({

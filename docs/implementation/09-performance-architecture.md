@@ -64,3 +64,11 @@ The gzip-sum budget is intentionally conservative and is not the same as a real 
 - Do not introduce a global cache keyed by filenames, mutable arrays or player names; those are not reliable dataset identities.
 - Do not memoize tiny, frequently changing components when props cannot remain stable.
 - Do not claim that Web Workers reduce total CPU work; they move it away from the UI thread.
+
+## GPUI live player queries
+
+The native live reader indexes validated identities and projects selected fields under an observation ticket. The existing no-save private-memory gates remain 200 MiB stable and 350 MiB peak. Synthetic identity results, Windows reader timings and installed process measurements have separate scopes in the QA report. [Live ADR](43-live-editor-architecture-adr.md#7-live-player-identity-indexing-and-field-queries), [Windows measurements](54-windows-desktop-uat.md#lazy-player-index-and-query-acceptance)
+
+Scanner instrumentation measures exact-build admission, marker validation, region discovery, mapping reads, marker search, validation of player identities, other families, and index construction. Name and club-link measurements are included within player validation. Mapping reads measure scan chunks. These stage timings leave the scan limits and validation rules intact.
+
+Use `MANAGERHUB_QA_LIVE_SEARCH_TIMING` in a local GPUI process to collect actual UI query timings. Each line reports query type, indexed row count, worker time and the interval from the input reaching query synchronization to result publication. External input-to-visible timing includes the input event and paint outside this interval. The synthetic query benchmark separately measures construction, the exact UID request through the shared query operation, name search and page retrieval.

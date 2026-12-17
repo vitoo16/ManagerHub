@@ -3,6 +3,8 @@
  * The export is a user-supplied observation, NOT a verified game save decode.
  * Never infer CA/PA, unobserved attributes or player identity across careers.
  */
+import HEADER_ALIASES from './player-export-header-aliases.json' with { type: 'json' };
+
 export type AttributeKey =
   | 'corners' | 'crossing' | 'dribbling' | 'finishing' | 'firstTouch'
   | 'freeKickTaking' | 'heading' | 'longShots' | 'longThrows' | 'marking'
@@ -117,23 +119,7 @@ function normalize(text: string): string {
     .toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
-const aliasEntries: [string, AttributeKey][] = [
-  ['cor','corners'],['cro','crossing'],['dri','dribbling'],['fin','finishing'],
-  ['fir','firstTouch'],['fkt','freeKickTaking'],['freekicks','freeKickTaking'],
-  ['hea','heading'],['lon','longShots'],['lsh','longShots'],['lth','longThrows'],
-  ['mar','marking'],['pas','passing'],['pen','penaltyTaking'],['tck','tackling'],
-  ['tac','tackling'],['tec','technique'],['agg','aggression'],['ant','anticipation'],
-  ['bra','bravery'],['com','composure'],['cnt','concentration'],['con','concentration'],
-  ['dec','decisions'],['det','determination'],['fla','flair'],['ldr','leadership'],
-  ['lea','leadership'],['otb','offTheBall'],['pos','positioning'],['tea','teamwork'],
-  ['twr','teamwork'],['vis','vision'],['wor','workRate'],['wra','workRate'],
-  ['acc','acceleration'],['agi','agility'],['bal','balance'],['jum','jumpingReach'],
-  ['nat','naturalFitness'],['pac','pace'],['sta','stamina'],['str','strength'],
-  ['aer','aerialReach'],['cmd','commandOfArea'],['cmda','commandOfArea'],
-  ['ecc','eccentricity'],['han','handling'],['kic','kicking'],['one','oneOnOnes'],
-  ['ref','reflexes'],['rus','rushingOut'],['thr','throwing'],['pun','punching'],
-  ['tendencytopunch','tendencyToPunch']
-];
+const aliasEntries = Object.entries(HEADER_ALIASES.attributes) as [string, AttributeKey][];
 const ATTRIBUTE_LOOKUP = new Map<string, AttributeKey>(
   [...Object.entries(ATTRIBUTE_LABELS).map(([key,label])=>[normalize(label),key as AttributeKey] as const),...aliasEntries]);
 
@@ -233,12 +219,12 @@ export function parsePlayerHtml(text: string, fileName: string, importedAt = new
 function normalizePlayerRows(rows: readonly string[][], fileName: string, importedAt: string): PlayerDataset {
   if(rows.length<2) throw new Error('The export must include a header and at least one player.');
   const headers=rows[0]!.map(x=>x.trim());
-  const nameIndex=headerIndex(headers,['Name','Player','Player Name','Full Name','Tên','Tên cầu thủ']);
+  const nameIndex=headerIndex(headers,HEADER_ALIASES.identity.name);
   if(nameIndex<0)throw new Error('Name/Player column not found in export.');
-  const positionIndex=headerIndex(headers,['Position','Positions','Pos','Vị trí']);
-  const ageIndex=headerIndex(headers,['Age','Tuổi']);
-  const clubIndex=headerIndex(headers,['Club','Team','CLB']);
-  const nationIndex=headerIndex(headers,['Nationality','Nation','Nat']);
+  const positionIndex=headerIndex(headers,HEADER_ALIASES.identity.position);
+  const ageIndex=headerIndex(headers,HEADER_ALIASES.identity.age);
+  const clubIndex=headerIndex(headers,HEADER_ALIASES.identity.club);
+  const nationIndex=headerIndex(headers,HEADER_ALIASES.identity.nation);
   const map=new Map<AttributeKey,number>();
   headers.forEach((header,index)=>{
     const key=ATTRIBUTE_LOOKUP.get(normalize(header));

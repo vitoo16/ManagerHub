@@ -82,8 +82,11 @@ impl<'a> Reader<'a> {
         let length = count.checked_mul(2).ok_or(self.error)?;
         let units: Vec<u16> = self
             .take(length)?
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect();
         let units = units.strip_prefix(&[0xfeff]).unwrap_or(&units);
         if strict {

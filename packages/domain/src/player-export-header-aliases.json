@@ -1,0 +1,89 @@
+{
+  "identity": {
+    "name": [
+      "Name",
+      "Player",
+      "Player Name",
+      "Full Name",
+      "Tên",
+      "Tên cầu thủ"
+    ],
+    "position": [
+      "Position",
+      "Positions",
+      "Pos",
+      "Vị trí"
+    ],
+    "age": [
+      "Age",
+      "Tuổi"
+    ],
+    "club": [
+      "Club",
+      "Team",
+      "CLB"
+    ],
+    "nation": [
+      "Nationality",
+      "Nation",
+      "Nat"
+    ]
+  },
+  "attributes": {
+    "cor": "corners",
+    "cro": "crossing",
+    "dri": "dribbling",
+    "fin": "finishing",
+    "fir": "firstTouch",
+    "fkt": "freeKickTaking",
+    "freekicks": "freeKickTaking",
+    "hea": "heading",
+    "lon": "longShots",
+    "lsh": "longShots",
+    "lth": "longThrows",
+    "mar": "marking",
+    "pas": "passing",
+    "pen": "penaltyTaking",
+    "tck": "tackling",
+    "tac": "tackling",
+    "tec": "technique",
+    "agg": "aggression",
+    "ant": "anticipation",
+    "bra": "bravery",
+    "com": "composure",
+    "cnt": "concentration",
+    "con": "concentration",
+    "dec": "decisions",
+    "det": "determination",
+    "fla": "flair",
+    "ldr": "leadership",
+    "lea": "leadership",
+    "otb": "offTheBall",
+    "pos": "positioning",
+    "tea": "teamwork",
+    "twr": "teamwork",
+    "vis": "vision",
+    "wor": "workRate",
+    "wra": "workRate",
+    "acc": "acceleration",
+    "agi": "agility",
+    "bal": "balance",
+    "jum": "jumpingReach",
+    "nat": "naturalFitness",
+    "pac": "pace",
+    "sta": "stamina",
+    "str": "strength",
+    "aer": "aerialReach",
+    "cmd": "commandOfArea",
+    "cmda": "commandOfArea",
+    "ecc": "eccentricity",
+    "han": "handling",
+    "kic": "kicking",
+    "one": "oneOnOnes",
+    "ref": "reflexes",
+    "rus": "rushingOut",
+    "thr": "throwing",
+    "pun": "punching",
+    "tendencytopunch": "tendencyToPunch"
+  }
+}

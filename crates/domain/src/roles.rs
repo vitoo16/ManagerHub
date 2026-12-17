@@ -34,6 +34,18 @@ pub struct RoleEvidence<'a> {
     pub(crate) weight: u8,
 }
 
+impl RoleEvidence<'_> {
+    pub fn attribute(&self) -> &str {
+        self.attribute
+    }
+    pub fn value(&self) -> u8 {
+        self.value
+    }
+    pub fn weight(&self) -> u8 {
+        self.weight
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ScoredRole<'a> {
     pub id: &'a str,
@@ -146,6 +158,12 @@ pub fn score_baseline(
     ))
 }
 impl<'a> ScoredRole<'a> {
+    pub fn evidence(&self) -> &[RoleEvidence<'a>] {
+        &self.evidence
+    }
+    pub fn missing(&self) -> &[&'a str] {
+        &self.missing
+    }
     pub fn into_inputs(self) -> (Vec<RoleEvidence<'a>>, Vec<&'a str>) {
         (self.evidence, self.missing)
     }
@@ -189,6 +207,46 @@ pub struct RoleTarget {
     role_id: String,
     pub(crate) position: String,
     duty: String,
+}
+
+impl RoleTarget {
+    /// Validate a concrete edition-specific role/duty without duplicating the catalogue.
+    pub fn new(position: &str, role_id: &str, duty: &str) -> Option<Self> {
+        let target = Self {
+            role_id: role_id.into(),
+            position: position.into(),
+            duty: duty.into(),
+        };
+        resolve_duty("FM2013", &target)?;
+        Some(target)
+    }
+    pub fn position(&self) -> &str {
+        &self.position
+    }
+    pub fn role_id(&self) -> &str {
+        &self.role_id
+    }
+    pub fn duty(&self) -> &str {
+        &self.duty
+    }
+}
+
+/// Read-only role catalogue metadata; scoring remains in the canonical engine.
+pub struct RoleChoice {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub positions: &'static [String],
+    pub duties: &'static [String],
+    pub baseline: bool,
+}
+pub fn role_choices() -> impl Iterator<Item = RoleChoice> {
+    catalogue().iter().map(|role| RoleChoice {
+        id: &role.id,
+        title: &role.native_title,
+        positions: &role.positions,
+        duties: &role.duties,
+        baseline: role.baseline,
+    })
 }
 
 /// Resolve the canonical role/duty once for both fit and development priorities.

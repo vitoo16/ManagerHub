@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   decodeFm2013Save,
+  extractFm2013Member,
+  parseFm2013Container,
+  parseFm2013GameDb,
   FM2013DecodeError,
   projectPlayerHiddenFields,
   projectStaffAbility,
@@ -8,9 +11,33 @@ import {
 } from './index';
 import { buildSyntheticFm2013Save } from './synthetic';
 import { createSaveCompatibilityReport } from '../save-compatibility';
+import { buildClubContractRunway } from '../club-planning';
 import { optimizeSquad } from '../squad-optimizer';
 
 describe('FM2013 offline save decoder (synthetic fixtures)', () => {
+  it('keeps the unavailable contract expiry out of expired counts and editable offsets', async () => {
+    const saveBytes = await buildSyntheticFm2013Save();
+    const member = await extractFm2013Member(saveBytes, await parseFm2013Container(saveBytes), 'game_db.dat');
+    if (!member) throw new Error('Synthetic game database member is missing');
+    const options = { collectOffsets: true };
+    const baseline = parseFm2013GameDb(member, null, undefined, options);
+    const expiryOffset = baseline.editableOffsets?.playersByUid.get(10011)?.contractExpiresOffset;
+    if (expiryOffset == null) throw new Error('Synthetic contract expiry is missing');
+    const dates = new DataView(member.buffer, member.byteOffset, member.byteLength);
+    dates.setInt16(expiryOffset, 1, true);
+    dates.setUint16(expiryOffset + 2, 1900, true);
+
+    const parsed = parseFm2013GameDb(member, null, undefined, options);
+    expect(parsed.players.find(player => player.uid === 10011)?.contract?.expiresAt).toBeNull();
+    expect(parsed.editableOffsets?.playersByUid.get(10011)?.contractExpiresOffset).toBeNull();
+    const runway = buildClubContractRunway(parsed.players, 9001, '2012-07-17');
+    const original = buildClubContractRunway(baseline.players, 9001, '2012-07-17');
+    expect(runway.rows.find(row => row.uid === 10011)?.daysRemaining).toBeNull();
+    expect(runway.missingExpiry).toBe(original.missingExpiry + 1);
+    expect(runway.expired).toBe(original.expired);
+  });
+
+
   it('decodes a compressed AFE FM2013 save end-to-end into players, staff, clubs, finances, contracts, teams, stadiums, nations, and competitions', async () => {
     const bytes = await buildSyntheticFm2013Save({ compressed: true, family: 'afe', gameDbVersion: 0x774 });
     const beforeCopy = bytes.slice();

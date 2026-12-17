@@ -14,6 +14,10 @@
     "rva": 38309656,
     "imageSize": 45297664
   },
+  "careerMarker": {
+    "activeRva": 38309580,
+    "mirrorRva": 38360016
+  },
   "nativeKinds": {
     "player": {
       "decoratedName": ".?AVACTUAL_PLAYER@@",

@@ -22,6 +22,36 @@ if(action==='generate'){
   const archive=await portablePlayerRecordFromValue(record);
   await writeFile(join(root,'archive.json'),encodePlayerArchive(archive));
   await writeFile(join(root,'archive-sha.txt'),archive.sha256);
+}else if(action==='verify-role-analysis'){
+  const { analyzeRoles, ROLE_PROFILES, scoreRole } = await import('../../packages/domain/src/player-analysis.ts');
+  const { dataset } = JSON.parse(await readFile(join(root,'original.json'),'utf8'));
+  const actual = JSON.parse(await readFile(join(root,'role-analysis.json'),'utf8'));
+  const compareFit = (result, expected) => {
+    assert.equal(result.score, expected.score);
+    assert(Math.abs(result.coverage-expected.coverage)<1e-12);
+  };
+  assert.equal(actual.details.length, dataset.players.length);
+  for (const player of dataset.players) {
+    const expected = analyzeRoles(player);
+    const result = actual.details.find(row => row.id === player.id).roles;
+    assert.equal(result.length, expected.length);
+    for (const [i, role] of expected.entries()) {
+      compareFit(result[i],role);
+      assert.deepEqual({...result[i],coverage:role.coverage},role);
+    }
+  }
+  assert.equal(actual.rankings.length, ROLE_PROFILES.length);
+  for (const profile of ROLE_PROFILES) {
+    const expected = dataset.players.map(player => ({...scoreRole(player,profile),id:player.id}))
+      .sort((a,b)=>(b.score??-1)-(a.score??-1)||b.coverage-a.coverage);
+    const result = actual.rankings.find(row => row.role===profile.id).rows;
+    assert.equal(result.length, expected.length);
+    for (const [i,row] of expected.entries()) {
+      assert.equal(result[i].id,row.id);
+      compareFit(result[i],row);
+    }
+  }
+  console.log('Imported roster ranking and detailed score/evidence agree with the TypeScript role engine.');
 }else if(action==='verify'){
   const original=await readFile(join(root,'original.json'),'utf8');
   const restored=await readFile(join(root,'restored.json'),'utf8');

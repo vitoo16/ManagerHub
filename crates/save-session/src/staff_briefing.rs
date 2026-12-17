@@ -11,15 +11,15 @@ use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct StaffBriefing {
-    club_name: String,
-    cautions: Option<usize>,
-    no_scored_candidate: usize,
-    one_scored_candidate: usize,
-    prospects: usize,
-    prospects_with_fit: usize,
-    unknown_age: usize,
-    contracts: ContractTotals,
+pub struct StaffBriefing {
+    pub club_name: String,
+    pub cautions: Option<usize>,
+    pub no_scored_candidate: usize,
+    pub one_scored_candidate: usize,
+    pub prospects: usize,
+    pub prospects_with_fit: usize,
+    pub unknown_age: usize,
+    pub contracts: ContractTotals,
 }
 
 impl ActiveSelection {

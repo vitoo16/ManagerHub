@@ -5,39 +5,39 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct AttributePriority {
-    key: &'static str,
-    value: u8,
-    priority: u16,
+pub struct AttributePriority {
+    pub key: &'static str,
+    pub value: u8,
+    pub priority: u16,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct PlayerPriority {
-    assignment: Assignment,
-    native_id: i32,
-    role_title: &'static str,
-    missing: usize,
-    priorities: Vec<AttributePriority>,
+pub struct PlayerPriority {
+    pub assignment: Assignment,
+    pub native_id: i32,
+    pub role_title: &'static str,
+    pub missing: usize,
+    pub priorities: Vec<AttributePriority>,
 }
 
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct TeamPriority {
-    key: &'static str,
-    priority: u32,
-    affected: usize,
-    observed: usize,
-    missing: usize,
+pub struct TeamPriority {
+    pub key: &'static str,
+    pub priority: u32,
+    pub affected: usize,
+    pub observed: usize,
+    pub missing: usize,
 }
 
 /// Only the eleven assigned players contribute; no unknown value is imputed.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrainingFocus {
-    benchmark: u8,
-    rows: Vec<PlayerPriority>,
-    team: Vec<TeamPriority>,
+    pub benchmark: u8,
+    pub rows: Vec<PlayerPriority>,
+    pub team: Vec<TeamPriority>,
 }
 
 impl TrainingFocus {

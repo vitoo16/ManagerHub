@@ -1,6 +1,8 @@
 //! D4 isolated transaction candidate. Compiled only by the test harness, never by the host.
 //! The only destination is a newly created, owned temporary fixture directory.
-use crate::artifacts::{lock_catalogue, persist_record, read_record, regular_file};
+use crate::artifacts::{
+    CatalogueLock as TransactionLock, lock_catalogue, persist_record, read_record, regular_file,
+};
 use crate::{
     MAX_SAVE_BYTES, SessionError, check_cancel, fingerprint, open_readonly, reject_link_ancestors,
     verify_unchanged,
@@ -335,16 +337,6 @@ impl Inspection {
     }
 }
 
-// Explicit unlock before closing the descriptor. A concurrent subprocess creation can
-// temporarily inherit the open file description until exec, delaying close-only unlock.
-struct TransactionLock(File);
-
-impl Drop for TransactionLock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
 /// No method accepts a caller-chosen destination or opens an actual career for writing.
 struct Fixture {
     // Normal fixtures own their temporary directory. Startup reviews borrow the
@@ -399,7 +391,7 @@ impl Fixture {
 
     fn lock(&self) -> Result<TransactionLock> {
         self.verify_root()?;
-        let lock = TransactionLock(lock_catalogue(&self.root, LOCK)?);
+        let lock = lock_catalogue(&self.root, LOCK)?;
         self.verify_root()?;
         Ok(lock)
     }

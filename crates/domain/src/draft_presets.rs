@@ -37,6 +37,7 @@ struct Rule {
 
 #[derive(Debug, Deserialize)]
 pub struct Preset {
+    label: String,
     target: PresetTarget,
     when: Option<Guard>,
     #[serde(default)]
@@ -57,6 +58,12 @@ fn catalog() -> &'static BTreeMap<String, Preset> {
 
 pub fn preset(id: &str) -> Option<&'static Preset> {
     catalog().get(id)
+}
+
+pub fn presets() -> impl Iterator<Item = (&'static str, &'static Preset)> {
+    catalog()
+        .iter()
+        .map(|(id, specification)| (id.as_str(), specification))
 }
 
 fn guard_matches(guard: Option<&Guard>, read: &mut impl FnMut(&str) -> Option<DraftValue>) -> bool {
@@ -82,6 +89,10 @@ fn extend_date(expiry: &str, game_date: Option<&str>, years: u16) -> Option<Stri
 }
 
 impl Preset {
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
     pub fn target(&self) -> PresetTarget {
         self.target
     }
@@ -119,5 +130,33 @@ impl Preset {
                 Some((rule.field.clone(), proposed))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalogue_metadata_matches_canonical_rules() {
+        let entries: Vec<_> = presets().collect();
+        assert_eq!(entries.len(), 10);
+        for (target, count) in [
+            (PresetTarget::Player, 6),
+            (PresetTarget::Squad, 3),
+            (PresetTarget::Club, 1),
+        ] {
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|(_, spec)| spec.target() == target)
+                    .count(),
+                count
+            );
+        }
+        for (id, spec) in entries {
+            assert!(!spec.label().is_empty());
+            assert!(std::ptr::eq(spec, preset(id).unwrap()));
+        }
     }
 }

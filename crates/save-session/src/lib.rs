@@ -1,30 +1,50 @@
 mod artifacts;
-pub mod recovery_inventory;
+mod review_summary;
 mod workbench;
+pub use review_summary::{ManualReviewSummary, summarize_manual_reviews};
 mod workbench_legacy;
 #[cfg(test)]
 mod writer_candidate;
 pub use workbench::{
-    WorkbenchChange, WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot,
+    ComparedOpponentTrial, MAX_WORKBENCH_RECORDS, ManualMatchReview, OpponentTrialAssumption,
+    ReviewedWorkbenchArchive, SavedOpponentTrialComparison, SavedWorkbenchRecord, WorkbenchChange,
+    WorkbenchKind, WorkbenchLegacyBinding, WorkbenchRequest, WorkbenchSnapshot, WorkbenchValue,
 };
 pub mod file_export;
+mod reports;
+pub use reports::{ReportArtifact, ReportRequest};
 pub mod historical_library;
 mod historical_validation;
 pub mod inspection_library;
+pub mod live_stats;
 pub mod player_library;
+mod portable_json;
 pub mod preferences;
-pub use artifacts::{ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind};
+pub mod recovery_inventory;
+pub use artifacts::{
+    ArtifactArchiveContent, ArtifactArchiveReview, ArtifactArchiveStatus, ArtifactKind,
+    ReviewedArtifactArchive, SavedScoutShortlist, SavedSquadPlans, SavedTacticalScenarios,
+    SquadPlanInput,
+};
 mod matchday;
 mod staff_briefing;
-pub use matchday::{MatchdayRequest, PlanKey as MatchdayPlanKey, SessionMatchday};
+pub use matchday::{
+    MAX_COMPARED_OPPONENT_TRIALS, MatchdayData, MatchdayRequest, OpponentMatchupReport,
+    OpponentTrialAdoption, OpponentTrialEvaluation, OpponentTrialReport,
+    PlanKey as MatchdayPlanKey, ReviewContext, SessionMatchday,
+};
 mod club_planning;
 mod club_strategy;
-pub use club_planning::{ClubPlanningRequest, SessionClubPlanning};
+pub use club_planning::{
+    CONTRACT_PAGE_SIZE, ClubPlanningRequest, PlanningData, SessionClubPlanning,
+};
 mod recruitment;
 mod squad;
 pub use managerhub_domain::squad::{Formation, Plan as SquadPlan};
 pub use managerhub_domain::tactical::Scenario as TacticalScenario;
-pub use recruitment::{ScoutRequest, SessionScout};
+pub use recruitment::{
+    MAX_SHORTLIST, ScoutRequest, ScoutResult, SessionScout, SlotCandidate, SlotNeed,
+};
 pub use squad::{
     SessionSetPiece, SessionSquad, SessionSquadCandidates, SessionTactical, ValidatedSquadPlans,
 };
@@ -33,7 +53,10 @@ pub use ability::SessionAbilityBudget;
 mod development;
 mod development_library;
 pub use development::{AllocationRequest, DevelopmentSource, SessionDevelopment};
-pub use development_library::DevelopmentLibrarySnapshot;
+pub use development_library::{
+    DevelopmentLibrarySnapshot, DevelopmentRebase, DevelopmentRebaseStatus, DevelopmentRecord,
+    MAX_DEVELOPMENT_RECORDS, ReviewedDevelopmentArchive,
+};
 mod batch_drafts;
 pub use batch_drafts::{BatchCounts, BatchPreview, BatchRequest, BatchScope, MassField};
 mod drafts;
@@ -105,6 +128,10 @@ pub struct SourceSummary {
     pub file_name: String,
     pub size: u64,
     pub sha256: String,
+    #[serde(skip)]
+    inspection_signature: String,
+    #[serde(skip)]
+    inspection_modified_ms: Option<u64>,
     pub compressed: bool,
     pub member_count: usize,
     pub summary: Option<SaveSummary>,
@@ -516,6 +543,33 @@ fn validate_path(path: &Path, extension: &str) -> Result<PathBuf, SessionError> 
     Ok(canonical)
 }
 
+/// Bounded regular JSON file read for explicit native archive pickers.
+pub(crate) fn read_bounded_json_path(path: &Path, limit: usize) -> Result<String, SessionError> {
+    read_bounded_text_path(path, "json", limit)
+}
+
+fn read_bounded_text_path(
+    path: &Path,
+    extension: &str,
+    limit: usize,
+) -> Result<String, SessionError> {
+    let canonical = validate_path(path, extension)?;
+    let mut file = open_readonly(&canonical)?;
+    let initial = file.metadata()?;
+    if initial.len() == 0 || initial.len() > limit as u64 {
+        return Err(SessionError::StorageLimit);
+    }
+    let mut raw = String::new();
+    (&mut file)
+        .take(limit as u64 + 1)
+        .read_to_string(&mut raw)?;
+    verify_unchanged(path, &canonical, extension, &file, &initial)?;
+    if raw.len() > limit {
+        return Err(SessionError::StorageLimit);
+    }
+    Ok(raw)
+}
+
 fn open_readonly(path: &Path) -> Result<File, SessionError> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -666,6 +720,24 @@ pub fn open_selected_path_with_identity(
     if expected_sha256.is_some_and(|expected| expected != sha256) {
         return Err(SessionError::SourceMismatch);
     }
+    // Capture only the original header and modification time from the verified
+    // open handle. Historical metadata will never reopen or decode the source.
+    file.seek(SeekFrom::Start(0))?;
+    let mut prefix = [0u8; 16];
+    if size < 16 {
+        return Err(DecodeError::CorruptDirectory.into());
+    }
+    file.read_exact(&mut prefix)?;
+    let inspection_signature = prefix
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let inspection_modified_ms = initial
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok());
     let archive = Archive::read(&mut file, size)?;
     check_cancel(cancel)?;
     let summary = archive
@@ -716,6 +788,8 @@ pub fn open_selected_path_with_identity(
             .to_owned(),
         size,
         sha256,
+        inspection_signature,
+        inspection_modified_ms,
         compressed: archive.compressed(),
         member_count: archive.members().len(),
         summary,

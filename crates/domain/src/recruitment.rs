@@ -5,13 +5,13 @@ use serde::Serialize;
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contribution {
-    status: &'static str,
-    formation: Formation,
-    baseline: Option<Solution>,
-    without_player: Option<Solution>,
-    assignment: Option<Assignment>,
-    role_fit_delta: Option<f64>,
-    changed_slots: Option<usize>,
+    pub status: &'static str,
+    pub formation: Formation,
+    pub baseline: Option<Solution>,
+    pub without_player: Option<Solution>,
+    pub assignment: Option<Assignment>,
+    pub role_fit_delta: Option<f64>,
+    pub changed_slots: Option<usize>,
 }
 pub fn contribution(
     formation: Formation,
@@ -54,14 +54,14 @@ pub fn contribution(
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClubScenario {
-    status: &'static str,
-    club_player_count: usize,
-    before: Option<Solution>,
-    after: Option<Solution>,
-    candidate_assignment: Option<Assignment>,
-    previous_assignment: Option<Assignment>,
-    role_fit_delta: Option<f64>,
-    changed_slots: Option<usize>,
+    pub status: &'static str,
+    pub club_player_count: usize,
+    pub before: Option<Solution>,
+    pub after: Option<Solution>,
+    pub candidate_assignment: Option<Assignment>,
+    pub previous_assignment: Option<Assignment>,
+    pub role_fit_delta: Option<f64>,
+    pub changed_slots: Option<usize>,
 }
 pub fn club_scenario(
     count: usize,
@@ -114,9 +114,9 @@ pub fn club_scenario(
 #[serde(rename_all = "camelCase")]
 pub struct SlotDepth {
     pub without_incumbent: Solution,
-    replacement: Option<Assignment>,
-    average_role_fit_delta: Option<f64>,
-    changed_slots: Option<usize>,
+    pub replacement: Option<Assignment>,
+    pub average_role_fit_delta: Option<f64>,
+    pub changed_slots: Option<usize>,
 }
 pub fn slot_depth(baseline: &Solution, without_incumbent: Solution, slot: &str) -> SlotDepth {
     let comparison = compare(baseline, &without_incumbent);
@@ -135,11 +135,11 @@ pub fn slot_depth(baseline: &Solution, without_incumbent: Solution, slot: &str) 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CandidateDepth {
-    candidate_id: String,
-    with_candidate: Solution,
-    candidate_assignment: Option<Assignment>,
-    average_role_fit_delta: Option<f64>,
-    changed_slots: Option<usize>,
+    pub candidate_id: String,
+    pub with_candidate: Solution,
+    pub candidate_assignment: Option<Assignment>,
+    pub average_role_fit_delta: Option<f64>,
+    pub changed_slots: Option<usize>,
 }
 pub fn candidate_depth(
     without: &Solution,

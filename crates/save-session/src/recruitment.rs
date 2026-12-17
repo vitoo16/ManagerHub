@@ -10,7 +10,7 @@ use managerhub_domain::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-const MAX_SHORTLIST: usize = 50;
+pub const MAX_SHORTLIST: usize = 50;
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(
     tag = "kind",
@@ -42,59 +42,117 @@ pub enum ScoutRequest {
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Player {
-    id: String,
-    name: String,
-    position: String,
-    club: Option<String>,
-    club_uid: Option<i32>,
-    age: Option<u16>,
+pub struct Player {
+    pub id: String,
+    pub name: String,
+    pub position: String,
+    pub club: Option<String>,
+    pub club_uid: Option<i32>,
+    pub age: Option<u16>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Summary {
-    player: Player,
-    best_role: Option<BestRole>,
+pub struct Summary {
+    pub player: Player,
+    pub best_role: Option<BestRole>,
 }
 #[derive(Debug, Serialize)]
-struct BestRole {
-    id: &'static str,
-    score: u8,
-    coverage: f64,
+pub struct BestRole {
+    pub id: &'static str,
+    pub score: u8,
+    pub coverage: f64,
 }
 #[derive(Debug, Serialize)]
-struct RoleRow {
-    player: Player,
-    result: ScoredRole<'static>,
-}
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SlotCandidate {
-    candidate_id: String,
-    name: String,
-    club: Option<String>,
-    position: String,
-    status: &'static str,
-    role_fit: Option<u8>,
-    coverage: Option<f64>,
-    difference_from_incumbent: Option<i16>,
-    evidence: Vec<RoleEvidence<'static>>,
-    missing: Vec<&'static str>,
+pub struct RoleRow {
+    pub player: Player,
+    pub result: ScoredRole<'static>,
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct SlotNeed {
-    slot: &'static Slot,
-    club_player_count: usize,
-    baseline: Option<Solution>,
-    incumbent: Option<Assignment>,
-    internal_depth: Option<SlotDepth>,
-    candidate_depth_trial: Option<CandidateDepth>,
-    candidates: Vec<SlotCandidate>,
+pub struct SlotCandidate<P = String> {
+    pub candidate_id: String,
+    pub name: String,
+    pub club: Option<String>,
+    pub position: P,
+    pub status: &'static str,
+    pub role_fit: Option<u8>,
+    pub coverage: Option<f64>,
+    pub difference_from_incumbent: Option<i16>,
+    pub evidence: Vec<RoleEvidence<'static>>,
+    pub missing: Vec<&'static str>,
 }
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotNeed<P = String> {
+    pub slot: &'static Slot,
+    pub club_player_count: usize,
+    pub baseline: Option<Solution>,
+    pub incumbent: Option<Assignment>,
+    pub internal_depth: Option<SlotDepth>,
+    pub candidate_depth_trial: Option<CandidateDepth>,
+    pub candidates: Vec<SlotCandidate<P>>,
+}
+/// A source adapter supplies only identity and its observed membership status.
+pub(super) struct SlotIdentity<P> {
+    pub id: String,
+    pub name: String,
+    pub club: Option<String>,
+    pub position: P,
+}
+pub(super) fn evaluate_slot_candidate<P>(
+    identity: SlotIdentity<P>,
+    membership_status: &'static str,
+    position_text: impl Fn(&P) -> &str,
+    slot: &Slot,
+    incumbent: Option<&Assignment>,
+    attribute: impl Fn(&str) -> Option<u8>,
+) -> SlotCandidate<P> {
+    let mut status = membership_status;
+    if status == "eligible"
+        && !declared_positions(position_text(&identity.position)).contains(slot.position.as_str())
+    {
+        status = "position-ineligible";
+    }
+    let scored = if status == "eligible" {
+        score_baseline(&slot.role_id, attribute)
+    } else {
+        None
+    };
+    if scored.as_ref().is_some_and(|s| s.score.is_none()) {
+        status = "insufficient-attributes";
+    }
+    let role_fit = scored.as_ref().and_then(|s| s.score);
+    let coverage = scored.as_ref().map(|s| s.coverage);
+    let difference_from_incumbent = role_fit
+        .zip(incumbent)
+        .map(|(score, prior)| i16::from(score) - i16::from(prior.role_score));
+    let (evidence, missing) = scored.map(|s| s.into_inputs()).unwrap_or_default();
+    SlotCandidate {
+        candidate_id: identity.id,
+        name: identity.name,
+        club: identity.club,
+        position: identity.position,
+        status,
+        role_fit,
+        coverage,
+        difference_from_incumbent,
+        evidence,
+        missing,
+    }
+}
+pub(super) fn rank_slot_candidates<P>(rows: &mut [SlotCandidate<P>]) {
+    // Stable native ordering independent of machine locale.
+    rows.sort_by(|a, b| {
+        b.role_fit
+            .cmp(&a.role_fit)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.candidate_id.cmp(&b.candidate_id))
+    });
+}
+
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
-enum ScoutResult {
+pub enum ScoutResult {
     Shortlist {
         rows: Vec<Summary>,
     },
@@ -115,6 +173,18 @@ pub struct SessionScout {
     mode: ReadMode,
     request: ScoutRequest,
     data: ScoutResult,
+}
+
+impl SessionScout {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn request(&self) -> &ScoutRequest {
+        &self.request
+    }
+    pub fn data(&self) -> &ScoutResult {
+        &self.data
+    }
 }
 
 fn plan(formation: Formation, exclude: Option<&str>) -> Plan {
@@ -262,50 +332,30 @@ impl ActiveSelection {
         for uid in uids {
             let football = self.football(uid).expect("validated player");
             let player = self.scout_player(&football);
-            let mut status = if count == 0 {
+            let membership = if count == 0 {
                 "club-not-found"
             } else if player.club_uid.is_none() {
                 "candidate-club-unknown"
             } else if player.club_uid == Some(club_uid) {
                 "already-in-club"
-            } else if !declared_positions(&player.position).contains(slot.position.as_str()) {
-                "position-ineligible"
             } else {
                 "eligible"
             };
-            let scored = if status == "eligible" {
-                score_baseline(&slot.role_id, |key| football.attribute(key))
-            } else {
-                None
-            };
-            if scored.as_ref().is_some_and(|s| s.score.is_none()) {
-                status = "insufficient-attributes";
-            }
-            let role_fit = scored.as_ref().and_then(|s| s.score);
-            let coverage = scored.as_ref().map(|s| s.coverage);
-            let difference = role_fit
-                .zip(incumbent.as_ref())
-                .map(|(score, prior)| i16::from(score) - i16::from(prior.role_score));
-            let (evidence, missing) = scored.map(|s| s.into_inputs()).unwrap_or_default();
-            candidates.push(SlotCandidate {
-                candidate_id: player.id,
-                name: player.name,
-                club: player.club,
-                position: player.position,
-                status,
-                role_fit,
-                coverage,
-                difference_from_incumbent: difference,
-                evidence,
-                missing,
-            });
+            candidates.push(evaluate_slot_candidate(
+                SlotIdentity {
+                    id: player.id,
+                    name: player.name,
+                    club: player.club,
+                    position: player.position,
+                },
+                membership,
+                String::as_str,
+                slot,
+                incumbent.as_ref(),
+                |key| football.attribute(key),
+            ));
         }
-        candidates.sort_by(|a, b| {
-            b.role_fit
-                .cmp(&a.role_fit)
-                .then_with(|| a.name.cmp(&b.name))
-                .then_with(|| a.candidate_id.cmp(&b.candidate_id))
-        });
+        rank_slot_candidates(&mut candidates);
         let eligible_trial = outside.filter(|_| {
             candidates.iter().any(|row| {
                 Some(row.candidate_id.as_str()) == candidate_id && row.status == "eligible"
@@ -349,6 +399,11 @@ impl ActiveSelection {
     }
 }
 impl SelectionSession {
+    pub fn scout_player_id(&self, id: &str, uid: i32) -> Result<String, SessionError> {
+        let active = self.active(id)?;
+        active.football(uid).ok_or(SessionError::InvalidQuery)?;
+        Ok(active.player_id(uid))
+    }
     pub fn scout(&self, id: &str, request: ScoutRequest) -> Result<SessionScout, SessionError> {
         let active = self.active(id)?;
         let data = match &request {

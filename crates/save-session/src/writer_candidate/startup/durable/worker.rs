@@ -226,7 +226,7 @@ impl Worker {
             return Err(SessionError::Busy);
         }
         let generation = NEXT_SCAN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| SessionError::IdExhausted)?;
         self.submit(Kind::Scan, |cancel| Command::Scan(generation, cancel))
     }

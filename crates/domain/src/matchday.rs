@@ -1,5 +1,7 @@
 //! Manual pre-match contingency and observed leadership, never match forecasts.
-use crate::squad::{Assignment, Comparison, Plan, Solution, compare};
+use crate::squad::{
+    Assignment, Comparison, MAX_EXCLUSIONS, Plan, Solution, compare, complete_unique_xi, slots,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -53,14 +55,63 @@ pub fn contingency_plan(
     })
 }
 
+/// Build a single direct-substitution trial, retaining the other ten starters.
+/// The caller must verify candidate identity, position and score coverage
+/// against the current source before evaluating this temporary plan.
+pub fn reserve_trial_plan(
+    plan: &Plan,
+    baseline: &Solution,
+    slot_id: &str,
+    reserve_id: &str,
+) -> Option<(Plan, String)> {
+    if !complete_unique_xi(baseline)
+        || baseline.formation != plan.formation
+        || slots(plan.formation).iter().any(|slot| {
+            !baseline.lineup.iter().any(|row| {
+                row.slot.id == slot.id
+                    && !plan.excluded_player_ids.contains(&row.player_id)
+                    && plan
+                        .locked_slots
+                        .get(&slot.id)
+                        .is_none_or(|id| id == &row.player_id)
+            })
+        })
+        || reserve_id.is_empty()
+        || baseline.lineup.iter().any(|r| r.player_id == reserve_id)
+        || plan.excluded_player_ids.iter().any(|id| id == reserve_id)
+        || plan.locked_slots.values().any(|id| id == reserve_id)
+    {
+        return None;
+    }
+    let starter = baseline
+        .lineup
+        .iter()
+        .find(|r| r.slot.id == slot_id)?
+        .player_id
+        .clone();
+    let mut alternate = contingency_plan(
+        plan,
+        baseline,
+        std::slice::from_ref(&starter),
+        Strategy::PreserveSlots,
+    )?;
+    if alternate.excluded_player_ids.len() > MAX_EXCLUSIONS {
+        return None;
+    }
+    alternate
+        .locked_slots
+        .insert(slot_id.to_owned(), reserve_id.to_owned());
+    Some((alternate, starter))
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Contingency {
-    solution: Solution,
-    comparison: Comparison,
-    absent: Vec<Assignment>,
-    incoming: Vec<Assignment>,
-    released_pins: Vec<String>,
+    pub solution: Solution,
+    pub comparison: Comparison,
+    pub absent: Vec<Assignment>,
+    pub incoming: Vec<Assignment>,
+    pub released_pins: Vec<String>,
 }
 
 pub fn contingency_report(
@@ -105,12 +156,12 @@ pub fn contingency_report(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LeadershipRow {
-    id: String,
-    name: String,
-    slot: String,
-    age: Option<u16>,
-    leadership: Option<u8>,
-    teamwork: Option<u8>,
+    pub id: String,
+    pub name: String,
+    pub slot: String,
+    pub age: Option<u16>,
+    pub leadership: Option<u8>,
+    pub teamwork: Option<u8>,
 }
 
 impl LeadershipRow {
@@ -135,9 +186,9 @@ impl LeadershipRow {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Leadership {
-    rows: Vec<LeadershipRow>,
-    candidates: Vec<LeadershipRow>,
-    missing: usize,
+    pub rows: Vec<LeadershipRow>,
+    pub candidates: Vec<LeadershipRow>,
+    pub missing: usize,
 }
 
 pub fn leadership_report(rows: Vec<LeadershipRow>) -> Leadership {

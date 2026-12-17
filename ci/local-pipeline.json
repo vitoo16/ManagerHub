@@ -52,7 +52,10 @@
     },
     {
       "id": "rust-test",
-      "command": "cargo test --workspace --locked"
+      "command": "cargo test --workspace --locked",
+      "env": {
+        "MH_TEST_HTML_BROWSER": "1"
+      }
     },
     {
       "id": "desktop-package",
@@ -61,6 +64,14 @@
     {
       "id": "desktop-smoke",
       "command": "powershell.exe -NoProfile -File scripts/desktop-smoke.ps1"
+    },
+    {
+      "id": "gpui-package-smoke",
+      "command": "node scripts/gpui-stage-release.mjs --smoke"
+    },
+    {
+      "id": "gpui-installed-package-smoke",
+      "command": "node scripts/gpui-stage-release.mjs --smoke --installed-smoke"
     },
     {
       "id": "stage-release",
@@ -84,6 +95,40 @@
       "rust-clippy",
       "rust-test"
     ],
+    "release-native": [
+      "install",
+      "lint",
+      "format",
+      "typecheck",
+      "unit-and-node",
+      "build-budget",
+      "playwright-install",
+      "desktop-mobile-e2e",
+      "native-windows",
+      "rust-toolchain",
+      "rust-format",
+      "rust-clippy",
+      "rust-test",
+      "gpui-installed-package-smoke"
+    ],
+    "release-legacy": [
+      "install",
+      "lint",
+      "format",
+      "typecheck",
+      "unit-and-node",
+      "build-budget",
+      "playwright-install",
+      "desktop-mobile-e2e",
+      "native-windows",
+      "rust-toolchain",
+      "rust-format",
+      "rust-clippy",
+      "rust-test",
+      "desktop-package",
+      "desktop-smoke",
+      "stage-release"
+    ],
     "release": [
       "install",
       "lint",
@@ -100,6 +145,7 @@
       "rust-test",
       "desktop-package",
       "desktop-smoke",
+      "gpui-package-smoke",
       "stage-release"
     ]
   },

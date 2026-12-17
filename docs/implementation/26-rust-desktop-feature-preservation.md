@@ -1,6 +1,8 @@
 # ManagerHub — Rust-first Desktop Migration & Feature Preservation Contract
 
-**Ngày:** 30/11/2026
+> **2026-12-08 owner-approved primary-source overlay:** [ADR 43 — Live Editor](43-live-editor-architecture-adr.md), [P05 — Live object profiles UX](../product/05-live-object-profiles-ux.md) and [L0–L7 acceptance](44-live-editor-acceptance.md) are the new source/interaction requirements. FM2013 runs and loads the career; ManagerHub connects to that career and uses one shared live session. Certified live apply does not require game restart/reload. The original-path file workflow, D4/D5 file-specific tests and diagrams below are retained for the optional offline baseline and historical evidence, not the primary live workflow. All 27 modules, seven phases, GPUI, data safety, resource and quality gates remain in force. No module or writer is newly certified.
+
+**Ngày:** 30/11/2026 · Cập nhật renderer 04/12/2026
 
 **Vai trò:** Tech Lead / Architecture Reviewer
 
@@ -22,7 +24,7 @@
 
 - ManagerHub là Windows desktop application cài bằng installer EXE/MSI; mở được offline, không phải mở browser hay chạy web server Node/Express ngầm.
 - Rust là core: file I/O, parser/writer binary, session, storage, permission checks, validation, query/indexing và các engine nghiệp vụ/tính toán chuyển dần sang Rust có kiểm chứng parity.
-- Tauri 2 là native host. Giữ React + TypeScript và component hiện có cho renderer. Đây là **Rust-first**, không phải bắt buộc rewrite UI 100% Rust; không tự chuyển sang egui/iced hoặc framework khác. Renderer chỉ giữ DTO trang hiển thị và UI state nhỏ, không giữ bản sao toàn bộ database.
+- Chủ dự án chọn **GPUI Kit, UI native Rust** ngày 04/12/2026. Renderer chỉ giữ DTO trang hiển thị và UI state nhỏ, truy cập session Rust trực tiếp qua adapter typed, không WebView2/React/IPC trong target. Tauri/React tiếp tục làm baseline parity và đường lui tạm thời, không xóa trước khi xác nhận tương đương.
 - FM2013 là mục tiêu native hiện tại; đúng edition/build, không suy diễn FM26/FM27 thành FM2013.
 - Open local `.fm` → decode đúng một lần cho revision nguồn → một shared DB → tất cả module sử dụng cùng session → chỉnh sửa draft → Ctrl+S có xác nhận → backup + kiểm tra + thay thế file gốc nếu writer đạt chứng nhận. Save As, CSV/JSON/HTML/TSV vẫn còn theo đúng use case; không bắt buộc qua CSV hay download trình duyệt.
 - Toàn bộ 27 module, 7 phase product delivery, Editor/Realism, các tính năng FMRTE-grade hiện có và các tính năng ManagerHub nâng cao được giữ nguyên.
@@ -70,12 +72,14 @@ Nếu main mới hơn snapshot: fetch, xác định exact SHA, diff các chức 
 - Writer thử nghiệm giới hạn `13.3.3f359652`; production web chỉ preview; same-decoder readback không phải independent game readback. Đừng coi native direct save đã hoạt động.
 - Kiểm tra baseline mới trên máy Windows người dùng là bước D0, không được tái sử dụng receipt của SHA trước cho bản mới.
 
-## 3. Kiến trúc target: Rust-first / one canonical data owner
+## 3. Kiến trúc target: Rust-native / one canonical data owner
+
+Các chi tiết Tauri IPC/React phía dưới chỉ mô tả baseline và oracle trong giai đoạn chuyển đổi. Thay transport bằng adapter GPUI, không thay schema/domain hoặc các gate. Giữ nguyên toàn bộ ma trận 27 module. Xem [slice GPUI và bằng chứng](36-gpui-native-renderer.md).
 
 ```mermaid
 flowchart TD
-    UI[React renderer - paged DTO and UI state] --> IPC[Typed Tauri commands]
-    IPC --> S[Native Session Service]
+    UI[GPUI native renderer - paged DTO and UI state] --> ADAPTER[Typed native presentation adapter]
+    ADAPTER --> S[Native Session Service]
     S --> AD[Edition and capability adapter]
     AD --> FM[FM2013 read / certified write]
     S --> DB[Bounded indexed repository]
@@ -92,7 +96,8 @@ flowchart TD
 ```text
 ManagerHub/
   apps/
-    web/                         existing shared React/Vite UI
+    desktop-native/              GPUI Kit native renderer over Rust session
+    web/                         existing React/Vite parity baseline
     desktop/
       src-tauri/                 Tauri wrapper + native command routing + capability manifest
   crates/
@@ -122,7 +127,7 @@ Chỉ thêm crate/package khi boundary có implementation thật; có thể gi�
 | Base facts and current draft | Rust repository + edit transactions | bounded entity detail/visible page, edit input chưa submit |
 | Derived role score, optimizer, RCA, plans, diagnostics | Rust domain, chuyển theo parity gate | kết quả bounded, user controls |
 | User preferences, plan/scenario/shortlist, persistent history | Rust artifact storage, explicit opt-in | visible metadata, active editor state |
-| Navigation, focus, language, component state | Shared React UI | state nhỏ, không duplicate facts |
+| Navigation, focus, language, component state | GPUI presentation (React baseline) | state nhỏ, không duplicate facts |
 | Crypto/writer/temporary paths/backup | Native only | diff, capability and confirmation status |
 | Mode Redaction/permissions | Native projection boundary, UI secondary guard | only mode-authorized fields |
 
@@ -353,7 +358,7 @@ Next storage slice: start with bounded user-owned metadata/player exports and a 
 
 ## 10. UI / UX preservation contract
 
-No visual overhaul in migration scope. Maintain current ManagerHub visual identity; functional parity does not require exact reproduction of FMRTE's proprietary UI.
+No product-scope overhaul in migration; native renderer may replace component implementation while preserving identity and all task paths. Maintain current ManagerHub visual identity; functional parity does not require exact reproduction of FMRTE's proprietary UI.
 
 - All existing routes/workspaces/menus/entry points; global active save and managed club context visible from every workspace. Add native Open, Save Changes, Save As, Close, Recovery/Restore, Recent Files and keyboard shortcuts (Ctrl+O, Ctrl+S, Ctrl+Shift+S where appropriate). No requirement to attach .fm association if conflicts with game; optional safe association only.
 - Retain compact Classic record navigation, Quick Edit modal, field groups, Mass Edit/preset preview, concise Player CA/PA/RCA, no oversized standalone calculator. Preserve original focus and selected entity on close; meaningful empty/disabled states.
@@ -435,7 +440,17 @@ Existing suites from baseline: Vitest, Node AFE/FM2013/research/CI provenance, P
 
 ### 12.3 Windows Local CI
 
-Keep existing `node scripts/local-ci.mjs --profile release` and all current 10 stages/acceptance provenance. Extend the release contract with native stages (actual stage count can increase; never count omitted jobs as passed). Fast dev checks are not release evidence.
+**Owner-approved 2026-12-12 release scope (supersedes the combined-only release requirement):** retain all existing stage definitions and acceptance provenance. The normative GPUI release candidate profile is `release-native`; the independent Tauri transition/fallback profile is `release-legacy`. The historical combined `release` is retained unchanged for comparison/reproduction, not required to certify the GPUI candidate. `full` remains the identical shared 13-stage regression baseline.
+
+| Profile | Required automated stages beyond shared full | Scope |
+| --- | --- | --- |
+| release-native | gpui-installed-package-smoke (locked native packaging, manifest/installer hashes, portable no-save smoke, exact-candidate QA install and installed no-save smoke) | GPUI candidate |
+| release-legacy | desktop-package, desktop-smoke, stage-release | Tauri candidate only |
+| release | desktop-package, desktop-smoke, gpui-package-smoke, stage-release | Historical combined profile |
+
+Run native installed smoke only on a QA-owned Windows account with an unlocked desktop and no existing ManagerHub Native window, explicitly opting in with `MANAGERHUB_QA_INSTALL=1`. It installs/upgrades the newly built candidate via its exact NSIS installer and leaves that installation for interactive UAT; it never automatically uninstalls or deletes user data. Absent opt-in or any failed installation/smoke is a failed/incomplete native run, not a skipped pass. The portable and installed smoke both use the unchanged resource thresholds and validate exact payload hashes. Preserve the candidate receipt, both smoke JSON reports and stage log with the exact clean source identity.
+
+All release profiles reject dirty source at entry and fail closed on changed/dirty source at exit. `acceptanceEligible` only denotes a successful, clean-source automated receipt for that profile. `productionAccepted` stays false. Installed FM2013 UAT, independent data and writer certification, upgrade/uninstall/recovery and applicable security/signing/license, endurance and resource gates still require separate evidence at the exact candidate and owner review. U44 and U39 remain open; U51 is still FAIL for legacy. Do not promote any D or L gate, delete regressions, weaken budgets or claim a legacy failure passed. Fast dev checks are not release evidence.
 
 Proposed additional command families; determine exact paths/flags after workspace implementation, pin toolchain/deps:
 
@@ -453,7 +468,12 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
 # Add project-owned Tauri build/installer, native IPC and benchmark commands.
-# Run combined final release profile with real native stage integration.
+# Normative GPUI candidate (QA-owned Windows account only).
+$env:MANAGERHUB_QA_INSTALL = "1"
+node scripts/local-ci.mjs --profile release-native
+Remove-Item Env:MANAGERHUB_QA_INSTALL
+# Independent legacy release / historical combined comparison:
+node scripts/local-ci.mjs --profile release-legacy
 node scripts/local-ci.mjs --profile release
 ```
 
@@ -466,12 +486,12 @@ D0–D6 are **architecture migration gates**, orthogonal to the original seven p
 | Gate | Work packages | Required exit |
 |---|---|---|
 | D0 — Baseline + architecture decision | Update precise ADR and narrow conflicting repo instructions (do not create competing AGENTS); map 27 modules and test ID baseline; run Windows current app tests and performance baseline; establish Rust/Tauri toolchain | Exact-SHA source/remote sync, feature and test inventory, baseline report, approved resource metrics, no regression. No runtime changes claimed |
-| D1 — Native shell | Tauri config, offline UI rendering, native menus/dialog/status, secure capabilities, shared UI/transport adapter, installer smoke | App launches Windows without Node server, UI preserved VI/EN/theme, no broken route; open path plumbing safe; writer disabled |
+| D1 — Native shell | GPUI native offline UI rendering, native menus/dialog/status, direct typed session adapter, installer smoke; retain Tauri baseline | App launches Windows without Node server, UI preserved VI/EN/theme, no broken route; open path plumbing safe; writer disabled |
 | D2 — Native reader/session & queries | Port exact-build reader and shared schema, optional names and auth, bounded decode, one session, API paged queries, active context; source/projection, stale cancellation | Differential across fixtures + source hash unchanged; MH-01/02/05 read parity; all tabs share source with one decode and memory pass. No full DB IPC |
 | D3 — Domain engines + editing draft + data | Migrate repo/storage/legacy user data; port domain to Rust by dependency graph, editors & sparse history, role/RCA/development, allocator, suite optimizer/tactics/recruit/finance/matchday/AI/reports | All 27 module current behavior mapped and exercised; differential and native integration, artifacts preserved, no hidden fields leak, resource gate; old runtime code only removed after cutover |
 | D4 — Safe native writer candidate | Transaction, permission, journal, backup, reparse/semantic diff, native replace/recovery; synthetic fixtures and disposable copies only | Fault injection + structural validation, no unverified direct save writes, field capability matrix and independent validation plan |
 | D5 — Exact-build writer certification | Authorized real copies and independent FM2013 field/readback/load-advance-save-exit-reopen restore tests | Certified field/build lists, exact SHA, independent game validation. Enable only certified Ctrl+S and Save As paths with confirmation. Unsupported remains gated |
-| D6 — Product integration/release | Complete remaining gaps against seven product phases/catalogue (no MVP), finish installer & upgrade, combined local release, resource/UAT/rollback | All 27 module acceptance states honestly documented; no feature regressions, accepted capability exceptions explicit, security/performance pass, clean source and reproducible build. No release label before proof |
+| D6 — Product integration/release | Complete remaining gaps against seven product phases/catalogue (no MVP), finish installer & upgrade, scoped native release plus retained legacy evidence, resource/UAT/rollback | All 27 module acceptance states honestly documented; no feature regressions, accepted capability exceptions explicit, security/performance pass, clean source and reproducible build. No release label before proof |
 
 ### 13.1 Recommended D3 internal order
 

@@ -569,3 +569,193 @@ fn portable_mode_archives_are_exact_add_only_and_require_matching_realism() {
             .success()
     );
 }
+
+#[test]
+fn native_archive_path_index_and_export_preserve_exact_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixtures(root);
+    let store = root.join("native");
+    initialize(&store);
+    let t = token(&store, Mode::Realism);
+    let editor_path = root.join("editor-archive.json");
+    let realism_path = root.join("realism-archive.json");
+    assert!(matches!(
+        history::read_archive_path(&editor_path, Mode::Realism),
+        Err(SessionError::InvalidQuery)
+    ));
+    let editor = history::read_archive_path(&editor_path, Mode::Editor).unwrap();
+    assert_eq!(
+        editor.review(&store, &t),
+        Err(SessionError::StorageConflict)
+    );
+    let r = history::read_archive_path(&realism_path, Mode::Realism).unwrap();
+    r.review(&store, &t).unwrap();
+    let id = saved(r.import(&store, &t).unwrap()).id;
+    let new_token = token(&store, Mode::Realism);
+    assert!(matches!(
+        history::open_indexed(&store, Mode::Realism, &t, &id),
+        Err(SessionError::StorageConflict)
+    ));
+    let open = history::open_indexed(&store, Mode::Realism, &new_token, &id).unwrap();
+    assert_eq!(open.page("", 0).unwrap().total, 2);
+    assert_eq!(open.page("synthetic club", 0).unwrap().total, 2);
+    assert_eq!(open.page("43", 0).unwrap().rows[0].native_id, 43);
+    assert_eq!(open.page("does not exist", 0).unwrap().total, 0);
+    assert!(open.page("", 50).is_err());
+    assert!(open.detail(99).is_err());
+    let detail = open.detail(42).unwrap();
+    assert_eq!(detail.row.name.as_deref(), Some("Synthetic Player 42"));
+    assert_eq!(detail.attributes["passing"], None);
+    assert_eq!(detail.age, None);
+    assert_eq!(detail.nation, None);
+    assert!(detail.positions.values().all(Option::is_none));
+    let exported = history::export_archive(&store, Mode::Realism, &new_token, &id).unwrap();
+    assert_eq!(
+        format!("{}{}}}", exported.prefix, exported.raw),
+        raw(root, "realism-archive")
+    );
+    assert!(matches!(
+        history::read_archive_path(&realism_path, Mode::Realism)
+            .unwrap()
+            .review(&store, &new_token),
+        Err(SessionError::StorageConflict)
+    ));
+    editor.review(&store, &new_token).unwrap();
+    editor.import(&store, &new_token).unwrap();
+    let t = token(&store, Mode::Editor);
+    let open = history::open_indexed(&store, Mode::Editor, &t, &id).unwrap();
+    let detail = open.detail(42).unwrap();
+    assert_eq!(detail.attributes["passing"], Some(15));
+    assert_eq!(detail.nation.as_deref(), Some("Synthetic Nation"));
+    assert_eq!(detail.age, Some(1));
+    let exported = history::export_archive(&store, Mode::Editor, &t, &id).unwrap();
+    assert_eq!(
+        format!("{}{}}}", exported.prefix, exported.raw),
+        raw(root, "editor-archive")
+    );
+    assert_eq!(
+        history::open(&store, Mode::Realism, &id).unwrap().unwrap(),
+        raw(root, "realism")
+    );
+    // Rehashed, valid JSON with noncanonical number/whitespace cannot be restored by the browser.
+    let source = raw(root, "realism");
+    for noncanonical in [
+        source.replacen("\"schemaVersion\":1", "\"schemaVersion\":1.0", 1),
+        format!(" {source}"),
+    ] {
+        let tamper = root.join("tamper.json");
+        let old_hash = format!("{:x}", Sha256::digest(source.as_bytes()));
+        let new_hash = format!("{:x}", Sha256::digest(noncanonical.as_bytes()));
+        let envelope = raw(root, "realism-archive")
+            .replace(&old_hash, &new_hash)
+            .replace(&source, &noncanonical);
+        fs::write(&tamper, envelope).unwrap();
+        assert!(matches!(
+            history::read_archive_path(&tamper, Mode::Realism),
+            Err(SessionError::InvalidQuery)
+        ));
+    }
+    history::remove(&store, &t, Mode::Realism, &id).unwrap();
+    for mode in [Mode::Realism, Mode::Editor] {
+        assert!(history::read(&store, mode).unwrap().items.is_empty());
+    }
+}
+
+#[test]
+fn explicit_observation_pairs_match_typescript_and_keep_nulls() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixtures(root);
+    let store = root.join("native");
+    initialize(&store);
+    let mut observations = Vec::new();
+    for mode in [Mode::Realism, Mode::Editor] {
+        for suffix in ["archive", "second-archive"] {
+            let archive = history::read_archive_path(
+                &root.join(format!(
+                    "{}-{suffix}.json",
+                    if mode == Mode::Realism {
+                        "realism"
+                    } else {
+                        "editor"
+                    }
+                )),
+                mode,
+            )
+            .unwrap();
+            archive.import(&store, &token(&store, mode)).unwrap();
+        }
+        let t = token(&store, mode);
+        let first = history::open_indexed(&store, mode, &t, "snapshot-test")
+            .unwrap()
+            .observation(42)
+            .unwrap();
+        assert!(history::compare_observations(&first, &first).is_err());
+        let second = history::open_indexed(&store, mode, &t, "snapshot-second").unwrap();
+        assert_ne!(first.summary().career_label, second.summary().career_label);
+        for uid in [42, 43] {
+            let other = second.observation(uid).unwrap();
+            let result = history::compare_observations(&first, &other).unwrap();
+            let name = if mode == Mode::Realism {
+                "realism"
+            } else {
+                "editor"
+            };
+            let mut expected: Value =
+                serde_json::from_str(&raw(root, &format!("{name}-comparison-{uid}"))).unwrap();
+            let mut actual = serde_json::to_value(result).unwrap();
+            for field in ["attributes", "positions"] {
+                for item in [&mut actual, &mut expected] {
+                    item[field]
+                        .as_array_mut()
+                        .unwrap()
+                        .sort_by_key(|x| x["key"].as_str().unwrap().to_owned());
+                }
+            }
+            assert_eq!(actual, expected);
+            if mode == Mode::Realism {
+                assert!(
+                    actual["attributes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .chain(actual["positions"].as_array().unwrap())
+                        .all(|f| f["difference"].is_null())
+                );
+            } else if uid == 43 {
+                assert!(
+                    actual["attributes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["difference"] == 3)
+                );
+                assert!(
+                    actual["attributes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["difference"] == -11)
+                );
+                assert!(
+                    actual["positions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|f| f["difference"] == 17)
+                );
+            } else {
+                assert!(
+                    actual["positions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|f| f["difference"].is_null())
+                );
+            }
+        }
+        observations.push(first);
+    }
+    assert!(history::compare_observations(&observations[0], &observations[1]).is_err());
+}
