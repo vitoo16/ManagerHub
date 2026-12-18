@@ -78,3 +78,13 @@ Tactics contrasts the active duty with the best fully observed duty of another r
 The seasonal summary compares observed ratings, projected ratings and the requested goal. Explicit goals override the global benchmark. Locked gaps remain visible. Unknown ratings are counted separately. The top three gaps are ordered by remaining distance times duty weight. Missing familiarity reserves first-year training time conservatively and stays unknown.
 
 Pending checks include swapping the pinned player, switching between Support and Attack on Deep-Lying Forward, changing the position in Tactics, incomplete ratings, locked targets, career invalidation, compact VI/EN and Public mode. No Windows or release gate is advanced by this change.
+
+## Finding replacements from Tactics
+
+In Editor Preview, select a position, role and duty and choose Find replacements in this role. Review the duty, minimum familiarity (10, 15 by default, or 18 out of 20) and club filter before starting the ranking. The existing 4-3-3 slot search remains available. A verified source club is preferred for the outside-club filter. Its name is shown.
+
+The replacement ranking excludes the source UID. It uses exact native positions and the same FM2013 duty weights and attribute aliases as Tactics. Only complete duty evidence qualifies so that all scores use identical demands. Familiarity is an eligibility threshold, not a score bonus. Missing ratings and unknown familiarity remain unavailable. Fees and willingness to move are outside the ranking. The existing cancellable projection fold and 25-row limit apply, with ties ordered by UID. No partial shortlist should appear after a batch failure or cancellation.
+
+Compare with source pins the original player and opens the candidate under the exact duty. Existing plans for other duties remain separate. Back to shortlist returns the previous observation-bound ranking when the request still matches. Rerunning discards the previous list. Ordinary profile navigation and a new search remain available.
+
+Pending Windows checks include a dual-duty striker, a wide position, another club, a missing required rating, a late-batch candidate on Career C, cancellation and career replacement during ranking, switching between two comparisons, both languages at minimum width and Public mode isolation. No build or release claim.

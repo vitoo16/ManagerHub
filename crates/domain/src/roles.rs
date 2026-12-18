@@ -315,6 +315,20 @@ pub(crate) fn resolve_duty(edition: &str, target: &RoleTarget) -> Option<Resolve
     })
 }
 
+/// Resolve once per shortlist. Each candidate uses the same weights as the
+/// detailed profile without allocating its evidence or missing-attribute lists.
+pub struct DutyScorer(ResolvedDuty);
+
+impl DutyScorer {
+    pub fn new(edition: &str, target: &RoleTarget) -> Option<Self> {
+        resolve_duty(edition, target).map(Self)
+    }
+
+    pub fn fit(&self, value: impl Fn(&str) -> Option<u8>) -> RoleFit {
+        measure(self.0.demands.iter().copied(), value, |_, _, _| {})
+    }
+}
+
 /// Score an edition-compatible concrete duty. Overrides retain baseline order.
 pub fn score_duty(
     edition: &str,

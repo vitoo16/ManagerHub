@@ -291,13 +291,23 @@ impl LiveAnalysisState {
     }
 
     fn focus_player(&mut self, input: &RcaPlayerInput, uid: u32) {
+        self.restore_player(uid);
+        self.dev.ensure_player_defaults(input, uid);
+    }
+
+    fn restore_player(&mut self, uid: u32) {
         if self.dev.player_uid != Some(uid) {
             if let Some(previous) = self.dev.player_uid {
                 self.plans.entry(previous).or_default().push(std::mem::take(&mut self.dev));
             }
             self.dev = self.plans.get_mut(&uid).and_then(Vec::pop).unwrap_or_default();
         }
-        self.dev.ensure_player_defaults(input, uid);
+    }
+
+    // Recruitment has only identity rows until the two-profile projection arrives.
+    pub(super) fn focus_recruit(&mut self, uid: u32, target: RoleTarget) {
+        self.restore_player(uid);
+        self.switch_target(uid, target);
     }
 
     fn recent_target(&self, uid: u32, position: &str, role: Option<&str>) -> Option<RoleTarget> {
@@ -322,7 +332,10 @@ impl LiveAnalysisState {
             duty: target.duty().into(),
             ..Default::default()
         });
-        plans.push(std::mem::replace(&mut self.dev, next));
+        let previous = std::mem::replace(&mut self.dev, next);
+        if previous.player_uid == Some(uid) {
+            plans.push(previous);
+        }
     }
 
     pub(super) fn sync_observation(&mut self, key: LiveAnalysisKey) {
@@ -526,7 +539,7 @@ pub(super) struct ConcreteRoleEval {
     pub(super) familiarity: Option<u8>,
 }
 
-fn model_key(native: &str) -> &str {
+pub(super) fn model_key(native: &str) -> &str {
     match native {
         "creativity" => "vision",
         "workrate" => "workRate",
@@ -781,6 +794,18 @@ impl AppView {
                 cx.notify();
             }
         }
+    }
+
+    pub(super) fn recruitment_duty_label(&self, duty: &str) -> &'static str {
+        guide::duty(duty, self.vi())
+    }
+
+    pub(super) fn recruitment_role_label(&self, target: &RoleTarget) -> String {
+        let title = roles::role_choices().find(|role| role.id == target.role_id())
+            .map_or("—", |role| role.title);
+        format!("{} · {} · {}", target.position(),
+            self.t(title, guide::role(target.role_id()).0),
+            guide::duty(target.duty(), self.vi()))
     }
 
     fn describe_role(&self, active: &ConcreteRoleEval) -> String {
@@ -1155,6 +1180,25 @@ impl AppView {
                         .child(role_spotlight)
                         .when_some(self.role_alternative(&input, active_item, &concrete, cx),
                             |panel, card| panel.child(card))
+                        .when_some(recruitment::RoleBrief::new(p_uid, active_item), |panel, brief| {
+                            panel.child(Button::new("role-find-replacement").small().primary()
+                                .label(self.t("Find replacements in this role", "Tìm người thay thế ở vai trò này"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(Admission::Observed(obs)) = &this.live_admission
+                                        && analysis_key(obs) == expected_key && !obs.ticket().expired()
+                                        && this.live.selected == Some(p_uid)
+                                        && this.live.tab == LiveTab::Tactics
+                                        && this.live.object == LiveObject::Player
+                                        && !this.busy
+                                    {
+                                        this.live.stats.cancel();
+                                        this.live.recruitment.select_brief(brief);
+                                        this.live.object = LiveObject::Recruitment;
+                                        this.live.compact_detail = false;
+                                        cx.notify();
+                                    }
+                                })))
+                        })
                         .child(Button::new("role-open-comparison").small().outline()
                             .label(self.t("Compare in this role", "So sánh ở vai trò này"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1232,6 +1276,20 @@ impl AppView {
                     )
                 }),
         );
+        if self.live.recruitment.has_return_path(observation.ticket(), uid) {
+            panel = panel.child(Button::new("comparison-return-shortlist").small().outline()
+                .label(self.t("Back to shortlist", "Về danh sách ứng viên"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(Admission::Observed(obs)) = &this.live_admission
+                        && analysis_key(obs) == key && this.live.selected == Some(uid)
+                        && this.live.recruitment.has_return_path(obs.ticket(), uid)
+                    {
+                        this.live.object = LiveObject::Recruitment;
+                        this.live.compact_detail = false;
+                        cx.notify();
+                    }
+                })));
+        }
         let Some(other_uid) = self.live.analysis.compare_uid else {
             return panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
@@ -2592,6 +2650,22 @@ mod tests {
         assert!(strong.iter().all(|(_, v)| *v >= view.benchmark));
         assert!(weak.iter().all(|(_, v)| *v < view.benchmark));
         assert!(strong.iter().chain(&weak).all(|(k, _)| k != "finishing"));
+    }
+
+    #[test]
+    fn recruitment_restores_the_exact_duty_without_replacing_other_plans() {
+        let mut state = LiveAnalysisState::default();
+        let target = |duty| RoleTarget::new("ST", "deep-lying-forward", duty).unwrap();
+        state.focus_recruit(7, target("support"));
+        state.dev.set_budget(20);
+        state.focus_recruit(8, target("attack"));
+        assert_eq!(state.dev.player_uid, Some(8));
+        assert!(state.plans.get(&8).is_none_or(Vec::is_empty));
+        state.focus_recruit(7, target("attack"));
+        assert_eq!(state.dev.duty, "attack");
+        assert_eq!(state.dev.budget, 10);
+        state.focus_recruit(7, target("support"));
+        assert_eq!(state.dev.budget, 20);
     }
 
     #[test]
