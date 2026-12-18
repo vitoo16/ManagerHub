@@ -1,6 +1,7 @@
 //! Source-bound Live Editor analysis views (MH-06, MH-09, MH-12, MH-14/MH-25, MH-26).
 //! Strictly reuses `managerhub_domain::{rca, roles, development}` with zero duplicate
 //! engines, zero native writes, and complete Public/Realism mode isolation.
+mod comparison;
 mod guide;
 
 use super::*;
@@ -953,8 +954,8 @@ impl AppView {
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(self.t(
-                                        "Click any row below to inspect key attributes",
-                                        "Bấm vào từng dòng bên dưới để xem thuộc tính then chốt",
+                                        "The selected duty determines which attributes matter most.",
+                                        "Nhiệm vụ đang chọn quyết định mức độ quan trọng của từng chỉ số.",
                                     )),
                                 ),
                         )
@@ -1151,7 +1152,20 @@ impl AppView {
                             "Điểm bên cạnh vai trò là điểm nhiệm vụ cao nhất. Chọn nhiệm vụ để xem khác biệt."
                         )))
                         .child(duties)
-                        .child(role_spotlight);
+                        .child(role_spotlight)
+                        .when_some(self.role_alternative(&input, active_item, &concrete, cx),
+                            |panel, card| panel.child(card))
+                        .child(Button::new("role-open-comparison").small().outline()
+                            .label(self.t("Compare in this role", "So sánh ở vai trò này"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && analysis_key(obs) == expected_key && !obs.ticket().expired()
+                                    && this.live.selected == Some(p_uid)
+                                {
+                                    this.live.tab = LiveTab::Compare;
+                                    cx.notify();
+                                }
+                            })));
                 }
             }
         } else {
@@ -1228,8 +1242,8 @@ impl AppView {
         };
         if other_uid == uid {
             return panel.child(div().text_sm().child(self.t(
-                "This player is pinned as the baseline. Select another player to view deltas.",
-                "Cầu thủ này đang được ghim làm mốc. Hãy chọn cầu thủ khác để xem chênh lệch.",
+                "Pinned. Open another player and choose Compare. Their selected role applies to both players.",
+                "Đã ghim. Mở cầu thủ khác và chọn So sánh. Vai trò của cầu thủ đang mở sẽ áp dụng cho cả hai.",
             )));
         }
         let Some(other) = self.live.analysis.resolve_compare(key, roster, uid) else {
@@ -1238,6 +1252,7 @@ impl AppView {
                 "Cầu thủ ghim thuộc lượt quan sát khác hoặc không còn tồn tại.",
             ));
         };
+        panel = panel.child(self.compare_duty(observation, player, other, cx));
         let a_snap = inspect_live_ability(roster, player, observation.build());
         let b_snap = inspect_live_ability(roster, other, observation.build());
         panel = panel
@@ -1285,18 +1300,23 @@ impl AppView {
                 cx,
             ));
         if let (Some(r_a), Some(r_b)) = (roster.ratings(uid), roster.ratings(other_uid)) {
+            let peer: BTreeMap<_, _> = r_b
+                .filter(|(_, value)| (1..=20).contains(value))
+                .map(|(def, value)| (model_key(def.key()), value))
+                .collect();
             let mut diffs: Vec<(String, u8, u8, i16)> = r_a
-                .zip(r_b)
-                .map(|((def, va), (_, vb))| {
-                    let delta = i16::from(va) - i16::from(vb);
-                    (
+                .filter_map(|(def, va)| {
+                    let vb = *peer.get(model_key(def.key()))?;
+                    if !(1..=20).contains(&va) || va == vb {
+                        return None;
+                    }
+                    Some((
                         self.live_attribute_label(def.key(), def.source_name()),
                         va,
                         vb,
-                        delta,
-                    )
+                        i16::from(va) - i16::from(vb),
+                    ))
                 })
-                .filter(|(_, _, _, d)| *d != 0)
                 .collect();
             diffs.sort_by(|x, y| y.3.abs().cmp(&x.3.abs()).then_with(|| x.0.cmp(&y.0)));
             panel = panel
@@ -1558,6 +1578,25 @@ impl AppView {
                     .child(format!("{used}/{cur_budget} {}", self.t("attribute points used", "điểm thuộc tính đã dùng")))
                     .child(format!("{} {}", dev_view.locked.len(), self.t("locked", "chỉ số đã khóa"))),
             );
+            let familiarity = last.familiarity.map_or_else(|| "—".to_owned(), |n| format!("{n}/20"));
+            let transition = match last.familiarity {
+                None => self.t(
+                    "Unknown familiarity. The plan reserves time for retraining as a precaution.",
+                    "Chưa rõ độ quen vị trí. Kế hoạch dự phòng thời gian làm quen trong mùa đầu.",
+                ),
+                Some(0..=9) => self.t(
+                    "New position. First-season practice reduces time available for attribute gains.",
+                    "Vị trí mới. Mùa đầu dành một phần thời gian tập để làm quen vị trí.",
+                ),
+                Some(_) => self.t(
+                    "The forecast keeps position familiarity unchanged.",
+                    "Dự phóng giữ nguyên độ quen vị trí.",
+                ),
+            };
+            panel = panel.child(div().text_sm().child(format!(
+                "{cur_pos} · {} {familiarity} · {transition}",
+                self.t("Familiarity", "Độ quen vị trí"),
+            )));
             let mut previous = ca;
             for (index, season) in seasons.iter().enumerate() {
                 let delta = f64::from(season.virtual_ca) - previous;
@@ -1592,6 +1631,36 @@ impl AppView {
                     card = card.child(div().text_xs().text_color(cx.theme().muted_foreground).child(note));
                 }
                 panel = panel.child(card);
+            }
+            if !last.gaps.is_empty() {
+                panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                    "{} ({})", self.t("Goals still open after three seasons", "Mục tiêu chưa đạt sau ba mùa"), last.gaps.len(),
+                )))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Up to three largest weighted gaps. Current → season three / target.",
+                    "Tối đa ba khoảng cách lớn nhất theo trọng số. Hiện tại → mùa ba / mục tiêu.",
+                )));
+                for gap in last.gaps.iter().take(3) {
+                    let mut label = self.live_attribute_label(gap.key, gap.key);
+                    if gap.locked {
+                        label.push_str(self.t(" · Locked", " · Đã khóa"));
+                    }
+                    panel = panel.child(property(label, format!(
+                        "{} → {} / {}", gap.initial, gap.projected, gap.target,
+                    ), cx));
+                }
+                if last.gaps.iter().any(|gap| gap.target == 20) {
+                    panel = panel.child(div().text_xs().child(self.t(
+                        "The forecast stops new gains at 19. Existing ratings of 20 are preserved.",
+                        "Mô phỏng chỉ tăng đến 19. Chỉ số đã đạt 20 được giữ nguyên.",
+                    )));
+                }
+            } else if last.missing_goals == 0 {
+                panel = panel.child(self.t("All attribute targets met.", "Đã đạt mọi mục tiêu chỉ số."));
+            }
+            if last.missing_goals > 0 {
+                panel = panel.child(div().text_xs().child(format!("{} {}",
+                    last.missing_goals, self.t("attributes lack data", "chỉ số chưa đủ dữ liệu"))));
             }
             for (condition, en, vi) in [
                 (seasons.iter().any(|s| s.maintenance), "Physical maintenance takes priority at older ages.", "Ở tuổi cao hơn, ưu tiên duy trì thể lực."),

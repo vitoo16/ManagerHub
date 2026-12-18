@@ -10,7 +10,19 @@ pub struct Context {
     pub budget: u8,
 }
 
+pub struct GoalGap {
+    pub key: &'static str,
+    pub initial: u8,
+    pub projected: u8,
+    pub target: u8,
+    pub locked: bool,
+    pub priority: u16,
+}
+
 pub struct Season {
+    pub gaps: Vec<GoalGap>,
+    pub missing_goals: usize,
+    pub familiarity: Option<u8>,
     pub age: u32,
     pub changes: Vec<(&'static str, u8, u8)>,
     pub virtual_ca: u16,
@@ -144,7 +156,31 @@ pub fn project(
         let fit = crate::roles::score_duty("FM2013", &scenario.target, |key| {
             super::rating(forecast.attributes.get(key), 1)
         })?.score;
+        let mut gaps = Vec::new();
+        let mut missing_goals = 0;
+        for row in &plan.rows {
+            let Some(initial) = row.current else {
+                missing_goals += 1;
+                continue;
+            };
+            let projected = super::rating(forecast.attributes.get(row.key), 1)?;
+            let target = scenario.overrides.get(row.key).copied().unwrap_or(scenario.benchmark);
+            if projected < target {
+                gaps.push(GoalGap {
+                    key: row.key,
+                    initial,
+                    projected,
+                    target,
+                    locked: row.locked,
+                    priority: priority(projected, target, row.weight),
+                });
+            }
+        }
+        gaps.sort_by_key(|gap| (std::cmp::Reverse(gap.priority), gap.key));
         result.push(Season {
+            gaps,
+            missing_goals,
+            familiarity: plan.familiarity,
             age,
             changes,
             virtual_ca,
@@ -212,6 +248,11 @@ mod tests {
         let run = |input: &RcaPlayerInput, ctx| project(input, &scenario, ctx, "13.3.3f359652");
         let youth = run(&player, context).unwrap();
         assert_eq!(youth.len(), 3);
+        let last = &youth[2];
+        assert_eq!(last.familiarity, Some(20));
+        assert!(last.gaps.iter().all(|g| g.projected < g.target && g.projected >= g.initial));
+        assert!(last.gaps.windows(2).all(|w| w[0].priority >= w[1].priority));
+        assert!(last.gaps.iter().any(|g| g.key == "finishing" && g.locked && g.projected == 12));
         let count = youth.iter().map(|s| s.changes.len()).sum::<usize>();
         assert!((1..=8).contains(&count));
         assert_eq!(usize::from(youth[2].remaining) + count, 8);

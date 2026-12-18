@@ -1,3 +1,5 @@
+pub mod comparison;
+
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 

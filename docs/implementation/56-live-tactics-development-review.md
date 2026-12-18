@@ -66,3 +66,15 @@ Dashboard previews four matches from the same source-bound player query used by 
 Enter opens only a unique result. While a worker runs, the intent belongs to that request and workspace. Changing the search or filters, navigating away or invalidating the observation cancels it. Local editor drafts are grouped by UID on Dashboard, five profiles per page. Closing a profile leaves its editor drafts available within the same observation. Development scenarios have a separate lifetime. These changes do not write to FM.
 
 Pending Windows checks include an accented name, exact UID, malformed UID, immediate Enter followed by replacement text, ambiguous results, filter changes during a search, opening the full list, a career switch during publication and reopening a closed draft. Check narrow VI and EN layouts and verify that Public mode has no draft list.
+
+## Role comparison and training outcomes
+
+In Editor Preview, pin one player under Compare. Select another player, choose a position, role and duty under Tactics and open Compare. Both players use the open player's target and observed ratings. Changing duty here also selects that duty's existing training plan. Manual targets, draft edits and forecast gains stay out of the comparison.
+
+The domain joins by attribute key. A rating outside 1–20 or absent on either side removes that attribute from both scores. The shared coverage denominator includes all duty weights. The canonical 65% threshold applies to the pair, so an individual score can differ from the comparison score. Each card orders up to three advantages by absolute difference times duty weight. Familiarity is displayed independently. No league percentile or match outcome is inferred.
+
+Tactics contrasts the active duty with the best fully observed duty of another role at the same position when both have complete evidence. Emphasis uses differences in the share of each attribute's weight, so a longer list of demands alone cannot increase its importance.
+
+The seasonal summary compares observed ratings, projected ratings and the requested goal. Explicit goals override the global benchmark. Locked gaps remain visible. Unknown ratings are counted separately. The top three gaps are ordered by remaining distance times duty weight. Missing familiarity reserves first-year training time conservatively and stays unknown.
+
+Pending checks include swapping the pinned player, switching between Support and Attack on Deep-Lying Forward, changing the position in Tactics, incomplete ratings, locked targets, career invalidation, compact VI/EN and Public mode. No Windows or release gate is advanced by this change.
