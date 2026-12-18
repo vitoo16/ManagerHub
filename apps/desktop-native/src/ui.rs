@@ -2196,7 +2196,9 @@ fn colored_property(
         )
         .child(
             div()
-                .flex_none()
+                .flex_1()
+                .min_w_0()
+                .text_right()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color.unwrap_or(cx.theme().foreground))

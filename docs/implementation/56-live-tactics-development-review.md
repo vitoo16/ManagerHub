@@ -50,3 +50,11 @@ Within an Editor Preview observation, keep a plan per open player, position, rol
 Each season displays the projected CA change from the previous season and role fit alongside attribute increments. The summary counts increments separately from workload units and CA. Distinguish missing measurements from observed injury proneness. Show when potential or training points are exhausted. Manual targets can remain unmet.
 
 Pending Windows check — change a Support plan, switch to Attack, visit another player and return. Check both duties, the pitch, locks, budget and projection in both languages at minimum width. Repeat after closing the tab, opening an eleventh tab and changing career. Verify that no previous plan crosses the observation boundary.
+
+## Native profile navigation
+
+Use the web palette, Be Vietnam Pro and section underline for the native profile tabs. The current page contains up to three profiles in compact mode and five otherwise, within the existing ten-profile limit. Arrows switch pages. Ctrl+Page Up and Ctrl+Page Down cycle individual profiles. A wide tab shows the player's club or the object UID. Keep the full name and UID in the detail header. The last closed profile returns compact mode to the list. Eviction and explicit close both clear the matching selection and retire player plans while keeping pending editor drafts.
+
+Compact profiles scroll the header with the data. Player and staff drafts also move the header into the scroll area. Staff presets belong to the Editor section in Editor Preview. Public mode has no preset actions. The stadium remains read-only and unknown values stay unavailable.
+
+Pending Windows verification includes both themes and languages at 702 × 512 and a wide window. Check ten mixed profiles, keyboard wraparound, opening an eleventh profile, closing an inactive tab, last-tab return, long translated properties, pending edits, the final stadium row and role changes while scrolled. These changes carry no release or live-write certification.

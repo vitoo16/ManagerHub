@@ -11,6 +11,7 @@ use managerhub_save_session::live_stats::StatKind;
 mod analysis;
 mod club_modules;
 mod graph;
+mod profiles;
 mod queries;
 mod recruitment;
 mod staff;
@@ -543,16 +544,19 @@ impl LiveControls {
 
     fn push_tab(&mut self, tab: OpenTab) {
         if !self.open_tabs.contains(&tab) {
-            if self.open_tabs.len() >= 10
-                && let OpenTab::Player(uid) = self.open_tabs.remove(0)
-            {
-                self.analysis.forget_player(uid);
+            if self.open_tabs.len() >= 10 {
+                let oldest = self.open_tabs.remove(0);
+                self.release_profile(oldest);
             }
             self.open_tabs.push(tab);
         }
     }
 
     fn activate_tab(&mut self, tab: OpenTab) {
+        if self.active_profile() == Some(tab) {
+            self.compact_detail = true;
+            return;
+        }
         match tab {
             OpenTab::Player(uid) => self.open_player(uid),
             OpenTab::Staff(uid) => self.open_staff(uid),
@@ -563,32 +567,28 @@ impl LiveControls {
 
     fn close_tab(&mut self, tab: OpenTab) {
         self.open_tabs.retain(|&t| t != tab);
-        if let OpenTab::Player(uid) = tab {
-            self.analysis.forget_player(uid);
-        }
-        let was_active = match tab {
-            OpenTab::Player(uid) => self.object == LiveObject::Player && self.selected == Some(uid),
-            OpenTab::Staff(uid) => {
-                self.object == LiveObject::Staff && self.staff_selected == Some(uid)
-            }
-            OpenTab::Club(uid) => {
-                self.object == LiveObject::Club && self.club_selected == Some(uid)
-            }
-            OpenTab::Stadium(uid) => {
-                self.object == LiveObject::Stadium && self.stadium_selected == Some(uid)
-            }
-        };
+        let was_active = self.active_profile() == Some(tab);
+        self.release_profile(tab);
         if was_active {
+            self.stats.cancel();
             if let Some(prev) = self.open_tabs.last().copied() {
                 self.activate_tab(prev);
             } else {
-                match tab {
-                    OpenTab::Player(_) => self.selected = None,
-                    OpenTab::Staff(_) => self.staff_selected = None,
-                    OpenTab::Club(_) => self.club_selected = None,
-                    OpenTab::Stadium(_) => self.stadium_selected = None,
-                }
+                self.compact_detail = false;
             }
+        }
+    }
+
+    fn release_profile(&mut self, tab: OpenTab) {
+        if let OpenTab::Player(uid) = tab {
+            self.analysis.forget_player(uid);
+        }
+        match tab {
+            OpenTab::Player(uid) if self.selected == Some(uid) => self.selected = None,
+            OpenTab::Staff(uid) if self.staff_selected == Some(uid) => self.staff_selected = None,
+            OpenTab::Club(uid) if self.club_selected == Some(uid) => self.club_selected = None,
+            OpenTab::Stadium(uid) if self.stadium_selected == Some(uid) => self.stadium_selected = None,
+            _ => {}
         }
     }
 
@@ -1545,6 +1545,7 @@ impl AppView {
         &self,
         observation: &Observation,
         player: &CandidatePlayer,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
@@ -2714,7 +2715,7 @@ impl AppView {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(0x16a34a))
+                                                    .text_color(cx.theme().primary)
                                                     .child(format!(
                                                         "{} ({active_code})",
                                                         self.t("Strengths at", "Điểm mạnh tại")
@@ -2726,7 +2727,7 @@ impl AppView {
                                                         .px_2()
                                                         .py(px(2.))
                                                         .rounded_sm()
-                                                        .bg(Hsla::from(rgb(0x16a34a)).opacity(
+                                                        .bg(cx.theme().primary.opacity(
                                                             if self.dark { 0.2 } else { 0.12 },
                                                         ))
                                                         .text_xs()
@@ -2749,7 +2750,7 @@ impl AppView {
                                                 div()
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(0xdc2626))
+                                                    .text_color(cx.theme().danger)
                                                     .child(format!(
                                                         "{} ({active_code})",
                                                         self.t("Weaknesses at", "Điểm yếu tại")
@@ -2761,7 +2762,7 @@ impl AppView {
                                                         .px_2()
                                                         .py(px(2.))
                                                         .rounded_sm()
-                                                        .bg(Hsla::from(rgb(0xdc2626)).opacity(
+                                                        .bg(cx.theme().danger.opacity(
                                                             if self.dark { 0.2 } else { 0.12 },
                                                         ))
                                                         .text_xs()
@@ -2905,17 +2906,7 @@ impl AppView {
                 (None, None) => None,
             }
         });
-        let identity_card = div()
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
+        let identity_card = profiles::identity_surface(cx)
             .child(
                 div()
                     .flex()
@@ -2963,9 +2954,9 @@ impl AppView {
                             .child(format!(
                                 "UID #{p_uid} · {}",
                                 if player.kind() == CandidateKind::PlayerStaff {
-                                    "PlayerStaff"
+                                    self.t("Player & staff", "Cầu thủ kiêm nhân sự")
                                 } else {
-                                    "Player"
+                                    self.t("Player", "Cầu thủ")
                                 }
                             )),
                     ),
@@ -3025,13 +3016,7 @@ impl AppView {
                         )
                     }),
             );
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let header = div().min_w_0().flex().flex_col().gap_2()
             .child(identity_card)
             .when(has_fitness_preset, |root| {
                 let cond = self.live.draft_value(p_uid, "fitness:condition", 100);
@@ -3178,22 +3163,17 @@ impl AppView {
                                 }
                                 cx.notify();
                             }));
-                        if self.live.tab == tab {
-                            button.primary()
-                        } else {
-                            button.ghost()
-                        }
+                        profiles::section_button(button, self.live.tab == tab, cx)
                     })),
-            )
-            .child(
-                div()
-                    .id("live-profile-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pb_4()
-                    .child(content),
-            )
+            );
+        profiles::profile_frame(
+            "live-player-profile",
+            p_uid,
+            self.live.tab as usize,
+            compact || draft_count > 0,
+            header,
+            content,
+        )
     }
 
     fn live_roster(
@@ -3323,7 +3303,7 @@ impl AppView {
                         .into_any_element()
                 },
                 |player| {
-                    self.live_player_detail(observation, player, cx)
+                    self.live_player_detail(observation, player, compact, cx)
                         .into_any_element()
                 },
             );
@@ -3346,6 +3326,7 @@ impl AppView {
         &self,
         observation: &Observation,
         club: &ObservedClub,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let uid = club.club().uid();
@@ -3462,28 +3443,14 @@ impl AppView {
                 self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
             ], cx),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(club.club().name().to_owned()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "UID {uid} · {}",
-                        self.t("Linked club · Provisional", "CLB liên kết · Tạm thời")
-                    )),
-            )
+        let header = div().min_w_0().flex().flex_col().gap_2()
+            .child(profiles::identity_surface(cx)
+                .child(div().text_xl().font_weight(FontWeight::BOLD)
+                    .child(club.club().name().to_owned()))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child(format!("UID #{uid} · {}", self.t(
+                        "Linked club · Provisional", "CLB liên kết · Tạm thời",
+                    )))))
             .child(
                 div().flex().flex_wrap().gap_1().children(
                     [
@@ -3510,23 +3477,18 @@ impl AppView {
                                 }
                                 cx.notify();
                             }));
-                        if self.live.club_tab == tab {
-                            button.primary()
-                        } else {
-                            button.ghost()
-                        }
+                        profiles::section_button(button, self.live.club_tab == tab, cx)
                     }),
                 ),
-            )
-            .child(
-                div()
-                    .id("live-club-detail-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .pb_4()
-                    .child(content),
-            )
+            );
+        profiles::profile_frame(
+            "live-club-profile",
+            uid,
+            self.live.club_tab as usize,
+            compact,
+            header,
+            content,
+        )
     }
 
     fn live_clubs(
@@ -3642,7 +3604,7 @@ impl AppView {
                         .into_any_element()
                 },
                 |club| {
-                    self.live_club_detail(observation, club, cx)
+                    self.live_club_detail(observation, club, compact, cx)
                         .into_any_element()
                 },
             );
@@ -3773,23 +3735,12 @@ impl AppView {
                         .overflow_y_scroll()
                         .pb_4()
                         .child(div().flex().flex_col().gap_3()
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(stadium.name().to_owned()),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "UID {} · {}",
-                                    stadium.uid(),
-                                    self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
-                                )),
-                        )
-                        .child(property("UID".into(), stadium.uid().to_string(), cx))
+                        .child(profiles::identity_surface(cx)
+                            .child(div().text_xl().font_weight(FontWeight::BOLD)
+                                .child(stadium.name().to_owned()))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                                .child(format!("UID #{} · {}", stadium.uid(),
+                                    self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")))))
                         .child(property(
                             self.t("Capacity / Seating", "Sức chứa / Ghế ngồi").into(),
                             self.missing_live().into(),
@@ -4048,183 +3999,16 @@ impl AppView {
                     )
                 })
                 .when(!self.live.open_tabs.is_empty(), |root| {
-                    let tabs_vec = self.live.open_tabs.clone();
-                    root.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .pb_1()
-                            .border_b_1()
-                            .border_color(cx.theme().border.opacity(0.7))
-                            .children(tabs_vec.into_iter().enumerate().map(|(ti, tab)| {
-                                let (badge, title, sub, active, drafts) = match tab {
-                                    OpenTab::Player(uid) => {
-                                        let (n, s) = roster
-                                            .player(uid)
-                                            .map(|p| {
-                                                (
-                                                    p.name().to_owned(),
-                                                    p.club()
-                                                        .map(|c| c.club().name().to_owned())
-                                                        .unwrap_or_else(|| format!("#{uid}")),
-                                                )
-                                            })
-                                            .unwrap_or_else(|| {
-                                                (format!("Player #{uid}"), String::new())
-                                            });
-                                        (
-                                            "P",
-                                            n,
-                                            s,
-                                            self.live.object == LiveObject::Player
-                                                && self.live.selected == Some(uid),
-                                            self.live.player_draft_count(uid),
-                                        )
-                                    }
-                                    OpenTab::Staff(uid) => {
-                                        let n = roster
-                                            .staff(uid)
-                                            .map(|s| s.name().to_owned())
-                                            .unwrap_or_else(|| format!("Staff #{uid}"));
-                                        (
-                                            "S",
-                                            n,
-                                            format!("#{uid}"),
-                                            self.live.object == LiveObject::Staff
-                                                && self.live.staff_selected == Some(uid),
-                                            0,
-                                        )
-                                    }
-                                    OpenTab::Club(uid) => {
-                                        let n = roster
-                                            .clubs()
-                                            .club(uid)
-                                            .map(|c| c.club().name().to_owned())
-                                            .unwrap_or_else(|| format!("Club #{uid}"));
-                                        (
-                                            "C",
-                                            n,
-                                            format!("#{uid}"),
-                                            self.live.object == LiveObject::Club
-                                                && self.live.club_selected == Some(uid),
-                                            0,
-                                        )
-                                    }
-                                    OpenTab::Stadium(uid) => {
-                                        let n = roster
-                                            .stadium(uid)
-                                            .map(|s| s.name().to_owned())
-                                            .unwrap_or_else(|| format!("Stadium #{uid}"));
-                                        (
-                                            "ST",
-                                            n,
-                                            format!("#{uid}"),
-                                            self.live.object == LiveObject::Stadium
-                                                && self.live.stadium_selected == Some(uid),
-                                            0,
-                                        )
-                                    }
-                                };
-                                div()
-                                    .id(("global-open-tab", ti))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(if active {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().border
-                                    })
-                                    .bg(if active {
-                                        cx.theme().primary.opacity(if self.dark {
-                                            0.18
-                                        } else {
-                                            0.12
-                                        })
-                                    } else {
-                                        cx.theme().sidebar
-                                    })
-                                    .hover(|s| s.bg(cx.theme().accent))
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.activate_tab(tab);
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        div()
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(if active {
-                                                cx.theme().primary
-                                            } else {
-                                                cx.theme().muted
-                                            })
-                                            .text_xs()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(if active {
-                                                cx.theme().primary_foreground
-                                            } else {
-                                                cx.theme().muted_foreground
-                                            })
-                                            .child(badge),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(if active {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .text_color(if active {
-                                                cx.theme().primary
-                                            } else {
-                                                cx.theme().foreground
-                                            })
-                                            .child(title),
-                                    )
-                                    .when(!sub.is_empty(), |t| {
-                                        t.child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(sub),
-                                        )
-                                    })
-                                    .when(drafts > 0, |t| {
-                                        t.child(
-                                            div()
-                                                .px_1()
-                                                .rounded_sm()
-                                                .bg(cx.theme().primary)
-                                                .text_xs()
-                                                .text_color(cx.theme().primary_foreground)
-                                                .child(format!("*{drafts}")),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .id(("close-global-tab", ti))
-                                            .px_1()
-                                            .rounded_sm()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .hover(|s| s.bg(cx.theme().muted))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.live.close_tab(tab);
-                                                cx.notify();
-                                            }))
-                                            .child("×"),
-                                    )
-                            })),
-                    )
+                    root.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                        let ks = &event.keystroke;
+                        if !this.busy && ks.modifiers.control
+                            && (ks.key == "pageup" || ks.key == "pagedown")
+                        {
+                            this.live.cycle_profile(ks.key == "pagedown");
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    })).child(self.profile_strip(roster, compact, cx))
                 })
                 .when_some(self.live.apply_notice.clone(), |root, notice| {
                     root.child(div().text_sm().child(notice))
