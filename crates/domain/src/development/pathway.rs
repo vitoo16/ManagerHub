@@ -16,7 +16,11 @@ pub struct Season {
     pub virtual_ca: u16,
     pub fit: Option<u8>,
     pub maintenance: bool,
-    pub cautious: bool,
+    pub reduced_load: bool,
+    pub missing_context: bool,
+    pub retraining: bool,
+    pub remaining: u8,
+    pub at_potential: bool,
     pub demanding_build: bool,
 }
 
@@ -146,7 +150,11 @@ pub fn project(
             virtual_ca,
             fit,
             maintenance: age >= 31,
-            cautious: fragile || unknown,
+            reduced_load: fragile,
+            missing_context: unknown,
+            retraining: year == 0 && retraining,
+            remaining,
+            at_potential: virtual_ca == pa,
             demanding_build,
         });
     }
@@ -206,16 +214,20 @@ mod tests {
         assert_eq!(youth.len(), 3);
         let count = youth.iter().map(|s| s.changes.len()).sum::<usize>();
         assert!((1..=8).contains(&count));
+        assert_eq!(usize::from(youth[2].remaining) + count, 8);
+        assert!(!youth[0].missing_context);
+        assert!(!youth[0].reduced_load);
         assert!(youth.iter().all(|s| (130..=150).contains(&s.virtual_ca)));
         assert!(youth.iter().flat_map(|s| &s.changes).all(|&(k, a, b)| k != "finishing" && b == a + 1));
         context.susceptibility = Some(19);
         let cautious = run(&player, context).unwrap();
+        assert!(cautious[0].reduced_load);
         assert!(cautious[0].changes.iter().all(|(k, _, _)| !physical(k)));
         context.age = 34;
         assert!(run(&player, context).unwrap().iter().all(|s| s.changes.is_empty()));
         context.age = 18;
         player.potential_ability = Some(130.0);
-        assert!(run(&player, context).unwrap().iter().all(|s| s.virtual_ca == 130 && s.changes.is_empty()));
+        assert!(run(&player, context).unwrap().iter().all(|s| s.at_potential && s.virtual_ca == 130 && s.changes.is_empty()));
         player.potential_ability = Some(-9.0);
         assert!(run(&player, context).is_none());
     }

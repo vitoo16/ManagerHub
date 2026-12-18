@@ -543,8 +543,10 @@ impl LiveControls {
 
     fn push_tab(&mut self, tab: OpenTab) {
         if !self.open_tabs.contains(&tab) {
-            if self.open_tabs.len() >= 10 {
-                self.open_tabs.remove(0);
+            if self.open_tabs.len() >= 10
+                && let OpenTab::Player(uid) = self.open_tabs.remove(0)
+            {
+                self.analysis.forget_player(uid);
             }
             self.open_tabs.push(tab);
         }
@@ -561,6 +563,9 @@ impl LiveControls {
 
     fn close_tab(&mut self, tab: OpenTab) {
         self.open_tabs.retain(|&t| t != tab);
+        if let OpenTab::Player(uid) = tab {
+            self.analysis.forget_player(uid);
+        }
         let was_active = match tab {
             OpenTab::Player(uid) => self.object == LiveObject::Player && self.selected == Some(uid),
             OpenTab::Staff(uid) => {
@@ -618,9 +623,6 @@ impl LiveControls {
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Player;
-        if self.selected != Some(uid) {
-            self.analysis.dev.reset_scenario();
-        }
         self.selected = Some(uid);
         self.push_tab(OpenTab::Player(uid));
     }

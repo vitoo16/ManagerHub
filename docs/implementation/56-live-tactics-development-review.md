@@ -42,3 +42,11 @@ The unverified writer remains recoverable in the original PR history at c193b335
 Target journey: select player → stage diff → explicitly apply once → observe that same career without reopening it → refresh only affected projections and aggregate caches after verified readback. FM Save Game persists the career. A normal search must never discard pending changes. Do not confuse a synchronous UI return with verification. A change to the source or the expected previous value must reject the operation. Keep failures pending. Require a new verified transaction for reversal. No unsupported bulk apply, silent fallback, automatic retry, hidden CA adjustment or substitution of disk writes.
 
 Before release run fmt, strict Clippy, workspace tests, release-native and actual Windows checks for A/B/C and C-Mid. Include min-size stadium scroll, ten tabs, VI/EN, both themes, keyboard navigation, real DPI, source changes in flight, retained fields after failed apply, and independent same-game verification on a disposable QA career per 44. An idle heartbeat alone cannot prove identity. L5 blocked, production NO-GO.
+
+## Development navigation and seasonal feedback
+
+Within an Editor Preview observation, keep a plan per open player, position, role and concrete duty. Return to the last duty when revisiting a role. Selecting the active position again preserves locks and manual targets. Reset clears all plans for that player. Closing or evicting a player tab discards its plans. A change of observation or exit from preview clears every plan. These plans exist only in memory.
+
+Each season displays the projected CA change from the previous season and role fit alongside attribute increments. The summary counts increments separately from workload units and CA. Distinguish missing measurements from observed injury proneness. Show when potential or training points are exhausted. Manual targets can remain unmet.
+
+Pending Windows check — change a Support plan, switch to Attack, visit another player and return. Check both duties, the pitch, locks, budget and projection in both languages at minimum width. Repeat after closing the tab, opening an eleventh tab and changing career. Verify that no previous plan crosses the observation boundary.
