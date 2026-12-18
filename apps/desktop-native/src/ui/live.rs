@@ -10,6 +10,7 @@ use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
 mod club_modules;
+mod finder;
 mod graph;
 mod profiles;
 mod queries;
@@ -383,6 +384,7 @@ pub(super) struct LiveControls {
     club_tab: ClubTab,
     club_formation: managerhub_domain::squad::Formation,
     club_players_offset: usize,
+    draft_offset: usize,
     offset: usize,
     selected: Option<u32>,
     open_tabs: Vec<OpenTab>,
@@ -429,6 +431,7 @@ impl LiveControls {
             club_tab: ClubTab::Overview,
             club_formation: managerhub_domain::squad::Formation::FourThreeThree,
             club_players_offset: 0,
+            draft_offset: 0,
             offset: 0,
             selected: None,
             open_tabs: Vec::new(),
@@ -471,6 +474,7 @@ impl LiveControls {
     }
 
     pub(super) fn reset_player(&mut self) {
+        self.queries.reset_search();
         self.stats.cancel();
         self.offset = 0;
         self.selected = None;
@@ -527,6 +531,7 @@ impl LiveControls {
     fn reset(&mut self) {
         self.reset_player();
         self.open_tabs.clear();
+        self.draft_offset = 0;
         self.draft_edits.clear();
         self.draft_text_edits.clear();
         self.apply_notice = None;
@@ -553,6 +558,7 @@ impl LiveControls {
     }
 
     fn activate_tab(&mut self, tab: OpenTab) {
+        self.queries.cancel_pending_open();
         if self.active_profile() == Some(tab) {
             self.compact_detail = true;
             return;
@@ -566,6 +572,7 @@ impl LiveControls {
     }
 
     fn close_tab(&mut self, tab: OpenTab) {
+        self.queries.cancel_pending_open();
         self.open_tabs.retain(|&t| t != tab);
         let was_active = self.active_profile() == Some(tab);
         self.release_profile(tab);
@@ -620,6 +627,7 @@ impl LiveControls {
     }
 
     fn open_player(&mut self, uid: u32) {
+        self.queries.cancel_pending_open();
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Player;
@@ -3183,14 +3191,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
-        let search = self.live.search.read(cx).value();
-        let page = if search.trim().is_empty() {
-            roster.browse("", self.live.offset, LIVE_PAGE_SIZE)
-        } else {
-            self.live
-                .queries
-                .player_page(roster, self.live.offset, LIVE_PAGE_SIZE)
-        };
+        let page = self.live.queries.player_page(roster, self.live.offset, LIVE_PAGE_SIZE);
         let mut list = div()
             .min_h_0()
             .p_3()
@@ -3201,91 +3202,50 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Observed players", "Cầu thủ quan sát được")),
-            )
-            .child(Input::new(&self.live.search).disabled(self.busy));
+            .child(self.player_search_bar(cx));
         if let Some(page) = page {
             let total = page.total;
             let offset = page.offset;
-            list = list
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "{}–{} / {total}",
-                            if total == 0 { 0 } else { offset + 1 },
-                            (offset + LIVE_PAGE_SIZE).min(total)
-                        )),
-                )
-                .child(
-                    div()
-                        .id("live-player-rows")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .pb_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(page.rows.into_iter().map(|player| {
-                            let uid = player.uid();
-                            Self::entity_list_row(
-                                ("live-player", uid as usize),
-                                player.name().to_owned(),
-                                uid.to_string(),
-                                self.live.selected == Some(uid),
-                                cx,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.live.open_player(uid);
-                                    cx.notify();
-                                },
+            if total == 0 {
+                list = list.child(self.no_player_matches());
+            } else {
+                let end = (offset + page.rows.len()).min(total);
+                list = list
+                    .child(
+                        div().flex().items_center().justify_between().gap_1()
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                                .child(format!("{}–{end} / {total}", offset + 1)))
+                            .when(total > LIVE_PAGE_SIZE, |bar| bar.child(
+                                div().flex().gap_1()
+                                    .child(Button::new("live-prev").xsmall()
+                                        .label(self.t("Previous", "Trước"))
+                                        .disabled(offset == 0 || self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.offset = offset.saturating_sub(LIVE_PAGE_SIZE);
+                                            cx.notify();
+                                        })))
+                                    .child(Button::new("live-next").xsmall()
+                                        .label(self.t("Next", "Sau"))
+                                        .disabled(end >= total || self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.offset = end;
+                                            cx.notify();
+                                        }))),
                             ))
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("live-prev")
-                                .small()
-                                .label(self.t("Previous", "Trước"))
-                                .disabled(offset == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.offset = offset.saturating_sub(LIVE_PAGE_SIZE);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("live-next")
-                                .small()
-                                .label(self.t("Next", "Sau"))
-                                .disabled(offset + LIVE_PAGE_SIZE >= total)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.offset = offset + LIVE_PAGE_SIZE;
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            if total == 0 && !search.trim().is_empty() {
-                list = list.child(self.t(
-                    "No matching player in the observed index.",
-                    "Không thấy cầu thủ phù hợp trong chỉ mục đã quan sát.",
-                ));
+                            .when(total == 1 && (self.live.queries.dual_only
+                                || !self.live.search.read(cx).value().trim().is_empty()), |bar| bar.child(
+                                div().text_xs().text_color(cx.theme().primary)
+                                    .child(self.t("Enter to open", "Enter để mở")),
+                            )),
+                    )
+                    .child(
+                        div().id(("live-player-rows", offset)).flex_1().min_h_0()
+                            .overflow_y_scroll().pb_2().flex().flex_col().gap_1()
+                            .children(page.rows.into_iter().map(|player| self.player_result(player, cx))),
+                    );
             }
-        } else if search.len() > 512 {
-            list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
         } else {
-            list = list.child(self.t(
-                "Searching observed players…",
-                "Đang tìm trong danh sách quan sát…",
-            ));
+            list = list.child(self.player_search_status(cx));
         }
         let detail = self
             .live
@@ -3890,47 +3850,20 @@ impl AppView {
             let diagnostics = roster.diagnostics();
             let players = diagnostics.player.accepted;
             let dual = diagnostics.player_staff.accepted;
-            let show_scan_details = self.live.object == LiveObject::Dashboard;
             let partial_players = [ObjectFamily::Player, ObjectFamily::PlayerStaff]
                 .into_iter()
                 .any(|family| {
                     roster.family_coverage(family) != FamilyCoverage::SelectedMappingsExhausted
                 });
-            let stop = match roster.stop() {
-                ScanStop::SelectedMappingsExhausted => {
-                    self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")
-                }
-                ScanStop::ByteLimit => self.t("Byte limit", "Giới hạn dung lượng"),
-                ScanStop::TimeLimit => self.t("Time limit", "Giới hạn thời gian"),
-                ScanStop::RecordLimit => self.t("Record limit", "Giới hạn số bản ghi"),
-                ScanStop::MatchLimit => self.t("Match limit", "Giới hạn dấu hiệu"),
-                ScanStop::QueryFailed => self.t("Memory query stopped", "Truy vấn bộ nhớ bị dừng"),
-            };
             panel = panel.child(div().flex().flex_wrap().gap_3().text_sm()
                 .child(format!("PID {} · {} · {}", observation.pid(), observation.build(), observation.candidate_game_date()))
                 .child(if roster.mode() == ObservationMode::EditorPreview { self.t("Editor preview", "Xem trước Editor") } else { self.t("Public inspection", "Quan sát công khai") })
-                .when(!show_scan_details, |summary| summary.child(format!(
+                .child(format!(
                     "{} {}",
                     players + dual,
                     self.t("observed players", "cầu thủ quan sát được")
-                )))
-                .when(show_scan_details, |summary| summary.child(format!(
-                    "{players} Player · {dual} PlayerStaff · {} Staff · {} Team · {} Stadium · {} Nation · {} Comp",
-                    diagnostics.standalone_staff.accepted + dual,
-                    roster.teams().len(),
-                    roster.stadiums().len(),
-                    roster.nations().len(),
-                    roster.competitions().len()
-                )))
-                .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ")))
-                .when(show_scan_details, |summary| summary.child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.))))
-                .when(show_scan_details, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
-                    "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
-                    roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()
-                ))))
-                .when(show_scan_details, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                    "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
-                    "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save."))))
+                ))
+                .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ"))))
                 .child(div().flex().flex_wrap().gap_2().when(compact, |tabs| tabs.gap_1())
                     .children([
                         LiveObject::Player,
@@ -3958,6 +3891,7 @@ impl AppView {
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.live.stats.cancel();
+                                this.live.queries.cancel_pending_open();
                                 this.live.object = object;
                                 this.live.compact_detail = false;
                                 this.live.recruitment.request = None;
@@ -4022,7 +3956,7 @@ impl AppView {
                     LiveObject::Nation => self.live_nations(observation, compact, cx).into_any_element(),
                     LiveObject::Competition => self.live_competitions(observation, compact, cx).into_any_element(),
                     LiveObject::Recruitment => self.live_recruitment(observation, cx).into_any_element(),
-                    LiveObject::Dashboard => self.live_dashboard(observation, cx).into_any_element(),
+                    LiveObject::Dashboard => self.live_dashboard(observation, compact, cx).into_any_element(),
                 });
         }
         panel

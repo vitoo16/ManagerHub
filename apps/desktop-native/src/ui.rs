@@ -252,6 +252,8 @@ impl AppView {
             if matches!(event, InputEvent::Change) {
                 this.live.reset_player();
                 cx.notify();
+            } else if matches!(event, InputEvent::PressEnter { .. }) {
+                this.open_unique_player(cx);
             }
         });
         let live_club_search_subscription =

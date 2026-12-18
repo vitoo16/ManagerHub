@@ -1805,19 +1805,30 @@ impl AppView {
     pub(super) fn live_dashboard(
         &self,
         observation: &Observation,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
         let d = roster.diagnostics();
+        let stop = match roster.stop() {
+            ScanStop::SelectedMappingsExhausted => {
+                self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")
+            }
+            ScanStop::ByteLimit => self.t("Byte limit", "Giới hạn dung lượng"),
+            ScanStop::TimeLimit => self.t("Time limit", "Giới hạn thời gian"),
+            ScanStop::RecordLimit => self.t("Record limit", "Giới hạn số bản ghi"),
+            ScanStop::MatchLimit => self.t("Match limit", "Giới hạn dấu hiệu"),
+            ScanStop::QueryFailed => self.t("Memory query stopped", "Truy vấn bộ nhớ bị dừng"),
+        };
         let mode_str = if roster.mode() == ObservationMode::EditorPreview {
             self.t(
-                "Editor Preview (exact read-only)",
-                "Xem trước Editor (chỉ đọc chính xác)",
+                "Editor preview",
+                "Xem trước Editor",
             )
         } else {
             self.t(
-                "Public Realism (restricted fields withheld)",
-                "Realism công khai (ẩn trường bị hạn chế)",
+                "Public data only",
+                "Chỉ dữ liệu công khai",
             )
         };
         let kpi_card = |label: &'static str, value: String, sub: String, accent: bool| {
@@ -1923,7 +1934,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().muted_foreground)
-                            .child(self.t("Entity Family", "Họ đối tượng")),
+                            .child(self.t("Category", "Nhóm dữ liệu")),
                     )
                     .child(col_head(self.t("Accepted", "Chấp nhận"), 86.))
                     .child(col_head(self.t("Seen", "Đã thấy"), 86.))
@@ -1972,29 +1983,21 @@ impl AppView {
             .min_h_0()
             .overflow_y_scroll()
             .pb_3()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t(
-                        "Live Snapshot & Graph Coverage Dashboard (MH-26)",
-                        "Bảng điều khiển Bản chụp & Độ phủ Đồ thị Trực tiếp (MH-26)",
-                    )),
-            )
+            .child(div().flex().flex_col().gap_3()
+            .child(self.dashboard_finder(observation, cx))
+            .when(roster.mode() == ObservationMode::EditorPreview && self.live.total_draft_count() > 0,
+                |panel| panel.child(self.dashboard_drafts(observation, cx)))
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap_3()
                     .child(kpi_card(
-                        self.t("Unique Persons", "Nhân sự duy nhất"),
+                        self.t("People", "Cầu thủ và nhân sự"),
                         d.unique_persons().to_string(),
                         format!(
-                            "{} Player · {} Dual",
-                            d.player.accepted, d.player_staff.accepted
+                            "{} {} · {} {}",
+                            d.player.accepted, self.t("players", "cầu thủ"), d.player_staff.accepted, self.t("dual roles", "kiêm nhân sự")
                         ),
                         true,
                     ))
@@ -2026,18 +2029,38 @@ impl AppView {
                     )),
             )
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                "Per-Family Scan Diagnostics",
-                "Chẩn đoán quét theo từng họ đối tượng",
+                "Index coverage by category",
+                "Phạm vi dữ liệu theo nhóm",
+            )))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                "{:.1} MiB · {stop} · {} {} · {} {} · {} {} · {} {}",
+                roster.attempted_bytes() as f64 / 1_048_576.,
+                roster.matches(), self.t("matches", "dấu hiệu"),
+                roster.rejected(), self.t("rejected", "bị loại"),
+                roster.duplicate_records(), self.t("duplicates", "bản ghi trùng"),
+                roster.read_faults(), self.t("read errors", "lỗi đọc"),
+            )))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads with the same save marker can be missed.",
+                "Kiểm tra mỗi 5 giây. Dữ liệu hết hạn sau 2 phút. Có thể bỏ sót lần tải lại nếu dấu hiệu nhận diện save giữ nguyên.",
+            )))
+            .child(div().text_sm().child(format!(
+                "{} {} · {} {} · {} {} · {} {}",
+                d.standalone_staff.accepted + d.player_staff.accepted, self.t("staff", "nhân sự"),
+                roster.teams().len(), self.t("teams", "đội bóng"),
+                roster.stadiums().len(), self.t("stadiums", "sân vận động"),
+                roster.competitions().len(), self.t("competitions", "giải đấu"),
             )))
             .child(diag_table)
             .child(
                 div()
                     .flex()
-                    .items_start()
+                    .when(!compact, |row| row.items_start())
+                    .when(compact, |row| row.flex_col())
                     .gap_3()
                     .child(
                         div()
-                            .flex_1()
+                            .when(!compact, |card| card.flex_1())
                             .min_w_0()
                             .p_3()
                             .rounded(cx.theme().radius)
@@ -2055,7 +2078,7 @@ impl AppView {
                                     .child(self.t("Live Session", "Phiên trực tiếp")),
                             )
                             .child(property(
-                                "PID / Build / Date".into(),
+                                self.t("PID / Build / Date", "PID / Phiên bản / Ngày").into(),
                                 format!(
                                     "PID {} · {} · {}",
                                     observation.pid(),
@@ -2078,7 +2101,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .when(!compact, |card| card.flex_1())
                             .min_w_0()
                             .p_3()
                             .rounded(cx.theme().radius)
@@ -2131,7 +2154,7 @@ impl AppView {
                                 cx,
                             )),
                     ),
-            )
+            ))
     }
 }
 

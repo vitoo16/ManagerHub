@@ -58,3 +58,11 @@ Use the web palette, Be Vietnam Pro and section underline for the native profile
 Compact profiles scroll the header with the data. Player and staff drafts also move the header into the scroll area. Staff presets belong to the Editor section in Editor Preview. Public mode has no preset actions. The stadium remains read-only and unknown values stay unavailable.
 
 Pending Windows verification includes both themes and languages at 702 × 512 and a wide window. Check ten mixed profiles, keyboard wraparound, opening an eleventh profile, closing an inactive tab, last-tab return, long translated properties, pending edits, the final stadium row and role changes while scrolled. These changes carry no release or live-write certification.
+
+## Dashboard and player finder
+
+Dashboard previews four matches from the same source-bound player query used by the 25-row list. The order control switches between UID and name. The staff filter selects dual PlayerStaff records only. Bare input keeps the existing name or numerical UID behaviour. Use uid:5108390 for an exact lookup. Invalid explicit UIDs, empty results, work in progress and a failed search have different messages. Retry starts a new search without reloading the career.
+
+Enter opens only a unique result. While a worker runs, the intent belongs to that request and workspace. Changing the search or filters, navigating away or invalidating the observation cancels it. Local editor drafts are grouped by UID on Dashboard, five profiles per page. Closing a profile leaves its editor drafts available within the same observation. Development scenarios have a separate lifetime. These changes do not write to FM.
+
+Pending Windows checks include an accented name, exact UID, malformed UID, immediate Enter followed by replacement text, ambiguous results, filter changes during a search, opening the full list, a career switch during publication and reopening a closed draft. Check narrow VI and EN layouts and verify that Public mode has no draft list.
