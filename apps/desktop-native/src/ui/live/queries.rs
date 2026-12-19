@@ -60,7 +60,7 @@ pub(super) struct LiveQueries {
     pub(super) recruitment_progress: Option<Arc<recruitment::RecruitmentProgress>>,
     projection: ProjectionState,
     cache: DetailCache<PlayerProjection>,
-    worker: Arc<Mutex<()>>,
+    pub(super) worker: Arc<Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -272,7 +272,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
                 LiveTab::Season => PlayerFields::SEASON,
                 LiveTab::Overview if editor => profile,
                 LiveTab::Attributes if editor => {
-                    PlayerFields::RATINGS.with(PlayerFields::PERSONALITY)
+                    profile.with(PlayerFields::PERSONALITY)
                 }
                 LiveTab::Contract if editor => PlayerFields::CONTRACTS,
                 LiveTab::Compare if editor => {
@@ -293,7 +293,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
             uids.push(uid);
             match controls.staff_tab {
                 StaffTab::Overview => PlayerFields::BIOGRAPHY,
-                StaffTab::Contract => PlayerFields::CONTRACTS,
+                StaffTab::Contract | StaffTab::Editor => PlayerFields::CONTRACTS,
                 StaffTab::Tactics => PlayerFields::PERSONALITY,
                 _ => return None,
             }

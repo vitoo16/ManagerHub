@@ -88,3 +88,16 @@ The replacement ranking excludes the source UID. It uses exact native positions 
 Compare with source pins the original player and opens the candidate under the exact duty. Existing plans for other duties remain separate. Back to shortlist returns the previous observation-bound ranking when the request still matches. Rerunning discards the previous list. Ordinary profile navigation and a new search remain available.
 
 Pending Windows checks include a dual-duty striker, a wide position, another club, a missing required rating, a late-batch candidate on Career C, cancellation and career replacement during ranking, switching between two comparisons, both languages at minimum width and Public mode isolation. No build or release claim.
+
+## Read-only preparation for Native Writes and Auto Match CA
+
+Ctrl+S checks one ordinary Player in Editor Preview on FM2013 13.3.3f359652. The first numeric edit records its observed value. Later edits retain that value until the draft is reverted or discarded. The check rejects unsupported, mixed-UID, stale or text drafts as a whole. It prepares a single uncached RATINGS + ABILITY projection on the existing worker, compares the observed RCA inputs and keeps all pending edits. A single Passing draft reports its original, proposed and conflicting live values. No result grants permission to write. Changing a draft, canceling or retiring the observation invalidates the pending check.
+
+The live overview keeps the original advisory RCA separate from the local preview. Ratings, both feet, position familiarity and explicit CA/PA edits feed a cloned input. A preview never copies advisory RCA into CA or raises PA. The embedded FM2013-research-v2 profile marks its formula INFERRED and certifiedForAutoMatch false. An accurate reread does not certify the model.
+
+The shared person expiry preview uses a single linked record, its existing expiry, the career date and a checked calendar extension. It does not establish the contract type. No staff or contract write is available.
+
+Pending verification on Windows
+- In a disposable Editor Preview career, change Passing once and check the original, proposed and freshly read rating. Verify that no FM value changes and the draft remains. Repeat after changing the source value independently, moving to another player, canceling, reloading and closing FM.
+- Check a second player's draft, a mixed preset, unknown ratings, dual PlayerStaff, dynamic PA, CA above PA, an ambiguous position, foot changes, absent contracts and February expiry dates. Confirm that controls and status text stay reachable at minimum size in VI and EN.
+- L5 still needs independent career/load identity, a live field-specific mutation guard, explicit confirmation, verified post-write readback, persistence via FM Save Game and negative evidence per 44. The synthetic transaction is test-only. Auto Match CA additionally needs independently validated FM2013 calculations, an approved CA write path and separate admission. No gate is promoted here.

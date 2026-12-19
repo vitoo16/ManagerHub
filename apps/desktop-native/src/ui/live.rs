@@ -12,6 +12,7 @@ mod analysis;
 mod club_modules;
 mod finder;
 mod graph;
+mod preflight;
 mod profiles;
 mod queries;
 mod recruitment;
@@ -23,6 +24,19 @@ const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 fn contract_date_is_unset(date: NaiveDate) -> bool {
     // FM2013 uses dates in 1900 as placeholders, including for youth contract expiry.
     date.year() <= 1900
+}
+
+fn single_linked_expiry(
+    contracts: Option<&ContractObservation>,
+    link: Option<&managerhub_fm_live::ClubLink>,
+    today: NaiveDate,
+) -> Option<NaiveDate> {
+    let ContractObservation::Observed(records) = contracts? else { return None };
+    let [contract] = records.as_slice() else { return None };
+    if contract.club()? != link?.club() || contract.start_date().is_some_and(|date| date > today) {
+        return None;
+    }
+    contract.expiry_date().filter(|date| !contract_date_is_unset(*date) && *date >= today)
 }
 
 fn contract_date_text(date: Option<NaiveDate>, unavailable: &str) -> String {
@@ -390,6 +404,7 @@ pub(super) struct LiveControls {
     open_tabs: Vec<OpenTab>,
     draft_edits: std::collections::BTreeMap<(u32, String), i32>,
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
+    review: preflight::Review,
     apply_notice: Option<String>,
     staff_preset_role: StaffPresetRole,
     analysis: analysis::LiveAnalysisState,
@@ -437,6 +452,7 @@ impl LiveControls {
             open_tabs: Vec::new(),
             draft_edits: std::collections::BTreeMap::new(),
             draft_text_edits: std::collections::BTreeMap::new(),
+            review: preflight::Review::default(),
             apply_notice: None,
             staff_preset_role: StaffPresetRole::Physio,
             analysis: analysis::LiveAnalysisState::default(),
@@ -532,6 +548,8 @@ impl LiveControls {
         self.reset_player();
         self.open_tabs.clear();
         self.draft_offset = 0;
+        self.review.cancel();
+        self.review.originals.clear();
         self.draft_edits.clear();
         self.draft_text_edits.clear();
         self.apply_notice = None;
@@ -659,10 +677,12 @@ impl LiveControls {
         min: i32,
         max: i32,
     ) {
+        self.draft_changed();
         let clamped = next.clamp(min, max);
         let k = (uid, key);
-        let effective_base = base;
-        if clamped == effective_base {
+        let original = *self.review.originals.entry(k.clone()).or_insert(base);
+        if clamped == original {
+            self.review.originals.remove(&k);
             self.draft_edits.remove(&k);
         } else {
             self.draft_edits.insert(k, clamped);
@@ -670,6 +690,7 @@ impl LiveControls {
     }
 
     pub(super) fn set_draft_text(&mut self, uid: u32, key: String, value: String) {
+        self.draft_changed();
         self.draft_text_edits.insert((uid, key), value);
     }
 
@@ -687,6 +708,8 @@ impl LiveControls {
     }
 
     pub(super) fn clear_player_drafts(&mut self, uid: u32) {
+        self.draft_changed();
+        self.review.originals.retain(|(id, _), _| *id != uid);
         self.draft_edits.retain(|(id, _), _| *id != uid);
         self.draft_text_edits.retain(|(id, _), _| *id != uid);
     }
@@ -697,6 +720,7 @@ impl LiveControls {
     }
 
     pub(super) fn apply_player_fitness_preset(&mut self, uid: u32) {
+        self.draft_changed();
         self.draft_edits
             .insert((uid, "fitness:condition".into()), 100);
         self.draft_edits
@@ -707,6 +731,7 @@ impl LiveControls {
     }
 
     pub(super) fn apply_staff_role_preset(&mut self, uid: u32, role: StaffPresetRole) {
+        self.draft_changed();
         self.staff_preset_role = role;
         // Clear previous staff:* drafts for this staff so switching role never leaks unrelated attributes.
         self.draft_edits
@@ -719,6 +744,7 @@ impl LiveControls {
     }
 
     pub(super) fn cancel_watch(&mut self) {
+        self.review.cancel();
         self.queries.clear();
         if let Some(cancel) = self.watch_cancel.take() {
             cancel.store(true, Ordering::Release);
@@ -735,20 +761,6 @@ impl LiveControls {
 }
 
 impl AppView {
-    pub(super) fn check_live_apply(&mut self, cx: &mut Context<Self>) {
-        if self.live.total_draft_count() == 0 {
-            return;
-        }
-        self.live.apply_notice = Some(
-            self.t(
-                "No certified live operation for this build. All changes remain drafts.",
-                "Bản này chưa được xác minh để ghi vào FM. Mọi thay đổi vẫn là bản nháp.",
-            )
-            .to_owned(),
-        );
-        cx.notify();
-    }
-
     /// One watcher per observation; weak view, cancellation, no roster scan and
     /// no waiting on a busy Workspace. The ticket equality check rejects late
     /// results from an overwritten observation or a changed mode.
@@ -1430,22 +1442,11 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> Div {
         let p_uid = player.uid();
-        let expiry = player.editor_values().and_then(|values| {
-            let ContractObservation::Observed(records) = values.contracts() else {
-                return None;
-            };
-            let [contract] = records.as_slice() else {
-                return None;
-            };
-            if contract.club()? != player.club()?.club()
-                || contract.start_date().is_some_and(|date| date > observation.candidate_game_date())
-            {
-                return None;
-            }
-            contract.expiry_date().filter(|date| {
-                !contract_date_is_unset(*date) && *date >= observation.candidate_game_date()
-            })
-        });
+        let expiry = single_linked_expiry(
+            player.editor_values().map(|values| values.contracts()),
+            player.club(),
+            observation.candidate_game_date(),
+        );
         let extend = |years: u32| {
             expiry.and_then(|date| date.checked_add_months(chrono::Months::new(years * 12)))
         };
@@ -1867,7 +1868,7 @@ impl AppView {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(self.t("Advisory RCA", "RCA tham khảo")),
+                                                .child(self.t("Observed profile RCA", "RCA từ chỉ số gốc")),
                                         )
                                         .child(
                                             div()
@@ -3060,12 +3061,29 @@ impl AppView {
                 )
             })
             .when(draft_count > 0, |root| {
+                let root = if matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
+                    && let Some(preview) = self.live.preview_ability(observation, player)
+                {
+                    root.child(self.ability_preview_card(&preview, cx))
+                } else {
+                    root
+                };
                 let parts: Vec<String> = self
                     .live
                     .draft_edits
                     .iter()
                     .filter(|((id, _), _)| *id == p_uid)
-                    .map(|((_, k), v)| format!("{k}={v}"))
+                    .map(|(key, v)| {
+                        let label = match key.1.as_str() {
+                            "CA" | "PA" => key.1.clone(),
+                            k if k.starts_with("pos:") => k[4..].to_owned(),
+                            k => self.live_attribute_label(k, k),
+                        };
+                        match self.live.review.originals.get(key) {
+                            Some(original) => format!("{label} {original} → {v}"),
+                            None => format!("{label} {v}"),
+                        }
+                    })
                     .chain(
                         self.live
                             .draft_text_edits
@@ -3077,8 +3095,9 @@ impl AppView {
                     .collect();
                 let summary = parts.join(" · ");
                 let heading = format!(
-                        "{} ({draft_count}): {summary}",
-                        self.t("Unsaved Live Edits", "Thay đổi chưa lưu")
+                        "{} ({draft_count}) · {summary}{}",
+                        self.t("Local changes", "Thay đổi cục bộ"),
+                        if draft_count > 5 { " …" } else { "" }
                     );
                 root.child(
                     div()
@@ -3119,13 +3138,15 @@ impl AppView {
                             div()
                                 .flex()
                                 .items_center()
+                                .flex_wrap()
                                 .gap_2()
                                 .when(draft_count > 0, |bar| {
                                     bar.child(
                                         Button::new("save-player-drafts")
                                             .small()
                                             .primary()
-                                            .label(self.t("Check apply status (Ctrl+S)", "Kiểm tra khả năng ghi (Ctrl+S)"))
+                                            .disabled(self.live.review.pending() || self.busy)
+                                            .label(self.t("Check only (Ctrl+S)", "Chỉ kiểm tra (Ctrl+S)"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.check_live_apply(cx);
                                             })),
@@ -3945,7 +3966,18 @@ impl AppView {
                     })).child(self.profile_strip(roster, compact, cx))
                 })
                 .when_some(self.live.apply_notice.clone(), |root, notice| {
-                    root.child(div().text_sm().child(notice))
+                    root.child(div().flex().items_center().gap_2()
+                        .child(div().flex_1().min_w_0().text_sm().child(notice))
+                        .child(Button::new("dismiss-live-review").small().ghost()
+                            .label(if self.live.review.pending() {
+                                self.t("Cancel check", "Hủy kiểm tra")
+                            } else {
+                                self.t("Dismiss", "Đóng")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.draft_changed();
+                                cx.notify();
+                            }))))
                 })
                 .child(match self.live.object {
                     LiveObject::Player => self.live_roster(observation, compact, cx).into_any_element(),

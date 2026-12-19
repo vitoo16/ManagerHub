@@ -182,7 +182,9 @@ impl AppView {
             }
             StaffTab::Editor => {
                 let vi = self.language == Language::Vietnamese;
-                let obs_date = observation.candidate_game_date().to_string();
+                let renewal = single_linked_expiry(
+                    staff.contracts(), staff.club(), observation.candidate_game_date(),
+                ).and_then(|date| date.checked_add_months(chrono::Months::new(36)));
                 let active_role = self.live.staff_preset_role;
                 let preset_card = div()
                     .p_3()
@@ -241,12 +243,11 @@ impl AppView {
                                         Button::new("staff-preset-renew-3y")
                                             .small()
                                             .outline()
-                                            .label(self.t("Draft +3 years", "Soạn gia hạn 3 năm"))
-                                            .on_click(cx.listener({
-                                                let obs_date = obs_date.clone();
-                                                move |this, _, _, cx| {
-                                                    this.live
-                                                        .apply_renew_contract_preset(uid, &obs_date, 3);
+                                            .disabled(renewal.is_none() || self.busy)
+                                            .label(self.t("Preview expiry +3 years", "Thử tăng hạn 3 năm"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(date) = renewal {
+                                                    this.live.set_draft_text(uid, "contract:expiry".into(), date.to_string());
                                                     cx.notify();
                                                 }
                                             })),
@@ -299,6 +300,10 @@ impl AppView {
                     ));
                 div().flex().flex_col().gap_2()
                 .child(preset_card)
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Expiry preview requires one linked active record. Its contract type is unverified.",
+                    "Chỉ thử gia hạn khi có một bản ghi còn hạn khớp CLB. Loại hợp đồng chưa được xác minh.",
+                )))
                 .child(div().text_sm().child(self.t("Changes stay in ManagerHub. Applying them to FM is unavailable.", "Thay đổi chỉ nằm trong ManagerHub. Chưa thể ghi vào FM.")))
                 .child(self.staff_unknown(&[
                     self.t("Staff CA", "CA nhân sự"),
