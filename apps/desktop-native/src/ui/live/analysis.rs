@@ -1,6 +1,9 @@
 //! Source-bound Live Editor analysis views (MH-06, MH-09, MH-12, MH-14/MH-25, MH-26).
 //! Strictly reuses `managerhub_domain::{rca, roles, development}` with zero duplicate
 //! engines, zero native writes, and complete Public/Realism mode isolation.
+mod comparison;
+mod guide;
+
 use super::*;
 use managerhub_domain::{
     development::{self, Allocation, DevelopmentResult, Scenario},
@@ -11,7 +14,7 @@ use managerhub_fm_live::{AttributeCategory, RosterObservation};
 use std::collections::BTreeMap;
 
 pub(super) const ALL_POSITIONS: &[&str] = &[
-    "GK", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
+    "GK", "SW", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
 ];
 const BUDGET_PRESETS: &[u8] = &[5, 10, 15, 20, 30, development::MAX_POINTS];
 const BENCHMARK_PRESETS: &[u8] = &[12, 14, 16, 18, 20];
@@ -95,7 +98,15 @@ impl LiveDevState {
             .copied()
             .max_by_key(|pos| input.positions.get(*pos).copied().unwrap_or(0.0) as u8)
             .unwrap_or("MC");
-        self.select_position(best_pos);
+        self.select_best(input, best_pos);
+    }
+
+    fn select_best(&mut self, input: &RcaPlayerInput, pos: &str) {
+        self.select_position(pos);
+        if let Some(best) = concrete_role_duties_for_position(input, pos).first() {
+            self.select_role(best.role_id);
+            self.select_duty(&best.duty);
+        }
     }
 
     pub(super) fn select_position(&mut self, pos: &str) {
@@ -135,6 +146,9 @@ impl LiveDevState {
     }
 
     pub(super) fn select_duty(&mut self, duty: &str) {
+        if self.duty == duty {
+            return;
+        }
         if RoleTarget::new(&self.position, &self.role_id, duty).is_some() {
             self.duty = duty.to_owned();
             self.overrides.clear();
@@ -247,6 +261,7 @@ impl LiveDevState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum DevAction {
+    SelectTarget(RoleTarget),
     SelectPosition(String),
     SelectRole(String),
     SelectDuty(String),
@@ -263,19 +278,78 @@ pub(super) struct LiveAnalysisState {
     bound: Option<LiveAnalysisKey>,
     pub(super) compare_uid: Option<u32>,
     pub(super) dev: LiveDevState,
+    // The last parked target is the one to restore when a player regains focus.
+    plans: BTreeMap<u32, Vec<LiveDevState>>,
 }
 
 impl LiveAnalysisState {
+    pub(super) fn forget_player(&mut self, uid: u32) {
+        self.plans.remove(&uid);
+        if self.dev.player_uid == Some(uid) {
+            self.dev = LiveDevState::default();
+        }
+    }
+
+    fn focus_player(&mut self, input: &RcaPlayerInput, uid: u32) {
+        self.restore_player(uid);
+        self.dev.ensure_player_defaults(input, uid);
+    }
+
+    fn restore_player(&mut self, uid: u32) {
+        if self.dev.player_uid != Some(uid) {
+            if let Some(previous) = self.dev.player_uid {
+                self.plans.entry(previous).or_default().push(std::mem::take(&mut self.dev));
+            }
+            self.dev = self.plans.get_mut(&uid).and_then(Vec::pop).unwrap_or_default();
+        }
+    }
+
+    // Recruitment has only identity rows until the two-profile projection arrives.
+    pub(super) fn focus_recruit(&mut self, uid: u32, target: RoleTarget) {
+        self.restore_player(uid);
+        self.switch_target(uid, target);
+    }
+
+    fn recent_target(&self, uid: u32, position: &str, role: Option<&str>) -> Option<RoleTarget> {
+        self.plans.get(&uid)?.iter().rev().find(|plan| {
+            plan.position == position && role.is_none_or(|id| plan.role_id == id)
+        })?.target()
+    }
+
+    fn switch_target(&mut self, uid: u32, target: RoleTarget) {
+        if self.dev.target().as_ref() == Some(&target) {
+            return;
+        }
+        let plans = self.plans.entry(uid).or_default();
+        let next = plans.iter().position(|plan| {
+            plan.position == target.position()
+                && plan.role_id == target.role_id()
+                && plan.duty == target.duty()
+        }).map(|index| plans.remove(index)).unwrap_or_else(|| LiveDevState {
+            player_uid: Some(uid),
+            position: target.position().into(),
+            role_id: target.role_id().into(),
+            duty: target.duty().into(),
+            ..Default::default()
+        });
+        let previous = std::mem::replace(&mut self.dev, next);
+        if previous.player_uid == Some(uid) {
+            plans.push(previous);
+        }
+    }
+
     pub(super) fn sync_observation(&mut self, key: LiveAnalysisKey) {
         if self.bound != Some(key) || key.2 != ObservationMode::EditorPreview {
             self.compare_uid = None;
             self.dev.reset_scenario();
+            self.plans.clear();
             self.bound = Some(key);
         }
     }
 
     pub(super) fn invalidate(&mut self) {
         self.bound = None;
+        self.plans.clear();
         self.compare_uid = None;
         self.dev.reset_scenario();
     }
@@ -290,18 +364,18 @@ impl LiveAnalysisState {
             || roster.mode() != ObservationMode::EditorPreview
             || self.bound != Some(key)
         {
-            self.dev.reset_scenario();
+            self.forget_player(uid);
             return false;
         }
         let Some(player) = roster.player(uid) else {
-            self.dev.reset_scenario();
+            self.forget_player(uid);
             return false;
         };
         let Some(input) = build_rca_input(roster, player) else {
-            self.dev.reset_scenario();
+            self.forget_player(uid);
             return false;
         };
-        self.dev.ensure_player_defaults(&input, uid);
+        self.focus_player(&input, uid);
         true
     }
 
@@ -331,11 +405,46 @@ impl LiveAnalysisState {
             return false;
         };
         // Always initialize persistent state for the authoritative player BEFORE applying any action.
-        self.dev.ensure_player_defaults(&input, target_uid);
+        self.focus_player(&input, target_uid);
         match action {
-            DevAction::SelectPosition(pos) => self.dev.select_position(&pos),
-            DevAction::SelectRole(role_id) => self.dev.select_role(&role_id),
-            DevAction::SelectDuty(duty) => self.dev.select_duty(&duty),
+            DevAction::SelectTarget(target) => {
+                let selected = self.recent_target(target_uid, target.position(), Some(target.role_id()));
+                self.switch_target(target_uid, selected.unwrap_or(target));
+            }
+            DevAction::SelectPosition(pos) => {
+                if pos != self.dev.position {
+                    let Some(target) = self.recent_target(target_uid, &pos, None).or_else(|| {
+                        let mut next = LiveDevState::default();
+                        next.select_best(&input, &pos);
+                        next.target()
+                    }) else {
+                        return false;
+                    };
+                    self.switch_target(target_uid, target);
+                }
+            }
+            DevAction::SelectRole(role_id) => {
+                if role_id != self.dev.role_id {
+                    let Some(target) = self.recent_target(target_uid, &self.dev.position, Some(&role_id))
+                        .or_else(|| {
+                            concrete_role_duties_for_position(&input, &self.dev.position)
+                                .iter()
+                                .find(|row| row.role_id == role_id)
+                                .and_then(|row| RoleTarget::new(row.position, row.role_id, &row.duty))
+                        })
+                    else {
+                        return false;
+                    };
+                    self.switch_target(target_uid, target);
+                }
+            }
+            DevAction::SelectDuty(duty) => {
+                let Some(target) = RoleTarget::new(&self.dev.position, &self.dev.role_id, &duty)
+                else {
+                    return false;
+                };
+                self.switch_target(target_uid, target);
+            }
             DevAction::SetBenchmark(bm) => self.dev.set_benchmark(bm),
             DevAction::SetBudget(pts) => self.dev.set_budget(pts),
             DevAction::ToggleLock(key) => {
@@ -364,8 +473,8 @@ impl LiveAnalysisState {
                 return self.dev.apply_budget_allocation(&input, build).is_some();
             }
             DevAction::ResetScenario => {
-                self.dev.reset_scenario();
-                self.dev.ensure_player_defaults(&input, target_uid);
+                self.forget_player(target_uid);
+                self.focus_player(&input, target_uid);
             }
         }
         true
@@ -374,6 +483,8 @@ impl LiveAnalysisState {
     pub(super) fn dev_view_for_player(&self, input: &RcaPlayerInput, uid: u32) -> LiveDevState {
         if self.dev.player_uid == Some(uid) && self.dev.target().is_some() {
             self.dev.clone()
+        } else if let Some(plan) = self.plans.get(&uid).and_then(|plans| plans.last()) {
+            plan.clone()
         } else {
             let mut defaults = LiveDevState::default();
             defaults.ensure_player_defaults(input, uid);
@@ -420,11 +531,25 @@ impl LiveAnalysisState {
 
 pub(super) struct ConcreteRoleEval {
     pub(super) position: &'static str,
+    pub(super) role_id: &'static str,
     pub(super) role_title: &'static str,
     pub(super) duty: String,
     pub(super) fit_score: Option<u8>,
     pub(super) coverage: f64,
     pub(super) familiarity: Option<u8>,
+}
+
+pub(super) fn model_key(native: &str) -> &str {
+    match native {
+        "creativity" => "vision",
+        "workrate" => "workRate",
+        "influence" => "leadership",
+        "jumping" => "jumpingReach",
+        "aerialAbility" => "aerialReach",
+        "freekicks" => "freeKickTaking",
+        "longthrows" => "longThrows",
+        _ => native,
+    }
 }
 
 pub(super) fn build_rca_input(
@@ -444,7 +569,7 @@ pub(super) fn build_rca_input(
         if !(1..=20).contains(&val) {
             continue;
         }
-        match def.key() {
+        match model_key(def.key()) {
             "leftFoot" => left_foot = Some(f64::from(val)),
             "rightFoot" => right_foot = Some(f64::from(val)),
             key => {
@@ -545,6 +670,7 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEv
                 if let Some(scored) = roles::score_duty("FM2013", &target, value) {
                     evals.push(ConcreteRoleEval {
                         position: pos.as_str(),
+                        role_id: choice.id,
                         role_title: choice.title,
                         duty: duty.clone(),
                         fit_score: scored.score,
@@ -564,8 +690,90 @@ pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEv
     evals
 }
 
+pub(super) fn concrete_role_duties_for_position(
+    input: &RcaPlayerInput,
+    position: &str,
+) -> Vec<ConcreteRoleEval> {
+    let mut evals = Vec::new();
+    let value = |key: &str| {
+        input
+            .attributes
+            .get(key)
+            .filter(|v| v.fract() == 0.0 && (1.0..=20.0).contains(*v))
+            .map(|v| *v as u8)
+    };
+    let fam = input.positions.get(position).copied().map(|v| v as u8);
+    for choice in roles::role_choices() {
+        if !choice.positions.iter().any(|p| p == position) {
+            continue;
+        }
+        for duty in choice.duties {
+            if let Some(target) = RoleTarget::new(position, choice.id, duty)
+                && let Some(scored) = roles::score_duty("FM2013", &target, value)
+            {
+                evals.push(ConcreteRoleEval {
+                    position: choice
+                        .positions
+                        .iter()
+                        .find(|p| p.as_str() == position)
+                        .map(String::as_str)
+                        .unwrap_or("MC"),
+                    role_id: choice.id,
+                    role_title: choice.title,
+                    duty: duty.clone(),
+                    fit_score: scored.score,
+                    coverage: scored.coverage,
+                    familiarity: fam,
+                });
+            }
+        }
+    }
+    evals.sort_by(|a, b| {
+        b.fit_score
+            .cmp(&a.fit_score)
+            .then_with(|| a.role_title.cmp(b.role_title))
+    });
+    evals
+}
+
+pub(super) type PositionBreakdown = (Vec<(String, u8)>, Vec<(String, u8)>);
+
+/// Top 4 strengths and bottom 4 weaknesses for playing at a specific pitch position.
+pub(super) fn position_strengths_weaknesses(
+    roster: &RosterObservation,
+    player: &CandidatePlayer,
+    view: &LiveDevState,
+) -> PositionBreakdown {
+    let Some(ratings) = roster.ratings(player.uid()) else {
+        return (Vec::new(), Vec::new());
+    };
+    let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (model_key(def.key()), val)).collect();
+    let mut keys: Vec<(String, u8)> = Vec::new();
+    if let Some(target) = view.target()
+        && let Some(scored) = roles::score_duty("FM2013", &target, |k| attr_map.get(k).copied())
+    {
+        for ev in scored.evidence() {
+            if !keys.iter().any(|(k, _)| k == ev.attribute()) {
+                keys.push((ev.attribute().to_owned(), ev.value()));
+            }
+        }
+    }
+    if keys.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut best = keys.clone();
+    best.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    best.retain(|(_, value)| *value >= view.benchmark);
+    best.truncate(4);
+    let mut weak = keys;
+    weak.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    weak.retain(|(_, value)| *value < view.benchmark);
+    weak.truncate(4);
+    (best, weak)
+}
+
 impl AppView {
-    fn dispatch_live_dev_action(
+    pub(super) fn dispatch_live_dev_action(
         &mut self,
         expected_key: LiveAnalysisKey,
         uid: u32,
@@ -588,66 +796,422 @@ impl AppView {
         }
     }
 
+    pub(super) fn recruitment_duty_label(&self, duty: &str) -> &'static str {
+        guide::duty(duty, self.vi())
+    }
+
+    pub(super) fn recruitment_role_label(&self, target: &RoleTarget) -> String {
+        let title = roles::role_choices().find(|role| role.id == target.role_id())
+            .map_or("—", |role| role.title);
+        format!("{} · {} · {}", target.position(),
+            self.t(title, guide::role(target.role_id()).0),
+            guide::duty(target.duty(), self.vi()))
+    }
+
+    fn describe_role(&self, active: &ConcreteRoleEval) -> String {
+        let (_, en, vi) = guide::role(active.role_id);
+        let (extra_en, extra_vi) = guide::supplement(active.role_id, &active.duty);
+        format!(
+            "{}\n{} · {}",
+            self.t(en, vi),
+            guide::duty(&active.duty, self.vi()),
+            self.t(extra_en, extra_vi),
+        )
+    }
+
     pub(super) fn live_player_roles_tab(
         &self,
         observation: &Observation,
         player: &CandidatePlayer,
+        filter_position: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Div {
         let roster = observation.roster();
+        let expected_key = analysis_key(observation);
+        let p_uid = player.uid();
         let mut panel = div().flex().flex_col().gap_3();
         if let Some(ratings) = roster.ratings(player.uid()) {
-            let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (def.key(), val)).collect();
-            let ranked = roles::analyze_roles("FM2013", |key| attr_map.get(key).copied());
+            let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (model_key(def.key()), val)).collect();
+
+            let section_heading = match filter_position {
+                Some(pos) => format!(
+                    "{} ({pos})",
+                    self.t(
+                        "2. Roles & Duties at Selected Position",
+                        "2. Vai trò & Nhiệm vụ tại vị trí đang chọn"
+                    )
+                ),
+                None => self
+                    .t(
+                        "Concrete Position × Role × Duty (Familiarity ≥ 10)",
+                        "Vị trí × Vai trò × Nhiệm vụ cụ thể (Quen thuộc ≥ 10)",
+                    )
+                    .to_owned(),
+            };
             panel = panel
                 .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                     self.t(
-                        "Distinguishes weighted attribute-fit (/100) from positional familiarity (0–20). Read-only advisory; Auto Match CA disabled.",
-                        "Phân biệt rõ độ phù hợp thuộc tính (/100) với độ quen vị trí (0–20). Chỉ đọc tham khảo; khóa Auto Match CA.",
+                        "Click any role below to inspect key attributes and sync the Development Planner.",
+                        "Bấm vào vai trò bên dưới để xem thuộc tính then chốt và tự động đồng bộ phần Phát triển.",
                     ),
                 ))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("Concrete Position × Role × Duty (Familiarity ≥ 10)", "Vị trí × Vai trò × Nhiệm vụ cụ thể (Quen thuộc ≥ 10)")),
+                        .child(section_heading),
                 );
+            let score_badge = |score: Option<u8>| {
+                let Some(s) = score else {
+                    return div()
+                        .flex_none()
+                        .w(px(64.))
+                        .text_right()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child("—");
+                };
+                let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+                let scaled = i64::from((u16::from(s) / 5).clamp(1, 20));
+                let tier_color: Hsla = attribute_tier(scaled, false)
+                    .map(|tier| rgb(palette[tier]).into())
+                    .unwrap_or(cx.theme().foreground);
+                div().flex_none().w(px(64.)).flex().justify_end().child(
+                    div()
+                        .px_2()
+                        .py(px(2.))
+                        .rounded_sm()
+                        .bg(tier_color.opacity(if self.dark { 0.16 } else { 0.12 }))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tier_color)
+                        .child(format!("{s}/100")),
+                )
+            };
             if let Some(input) = build_rca_input(roster, player) {
-                let concrete = concrete_role_duties(&input);
+                let concrete: Vec<_> = match filter_position {
+                    Some(pos) => concrete_role_duties_for_position(&input, pos),
+                    None => concrete_role_duties(&input),
+                };
                 if concrete.is_empty() {
                     panel = panel.child(div().text_sm().child(self.t(
                         "No position with familiarity ≥ 10 in this snapshot.",
                         "Không có vị trí nào đạt độ quen thuộc ≥ 10 trong bản chụp này.",
                     )));
                 } else {
-                    panel = panel.children(concrete.into_iter().take(10).map(|item| {
-                        let score_str = item
-                            .fit_score
-                            .map(|s| format!("{s}/100 ({:.0}%)", item.coverage * 100.0))
-                            .unwrap_or_else(|| self.missing_live().into());
-                        let fam_str = item
-                            .familiarity
-                            .map(|f| format!("Fam {f}/20"))
-                            .unwrap_or_else(|| "Fam —".into());
-                        property(
-                            format!("{} · {} ({})", item.position, item.role_title, item.duty),
-                            format!("{score_str} · {fam_str}"),
-                            cx,
+                    let view = self.live.analysis.dev_view_for_player(&input, p_uid);
+                    let sel_idx = concrete
+                        .iter()
+                        .position(|row| row.role_id == view.role_id && row.duty == view.duty && row.position == view.position)
+                        .unwrap_or(0);
+                    let active_item = &concrete[sel_idx];
+                    let active_score = active_item.fit_score.unwrap_or(0);
+                    let active_fam = active_item.familiarity.unwrap_or(0);
+                    let active_cov = (active_item.coverage * 100.0).round() as u32;
+                    let score_ratio = (f32::from(active_score.min(100)) / 100.0).clamp(0.0, 1.0);
+                    let fam_ratio = (f32::from(active_fam.min(20)) / 20.0).clamp(0.0, 1.0);
+                    let matched_evidence: Vec<(String, u8, u8)> = RoleTarget::new(
+                        active_item.position,
+                        active_item.role_id,
+                        &active_item.duty,
+                    )
+                    .and_then(|target| {
+                        roles::score_duty("FM2013", &target, |key| attr_map.get(key).copied())
+                    })
+                    .map(|r| {
+                        let mut ev: Vec<_> = r
+                            .evidence()
+                            .iter()
+                            .map(|e| {
+                                (
+                                    self.live_attribute_label(e.attribute(), e.attribute()),
+                                    e.value(),
+                                    e.weight(),
+                                )
+                            })
+                            .collect();
+                        ev.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
+                        ev.truncate(12);
+                        ev
+                    })
+                    .unwrap_or_default();
+                    let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+                    let explanation = self.describe_role(active_item);
+                    let role_spotlight = div()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.55))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .px_2()
+                                                .py(px(2.))
+                                                .rounded_sm()
+                                                .bg(cx.theme().primary)
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(cx.theme().primary_foreground)
+                                                .child(active_item.position),
+                                        )
+                                        .child(
+                                            div().text_base().font_weight(FontWeight::BOLD).child(
+                                                self.t(active_item.role_title, guide::role(active_item.role_id).0),
+                                            ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t(
+                                        "The selected duty determines which attributes matter most.",
+                                        "Nhiệm vụ đang chọn quyết định mức độ quan trọng của từng chỉ số.",
+                                    )),
+                                ),
                         )
-                    }));
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .justify_between()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(self.t(
+                                                            "Attribute Fit",
+                                                            "Độ phù hợp thuộc tính",
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(cx.theme().primary)
+                                                        .child(format!(
+                                                            "{} ({active_cov}%)", active_item.fit_score.map_or_else(|| "—".to_owned(), |v| format!("{v}/100"))
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .h(px(8.))
+                                                .rounded_full()
+                                                .bg(cx.theme().muted)
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(score_ratio))
+                                                        .rounded_full()
+                                                        .bg(cx.theme().primary),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .justify_between()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .text_color(cx.theme().muted_foreground)
+                                                        .child(self.t(
+                                                            "Position Familiarity",
+                                                            "Độ quen vị trí",
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .child(active_item.familiarity.map_or_else(|| "—".to_owned(), |v| format!("{v}/20"))),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .h(px(8.))
+                                                .rounded_full()
+                                                .bg(cx.theme().muted)
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(fam_ratio))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x22c55e)),
+                                                ),
+                                        ),
+                                ),
+                        )
+                        .child(div().text_sm().child(explanation))
+                        .when(!matched_evidence.is_empty(), |card| {
+                            card.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(self.t(
+                                                "Key Role Attributes",
+                                                "Thuộc tính then chốt của vai trò",
+                                            )),
+                                    )
+                                    .child(div().flex().flex_wrap().gap_2().children(
+                                        matched_evidence.into_iter().map(|(name, val, _w)| {
+                                            let tier_col: Hsla =
+                                                attribute_tier(i64::from(val), false)
+                                                    .map(|t| rgb(palette[t]).into())
+                                                    .unwrap_or(cx.theme().foreground);
+                                            div()
+                                                .px_2()
+                                                .py(px(3.))
+                                                .rounded_md()
+                                                .bg(tier_col.opacity(if self.dark {
+                                                    0.16
+                                                } else {
+                                                    0.12
+                                                }))
+                                                .border_1()
+                                                .border_color(tier_col.opacity(0.4))
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(name),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(tier_col)
+                                                        .child(val.to_string()),
+                                                )
+                                        }),
+                                    )),
+                            )
+                        });
+                    let mut seen = std::collections::BTreeSet::new();
+                    let mut choices = div().flex().flex_wrap().gap_2();
+                    let mut duties = div().flex().flex_wrap().items_center().gap_2();
+                    for (idx, item) in concrete.iter().enumerate() {
+                        let selected = item.role_id == active_item.role_id
+                            && item.position == active_item.position;
+                        if seen.insert((item.position, item.role_id)) {
+                            let role = item.role_id;
+                            let pos = item.position;
+                            let duty = item.duty.clone();
+                            let title = self.t(item.role_title, guide::role(role).0);
+                            let label = item.fit_score.map_or_else(|| title.to_owned(), |score| format!("{title} · {score}"));
+                            let btn = Button::new(("role-group", idx))
+                                .small()
+                                .label(label)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if selected {
+                                        return;
+                                    }
+                                    if let Some(target) = RoleTarget::new(pos, role, &duty) {
+                                        this.dispatch_live_dev_action(
+                                            expected_key, p_uid, DevAction::SelectTarget(target), cx,
+                                        );
+                                    }
+                                }));
+                            choices = choices.child(if selected { btn.primary() } else { btn.outline() });
+                        }
+                        if selected {
+                            let duty = item.duty.clone();
+                            let btn = Button::new(("role-duty", idx))
+                                .small()
+                                .label(guide::duty(&duty, self.vi()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.dispatch_live_dev_action(expected_key, p_uid,
+                                        DevAction::SelectDuty(duty.clone()), cx);
+                                }));
+                            duties = duties.child(if idx == sel_idx { btn.primary() } else { btn.ghost() })
+                                .child(score_badge(item.fit_score));
+                        }
+                    }
+                    panel = panel.child(choices)
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                            "Each role shows its best duty score. Select a duty to inspect the differences.",
+                            "Điểm bên cạnh vai trò là điểm nhiệm vụ cao nhất. Chọn nhiệm vụ để xem khác biệt."
+                        )))
+                        .child(duties)
+                        .child(role_spotlight)
+                        .when_some(self.role_alternative(&input, active_item, &concrete, cx),
+                            |panel, card| panel.child(card))
+                        .when_some(recruitment::RoleBrief::new(p_uid, active_item), |panel, brief| {
+                            panel.child(Button::new("role-find-replacement").small().primary()
+                                .label(self.t("Find replacements in this role", "Tìm người thay thế ở vai trò này"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(Admission::Observed(obs)) = &this.live_admission
+                                        && analysis_key(obs) == expected_key && !obs.ticket().expired()
+                                        && this.live.selected == Some(p_uid)
+                                        && this.live.tab == LiveTab::Tactics
+                                        && this.live.object == LiveObject::Player
+                                        && !this.busy
+                                    {
+                                        this.live.stats.cancel();
+                                        this.live.recruitment.select_brief(brief);
+                                        this.live.object = LiveObject::Recruitment;
+                                        this.live.compact_detail = false;
+                                        cx.notify();
+                                    }
+                                })))
+                        })
+                        .child(Button::new("role-open-comparison").small().outline()
+                            .label(self.t("Compare in this role", "So sánh ở vai trò này"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && analysis_key(obs) == expected_key && !obs.ticket().expired()
+                                    && this.live.selected == Some(p_uid)
+                                {
+                                    this.live.tab = LiveTab::Compare;
+                                    cx.notify();
+                                }
+                            })));
                 }
             }
-            panel = panel
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                    "Baseline FM2013 Roles (Attribute Fit)",
-                    "Vai trò FM2013 cơ sở (Theo thuộc tính)",
-                )))
-                .children(ranked.into_iter().take(10).map(|role| {
-                    let score_text = role
-                        .score
-                        .map(|s| format!("{s}/100 ({:.0}%)", role.coverage * 100.0))
-                        .unwrap_or_else(|| self.missing_live().into());
-                    property(role.title.into(), score_text, cx)
-                }));
         } else {
             panel = panel.child(self.t(
                 "Role analysis requires exact attributes (withheld in public Realism mode).",
@@ -712,6 +1276,20 @@ impl AppView {
                     )
                 }),
         );
+        if self.live.recruitment.has_return_path(observation.ticket(), uid) {
+            panel = panel.child(Button::new("comparison-return-shortlist").small().outline()
+                .label(self.t("Back to shortlist", "Về danh sách ứng viên"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(Admission::Observed(obs)) = &this.live_admission
+                        && analysis_key(obs) == key && this.live.selected == Some(uid)
+                        && this.live.recruitment.has_return_path(obs.ticket(), uid)
+                    {
+                        this.live.object = LiveObject::Recruitment;
+                        this.live.compact_detail = false;
+                        cx.notify();
+                    }
+                })));
+        }
         let Some(other_uid) = self.live.analysis.compare_uid else {
             return panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
@@ -722,8 +1300,8 @@ impl AppView {
         };
         if other_uid == uid {
             return panel.child(div().text_sm().child(self.t(
-                "This player is pinned as the baseline. Select another player to view deltas.",
-                "Cầu thủ này đang được ghim làm mốc. Hãy chọn cầu thủ khác để xem chênh lệch.",
+                "Pinned. Open another player and choose Compare. Their selected role applies to both players.",
+                "Đã ghim. Mở cầu thủ khác và chọn So sánh. Vai trò của cầu thủ đang mở sẽ áp dụng cho cả hai.",
             )));
         }
         let Some(other) = self.live.analysis.resolve_compare(key, roster, uid) else {
@@ -732,6 +1310,7 @@ impl AppView {
                 "Cầu thủ ghim thuộc lượt quan sát khác hoặc không còn tồn tại.",
             ));
         };
+        panel = panel.child(self.compare_duty(observation, player, other, cx));
         let a_snap = inspect_live_ability(roster, player, observation.build());
         let b_snap = inspect_live_ability(roster, other, observation.build());
         panel = panel
@@ -779,18 +1358,23 @@ impl AppView {
                 cx,
             ));
         if let (Some(r_a), Some(r_b)) = (roster.ratings(uid), roster.ratings(other_uid)) {
+            let peer: BTreeMap<_, _> = r_b
+                .filter(|(_, value)| (1..=20).contains(value))
+                .map(|(def, value)| (model_key(def.key()), value))
+                .collect();
             let mut diffs: Vec<(String, u8, u8, i16)> = r_a
-                .zip(r_b)
-                .map(|((def, va), (_, vb))| {
-                    let delta = i16::from(va) - i16::from(vb);
-                    (
+                .filter_map(|(def, va)| {
+                    let vb = *peer.get(model_key(def.key()))?;
+                    if !(1..=20).contains(&va) || va == vb {
+                        return None;
+                    }
+                    Some((
                         self.live_attribute_label(def.key(), def.source_name()),
                         va,
                         vb,
-                        delta,
-                    )
+                        i16::from(va) - i16::from(vb),
+                    ))
                 })
-                .filter(|(_, _, _, d)| *d != 0)
                 .collect();
             diffs.sort_by(|x, y| y.3.abs().cmp(&x.3.abs()).then_with(|| x.0.cmp(&y.0)));
             panel = panel
@@ -846,8 +1430,8 @@ impl AppView {
         panel = panel
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Read-only hypothetical simulator using canonical FM2013 development engine. Retraining hypotheses allowed independently of current familiarity. Auto Match CA & native writes disabled.",
-                    "Mô phỏng phát triển chỉ đọc bằng engine FM2013 chuẩn. Hỗ trợ giả lập tập vị trí mới độc lập độ quen hiện tại. Khóa Auto Match CA và ghi trực tiếp.",
+                    "Each duty keeps its own plan while this profile is open. Close the tab to discard these plans.",
+                    "Mỗi nhiệm vụ có kế hoạch riêng. Bạn có thể đổi vai trò rồi quay lại. Đóng thẻ cầu thủ sẽ xóa các kế hoạch này.",
                 ),
             ))
             // Position selector (supports positional retraining)
@@ -897,7 +1481,7 @@ impl AppView {
                         let active = cur_role == role_id;
                         let btn = Button::new(("live-dev-role", i))
                             .xsmall()
-                            .label(choice.title)
+                            .label(self.t(choice.title, guide::role(choice.id).0))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dispatch_live_dev_action(
                                     expected_key,
@@ -927,7 +1511,7 @@ impl AppView {
                         let active = cur_duty == *duty;
                         let btn = Button::new(("live-dev-duty", i))
                             .xsmall()
-                            .label(duty.clone())
+                            .label(guide::duty(duty, self.vi()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dispatch_live_dev_action(
                                     expected_key,
@@ -1012,7 +1596,7 @@ impl AppView {
                         Button::new("live-dev-reset")
                             .small()
                             .ghost()
-                            .label(self.t("Reset scenario", "Đặt lại kịch bản"))
+                            .label(self.t("Reset player plans", "Đặt lại mọi kế hoạch của cầu thủ"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.dispatch_live_dev_action(
                                     expected_key,
@@ -1024,6 +1608,139 @@ impl AppView {
                     ),
             );
 
+        let pathway = player.editor_values().and_then(|values| {
+            let context = development::pathway::Context {
+                age: values.calendar_age(observation.candidate_game_date())?,
+                size: values.vitals()
+                    .filter(|v| v.height_cm > 0 && v.weight_kg > 0)
+                    .map(|v| (v.height_cm, v.weight_kg)),
+                susceptibility: values.hidden().map(|v| v.injury_proneness)
+                    .filter(|v| (1..=20).contains(v)),
+                budget: cur_budget,
+            };
+            development::pathway::project(&input, &dev_view.scenario()?, context, observation.build())
+        });
+        panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+            "Three-season outlook · simulated CA", "Lộ trình ba mùa · CA giả lập",
+        )));
+        if let Some(seasons) = pathway
+            && let Some(last) = seasons.last()
+            && let (Some(ca), Some(pa)) = (input.actual_ca, input.potential_ability)
+        {
+            let used = cur_budget.saturating_sub(last.remaining);
+            let gain = f64::from(last.virtual_ca) - ca;
+            panel = panel.child(
+                div().flex().flex_wrap().gap_2().text_sm()
+                    .child(format!("CA {ca:.0} → {} ({gain:+.0})", last.virtual_ca))
+                    .child(format!("PA {pa:.0}"))
+                    .child(format!("{used}/{cur_budget} {}", self.t("attribute points used", "điểm thuộc tính đã dùng")))
+                    .child(format!("{} {}", dev_view.locked.len(), self.t("locked", "chỉ số đã khóa"))),
+            );
+            let familiarity = last.familiarity.map_or_else(|| "—".to_owned(), |n| format!("{n}/20"));
+            let transition = match last.familiarity {
+                None => self.t(
+                    "Unknown familiarity. The plan reserves time for retraining as a precaution.",
+                    "Chưa rõ độ quen vị trí. Kế hoạch dự phòng thời gian làm quen trong mùa đầu.",
+                ),
+                Some(0..=9) => self.t(
+                    "New position. First-season practice reduces time available for attribute gains.",
+                    "Vị trí mới. Mùa đầu dành một phần thời gian tập để làm quen vị trí.",
+                ),
+                Some(_) => self.t(
+                    "The forecast keeps position familiarity unchanged.",
+                    "Dự phóng giữ nguyên độ quen vị trí.",
+                ),
+            };
+            panel = panel.child(div().text_sm().child(format!(
+                "{cur_pos} · {} {familiarity} · {transition}",
+                self.t("Familiarity", "Độ quen vị trí"),
+            )));
+            let mut previous = ca;
+            for (index, season) in seasons.iter().enumerate() {
+                let delta = f64::from(season.virtual_ca) - previous;
+                previous = f64::from(season.virtual_ca);
+                let fit = season.fit.map_or_else(|| "—".to_owned(), |n| format!("{n}/100"));
+                let mut card = div().flex().flex_col().gap_1().p_2().rounded_md()
+                    .border_1().border_color(cx.theme().border).bg(cx.theme().sidebar)
+                    .child(div().flex().flex_wrap().gap_2().text_sm().font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{} {} · {} {}", self.t("Season", "Mùa"), index + 1,
+                            self.t("Age", "Tuổi"), season.age))
+                        .child(format!("CA {} ({delta:+.0})", season.virtual_ca))
+                        .child(format!("{} {fit}", self.t("Fit", "Phù hợp"))));
+                if !season.changes.is_empty() {
+                    card = card.child(div().flex().flex_wrap().gap_2().text_xs().children(
+                        season.changes.iter().map(|&(key, from, to)| {
+                            div().child(format!("{} {from} → {to}", self.live_attribute_label(key, key)))
+                        }),
+                    ));
+                }
+                let note = if season.at_potential {
+                    Some(self.t("PA reached", "Đã chạm trần PA"))
+                } else if season.remaining == 0 {
+                    Some(self.t("All training points used", "Đã dùng hết điểm tập luyện"))
+                } else if season.retraining {
+                    Some(self.t("One workload unit reserved for retraining", "Dành một đơn vị tải tập để làm quen vị trí"))
+                } else if season.changes.is_empty() {
+                    Some(self.t("No further gain within this season’s limits", "Không thể tăng thêm trong giới hạn mùa này"))
+                } else {
+                    None
+                };
+                if let Some(note) = note {
+                    card = card.child(div().text_xs().text_color(cx.theme().muted_foreground).child(note));
+                }
+                panel = panel.child(card);
+            }
+            if !last.gaps.is_empty() {
+                panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                    "{} ({})", self.t("Goals still open after three seasons", "Mục tiêu chưa đạt sau ba mùa"), last.gaps.len(),
+                )))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Up to three largest weighted gaps. Current → season three / target.",
+                    "Tối đa ba khoảng cách lớn nhất theo trọng số. Hiện tại → mùa ba / mục tiêu.",
+                )));
+                for gap in last.gaps.iter().take(3) {
+                    let mut label = self.live_attribute_label(gap.key, gap.key);
+                    if gap.locked {
+                        label.push_str(self.t(" · Locked", " · Đã khóa"));
+                    }
+                    panel = panel.child(property(label, format!(
+                        "{} → {} / {}", gap.initial, gap.projected, gap.target,
+                    ), cx));
+                }
+                if last.gaps.iter().any(|gap| gap.target == 20) {
+                    panel = panel.child(div().text_xs().child(self.t(
+                        "The forecast stops new gains at 19. Existing ratings of 20 are preserved.",
+                        "Mô phỏng chỉ tăng đến 19. Chỉ số đã đạt 20 được giữ nguyên.",
+                    )));
+                }
+            } else if last.missing_goals == 0 {
+                panel = panel.child(self.t("All attribute targets met.", "Đã đạt mọi mục tiêu chỉ số."));
+            }
+            if last.missing_goals > 0 {
+                panel = panel.child(div().text_xs().child(format!("{} {}",
+                    last.missing_goals, self.t("attributes lack data", "chỉ số chưa đủ dữ liệu"))));
+            }
+            for (condition, en, vi) in [
+                (seasons.iter().any(|s| s.maintenance), "Physical maintenance takes priority at older ages.", "Ở tuổi cao hơn, ưu tiên duy trì thể lực."),
+                (seasons.iter().any(|s| s.demanding_build), "High power profile. Avoid stacking strength and speed gains.", "Thể chất mạnh. Hạn chế tăng đồng thời sức mạnh và tốc độ."),
+                (last.reduced_load, "Higher injury proneness. Reduce workload and defer physical gains in season one.", "Chỉ số dễ chấn thương cao. Giảm tải và hoãn tăng thể chất trong mùa đầu."),
+                (last.missing_context, "Missing body measurements or injury proneness. Allow at most one physical gain per season.", "Thiếu số đo thể hình hoặc chỉ số dễ chấn thương. Mỗi mùa chỉ tăng tối đa một điểm thể chất."),
+                (true, "Illustrative estimates from advisory RCA changes, capped by PA. No game changes.", "Ước tính theo thay đổi RCA tham khảo, tối đa bằng PA. Không ghi vào game."),
+            ] {
+                if condition {
+                    panel = panel.child(div().text_xs().child(self.t(en, vi)));
+                }
+            }
+        } else {
+            panel = panel.child(self.t(
+                "Insufficient age, CA, PA or reliable role data for a projection.",
+                "Chưa đủ tuổi, CA, PA hoặc dữ liệu vai trò đáng tin cậy để dự phóng.",
+            ));
+        }
+        panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+            "Manual targets · the forecast may only reach some of them",
+            "Mục tiêu tự đặt · dự phóng có thể chỉ đạt một phần",
+        )));
         let ability_snap = inspect_live_ability(roster, player, observation.build());
         if let Some((res, warnings)) = dev_view.evaluate(&input, observation.build()) {
             panel = panel
@@ -1215,142 +1932,355 @@ impl AppView {
     pub(super) fn live_dashboard(
         &self,
         observation: &Observation,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
         let d = roster.diagnostics();
+        let stop = match roster.stop() {
+            ScanStop::SelectedMappingsExhausted => {
+                self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")
+            }
+            ScanStop::ByteLimit => self.t("Byte limit", "Giới hạn dung lượng"),
+            ScanStop::TimeLimit => self.t("Time limit", "Giới hạn thời gian"),
+            ScanStop::RecordLimit => self.t("Record limit", "Giới hạn số bản ghi"),
+            ScanStop::MatchLimit => self.t("Match limit", "Giới hạn dấu hiệu"),
+            ScanStop::QueryFailed => self.t("Memory query stopped", "Truy vấn bộ nhớ bị dừng"),
+        };
         let mode_str = if roster.mode() == ObservationMode::EditorPreview {
             self.t(
-                "Editor Preview (exact read-only)",
-                "Xem trước Editor (chỉ đọc chính xác)",
+                "Editor preview",
+                "Xem trước Editor",
             )
         } else {
             self.t(
-                "Public Realism (restricted fields withheld)",
-                "Realism công khai (ẩn trường bị hạn chế)",
+                "Public data only",
+                "Chỉ dữ liệu công khai",
             )
         };
-        let fam_row = |label: &'static str, f: managerhub_fm_live::FamilyDiagnostics| {
-            property(
-                label.into(),
-                format!(
-                    "{} accepted / {} seen · {} dup · {} rej{}",
-                    f.accepted,
-                    f.encountered,
-                    f.duplicates,
-                    f.rejected,
-                    if f.limit_reached { " · LIMIT" } else { "" }
-                ),
-                cx,
-            )
+        let kpi_card = |label: &'static str, value: String, sub: String, accent: bool| {
+            div()
+                .flex_1()
+                .min_w(px(150.))
+                .p_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(if accent {
+                    cx.theme().primary.opacity(0.55)
+                } else {
+                    cx.theme().border
+                })
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if accent {
+                            cx.theme().primary
+                        } else {
+                            cx.theme().foreground
+                        })
+                        .child(value),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(sub),
+                )
         };
+        let col_head = |label: &'static str, width: f32| {
+            div()
+                .flex_none()
+                .w(px(width))
+                .text_right()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(label)
+        };
+        let col_num = |val: String, width: f32, bold: bool| {
+            div()
+                .flex_none()
+                .w(px(width))
+                .text_right()
+                .text_sm()
+                .font_weight(if bold {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .child(val)
+        };
+        let families = [
+            (self.t("Player", "Cầu thủ"), d.player),
+            (
+                self.t("PlayerStaff (Dual)", "Cầu thủ kiêm Nhân sự"),
+                d.player_staff,
+            ),
+            (
+                self.t("Standalone Staff", "Nhân sự độc lập"),
+                d.standalone_staff,
+            ),
+            (self.t("Team", "Đội bóng"), d.team),
+            (self.t("Stadium", "Sân vận động"), d.stadium),
+            (self.t("Nation", "Quốc gia"), d.nation),
+            (self.t("Competition", "Giải đấu"), d.competition),
+        ];
+        let mut diag_table = div()
+            .flex()
+            .flex_col()
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .bg(cx.theme().muted)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t("Category", "Nhóm dữ liệu")),
+                    )
+                    .child(col_head(self.t("Accepted", "Chấp nhận"), 86.))
+                    .child(col_head(self.t("Seen", "Đã thấy"), 86.))
+                    .child(col_head(self.t("Duplicates", "Trùng"), 76.))
+                    .child(col_head(self.t("Rejected", "Bị loại"), 76.)),
+            );
+        for (idx, (label, f)) in families.into_iter().enumerate() {
+            let row_bg = if idx % 2 == 1 {
+                cx.theme().muted.opacity(0.45)
+            } else {
+                Hsla::transparent_black()
+            };
+            let acc = if f.limit_reached {
+                format!("{} (MAX)", f.accepted)
+            } else {
+                f.accepted.to_string()
+            };
+            diag_table = diag_table.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .bg(row_bg)
+                    .border_b_1()
+                    .border_color(cx.theme().border.opacity(0.55))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label),
+                    )
+                    .child(col_num(acc, 86., true))
+                    .child(col_num(f.encountered.to_string(), 86., false))
+                    .child(col_num(f.duplicates.to_string(), 76., false))
+                    .child(col_num(f.rejected.to_string(), 76., false)),
+            );
+        }
         div()
             .id("live-dashboard-scroll")
             .flex_1()
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_3()
+            .pb_3()
+            .child(div().flex().flex_col().gap_3()
+            .child(self.dashboard_finder(observation, cx))
+            .when(roster.mode() == ObservationMode::EditorPreview && self.live.total_draft_count() > 0,
+                |panel| panel.child(self.dashboard_drafts(observation, cx)))
             .child(
                 div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t(
-                        "Live Snapshot & Graph Coverage Dashboard (MH-26)",
-                        "Bảng điều khiển Bản chụp & Độ phủ Đồ thị Trực tiếp (MH-26)",
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .child(kpi_card(
+                        self.t("People", "Cầu thủ và nhân sự"),
+                        d.unique_persons().to_string(),
+                        format!(
+                            "{} {} · {} {}",
+                            d.player.accepted, self.t("players", "cầu thủ"), d.player_staff.accepted, self.t("dual roles", "kiêm nhân sự")
+                        ),
+                        true,
+                    ))
+                    .child(kpi_card(
+                        self.t("Linked Clubs", "CLB liên kết"),
+                        d.clubs_indexed.to_string(),
+                        format!(
+                            "{} {}",
+                            d.clubs_conflicted,
+                            self.t("conflicts", "mâu thuẫn")
+                        ),
+                        false,
+                    ))
+                    .child(kpi_card(
+                        self.t("Teams", "Đội bóng"),
+                        d.team.accepted.to_string(),
+                        format!(
+                            "{} {}",
+                            d.competition.accepted,
+                            self.t("competitions", "giải đấu")
+                        ),
+                        false,
+                    ))
+                    .child(kpi_card(
+                        self.t("Stadiums", "Sân vận động"),
+                        d.stadium.accepted.to_string(),
+                        format!("{} {}", d.nation.accepted, self.t("nations", "quốc gia")),
+                        false,
                     )),
             )
-            .child(property(
-                "PID / Build / Date".into(),
-                format!(
-                    "PID {} · {} · {}",
-                    observation.pid(),
-                    observation.build(),
-                    observation.candidate_game_date()
-                ),
-                cx,
-            ))
-            .child(property(
-                self.t("Read mode", "Chế độ đọc").into(),
-                mode_str.into(),
-                cx,
-            ))
-            .child(property(
-                self.t("Native writes", "Ghi trực tiếp native").into(),
-                self.t("Disabled (L5 blocked)", "Đã khóa (L5 bị chặn)")
-                    .into(),
-                cx,
-            ))
-            .child(property(
-                self.t(
-                    "Unique Persons (no PlayerStaff double-count)",
-                    "Tổng nhân sự duy nhất (không trùng PlayerStaff)",
-                )
-                .into(),
-                d.unique_persons().to_string(),
-                cx,
-            ))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                "Per-Family Scan Diagnostics",
-                "Chẩn đoán quét theo từng họ đối tượng",
+                "Index coverage by category",
+                "Phạm vi dữ liệu theo nhóm",
             )))
-            .child(fam_row("Player", d.player))
-            .child(fam_row("PlayerStaff (Dual)", d.player_staff))
-            .child(fam_row("Standalone Staff", d.standalone_staff))
-            .child(fam_row("Team", d.team))
-            .child(fam_row("Stadium", d.stadium))
-            .child(fam_row("Nation", d.nation))
-            .child(fam_row("Competition", d.competition))
-            .child(property(
-                "Linked Clubs".into(),
-                format!(
-                    "{} indexed · {} conflicted · {} unknown player links · {} conflicted links",
-                    d.clubs_indexed,
-                    d.clubs_conflicted,
-                    d.player_links_unknown,
-                    d.player_links_conflicted
-                ),
-                cx,
-            ))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
+                "{:.1} MiB · {stop} · {} {} · {} {} · {} {} · {} {}",
+                roster.attempted_bytes() as f64 / 1_048_576.,
+                roster.matches(), self.t("matches", "dấu hiệu"),
+                roster.rejected(), self.t("rejected", "bị loại"),
+                roster.duplicate_records(), self.t("duplicates", "bản ghi trùng"),
+                roster.read_faults(), self.t("read errors", "lỗi đọc"),
+            )))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads with the same save marker can be missed.",
+                "Kiểm tra mỗi 5 giây. Dữ liệu hết hạn sau 2 phút. Có thể bỏ sót lần tải lại nếu dấu hiệu nhận diện save giữ nguyên.",
+            )))
+            .child(div().text_sm().child(format!(
+                "{} {} · {} {} · {} {} · {} {}",
+                d.standalone_staff.accepted + d.player_staff.accepted, self.t("staff", "nhân sự"),
+                roster.teams().len(), self.t("teams", "đội bóng"),
+                roster.stadiums().len(), self.t("stadiums", "sân vận động"),
+                roster.competitions().len(), self.t("competitions", "giải đấu"),
+            )))
+            .child(diag_table)
             .child(
                 div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Relationship Integrity", "Tính toàn vẹn liên kết")),
-            )
-            .child(property(
-                self.t(
-                    "Unresolved Player / Staff club links",
-                    "Liên kết CLB chưa rõ (Cầu thủ / Nhân sự)",
-                )
-                .into(),
-                format!(
-                    "{} / {}",
-                    d.unresolved_player_clubs, d.unresolved_staff_clubs
-                ),
-                cx,
-            ))
-            .child(property(
-                self.t(
-                    "Unresolved Competition nations (international) / missing targets",
-                    "Giải đấu không có quốc gia / thiếu mục tiêu",
-                )
-                .into(),
-                format!(
-                    "{} / {}",
-                    d.unresolved_comp_nations, d.comp_nation_targets_missing
-                ),
-                cx,
-            ))
-            .child(property(
-                self.t(
-                    "Teams whose Club UID is outside player-linked ClubIndex",
-                    "Đội có Club UID ngoài tập ClubIndex liên kết cầu thủ",
-                )
-                .into(),
-                d.team_club_targets_missing.to_string(),
-                cx,
+                    .flex()
+                    .when(!compact, |row| row.items_start())
+                    .when(compact, |row| row.flex_col())
+                    .gap_3()
+                    .child(
+                        div()
+                            .when(!compact, |card| card.flex_1())
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.t("Live Session", "Phiên trực tiếp")),
+                            )
+                            .child(property(
+                                self.t("PID / Build / Date", "PID / Phiên bản / Ngày").into(),
+                                format!(
+                                    "PID {} · {} · {}",
+                                    observation.pid(),
+                                    observation.build(),
+                                    observation.candidate_game_date()
+                                ),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Read mode", "Chế độ đọc").into(),
+                                mode_str.into(),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Native writes", "Ghi trực tiếp native").into(),
+                                self.t("Disabled (L5 blocked)", "Đã khóa (L5 bị chặn)")
+                                    .into(),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .when(!compact, |card| card.flex_1())
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        self.t("Relationship Integrity", "Tính toàn vẹn liên kết"),
+                                    ),
+                            )
+                            .child(property(
+                                self.t(
+                                    "Unresolved Player / Staff club links",
+                                    "Liên kết CLB chưa rõ (Cầu thủ / Nhân sự)",
+                                )
+                                .into(),
+                                format!(
+                                    "{} / {}",
+                                    d.unresolved_player_clubs, d.unresolved_staff_clubs
+                                ),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Unresolved Comp nations / missing targets",
+                                    "Giải đấu không quốc gia / thiếu mục tiêu",
+                                )
+                                .into(),
+                                format!(
+                                    "{} / {}",
+                                    d.unresolved_comp_nations, d.comp_nation_targets_missing
+                                ),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Teams outside player-linked ClubIndex",
+                                    "Đội ngoài tập CLB liên kết cầu thủ",
+                                )
+                                .into(),
+                                d.team_club_targets_missing.to_string(),
+                                cx,
+                            )),
+                    ),
             ))
     }
 }
@@ -1359,7 +2289,8 @@ impl AppView {
 mod tests {
     use super::{
         DevAction, FeasibilityWarning, LiveAnalysisState, LiveDevState, build_rca_input,
-        concrete_role_duties, inspect_live_ability, strengths_and_weaknesses,
+        ALL_POSITIONS, concrete_role_duties, concrete_role_duties_for_position, inspect_live_ability,
+        position_strengths_weaknesses, strengths_and_weaknesses,
     };
     use managerhub_domain::roles;
     use managerhub_fm_live::{
@@ -1520,6 +2451,9 @@ mod tests {
         assert!(!input.attributes.contains_key("leftFoot"));
         assert!(!input.attributes.contains_key("rightFoot"));
         assert_eq!(input.attributes.get("passing"), Some(&14.0));
+        for key in ["vision", "workRate", "leadership", "jumpingReach"] {
+            assert_eq!(input.attributes.get(key), Some(&14.0));
+        }
         assert_eq!(input.positions.get("MC"), Some(&20.0));
         assert_eq!(input.positions.get("AMC"), Some(&15.0));
         assert_eq!(input.actual_ca, Some(140.0));
@@ -1697,6 +2631,72 @@ mod tests {
     }
 
     #[test]
+    fn pitch_and_planner_share_all_concrete_positions_and_selected_duty() {
+        let roster = synthetic_roster(ObservationMode::EditorPreview);
+        let player = roster.player(1001).unwrap();
+        let input = build_rca_input(&roster, player).unwrap();
+        let mut view = LiveDevState::default();
+        for &position in ALL_POSITIONS {
+            view.select_best(&input, position);
+            let choices = concrete_role_duties_for_position(&input, position);
+            assert_eq!(view.position, position);
+            assert_eq!(view.role_id, choices[0].role_id);
+            assert_eq!(view.duty, choices[0].duty);
+            assert!(choices.iter().all(|row| row.position == position));
+        }
+        view.select_role("deep-lying-forward");
+        view.select_duty("support");
+        let (strong, weak) = position_strengths_weaknesses(&roster, player, &view);
+        assert!(strong.iter().all(|(_, v)| *v >= view.benchmark));
+        assert!(weak.iter().all(|(_, v)| *v < view.benchmark));
+        assert!(strong.iter().chain(&weak).all(|(k, _)| k != "finishing"));
+    }
+
+    #[test]
+    fn recruitment_restores_the_exact_duty_without_replacing_other_plans() {
+        let mut state = LiveAnalysisState::default();
+        let target = |duty| RoleTarget::new("ST", "deep-lying-forward", duty).unwrap();
+        state.focus_recruit(7, target("support"));
+        state.dev.set_budget(20);
+        state.focus_recruit(8, target("attack"));
+        assert_eq!(state.dev.player_uid, Some(8));
+        assert!(state.plans.get(&8).is_none_or(Vec::is_empty));
+        state.focus_recruit(7, target("attack"));
+        assert_eq!(state.dev.duty, "attack");
+        assert_eq!(state.dev.budget, 10);
+        state.focus_recruit(7, target("support"));
+        assert_eq!(state.dev.budget, 20);
+    }
+
+    #[test]
+    fn player_and_duty_plans_survive_navigation_until_closed_or_invalidated() {
+        let roster = synthetic_roster(ObservationMode::EditorPreview);
+        let key = (1, 9001, ObservationMode::EditorPreview);
+        let mut state = LiveAnalysisState::default();
+        state.sync_observation(key);
+        assert!(state.sync_dev_player(key, &roster, 1001));
+        let target = |duty| RoleTarget::new("ST", "deep-lying-forward", duty).unwrap();
+        state.switch_target(1001, target("support"));
+        state.dev.set_budget(15);
+        state.dev.toggle_lock("passing");
+        let saved = state.dev.clone();
+        state.switch_target(1001, target("attack"));
+        assert_eq!(state.recent_target(1001, "ST", None), Some(target("support")));
+        assert!(state.dev.locked.is_empty());
+        state.switch_target(1001, target("support"));
+        assert_eq!(state.dev, saved);
+        assert!(state.sync_dev_player(key, &roster, 1002));
+        assert!(state.sync_dev_player(key, &roster, 1001));
+        assert_eq!(state.dev, saved);
+        state.forget_player(1001);
+        assert!(!state.plans.contains_key(&1001));
+        assert!(state.sync_dev_player(key, &roster, 1001));
+        assert_eq!(state.dev.position, "MC");
+        state.invalidate();
+        assert!(state.plans.is_empty());
+    }
+
+    #[test]
     fn dev_action_ownership_covers_first_open_role_duty_before_position_switching_and_stale_rejection()
      {
         let editor_roster = synthetic_roster(ObservationMode::EditorPreview);
@@ -1731,8 +2731,11 @@ mod tests {
 
         // 2. Fresh state for AMC youth (uid 1003): selecting Duty BEFORE Position initializes AMC
         state.dev.reset_scenario();
+        let youth = editor_roster.player(1003).expect("youth");
+        let input = build_rca_input(&editor_roster, youth).expect("youth ratings");
+        let selected = state.dev_view_for_player(&input, 1003);
         let amc_first = roles::role_choices()
-            .find(|c| c.positions.iter().any(|p| p == "AMC"))
+            .find(|c| c.id == selected.role_id)
             .expect("AMC role");
         let amc_duty = amc_first
             .duties

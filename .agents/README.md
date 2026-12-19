@@ -18,7 +18,7 @@
 | gsap-performance | GreenSock | Official SKILL.md |
 | gsap-scrolltrigger | GreenSock | Official SKILL.md; optional for teaching/tutorial scroll interactions |
 
-Original project skills: `managerhub-football-intelligence`, `managerhub-save-safety`, `managerhub-data-ux`, `managerhub-motion-glass`.
+Original and project-specific skills: `managerhub-architecture`, `managerhub-performance`, `gpui-desktop-design`, `managerhub-computer-use`, `fm2013-data-parity`, `managerhub-save-safety`, `managerhub-release-qa`, `managerhub-football-intelligence`, `managerhub-data-ux`, `managerhub-motion-glass`.
 
 ## Where to find them
 
@@ -43,8 +43,14 @@ ManagerHub/
 │       ├── gsap-plugins/
 │       ├── gsap-performance/
 │       ├── gsap-scrolltrigger/
-│       ├── managerhub-football-intelligence/
+│       ├── managerhub-architecture/
+│       ├── managerhub-performance/
+│       ├── gpui-desktop-design/
+│       ├── managerhub-computer-use/
+│       ├── fm2013-data-parity/
 │       ├── managerhub-save-safety/
+│       ├── managerhub-release-qa/
+│       ├── managerhub-football-intelligence/
 │       ├── managerhub-data-ux/
 │       └── managerhub-motion-glass/
 └── AGENTS.md
@@ -55,7 +61,7 @@ ManagerHub/
 These 15 vendored skills are **optional task-specific references**, not 15 global instructions. Their files and libraries are not meant to be loaded into every coding session.
 
 1. Start with the root [AGENTS.md](../AGENTS.md), relevant source and tests. Read the applicable project contract before looking up vendor skill advice.
-2. Select a **primary skill** matching the actual task: `managerhub-save-safety` for save/reader/writer safety, `managerhub-football-intelligence` for scoring/tactics, `managerhub-data-ux` for charts, `managerhub-motion-glass` for glass/motion, or the relevant Vercel React skill for component performance.
+2. Select a **primary skill** matching the actual task: `managerhub-architecture` for Rust workspace/GPUI boundaries, `managerhub-performance` for resource/memory/profiling work, `gpui-desktop-design` for native GPUI UI/UX/a11y, `managerhub-computer-use` for CUA GUI QA, `fm2013-data-parity` for FM2013 live/offline entity & stats parity, `managerhub-save-safety` for save/live reader/writer safety, `managerhub-release-qa` for Local CI/release gates, `managerhub-football-intelligence` for scoring/tactics, `managerhub-data-ux` for charts, `managerhub-motion-glass` for glass/motion, or the relevant Vercel React skill for legacy web parity.
 3. Add complementary third-party skills **only where their particular rules apply**. For example, Taste's app-screen guidance may complement a UI composition task; GSAP guidance is irrelevant to binary parser work.
 4. Read the selected `SKILL.md` and only the necessary referenced sections. Do **not** recursively preload Taste galleries, Impeccable reference libraries, or compiled vendor `AGENTS.md` files.
 5. If guidance overlaps or conflicts, product/data/safety contracts and the [engineering charter](../docs/implementation/00-execution-charter.md) take precedence. The [seven-phase plan](../docs/implementation/01-full-delivery-plan.md) controls scope, and the [acceptance ledger](../docs/implementation/05-feature-acceptance-ledger.md) tracks verified status.

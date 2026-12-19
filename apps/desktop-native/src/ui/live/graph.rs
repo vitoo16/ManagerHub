@@ -12,6 +12,11 @@ impl AppView {
         let search = self.live.nation_search.read(cx).value().to_string();
         let mut list = div()
             .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .gap_2()
@@ -25,8 +30,8 @@ impl AppView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Native NATION records (UID and name). Rankings, youth rating and national squads remain unread.",
-                        "Bản ghi NATION native (UID và tên). Chưa giải mã bảng xếp hạng, đánh giá đào tạo trẻ và đội tuyển.",
+                        "Observed nation records (UID and name). Rankings, youth rating and national squads remain unread.",
+                        "Bản ghi quốc gia (UID và tên). Chưa giải mã bảng xếp hạng, đánh giá đào tạo trẻ và đội tuyển.",
                     )),
             )
             .child(Input::new(&self.live.nation_search).disabled(self.busy));
@@ -46,24 +51,26 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
                         .children(page.rows.into_iter().map(|nation| {
                             let uid = nation.uid();
-                            let button = Button::new(("live-nation", uid as usize))
-                                .small()
-                                .label(format!("{} · {uid}", nation.name()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            Self::entity_list_row(
+                                ("live-nation", uid as usize),
+                                nation.name().to_owned(),
+                                uid.to_string(),
+                                self.live.nation_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.live.nation_selected = Some(uid);
                                     this.live.compact_detail = true;
                                     cx.notify();
-                                }));
-                            if self.live.nation_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                                },
+                            ))
                         })),
                 )
                 .child(
@@ -173,6 +180,11 @@ impl AppView {
         let search = self.live.comp_search.read(cx).value().to_string();
         let mut list = div()
             .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .gap_2()
@@ -186,8 +198,8 @@ impl AppView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Native COMP records (UID, full/short name and nation link). Rules, tables and reputation remain unread.",
-                        "Bản ghi COMP native (UID, tên đầy đủ/ngắn và quốc gia). Chưa giải mã luật, bảng xếp hạng và danh tiếng.",
+                        "Observed competition records (UID, full/short name and nation link). Rules, tables and reputation remain unread.",
+                        "Bản ghi giải đấu (UID, tên đầy đủ/ngắn và quốc gia). Chưa giải mã luật, bảng xếp hạng và danh tiếng.",
                     )),
             )
             .child(Input::new(&self.live.comp_search).disabled(self.busy));
@@ -208,24 +220,26 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
                         .children(page.rows.into_iter().map(|comp| {
                             let uid = comp.uid();
-                            let button = Button::new(("live-comp", uid as usize))
-                                .small()
-                                .label(format!("{} · {uid}", comp.name()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            Self::entity_list_row(
+                                ("live-comp", uid as usize),
+                                comp.name().to_owned(),
+                                uid.to_string(),
+                                self.live.comp_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.live.comp_selected = Some(uid);
                                     this.live.compact_detail = true;
                                     cx.notify();
-                                }));
-                            if self.live.comp_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                                },
+                            ))
                         })),
                 )
                 .child(
@@ -324,14 +338,16 @@ impl AppView {
                         && roster.nation(n_uid).is_some()
                     {
                         detail = detail.child(
-                            Button::new("live-comp-open-nation")
-                                .small()
-                                .outline()
-                                .label(self.t("Open nation", "Mở quốc gia"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_nation(n_uid);
-                                    cx.notify();
-                                })),
+                            div().flex().child(
+                                Button::new("live-comp-open-nation")
+                                    .small()
+                                    .outline()
+                                    .label(self.t("Open nation", "Mở quốc gia"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.open_nation(n_uid);
+                                        cx.notify();
+                                    })),
+                            ),
                         );
                     }
                     detail
@@ -360,6 +376,11 @@ impl AppView {
         let search = self.live.team_search.read(cx).value().to_string();
         let mut list = div()
             .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .gap_2()
@@ -373,8 +394,8 @@ impl AppView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Compact native TEAM records (UID and Club UID). Search by team UID, club UID, or linked club name.",
-                        "Bản ghi TEAM native gọn nhẹ (UID và UID CLB). Tìm theo UID đội, UID CLB hoặc tên CLB liên kết.",
+                        "Compact team records (UID and Club UID). Search by team UID, club UID, or linked club name.",
+                        "Bản ghi đội bóng gọn nhẹ (UID và UID CLB). Tìm theo UID đội, UID CLB hoặc tên CLB liên kết.",
                     )),
             )
             .child(Input::new(&self.live.team_search).disabled(self.busy));
@@ -393,6 +414,7 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -404,19 +426,20 @@ impl AppView {
                                 .club(club_uid)
                                 .map(|c| c.club().name().to_owned())
                                 .unwrap_or_else(|| format!("Club {club_uid}"));
-                            let button = Button::new(("live-team", uid as usize))
-                                .small()
-                                .label(format!("Team {uid} · {club_label}"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            Self::entity_list_row(
+                                ("live-team", uid as usize),
+                                club_label,
+                                format!("Team {uid}"),
+                                self.live.team_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.live.team_selected = Some(uid);
                                     this.live.compact_detail = true;
                                     cx.notify();
-                                }));
-                            if self.live.team_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                                },
+                            ))
                         })),
                 )
                 .child(

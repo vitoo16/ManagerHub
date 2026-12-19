@@ -40,6 +40,7 @@ impl AppView {
         &self,
         observation: &Observation,
         staff: StaffFacet<'_>,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let uid = staff.uid();
@@ -179,46 +180,256 @@ impl AppView {
                     self.t("Training preferences", "Ưu tiên huấn luyện"),
                 ], cx))
             }
-            StaffTab::Editor => div().flex().flex_col().gap_2()
-                .child(div().text_sm().child(self.t("No certified staff fields or live apply operation.", "Chưa chứng nhận trường nhân sự hay thao tác ghi trực tiếp.")))
+            StaffTab::Editor => {
+                let vi = self.language == Language::Vietnamese;
+                let renewal = single_linked_expiry(
+                    staff.contracts(), staff.club(), observation.candidate_game_date(),
+                ).and_then(|date| date.checked_add_months(chrono::Months::new(36)));
+                let active_role = self.live.staff_preset_role;
+                let preset_card = div()
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(self.t(
+                                                "Staff drafts by role",
+                                                "Bản nháp theo vai trò nhân sự",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(active_role.preserved_summary(vi)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("staff-preset-max-200")
+                                            .small()
+                                            .primary()
+                                            .label(self.t("Draft Max 200", "Tạo bản nháp Max 200"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let role = this.live.staff_preset_role;
+                                                this.live.apply_staff_role_preset(uid, role);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("staff-preset-renew-3y")
+                                            .small()
+                                            .outline()
+                                            .disabled(renewal.is_none() || self.busy)
+                                            .label(self.t("Preview expiry +3 years", "Thử tăng hạn 3 năm"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if let Some(date) = renewal {
+                                                    this.live.set_draft_text(uid, "contract:expiry".into(), date.to_string());
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div().flex().flex_wrap().gap_1().children(
+                            StaffPresetRole::ALL
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, role)| {
+                                    let btn = Button::new(("staff-role-pick", i))
+                                        .xsmall()
+                                        .label(role.label(vi))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.staff_preset_role = role;
+                                            cx.notify();
+                                        }));
+                                    if active_role == role {
+                                        btn.primary()
+                                    } else {
+                                        btn.outline()
+                                    }
+                                }),
+                        ),
+                    )
+                    .child(div().flex().flex_wrap().gap_1().children(
+                        active_role.boosted_attributes().iter().map(|(k, en, vn)| {
+                            let staged = self.live.draft_value(uid, k, 0);
+                            let lbl = if vi { *vn } else { *en };
+                            let col: Hsla = if staged == 20 {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            };
+                            div()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_sm()
+                                .bg(col.opacity(if self.dark { 0.2 } else { 0.12 }))
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(if staged == 20 {
+                                    format!("{lbl}: 20/20")
+                                } else {
+                                    format!("{lbl} → 20")
+                                })
+                        }),
+                    ));
+                div().flex().flex_col().gap_2()
+                .child(preset_card)
+                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+                    "Expiry preview requires one linked active record. Its contract type is unverified.",
+                    "Chỉ thử gia hạn khi có một bản ghi còn hạn khớp CLB. Loại hợp đồng chưa được xác minh.",
+                )))
+                .child(div().text_sm().child(self.t("Changes stay in ManagerHub. Applying them to FM is unavailable.", "Thay đổi chỉ nằm trong ManagerHub. Chưa thể ghi vào FM.")))
                 .child(self.staff_unknown(&[
                     self.t("Staff CA", "CA nhân sự"),
                     self.t("Staff PA", "PA nhân sự"),
                     self.t("Reputation", "Danh tiếng"),
-                ], cx)),
+                ], cx))
+            }
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let staff_draft_count = self.live.player_draft_count(uid);
+        let header = div().min_w_0().flex().flex_col().gap_2()
             .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(staff.name().to_owned()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "UID {uid} · {}",
-                        if is_dual {
-                            self.t(
-                                "Dual PlayerStaff · Provisional · Read-only",
-                                "Nhân sự kép PlayerStaff · Tạm thời · Chỉ đọc",
+                profiles::identity_surface(cx)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(staff.name().to_owned()),
                             )
-                        } else {
-                            self.t(
-                                "Standalone Staff · Provisional · Read-only",
-                                "Nhân sự độc lập · Tạm thời · Chỉ đọc",
-                            )
-                        }
-                    )),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "UID #{uid} · {}",
+                                        if is_dual {
+                                            self.t("Player & staff", "Cầu thủ kiêm nhân sự")
+                                        } else {
+                                            self.t("Staff", "Nhân sự")
+                                        }
+                                    )),
+                            ),
+                    )
+                    .child(div().flex().flex_wrap().gap_2().when(is_dual, |bar| {
+                        bar.child(
+                            Button::new("staff-hdr-open-player")
+                                .small()
+                                .outline()
+                                .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(uid);
+                                    cx.notify();
+                                })),
+                        )
+                    })),
             )
+            .when(staff_draft_count > 0, |root| {
+                let parts: Vec<String> = self
+                    .live
+                    .draft_edits
+                    .iter()
+                    .filter(|((id, _), _)| *id == uid)
+                    .map(|((_, k), v)| format!("{k}={v}"))
+                    .chain(
+                        self.live
+                            .draft_text_edits
+                            .iter()
+                            .filter(|((id, _), _)| *id == uid)
+                            .map(|((_, k), v)| format!("{k}={v}")),
+                    )
+                    .take(5)
+                    .collect();
+                let summary = parts.join(" · ");
+                let heading = format!(
+                        "{} ({staff_draft_count}): {summary}",
+                        self.t("Unsaved Staff Edits", "Thay đổi nhân sự chưa lưu")
+                    );
+                root.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx
+                            .theme()
+                            .primary
+                            .opacity(if self.dark { 0.14 } else { 0.10 }))
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.6))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().primary)
+                                .child(heading),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .when(staff_draft_count > 0, |bar| {
+                                    bar.child(
+                                        Button::new("save-staff-drafts")
+                                            .small()
+                                            .primary()
+                                            .label(self.t(
+                                                "Check apply status (Ctrl+S)",
+                                                "Kiểm tra khả năng ghi (Ctrl+S)",
+                                            ))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.check_live_apply(cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("reset-staff-drafts")
+                                        .small()
+                                        .outline()
+                                        .label(self.t("Clear local overrides", "Xóa điều chỉnh cục bộ"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.clear_player_all_edits(uid);
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div().flex().flex_wrap().gap_1().children(
                     [
@@ -246,22 +457,18 @@ impl AppView {
                                 }
                                 cx.notify();
                             }));
-                        if selected_tab == tab {
-                            button.primary()
-                        } else {
-                            button.ghost()
-                        }
+                        profiles::section_button(button, selected_tab == tab, cx)
                     }),
                 ),
-            )
-            .child(
-                div()
-                    .id("live-staff-detail-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(content),
-            )
+            );
+        profiles::profile_frame(
+            "live-staff-profile",
+            uid,
+            selected_tab as usize,
+            compact || staff_draft_count > 0,
+            header,
+            content,
+        )
     }
 
     pub(super) fn live_staff(
@@ -275,8 +482,8 @@ impl AppView {
         let mut list = div().min_h_0().flex().flex_col().gap_2()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t("Observed staff", "Nhân sự quan sát được")))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                "Standalone ACTUAL_NON_PLAYER and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
-                "Gồm nhân sự độc lập ACTUAL_NON_PLAYER và nhân sự kép PlayerStaff trong lượt quan sát. Chưa giải mã chỉ số huấn luyện và CA/PA nhân sự.")))
+                "Standalone staff and dual PlayerStaff records found in this capture. Coaching attributes and staff CA/PA remain unread.",
+                "Gồm nhân sự độc lập và nhân sự kép PlayerStaff trong lượt quan sát. Chưa giải mã chỉ số huấn luyện và CA/PA nhân sự.")))
             .child(Input::new(&self.live.staff_search).disabled(self.busy));
         if let Some(page) = roster.browse_staff(&search, self.live.staff_offset, LIVE_PAGE_SIZE) {
             let total = page.total;
@@ -293,6 +500,7 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -303,19 +511,21 @@ impl AppView {
                             } else {
                                 "Staff"
                             };
-                            let button = Button::new(("live-staff-row", uid as usize))
-                                .small()
-                                .label(format!("{} · {uid} · {tag}", staff.name()))
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_staff(uid);
-                                    cx.notify();
-                                }));
-                            if self.live.staff_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                            Self::entity_list_row(
+                                ("live-staff-row", uid as usize),
+                                staff.name().to_owned(),
+                                format!("{uid} · {tag}"),
+                                self.live.staff_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if !this.busy {
+                                        this.live.open_staff(uid);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
                         })),
                 )
                 .child(
@@ -362,7 +572,7 @@ impl AppView {
                         .into_any_element()
                 },
                 |staff| {
-                    self.live_staff_detail(observation, staff, cx)
+                    self.live_staff_detail(observation, staff, compact, cx)
                         .into_any_element()
                 },
             );

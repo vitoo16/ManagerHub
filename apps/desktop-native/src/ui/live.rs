@@ -10,7 +10,10 @@ use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
 mod club_modules;
+mod finder;
 mod graph;
+mod preflight;
+mod profiles;
 mod queries;
 mod recruitment;
 mod staff;
@@ -23,11 +26,25 @@ fn contract_date_is_unset(date: NaiveDate) -> bool {
     date.year() <= 1900
 }
 
+fn single_linked_expiry(
+    contracts: Option<&ContractObservation>,
+    link: Option<&managerhub_fm_live::ClubLink>,
+    today: NaiveDate,
+) -> Option<NaiveDate> {
+    let ContractObservation::Observed(records) = contracts? else { return None };
+    let [contract] = records.as_slice() else { return None };
+    if contract.club()? != link?.club() || contract.start_date().is_some_and(|date| date > today) {
+        return None;
+    }
+    contract.expiry_date().filter(|date| !contract_date_is_unset(*date) && *date >= today)
+}
+
 fn contract_date_text(date: Option<NaiveDate>, unavailable: &str) -> String {
     date.filter(|date| !contract_date_is_unset(*date))
         .map_or_else(|| unavailable.into(), |date| date.to_string())
 }
 
+#[cfg(test)]
 fn season_stat_text(line: SeasonStatLine, penalties_label: &str) -> String {
     if line == SeasonStatLine::default() {
         return "Apps 0".into();
@@ -64,12 +81,247 @@ enum LiveTab {
     #[default]
     Overview,
     Attributes,
-    Positions,
-    Roles,
+    Tactics,
     Compare,
-    Development,
     Season,
     Contract,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum StaffPresetRole {
+    #[default]
+    Physio,
+    Scout,
+    FitnessCoach,
+    GkCoach,
+    Coach,
+    AssistantManager,
+    Manager,
+    DirectorOfFootball,
+}
+
+impl StaffPresetRole {
+    pub(super) const ALL: [Self; 8] = [
+        Self::Physio,
+        Self::Scout,
+        Self::FitnessCoach,
+        Self::GkCoach,
+        Self::Coach,
+        Self::AssistantManager,
+        Self::Manager,
+        Self::DirectorOfFootball,
+    ];
+
+    pub(super) fn label(self, vi: bool) -> &'static str {
+        match self {
+            Self::Physio => {
+                if vi {
+                    "Vật lý trị liệu (Physio)"
+                } else {
+                    "Physio"
+                }
+            }
+            Self::Scout => {
+                if vi {
+                    "Tuyển trạch viên (Scout)"
+                } else {
+                    "Scout"
+                }
+            }
+            Self::FitnessCoach => {
+                if vi {
+                    "HLV Thể lực"
+                } else {
+                    "Fitness Coach"
+                }
+            }
+            Self::GkCoach => {
+                if vi {
+                    "HLV Thủ môn"
+                } else {
+                    "Goalkeeping Coach"
+                }
+            }
+            Self::Coach => {
+                if vi {
+                    "HLV Chuyên môn (Coach)"
+                } else {
+                    "Coach"
+                }
+            }
+            Self::AssistantManager => {
+                if vi {
+                    "Trợ lý HLV"
+                } else {
+                    "Assistant Manager"
+                }
+            }
+            Self::Manager => {
+                if vi {
+                    "HLV Trưởng (Manager)"
+                } else {
+                    "Manager"
+                }
+            }
+            Self::DirectorOfFootball => {
+                if vi {
+                    "Giám đốc bóng đá (DoF)"
+                } else {
+                    "Director of Football"
+                }
+            }
+        }
+    }
+
+    /// Role-safe attributes boosted to 20/20 (plus CA/PA=200). All other staff attributes remain untouched.
+    pub(super) fn boosted_attributes(
+        self,
+    ) -> &'static [(&'static str, &'static str, &'static str)] {
+        match self {
+            Self::Physio => &[("staff:physiotherapy", "Physiotherapy", "Vật lý trị liệu")],
+            Self::Scout => &[
+                (
+                    "staff:judging_ability",
+                    "Judging Player Ability",
+                    "Đánh giá năng lực",
+                ),
+                (
+                    "staff:judging_potential",
+                    "Judging Player Potential",
+                    "Đánh giá tiềm năng",
+                ),
+                ("staff:adaptability", "Adaptability", "Thích nghi"),
+                ("staff:determination", "Determination", "Quyết tâm"),
+            ],
+            Self::FitnessCoach => &[
+                ("staff:fitness", "Fitness", "Thể lực"),
+                ("staff:determination", "Determination", "Quyết tâm"),
+                ("staff:discipline", "Level of Discipline", "Kỷ luật"),
+                ("staff:motivating", "Motivating", "Động viên"),
+            ],
+            Self::GkCoach => &[
+                ("staff:goalkeepers", "Goalkeepers", "Thủ môn"),
+                ("staff:determination", "Determination", "Quyết tâm"),
+                ("staff:discipline", "Level of Discipline", "Kỷ luật"),
+                ("staff:motivating", "Motivating", "Động viên"),
+            ],
+            Self::Coach => &[
+                ("staff:attacking", "Attacking", "Tấn công"),
+                ("staff:defending", "Defending", "Phòng ngự"),
+                ("staff:tactical", "Tactical", "Chiến thuật"),
+                ("staff:technical", "Technical", "Kỹ thuật"),
+                ("staff:mental", "Mental", "Tinh thần"),
+                ("staff:youngsters", "Working with Youngsters", "Đào tạo trẻ"),
+                ("staff:determination", "Determination", "Quyết tâm"),
+                ("staff:discipline", "Level of Discipline", "Kỷ luật"),
+                ("staff:motivating", "Motivating", "Động viên"),
+            ],
+            Self::AssistantManager | Self::Manager => &[
+                ("staff:attacking", "Attacking", "Tấn công"),
+                ("staff:defending", "Defending", "Phòng ngự"),
+                ("staff:tactical", "Tactical", "Chiến thuật"),
+                ("staff:technical", "Technical", "Kỹ thuật"),
+                ("staff:mental", "Mental", "Tinh thần"),
+                ("staff:youngsters", "Working with Youngsters", "Đào tạo trẻ"),
+                (
+                    "staff:people_management",
+                    "People Management",
+                    "Quản lý nhân sự",
+                ),
+                (
+                    "staff:tactical_knowledge",
+                    "Tactical Knowledge",
+                    "Kiến thức chiến thuật",
+                ),
+                (
+                    "staff:judging_ability",
+                    "Judging Player Ability",
+                    "Đánh giá năng lực",
+                ),
+                (
+                    "staff:judging_potential",
+                    "Judging Player Potential",
+                    "Đánh giá tiềm năng",
+                ),
+                ("staff:determination", "Determination", "Quyết tâm"),
+                ("staff:discipline", "Level of Discipline", "Kỷ luật"),
+                ("staff:motivating", "Motivating", "Động viên"),
+            ],
+            Self::DirectorOfFootball => &[
+                (
+                    "staff:judging_ability",
+                    "Judging Player Ability",
+                    "Đánh giá năng lực",
+                ),
+                (
+                    "staff:judging_potential",
+                    "Judging Player Potential",
+                    "Đánh giá tiềm năng",
+                ),
+                (
+                    "staff:people_management",
+                    "People Management",
+                    "Quản lý nhân sự",
+                ),
+                ("staff:determination", "Determination", "Quyết tâm"),
+                ("staff:adaptability", "Adaptability", "Thích nghi"),
+            ],
+        }
+    }
+
+    pub(super) fn preserved_summary(self, vi: bool) -> &'static str {
+        match self {
+            Self::Physio => {
+                if vi {
+                    "Giữ nguyên trạng: Quản lý nhân sự, Huấn luyện, Chiến thuật, Tuyển trạch"
+                } else {
+                    "Preserved untouched: People Management, Coaching, Tactical, Scouting"
+                }
+            }
+            Self::Scout => {
+                if vi {
+                    "Giữ nguyên trạng: Huấn luyện, Quản lý nhân sự, Vật lý trị liệu"
+                } else {
+                    "Preserved untouched: Coaching, People Management, Physiotherapy"
+                }
+            }
+            Self::FitnessCoach => {
+                if vi {
+                    "Giữ nguyên trạng: Quản lý nhân sự, Chiến thuật, Thủ môn, Vật lý trị liệu"
+                } else {
+                    "Preserved untouched: People Management, Tactical, Goalkeepers, Physiotherapy"
+                }
+            }
+            Self::GkCoach => {
+                if vi {
+                    "Giữ nguyên trạng: Quản lý nhân sự, Thể lực, Tấn công/Phòng ngự, Vật lý trị liệu"
+                } else {
+                    "Preserved untouched: People Management, Fitness, Outfield Coaching, Physiotherapy"
+                }
+            }
+            Self::Coach => {
+                if vi {
+                    "Giữ nguyên trạng: Quản lý nhân sự, Vật lý trị liệu, Tuyển trạch"
+                } else {
+                    "Preserved untouched: People Management, Physiotherapy, Scouting"
+                }
+            }
+            Self::AssistantManager | Self::Manager => {
+                if vi {
+                    "Giữ nguyên trạng: Vật lý trị liệu, Thủ môn, Thể lực chuyên biệt"
+                } else {
+                    "Preserved untouched: Physiotherapy, Specialist GK/Fitness"
+                }
+            }
+            Self::DirectorOfFootball => {
+                if vi {
+                    "Giữ nguyên trạng: Huấn luyện sân cỏ, Vật lý trị liệu"
+                } else {
+                    "Preserved untouched: Pitch Coaching, Physiotherapy"
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -110,6 +362,14 @@ enum StaffTab {
     Editor,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenTab {
+    Player(u32),
+    Staff(u32),
+    Club(u32),
+    Stadium(u32),
+}
+
 pub(super) struct LiveControls {
     pub(super) search: Entity<InputState>,
     pub(super) club_search: Entity<InputState>,
@@ -138,8 +398,15 @@ pub(super) struct LiveControls {
     club_tab: ClubTab,
     club_formation: managerhub_domain::squad::Formation,
     club_players_offset: usize,
+    draft_offset: usize,
     offset: usize,
     selected: Option<u32>,
+    open_tabs: Vec<OpenTab>,
+    draft_edits: std::collections::BTreeMap<(u32, String), i32>,
+    draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
+    review: preflight::Review,
+    apply_notice: Option<String>,
+    staff_preset_role: StaffPresetRole,
     analysis: analysis::LiveAnalysisState,
     tab: LiveTab,
     watch_cancel: Option<Arc<AtomicBool>>,
@@ -179,8 +446,15 @@ impl LiveControls {
             club_tab: ClubTab::Overview,
             club_formation: managerhub_domain::squad::Formation::FourThreeThree,
             club_players_offset: 0,
+            draft_offset: 0,
             offset: 0,
             selected: None,
+            open_tabs: Vec::new(),
+            draft_edits: std::collections::BTreeMap::new(),
+            draft_text_edits: std::collections::BTreeMap::new(),
+            review: preflight::Review::default(),
+            apply_notice: None,
+            staff_preset_role: StaffPresetRole::Physio,
             analysis: analysis::LiveAnalysisState::default(),
             tab: LiveTab::Overview,
             watch_cancel: None,
@@ -216,6 +490,7 @@ impl LiveControls {
     }
 
     pub(super) fn reset_player(&mut self) {
+        self.queries.reset_search();
         self.stats.cancel();
         self.offset = 0;
         self.selected = None;
@@ -271,6 +546,14 @@ impl LiveControls {
 
     fn reset(&mut self) {
         self.reset_player();
+        self.open_tabs.clear();
+        self.draft_offset = 0;
+        self.review.cancel();
+        self.review.originals.clear();
+        self.draft_edits.clear();
+        self.draft_text_edits.clear();
+        self.apply_notice = None;
+
         self.analysis.invalidate();
         self.reset_club();
         self.reset_staff();
@@ -282,6 +565,58 @@ impl LiveControls {
         self.compact_detail = false;
     }
 
+    fn push_tab(&mut self, tab: OpenTab) {
+        if !self.open_tabs.contains(&tab) {
+            if self.open_tabs.len() >= 10 {
+                let oldest = self.open_tabs.remove(0);
+                self.release_profile(oldest);
+            }
+            self.open_tabs.push(tab);
+        }
+    }
+
+    fn activate_tab(&mut self, tab: OpenTab) {
+        self.queries.cancel_pending_open();
+        if self.active_profile() == Some(tab) {
+            self.compact_detail = true;
+            return;
+        }
+        match tab {
+            OpenTab::Player(uid) => self.open_player(uid),
+            OpenTab::Staff(uid) => self.open_staff(uid),
+            OpenTab::Club(uid) => self.open_club(uid),
+            OpenTab::Stadium(uid) => self.open_stadium(uid),
+        }
+    }
+
+    fn close_tab(&mut self, tab: OpenTab) {
+        self.queries.cancel_pending_open();
+        self.open_tabs.retain(|&t| t != tab);
+        let was_active = self.active_profile() == Some(tab);
+        self.release_profile(tab);
+        if was_active {
+            self.stats.cancel();
+            if let Some(prev) = self.open_tabs.last().copied() {
+                self.activate_tab(prev);
+            } else {
+                self.compact_detail = false;
+            }
+        }
+    }
+
+    fn release_profile(&mut self, tab: OpenTab) {
+        if let OpenTab::Player(uid) = tab {
+            self.analysis.forget_player(uid);
+        }
+        match tab {
+            OpenTab::Player(uid) if self.selected == Some(uid) => self.selected = None,
+            OpenTab::Staff(uid) if self.staff_selected == Some(uid) => self.staff_selected = None,
+            OpenTab::Club(uid) if self.club_selected == Some(uid) => self.club_selected = None,
+            OpenTab::Stadium(uid) if self.stadium_selected == Some(uid) => self.stadium_selected = None,
+            _ => {}
+        }
+    }
+
     fn open_club(&mut self, uid: u32) {
         self.compact_detail = true;
         self.stats.cancel();
@@ -289,6 +624,7 @@ impl LiveControls {
         self.club_selected = Some(uid);
         self.club_tab = ClubTab::Overview;
         self.club_players_offset = 0;
+        self.push_tab(OpenTab::Club(uid));
     }
 
     fn open_staff(&mut self, uid: u32) {
@@ -297,20 +633,118 @@ impl LiveControls {
         self.object = LiveObject::Staff;
         self.staff_selected = Some(uid);
         self.staff_tab = StaffTab::Overview;
+        self.push_tab(OpenTab::Staff(uid));
+    }
+
+    fn open_stadium(&mut self, uid: u32) {
+        self.compact_detail = true;
+        self.stats.cancel();
+        self.object = LiveObject::Stadium;
+        self.stadium_selected = Some(uid);
+        self.push_tab(OpenTab::Stadium(uid));
     }
 
     fn open_player(&mut self, uid: u32) {
+        self.queries.cancel_pending_open();
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Player;
-        if self.selected != Some(uid) {
-            self.analysis.dev.reset_scenario();
-        }
         self.selected = Some(uid);
-        self.tab = LiveTab::Overview;
+        self.push_tab(OpenTab::Player(uid));
+    }
+
+    pub(super) fn draft_value(&self, uid: u32, key: &str, base: i32) -> i32 {
+        let k = (uid, key.to_owned());
+        self.draft_edits
+            .get(&k)
+            .copied()
+            .unwrap_or(base)
+    }
+
+    pub(super) fn draft_text(&self, uid: u32, key: &str) -> Option<&str> {
+        let k = (uid, key.to_owned());
+        self.draft_text_edits
+            .get(&k)
+            .map(String::as_str)
+    }
+
+    pub(super) fn set_draft_value(
+        &mut self,
+        uid: u32,
+        key: String,
+        base: i32,
+        next: i32,
+        min: i32,
+        max: i32,
+    ) {
+        self.draft_changed();
+        let clamped = next.clamp(min, max);
+        let k = (uid, key);
+        let original = *self.review.originals.entry(k.clone()).or_insert(base);
+        if clamped == original {
+            self.review.originals.remove(&k);
+            self.draft_edits.remove(&k);
+        } else {
+            self.draft_edits.insert(k, clamped);
+        }
+    }
+
+    pub(super) fn set_draft_text(&mut self, uid: u32, key: String, value: String) {
+        self.draft_changed();
+        self.draft_text_edits.insert((uid, key), value);
+    }
+
+    pub(super) fn player_draft_count(&self, uid: u32) -> usize {
+        self.draft_edits.keys().filter(|(id, _)| *id == uid).count()
+            + self
+                .draft_text_edits
+                .keys()
+                .filter(|(id, _)| *id == uid)
+                .count()
+    }
+
+    pub(super) fn total_draft_count(&self) -> usize {
+        self.draft_edits.len() + self.draft_text_edits.len()
+    }
+
+    pub(super) fn clear_player_drafts(&mut self, uid: u32) {
+        self.draft_changed();
+        self.review.originals.retain(|(id, _), _| *id != uid);
+        self.draft_edits.retain(|(id, _), _| *id != uid);
+        self.draft_text_edits.retain(|(id, _), _| *id != uid);
+    }
+
+    pub(super) fn clear_player_all_edits(&mut self, uid: u32) {
+        self.clear_player_drafts(uid);
+        self.apply_notice = None;
+    }
+
+    pub(super) fn apply_player_fitness_preset(&mut self, uid: u32) {
+        self.draft_changed();
+        self.draft_edits
+            .insert((uid, "fitness:condition".into()), 100);
+        self.draft_edits
+            .insert((uid, "fitness:sharpness".into()), 100);
+        self.draft_edits.insert((uid, "fitness:morale".into()), 20);
+        self.draft_edits
+            .insert((uid, "fitness:jadedness".into()), 0);
+    }
+
+    pub(super) fn apply_staff_role_preset(&mut self, uid: u32, role: StaffPresetRole) {
+        self.draft_changed();
+        self.staff_preset_role = role;
+        // Clear previous staff:* drafts for this staff so switching role never leaks unrelated attributes.
+        self.draft_edits
+            .retain(|(id, k), _| !(*id == uid && k.starts_with("staff:")));
+        self.draft_edits.insert((uid, "staff:ca".into()), 200);
+        self.draft_edits.insert((uid, "staff:pa".into()), 200);
+        for (key, _, _) in role.boosted_attributes() {
+            self.draft_edits.insert((uid, (*key).to_owned()), 20);
+        }
     }
 
     pub(super) fn cancel_watch(&mut self) {
+        self.review.cancel();
         self.queries.clear();
         if let Some(cancel) = self.watch_cancel.take() {
             cancel.store(true, Ordering::Release);
@@ -498,11 +932,9 @@ impl AppView {
         match tab {
             LiveTab::Overview => self.t("Overview", "Tổng quan"),
             LiveTab::Attributes => self.t("Attributes", "Thuộc tính"),
-            LiveTab::Positions => self.t("Positions", "Vị trí"),
-            LiveTab::Roles => self.t("Role Fit", "Vai trò"),
+            LiveTab::Tactics => self.t("Tactics & Roles", "Chiến thuật & Vai trò"),
             LiveTab::Compare => self.t("Compare", "So sánh"),
-            LiveTab::Development => self.t("Development", "Phát triển"),
-            LiveTab::Season => self.t("Season Stats", "Thống kê mùa"),
+            LiveTab::Season => self.t("Season & History", "Thống kê mùa & Lịch sử"),
             LiveTab::Contract => self.t("Contract", "Hợp đồng"),
         }
     }
@@ -550,9 +982,242 @@ impl AppView {
         cx: &App,
     ) -> impl IntoElement {
         let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
-        let color =
-            attribute_tier(i64::from(value), allow_zero).map(|tier| rgb(palette[tier]).into());
-        colored_property(label, value.to_string(), color, cx)
+        let tier_color: Hsla = attribute_tier(i64::from(value), allow_zero)
+            .map(|tier| rgb(palette[tier]).into())
+            .unwrap_or(cx.theme().foreground);
+        let badge_bg = tier_color.opacity(if self.dark { 0.18 } else { 0.13 });
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py(px(6.))
+            .rounded_sm()
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.6))
+            .hover(|s| s.bg(cx.theme().accent.opacity(0.65)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(30.))
+                    .h(px(22.))
+                    .rounded_sm()
+                    .bg(badge_bg)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(tier_color)
+                    .child(value.to_string()),
+            )
+    }
+
+    fn live_rating_editable(
+        &self,
+        uid: u32,
+        key: String,
+        label: String,
+        base_value: u8,
+        allow_zero: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let min = if allow_zero { 0 } else { 1 };
+        let current = self.live.draft_value(uid, &key, i32::from(base_value));
+        let modified = current != i32::from(base_value);
+        let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+        let tier_color: Hsla = attribute_tier(i64::from(current), allow_zero)
+            .map(|tier| rgb(palette[tier]).into())
+            .unwrap_or(cx.theme().foreground);
+        let badge_bg = tier_color.opacity(if self.dark { 0.18 } else { 0.13 });
+        let dec_key = key.clone();
+        let inc_key = key.clone();
+        let id_base = format!("attr-{uid}-{key}");
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .py(px(6.))
+            .rounded_sm()
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.6))
+            .hover(|s| s.bg(cx.theme().accent.opacity(0.65)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(if modified {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .font_weight(if modified {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(modified, |r| {
+                        let delta = current - i32::from(base_value);
+                        r.child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().primary)
+                                .child(format!("{delta:+}")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id_base}-dec")))
+                            .w(px(20.))
+                            .h(px(20.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(cx.theme().muted)
+                            .hover(|s| s.bg(cx.theme().accent))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.set_draft_value(
+                                    uid,
+                                    dec_key.clone(),
+                                    i32::from(base_value),
+                                    current - 1,
+                                    min,
+                                    20,
+                                );
+                                cx.notify();
+                            }))
+                            .child("−"),
+                    )
+                    .child(
+                        div()
+                            .w(px(30.))
+                            .h(px(22.))
+                            .rounded_sm()
+                            .bg(badge_bg)
+                            .border_1()
+                            .border_color(if modified {
+                                cx.theme().primary
+                            } else {
+                                Hsla::transparent_black()
+                            })
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tier_color)
+                            .child(current.to_string()),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id_base}-inc")))
+                            .w(px(20.))
+                            .h(px(20.))
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(cx.theme().muted)
+                            .hover(|s| s.bg(cx.theme().accent))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(cx.theme().foreground)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.set_draft_value(
+                                    uid,
+                                    inc_key.clone(),
+                                    i32::from(base_value),
+                                    current + 1,
+                                    min,
+                                    20,
+                                );
+                                cx.notify();
+                            }))
+                            .child("+"),
+                    ),
+            )
+    }
+
+    pub(super) fn entity_list_row(
+        id: (&'static str, usize),
+        primary: String,
+        meta: String,
+        selected: bool,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let (bg, fg, meta_fg) = if selected {
+            (
+                cx.theme().primary,
+                cx.theme().primary_foreground,
+                cx.theme().primary_foreground.opacity(0.85),
+            )
+        } else {
+            (
+                Hsla::transparent_black(),
+                cx.theme().foreground,
+                cx.theme().muted_foreground,
+            )
+        };
+        let hover_bg = if selected {
+            cx.theme().primary_hover
+        } else {
+            cx.theme().accent
+        };
+        div()
+            .id(id)
+            .w_full()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .cursor_pointer()
+            .bg(bg)
+            .hover(move |style| style.bg(hover_bg))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_weight(if selected {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(fg)
+                    .child(primary),
+            )
+            .child(div().flex_none().text_xs().text_color(meta_fg).child(meta))
     }
 
     fn live_club_text(&self, player: &CandidatePlayer) -> String {
@@ -670,6 +1335,42 @@ impl AppView {
         }
     }
 
+    fn season_cells(&self, line: SeasonStatLine, scope: &str) -> String {
+        use managerhub_save_session::live_stats::{Metric, spec};
+        let layouts = self.live.stats.effective();
+        let mut cells = Vec::new();
+        for &metric in layouts.columns(StatKind::Player) {
+            let Some(column) = spec(StatKind::Player, metric) else {
+                continue;
+            };
+            let value = match metric {
+                Metric::Competition => scope.to_owned(),
+                Metric::Season => self.t("Current", "Hiện tại").to_owned(),
+                Metric::Apps => line.appearances().to_string(),
+                Metric::Starts => line.starts.to_string(),
+                Metric::SubstituteApps => line.subs.to_string(),
+                Metric::Goals => line.goals.to_string(),
+                Metric::Assists => line.assists.to_string(),
+                Metric::Minutes => line.minutes.to_string(),
+                Metric::AverageRating => line.average_rating().map_or_else(|| "—".into(), |v| format!("{v:.2}")),
+                Metric::PlayerOfMatch => line.player_of_match.to_string(),
+                Metric::YellowCards => line.yellow_cards.to_string(),
+                Metric::RedCards => line.red_cards.to_string(),
+                Metric::CleanSheets => line.clean_sheets.to_string(),
+                Metric::GoalsConceded => line.goals_conceded.to_string(),
+                _ => "—".into(),
+            };
+            cells.push(format!("{} {value}", column.label(self.vi())));
+        }
+        cells.push(format!(
+            "{} {}/{}",
+            self.t("Penalties (scored/taken)", "Phạt đền (ghi bàn/lượt sút)"),
+            line.penalties_scored,
+            line.penalties_taken
+        ));
+        cells.join(" · ")
+    }
+
     fn live_player_season_stats(&self, player: &CandidatePlayer, cx: &App) -> Div {
         let mut panel =
             div()
@@ -716,10 +1417,7 @@ impl AppView {
             any = true;
             panel = panel.child(property(
                 label.into(),
-                season_stat_text(
-                    s,
-                    self.t("Penalties (scored/taken)", "Phạt đền (ghi bàn/lượt sút)"),
-                ),
+                self.season_cells(s, label),
                 cx,
             ));
         }
@@ -737,11 +1435,96 @@ impl AppView {
         panel
     }
 
-    fn live_player_contracts(&self, player: &CandidatePlayer, cx: &App) -> Div {
+    fn live_player_contracts(
+        &self,
+        observation: &Observation,
+        player: &CandidatePlayer,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p_uid = player.uid();
+        let expiry = single_linked_expiry(
+            player.editor_values().map(|values| values.contracts()),
+            player.club(),
+            observation.candidate_game_date(),
+        );
+        let extend = |years: u32| {
+            expiry.and_then(|date| date.checked_add_months(chrono::Months::new(years * 12)))
+        };
+        let three = extend(3);
+        let five = extend(5);
+        let renewed = self
+            .live
+            .draft_text(p_uid, "contract:expiry")
+            .map(str::to_owned);
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .child(
+                div()
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
+                                self.t("Contract Renewal Preset", "Preset Gia hạn hợp đồng"),
+                            ))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                                match &renewed {
+                                    Some(date) => format!(
+                                        "{}: {date}",
+                                        self.t("Proposed expiry", "Ngày hết hạn dự kiến")
+                                    ),
+                                    None => self
+                                        .t(
+                                            "Preview an extension from one active contract with a known expiry.",
+                                            "Cần đúng một hợp đồng còn hiệu lực với CLB hiện tại và có ngày hết hạn rõ ràng.",
+                                        )
+                                        .to_owned(),
+                                },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new("player-renew-3y")
+                                    .small()
+                                    .disabled(three.is_none())
+                                    .label(self.t("Preview +3y", "Thử +3 năm"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(date) = three {
+                                            this.live.set_draft_text(p_uid, "contract:expiry".into(), date.to_string());
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("player-renew-5y")
+                                    .small()
+                                    .disabled(five.is_none())
+                                    .label(self.t("Preview +5y", "Thử +5 năm"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(date) = five {
+                                            this.live.set_draft_text(p_uid, "contract:expiry".into(), date.to_string());
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    ),
+            )
             .child(property(
                 self.t("Observed club link", "Liên kết CLB quan sát được")
                     .into(),
@@ -771,6 +1554,7 @@ impl AppView {
         &self,
         observation: &Observation,
         player: &CandidatePlayer,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
@@ -778,176 +1562,427 @@ impl AppView {
         let tabs = [
             LiveTab::Overview,
             LiveTab::Attributes,
-            LiveTab::Positions,
-            LiveTab::Roles,
+            LiveTab::Tactics,
             LiveTab::Compare,
-            LiveTab::Development,
             LiveTab::Season,
             LiveTab::Contract,
         ];
         let content = match self.live.tab {
             _ if self.live.queries.projection_pending() => div().into_any_element(),
             LiveTab::Overview => {
-                let mut overview = div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(property("UID".into(), player.uid().to_string(), cx))
-                    .child(property(
-                        self.t("Club link", "Liên kết CLB").into(),
-                        self.live_club_text(player),
-                        cx,
-                    ))
-                    .child(property(
-                        self.t("Relation", "Quan hệ").into(),
-                        self.live_link_description(player),
-                        cx,
-                    ));
-                if let Some(link) = player.club()
-                    && roster
-                        .clubs()
-                        .club(link.club().uid())
-                        .is_some_and(|club| club.club() == link.club())
-                {
-                    let uid = link.club().uid();
-                    overview = overview.child(
-                        Button::new("live-open-linked-club")
-                            .small()
-                            .outline()
-                            .label(self.t("Open linked club", "Mở CLB liên kết"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.open_club(uid);
-                                cx.notify();
-                            })),
-                    );
-                }
+                let p_uid = player.uid();
+                let mut overview = div().flex().flex_col().gap_3();
                 if let Some(values) = editor {
                     let rca_snapshot =
                         analysis::inspect_live_ability(roster, player, observation.build());
                     let sw = analysis::strengths_and_weaknesses(roster, player);
-                    overview = overview
+                    if let Some(ability) = values.ability() {
+                        let base_ca = i32::from(ability.current_ability);
+                        let base_pa = i32::from(ability.potential_ability);
+                        let cur_ca = self.live.draft_value(p_uid, "CA", base_ca);
+                        let cur_pa = self.live.draft_value(p_uid, "PA", base_pa);
+                        let ca_mod = cur_ca != base_ca;
+                        let pa_mod = cur_pa != base_pa;
+                        let rem = if cur_pa > 0 {
+                            format!("{:+}", cur_pa - cur_ca)
+                        } else {
+                            "—".into()
+                        };
+                        let (rca_val, rca_sub) = rca_snapshot
+                            .as_ref()
+                            .and_then(|snap| {
+                                snap.advisory_rca.map(|rca| {
+                                    let pos = snap.rca_diagnostics.selected_position.unwrap_or("—");
+                                    let cov =
+                                        (snap.rca_diagnostics.observed_weight_coverage * 100.0)
+                                            .round() as u32;
+                                    let delta = snap
+                                        .ca_minus_advisory_rca
+                                        .map(|d| format!(" · Δ {:+}", d))
+                                        .unwrap_or_default();
+                                    (rca.to_string(), format!("{pos} · {cov}%{delta}"))
+                                })
+                            })
+                            .unwrap_or_else(|| ("—".into(), String::new()));
+                        let step_btn =
+                            |id: &'static str,
+                             label: &'static str,
+                             field: &'static str,
+                             base: i32,
+                             next: i32,
+                             cx: &mut Context<Self>| {
+                                div()
+                                    .id(id)
+                                    .px_1()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .cursor_pointer()
+                                    .bg(cx.theme().muted)
+                                    .hover(|s| s.bg(cx.theme().accent))
+                                    .text_xs()
+                                    .text_color(cx.theme().foreground)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.set_draft_value(
+                                            p_uid,
+                                            field.into(),
+                                            base,
+                                            next,
+                                            1,
+                                            200,
+                                        );
+                                        cx.notify();
+                                    }))
+                                    .child(label)
+                            };
+                        overview = overview.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(150.))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().sidebar)
+                                        .border_1()
+                                        .border_color(cx.theme().primary.opacity(0.6))
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(
+                                                    self.t("Current Ability (CA)", "Năng lực (CA)"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xl()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(cx.theme().primary)
+                                                        .child(cur_ca.to_string()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(step_btn(
+                                                            "ca-m5",
+                                                            "-5",
+                                                            "CA",
+                                                            base_ca,
+                                                            cur_ca - 5,
+                                                            cx,
+                                                        ))
+                                                        .child(step_btn(
+                                                            "ca-m1",
+                                                            "−",
+                                                            "CA",
+                                                            base_ca,
+                                                            cur_ca - 1,
+                                                            cx,
+                                                        ))
+                                                        .child(step_btn(
+                                                            "ca-p1",
+                                                            "+",
+                                                            "CA",
+                                                            base_ca,
+                                                            cur_ca + 1,
+                                                            cx,
+                                                        ))
+                                                        .child(step_btn(
+                                                            "ca-p5",
+                                                            "+5",
+                                                            "CA",
+                                                            base_ca,
+                                                            cur_ca + 5,
+                                                            cx,
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(if ca_mod {
+                                                    format!(
+                                                        "{} {base_ca} → {cur_ca}",
+                                                        self.t("Draft:", "Nháp:")
+                                                    )
+                                                } else {
+                                                    self.t(
+                                                        "Interactive · 1–200",
+                                                        "Tương tác · 1–200",
+                                                    )
+                                                    .into()
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(150.))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().sidebar)
+                                        .border_1()
+                                        .border_color(if pa_mod {
+                                            cx.theme().primary
+                                        } else {
+                                            cx.theme().border
+                                        })
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(self.t("Potential (PA)", "Tiềm năng (PA)")),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xl()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .child(cur_pa.to_string()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .child(step_btn(
+                                                            "pa-m5",
+                                                            "-5",
+                                                            "PA",
+                                                            base_pa,
+                                                            cur_pa - 5,
+                                                            cx,
+                                                        ))
+                                                        .child(step_btn(
+                                                            "pa-m1",
+                                                            "−",
+                                                            "PA",
+                                                            base_pa,
+                                                            cur_pa - 1,
+                                                            cx,
+                                                        ))
+                                                        .child(step_btn(
+                                                            "pa-p1",
+                                                            "+",
+                                                            "PA",
+                                                            base_pa,
+                                                            cur_pa + 1,
+                                                            cx,
+                                                        ))
+                                                        .child(step_btn(
+                                                            "pa-p5",
+                                                            "+5",
+                                                            "PA",
+                                                            base_pa,
+                                                            cur_pa + 5,
+                                                            cx,
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(if pa_mod {
+                                                    format!(
+                                                        "{} {base_pa} → {cur_pa}",
+                                                        self.t("Draft:", "Nháp:")
+                                                    )
+                                                } else {
+                                                    self.t("Ceiling · 1–200", "Giới hạn · 1–200")
+                                                        .into()
+                                                }),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(120.))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().sidebar)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(self.t("Remaining", "Còn lại")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xl()
+                                                .font_weight(FontWeight::BOLD)
+                                                .child(rem),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child("PA − CA"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(140.))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().sidebar)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(self.t("Observed profile RCA", "RCA từ chỉ số gốc")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xl()
+                                                .font_weight(FontWeight::BOLD)
+                                                .child(rca_val),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(rca_sub),
+                                        ),
+                                ),
+                        );
+                    }
+                    let left_card = div()
+                        .flex_1()
+                        .min_w_0()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .pb_1()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.t("Profile & Club", "Hồ sơ & CLB")),
+                        )
+                        .child(property(
+                            self.t("Club link", "Liên kết CLB").into(),
+                            self.live_club_text(player),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Relation", "Quan hệ").into(),
+                            self.live_link_description(player),
+                            cx,
+                        ))
                         .child(property(
                             self.t("Birth date", "Ngày sinh").into(),
                             values
                                 .birth_date()
-                                .map(|date| date.to_string())
+                                .map(|d| d.to_string())
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ))
                         .child(property(
-                            self.t(
-                                "Age (calendar, observed date)",
-                                "Tuổi (lịch, ngày quan sát)",
-                            )
-                            .into(),
+                            self.t("Age", "Tuổi").into(),
                             values
                                 .calendar_age(observation.candidate_game_date())
-                                .map(|age| age.to_string())
+                                .map(|a| a.to_string())
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ))
                         .child(property(
-                            self.t("Primary nation link", "Liên kết quốc gia chính")
-                                .into(),
+                            self.t("Nationality", "Quốc tịch").into(),
                             values
                                 .primary_nation()
-                                .map(|nation| format!("{} · UID {}", nation.name(), nation.uid()))
+                                .map(|n| format!("{} · UID {}", n.name(), n.uid()))
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ))
                         .child(property(
-                            self.t(
-                                "Current / Potential Ability (CA / PA · Remaining)",
-                                "Năng lực hiện tại / Tiềm năng (CA / PA · Còn lại)",
-                            )
-                            .into(),
-                            values
-                                .ability()
-                                .map(|ability| {
-                                    let rem = ability
-                                        .remaining_potential()
-                                        .map(|r| format!(" · {:+}", r))
-                                        .unwrap_or_default();
-                                    format!(
-                                        "{} / {}{rem}",
-                                        ability.current_ability, ability.potential_ability
-                                    )
-                                })
-                                .unwrap_or_else(|| self.missing_live().into()),
+                            self.t("Season summary", "Tổng kết mùa").into(),
+                            self.missing_live().into(),
                             cx,
-                        ))
-                        .child(property(
-                            self.t(
-                                "Advisory Recommended CA (FM2013 RCA)",
-                                "CA khuyến nghị tham khảo (FM2013 RCA)",
-                            )
-                            .into(),
-                            rca_snapshot
-                                .as_ref()
-                                .and_then(|snap| {
-                                    snap.advisory_rca.map(|rca| {
-                                        let pos =
-                                            snap.rca_diagnostics.selected_position.unwrap_or("—");
-                                        let cov = (snap.rca_diagnostics.observed_weight_coverage
-                                            * 100.0)
-                                            .round()
-                                            as u32;
-                                        let delta = snap
-                                            .ca_minus_advisory_rca
-                                            .map(|d| format!(" · CA−RCA {:+}", d))
-                                            .unwrap_or_default();
-                                        format!("{rca} ({pos}, {cov}%{delta})")
-                                    })
-                                })
-                                .unwrap_or_else(|| self.missing_live().into()),
-                            cx,
-                        ))
-                        .when_some(sw, |panel, (strengths, weaknesses)| {
-                            let fmt_list = |items: Vec<(&str, &str, u8)>| {
-                                items
-                                    .into_iter()
-                                    .map(|(k, src, v)| {
-                                        format!("{} ({v})", self.live_attribute_label(k, src))
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(" · ")
-                            };
-                            panel
-                                .child(property(
-                                    self.t("Top 3 strengths", "3 điểm mạnh nhất").into(),
-                                    fmt_list(strengths),
-                                    cx,
-                                ))
-                                .child(property(
-                                    self.t("Top 3 weaknesses", "3 điểm yếu nhất").into(),
-                                    fmt_list(weaknesses),
-                                    cx,
-                                ))
-                        })
+                        ));
+                    let mut right_card = div()
+                        .flex_1()
+                        .min_w_0()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .pb_1()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.t(
+                                    "Vitals, Reputation & Analysis",
+                                    "Thể chất, Danh tiếng & Phân tích",
+                                )),
+                        )
                         .child(property(
                             self.t("Height / Weight", "Chiều cao / Cân nặng").into(),
                             values
                                 .vitals()
-                                .map(|vitals| {
-                                    format!("{} cm / {} kg", vitals.height_cm, vitals.weight_kg)
-                                })
+                                .map(|v| format!("{} cm / {} kg", v.height_cm, v.weight_kg))
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ))
                         .child(property(
                             self.t(
-                                "Reputation (Current / Home / World)",
-                                "Danh tiếng (Hiện tại / Quốc nội / Thế giới)",
+                                "Reputation (Cur / Home / World)",
+                                "Danh tiếng (HT / QN / TG)",
                             )
                             .into(),
                             values
                                 .vitals()
-                                .map(|vitals| {
+                                .map(|v| {
                                     format!(
                                         "{} / {} / {}",
-                                        vitals.current_reputation,
-                                        vitals.home_reputation,
-                                        vitals.world_reputation
+                                        v.current_reputation, v.home_reputation, v.world_reputation
                                     )
                                 })
                                 .unwrap_or_else(|| self.missing_live().into()),
@@ -955,219 +1990,1181 @@ impl AppView {
                         ))
                         .child(property(
                             self.t(
-                                "International Caps / Goals (Senior · U21)",
+                                "Int Caps / Goals (Senior · U21)",
                                 "Trận / Bàn ĐTQG (ĐTQG · U21)",
                             )
                             .into(),
                             values
                                 .vitals()
-                                .map(|vitals| {
+                                .map(|v| {
                                     format!(
                                         "{} / {} · U21 {} / {}",
-                                        vitals.int_caps,
-                                        vitals.int_goals,
-                                        vitals.u21_caps,
-                                        vitals.u21_goals
+                                        v.int_caps, v.int_goals, v.u21_caps, v.u21_goals
                                     )
                                 })
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ));
+                    if let Some((strengths, weaknesses)) = sw {
+                        let fmt_list = |items: Vec<(&str, &str, u8)>| {
+                            items
+                                .into_iter()
+                                .map(|(k, src, v)| {
+                                    format!("{} ({v})", self.live_attribute_label(k, src))
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" · ")
+                        };
+                        right_card = right_card
+                            .child(property(
+                                self.t("Top 3 strengths", "3 điểm mạnh nhất").into(),
+                                fmt_list(strengths),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Top 3 weaknesses", "3 điểm yếu nhất").into(),
+                                fmt_list(weaknesses),
+                                cx,
+                            ));
+                    }
+                    overview = overview.child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .child(left_card)
+                            .child(right_card),
+                    );
                 } else {
-                    overview = overview.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                        self.t("Exact biography and ratings are withheld in public inspection until manager visibility is verified.",
-                            "Thông tin tiểu sử và chỉ số chính xác được ẩn khi xem công khai cho đến khi xác minh quyền quan sát của HLV.")));
+                    overview = overview
+                        .child(
+                            div()
+                                .p_3()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(property("UID".into(), player.uid().to_string(), cx))
+                                .child(property(self.t("Club link", "Liên kết CLB").into(), self.live_club_text(player), cx))
+                                .child(property(self.t("Relation", "Quan hệ").into(), self.live_link_description(player), cx))
+                                .child(property(self.t("Season summary", "Tổng kết mùa").into(), self.missing_live().into(), cx)),
+                        )
+                        .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
+                            self.t("Exact biography and ratings are withheld in Realism mode.", "Thông tin tiểu sử và chỉ số chính xác được ẩn trong chế độ Realism.")));
                 }
-                overview
-                    .when(roster.staff(player.uid()).is_some(), |panel| {
-                        let uid = player.uid();
-                        panel.child(div().text_sm().child(self.t(
-                            "Dual PlayerStaff identity. Staff role and coaching are not decoded.",
-                            "Danh tính kép PlayerStaff. Chưa giải mã vai trò và năng lực huấn luyện.")))
-                            .child(Button::new("live-open-staff-facet").small().outline()
-                                .label(self.t("Open staff facet", "Mở hồ sơ nhân sự"))
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_staff(uid); cx.notify();
-                                })))
-                    })
-                    .child(property(self.t("Season summary", "Tổng kết mùa").into(), self.missing_live().into(), cx))
-                    .into_any_element()
+                overview.into_any_element()
             }
             LiveTab::Attributes => {
+                let p_uid = player.uid();
                 let mut panel = div().flex().flex_col().gap_3();
-                if let Some(ratings) = roster.ratings(player.uid()) {
+                if let Some(ratings) = roster.ratings(p_uid) {
                     let ratings: Vec<_> = ratings.collect();
-                    panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                        self.t("Provisional reference scale 1–20 · exact data, not scouting knowledge or write capability.",
-                            "Thang điểm tham chiếu tạm thời 1–20 · dữ liệu chính xác theo mẫu đọc, không phải báo cáo scouting hay quyền ghi.")));
-                    for category in [
-                        AttributeCategory::Technical,
-                        AttributeCategory::Mental,
-                        AttributeCategory::Physical,
-                        AttributeCategory::Goalkeeping,
-                    ] {
-                        panel = panel.child(
+                    panel = panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                        self.t("Interactive 1–20 attribute editor (draft overlay). Click − / + to adjust any rating.",
+                            "Trình chỉnh chỉ số 1–20 tương tác (bản nháp). Bấm − / + để thay đổi trực tiếp bất kỳ chỉ số nào.")));
+                    let category_card = |category: AttributeCategory, cx: &mut Context<Self>| {
+                        let items: Vec<_> = ratings
+                            .iter()
+                            .filter(|(field, _)| field.category() == category)
+                            .map(|(field, value)| {
+                                (
+                                    field.key().to_owned(),
+                                    self.live_attribute_label(field.key(), field.source_name()),
+                                    *value,
+                                )
+                            })
+                            .collect();
+                        let mut card = div()
+                            .flex_1()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.live_category_label(category)),
+                            );
+                        for (key, label, value) in items {
+                            card = card.child(
+                                self.live_rating_editable(p_uid, key, label, value, false, cx),
+                            );
+                        }
+                        card
+                    };
+                    let tech = category_card(AttributeCategory::Technical, cx);
+                    let mental = category_card(AttributeCategory::Mental, cx);
+                    let physical = category_card(AttributeCategory::Physical, cx);
+                    let gk = category_card(AttributeCategory::Goalkeeping, cx);
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_3()
+                            .child(tech)
+                            .child(mental)
+                            .child(physical),
+                    );
+                    let mut secondary_row = div().flex().items_start().gap_3().child(gk);
+                    if let Some(hidden) = editor.and_then(|values| values.hidden()) {
+                        let rows = [
+                            (
+                                "consistency",
+                                self.t("Consistency", "Ổn định"),
+                                hidden.consistency,
+                            ),
+                            (
+                                "dirtiness",
+                                self.t("Dirtiness", "Chơi tiểu xảo"),
+                                hidden.dirtiness,
+                            ),
+                            (
+                                "important_matches",
+                                self.t("Important Matches", "Trận đấu lớn"),
+                                hidden.important_matches,
+                            ),
+                            (
+                                "injury_proneness",
+                                self.t("Injury Proneness", "Dễ chấn thương"),
+                                hidden.injury_proneness,
+                            ),
+                            (
+                                "versatility",
+                                self.t("Versatility", "Đa năng"),
+                                hidden.versatility,
+                            ),
+                        ];
+                        let mut card = div()
+                            .flex_1()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.t("Hidden Attributes", "Chỉ số ẩn")),
+                            );
+                        for (key, label, value) in rows {
+                            card = card.child(self.live_rating_editable(
+                                p_uid,
+                                key.into(),
+                                label.into(),
+                                value,
+                                false,
+                                cx,
+                            ));
+                        }
+                        secondary_row = secondary_row.child(card);
+                    }
+                    if let Some(personality) = editor.and_then(|values| values.personality()) {
+                        let rows = [
+                            (
+                                "adaptability",
+                                self.t("Adaptability", "Thích nghi"),
+                                personality.adaptability,
+                            ),
+                            (
+                                "ambition",
+                                self.t("Ambition", "Tham vọng"),
+                                personality.ambition,
+                            ),
+                            (
+                                "loyalty",
+                                self.t("Loyalty", "Trung thành"),
+                                personality.loyalty,
+                            ),
+                            (
+                                "pressure",
+                                self.t("Pressure", "Chịu áp lực"),
+                                personality.pressure,
+                            ),
+                            (
+                                "professionalism",
+                                self.t("Professionalism", "Chuyên nghiệp"),
+                                personality.professionalism,
+                            ),
+                            (
+                                "sportsmanship",
+                                self.t("Sportsmanship", "Tinh thần thể thao"),
+                                personality.sportsmanship,
+                            ),
+                            (
+                                "temperament",
+                                self.t("Temperament", "Kiềm chế"),
+                                personality.temperament,
+                            ),
+                            (
+                                "controversy",
+                                self.t("Controversy", "Gây tranh cãi"),
+                                personality.controversy,
+                            ),
+                        ];
+                        let mut card = div()
+                            .flex_1()
+                            .min_w_0()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.t("Personality", "Tính cách")),
+                            );
+                        for (key, label, value) in rows {
+                            card = card.child(self.live_rating_editable(
+                                p_uid,
+                                key.into(),
+                                label.into(),
+                                value,
+                                false,
+                                cx,
+                            ));
+                        }
+                        secondary_row = secondary_row.child(card);
+                    }
+                    panel = panel.child(secondary_row);
+                } else {
+                    panel = panel.child(self.t(
+                        "Exact ratings are not included in Realism mode.",
+                        "Không có chỉ số chính xác trong chế độ Realism.",
+                    ));
+                }
+                panel.into_any_element()
+            }
+            LiveTab::Tactics => {
+                let p_uid = player.uid();
+                let expected_key = analysis::analysis_key(observation);
+                let mut panel = div().flex().flex_col().gap_4();
+                let mut active_pos_for_roles: Option<String> = None;
+                if let Some(positions) = roster.familiarity(p_uid)
+                    && let Some(input) = analysis::build_rca_input(roster, player)
+                {
+                    let pos_map: std::collections::BTreeMap<String, u8> = positions
+                        .map(|(field, value)| (field.native_code().to_owned(), value))
+                        .collect();
+                    let view = self.live.analysis.dev_view_for_player(&input, p_uid);
+                    let active_code = view.position.clone();
+                    active_pos_for_roles = Some(active_code.clone());
+                    let active_base = pos_map.get(&active_code).copied().unwrap_or(1);
+                    let active_key = format!("pos:{active_code}");
+                    let active_val =
+                        self.live
+                            .draft_value(p_uid, &active_key, i32::from(active_base));
+                    let active_mod = active_val != i32::from(active_base);
+
+                    let pos_full_name = |code: &str| match code {
+                        "GK" => self.t("Goalkeeper", "Thủ môn"),
+                        "SW" => self.t("Sweeper", "Trung vệ quét"),
+                        "DL" => self.t("Defender Left", "Hậu vệ trái"),
+                        "DC" => self.t("Defender Center", "Trung vệ"),
+                        "DR" => self.t("Defender Right", "Hậu vệ phải"),
+                        "WBL" => self.t("Wing Back Left", "Hậu vệ biên công trái"),
+                        "WBR" => self.t("Wing Back Right", "Hậu vệ biên công phải"),
+                        "DM" => self.t("Defensive Midfielder", "Tiền vệ phòng ngự"),
+                        "ML" => self.t("Midfielder Left", "Tiền vệ trái"),
+                        "MC" => self.t("Midfielder Center", "Tiền vệ trung tâm"),
+                        "MR" => self.t("Midfielder Right", "Tiền vệ phải"),
+                        "AML" => self.t("Attacking Midfielder Left", "Tiền vệ công trái"),
+                        "AMC" => self.t("Attacking Midfielder Center", "Tiền vệ công giữa"),
+                        "AMR" => self.t("Attacking Midfielder Right", "Tiền vệ công phải"),
+                        "ST" => self.t("Striker", "Tiền đạo cắm"),
+                        _ => self.t("Position", "Vị trí"),
+                    };
+                    let fam_tier_label = |v: i32| {
+                        if v >= 18 {
+                            self.t("Natural", "Tự nhiên")
+                        } else if v >= 15 {
+                            self.t("Accomplished", "Thành thạo")
+                        } else if v >= 10 {
+                            self.t("Competent", "Đạt yêu cầu")
+                        } else if v >= 5 {
+                            self.t("Unconvincing", "Chưa thuyết phục")
+                        } else {
+                            self.t("Ineffectual", "Không quen")
+                        }
+                    };
+                    let fam_color = |v: i32| -> Hsla {
+                        if v >= 18 {
+                            rgb(0x22c55e).into()
+                        } else if v >= 15 {
+                            rgb(0x84cc16).into()
+                        } else if v >= 10 {
+                            rgb(0xf59e0b).into()
+                        } else if v >= 5 {
+                            rgb(0xf97316).into()
+                        } else {
+                            rgb(0x64748b).into()
+                        }
+                    };
+
+                    let pitch_node = |code: &'static str, cx: &mut Context<Self>| {
+                        let base = pos_map.get(code).copied().unwrap_or(1);
+                        let val =
+                            self.live
+                                .draft_value(p_uid, &format!("pos:{code}"), i32::from(base));
+                        let is_selected = active_code == code;
+                        let col = fam_color(val);
+                        let node_bg: Hsla = if val >= 10 {
+                            col.opacity(0.92)
+                        } else {
+                            Hsla::from(rgb(0x0f1f17)).opacity(0.82)
+                        };
+                        let text_col: Hsla = if val >= 10 {
+                            rgb(0x07140d).into()
+                        } else {
+                            rgb(0xd1fae5).into()
+                        };
+                        div()
+                            .id(SharedString::from(format!("pitch-node-{p_uid}-{code}")))
+                            .w(px(62.))
+                            .py_1()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(node_bg)
+                            .border_2()
+                            .border_color(if is_selected {
+                                rgb(0xffffff).into()
+                            } else {
+                                col.opacity(0.75)
+                            })
+                            .hover(|s| s.opacity(0.95))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.dispatch_live_dev_action(
+                                    expected_key,
+                                    p_uid,
+                                    analysis::DevAction::SelectPosition(code.to_owned()),
+                                    cx,
+                                );
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(text_col)
+                                    .child(format!("{code} · {val}")),
+                            )
+                    };
+
+                    let pitch_bg: Hsla = rgb(if self.dark { 0x113624 } else { 0x1a5e3c }).into();
+                    let line_col: Hsla = rgb(0xffffff).opacity(0.24).into();
+                    let pitch_row = |nodes: Vec<Stateful<Div>>| {
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_around()
+                            .gap_2()
+                            .children(nodes)
+                    };
+                    let r_st = pitch_row(vec![pitch_node("ST", cx)]);
+                    let r_am = pitch_row(vec![
+                        pitch_node("AML", cx),
+                        pitch_node("AMC", cx),
+                        pitch_node("AMR", cx),
+                    ]);
+                    let r_mid = pitch_row(vec![
+                        pitch_node("ML", cx),
+                        pitch_node("MC", cx),
+                        pitch_node("MR", cx),
+                    ]);
+                    let r_dm = pitch_row(vec![
+                        pitch_node("WBL", cx),
+                        pitch_node("DM", cx),
+                        pitch_node("WBR", cx),
+                    ]);
+                    let r_def = pitch_row(vec![
+                        pitch_node("DL", cx),
+                        pitch_node("DC", cx),
+                        pitch_node("DR", cx),
+                    ]);
+                    let r_sw = pitch_row(vec![pitch_node("SW", cx)]);
+                    let r_gk = pitch_row(vec![pitch_node("GK", cx)]);
+
+                    let pitch_canvas = div()
+                        .w(px(370.))
+                        .flex_none()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(pitch_bg)
+                        .border_2()
+                        .border_color(line_col)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w_full()
+                                .pb_2()
+                                .border_b_1()
+                                .border_color(line_col)
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(r_st)
+                                .child(r_am),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .py_1()
+                                .border_b_1()
+                                .border_color(line_col)
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(r_mid)
+                                .child(r_dm),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .pt_1()
+                                .flex()
+                                .flex_col()
+                                .gap_3()
+                                .child(r_def)
+                                .child(r_sw)
+                                .child(r_gk),
+                        );
+
+                    let active_col = fam_color(active_val);
+                    let fill_ratio = (active_val.clamp(0, 20) as f32 / 20.0).clamp(0.0, 1.0);
+                    let preset_btn = |id: &'static str,
+                                      label: &'static str,
+                                      target_val: i32,
+                                      key: String,
+                                      base: u8,
+                                      cx: &mut Context<Self>| {
+                        Button::new(id)
+                            .small()
+                            .outline()
+                            .label(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.set_draft_value(
+                                    p_uid,
+                                    key.clone(),
+                                    i32::from(base),
+                                    target_val,
+                                    0,
+                                    20,
+                                );
+                                cx.notify();
+                            }))
+                    };
+                    let mut strong_pills = Vec::new();
+                    for (code, base) in &pos_map {
+                        let v =
+                            self.live
+                                .draft_value(p_uid, &format!("pos:{code}"), i32::from(*base));
+                        if v >= 10 {
+                            let c_own = code.clone();
+                            let col = fam_color(v);
+                            strong_pills.push(
+                                div()
+                                    .id(SharedString::from(format!("strong-pos-{p_uid}-{code}")))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .cursor_pointer()
+                                    .bg(col.opacity(if self.dark { 0.18 } else { 0.14 }))
+                                    .border_1()
+                                    .border_color(col.opacity(0.6))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(col)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch_live_dev_action(
+                                            expected_key,
+                                            p_uid,
+                                            analysis::DevAction::SelectPosition(c_own.clone()),
+                                            cx,
+                                        );
+                                    }))
+                                    .child(format!("{code} {v}/20")),
+                            );
+                        }
+                    }
+
+                    let inspector = div()
+                        .flex_1()
+                        .min_w(px(260.))
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(div().text_lg().font_weight(FontWeight::BOLD).child(
+                                            format!(
+                                                "{} ({active_code})",
+                                                pos_full_name(&active_code)
+                                            ),
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(active_col)
+                                                .child(format!(
+                                                    "{} · {active_val}/20{}",
+                                                    fam_tier_label(active_val),
+                                                    if active_mod {
+                                                        format!(" (gốc {active_base})")
+                                                    } else {
+                                                        String::new()
+                                                    }
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(44.))
+                                        .h(px(36.))
+                                        .rounded_md()
+                                        .bg(active_col.opacity(0.18))
+                                        .border_1()
+                                        .border_color(active_col)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_lg()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(active_col)
+                                        .child(active_val.to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(10.))
+                                .rounded_full()
+                                .bg(cx.theme().muted)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .w(relative(fill_ratio))
+                                        .rounded_full()
+                                        .bg(active_col),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(preset_btn(
+                                    "pos-m5",
+                                    "-5",
+                                    active_val - 5,
+                                    active_key.clone(),
+                                    active_base,
+                                    cx,
+                                ))
+                                .child(preset_btn(
+                                    "pos-m1",
+                                    "−1",
+                                    active_val - 1,
+                                    active_key.clone(),
+                                    active_base,
+                                    cx,
+                                ))
+                                .child(preset_btn(
+                                    "pos-p1",
+                                    "+1",
+                                    active_val + 1,
+                                    active_key.clone(),
+                                    active_base,
+                                    cx,
+                                ))
+                                .child(preset_btn(
+                                    "pos-p5",
+                                    "+5",
+                                    active_val + 5,
+                                    active_key.clone(),
+                                    active_base,
+                                    cx,
+                                )),
+                        )
+                        .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
                                 .child(
                                     div()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(self.live_category_label(category)),
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t("Quick presets", "Đặt nhanh mức độ quen")),
                                 )
-                                .children(
-                                    ratings
-                                        .iter()
-                                        .filter(|(field, _)| field.category() == category)
-                                        .map(|(field, value)| {
-                                            self.live_rating(
-                                                self.live_attribute_label(
-                                                    field.key(),
-                                                    field.source_name(),
-                                                ),
-                                                *value,
-                                                false,
-                                                cx,
-                                            )
-                                        }),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .child(preset_btn(
+                                            "pos-nat",
+                                            self.t("Natural (20)", "Tự nhiên (20)"),
+                                            20,
+                                            active_key.clone(),
+                                            active_base,
+                                            cx,
+                                        ))
+                                        .child(preset_btn(
+                                            "pos-acc",
+                                            self.t("Accomplished (16)", "Thành thạo (16)"),
+                                            16,
+                                            active_key.clone(),
+                                            active_base,
+                                            cx,
+                                        ))
+                                        .child(preset_btn(
+                                            "pos-comp",
+                                            self.t("Competent (12)", "Đạt (12)"),
+                                            12,
+                                            active_key.clone(),
+                                            active_base,
+                                            cx,
+                                        ))
+                                        .child(preset_btn(
+                                            "pos-clr",
+                                            self.t("Ineffectual (1)", "Xóa (1)"),
+                                            1,
+                                            active_key.clone(),
+                                            active_base,
+                                            cx,
+                                        )),
                                 ),
-                        );
-                    }
-                    if let Some(hidden) = editor.and_then(|values| values.hidden()) {
-                        let rows = [
-                            (self.t("Consistency", "Ổn định"), hidden.consistency),
-                            (self.t("Dirtiness", "Chơi tiểu xảo"), hidden.dirtiness),
-                            (
-                                self.t("Important Matches", "Trận đấu lớn"),
-                                hidden.important_matches,
-                            ),
-                            (
-                                self.t("Injury Proneness", "Dễ chấn thương"),
-                                hidden.injury_proneness,
-                            ),
-                            (self.t("Versatility", "Đa năng"), hidden.versatility),
-                        ];
-                        panel = panel.child(
+                        )
+                        .child(
                             div()
+                                .pt_2()
+                                .border_t_1()
+                                .border_color(cx.theme().border)
                                 .flex()
                                 .flex_col()
-                                .gap_1()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                                    "Hidden Attributes (Editor Preview)",
-                                    "Chỉ số ẩn (Xem trước Editor)",
-                                )))
-                                .children(rows.into_iter().map(|(label, value)| {
-                                    self.live_rating(label.into(), value, false, cx)
-                                })),
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t(
+                                            "Playable positions (≥ 10)",
+                                            "Các vị trí thi đấu tốt (≥ 10)",
+                                        )),
+                                )
+                                .child(div().flex().flex_wrap().gap_2().children(strong_pills)),
                         );
-                    }
-                    if let Some(personality) = editor.and_then(|values| values.personality()) {
-                        let rows = [
-                            (
-                                self.t("Adaptability", "Thích nghi"),
-                                personality.adaptability,
-                            ),
-                            (self.t("Ambition", "Tham vọng"), personality.ambition),
-                            (self.t("Loyalty", "Trung thành"), personality.loyalty),
-                            (self.t("Pressure", "Chịu áp lực"), personality.pressure),
-                            (
-                                self.t("Professionalism", "Chuyên nghiệp"),
-                                personality.professionalism,
-                            ),
-                            (
-                                self.t("Sportsmanship", "Tinh thần thể thao"),
-                                personality.sportsmanship,
-                            ),
-                            (self.t("Temperament", "Kiềm chế"), personality.temperament),
-                            (
-                                self.t("Controversy", "Gây tranh cãi"),
-                                personality.controversy,
-                            ),
-                        ];
-                        panel = panel.child(
+
+                    let (pos_strengths, pos_weaknesses) =
+                        analysis::position_strengths_weaknesses(roster, player, &view);
+                    let inspector = inspector.when(
+                        !pos_strengths.is_empty() || !pos_weaknesses.is_empty(),
+                        |card| {
+                            card.child(
+                                div()
+                                    .pt_2()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border)
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(170.))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(cx.theme().primary)
+                                                    .child(format!(
+                                                        "{} ({active_code})",
+                                                        self.t("Strengths at", "Điểm mạnh tại")
+                                                    )),
+                                            )
+                                            .child(div().flex().flex_wrap().gap_1().children(
+                                                pos_strengths.into_iter().map(|(k, v)| {
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(2.))
+                                                        .rounded_sm()
+                                                        .bg(cx.theme().primary.opacity(
+                                                            if self.dark { 0.2 } else { 0.12 },
+                                                        ))
+                                                        .text_xs()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(format!(
+                                                            "{} ({v})",
+                                                            self.live_attribute_label(&k, &k)
+                                                        ))
+                                                }),
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(170.))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(cx.theme().danger)
+                                                    .child(format!(
+                                                        "{} ({active_code})",
+                                                        self.t("Weaknesses at", "Điểm yếu tại")
+                                                    )),
+                                            )
+                                            .child(div().flex().flex_wrap().gap_1().children(
+                                                pos_weaknesses.into_iter().map(|(k, v)| {
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(2.))
+                                                        .rounded_sm()
+                                                        .bg(cx.theme().danger.opacity(
+                                                            if self.dark { 0.2 } else { 0.12 },
+                                                        ))
+                                                        .text_xs()
+                                                        .text_color(cx.theme().foreground)
+                                                        .child(format!(
+                                                            "{} ({v})",
+                                                            self.live_attribute_label(&k, &k)
+                                                        ))
+                                                }),
+                                            )),
+                                    ),
+                            )
+                        },
+                    );
+
+                    panel = panel
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(self.t(
+                                    "1. Interactive Tactics Pitch & Position Strengths",
+                                    "1. Sân chiến thuật tương tác & Điểm mạnh / Điểm yếu theo vị trí",
+                                )),
+                        )
+                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
+                            self.t(
+                                "Click any position on the pitch to inspect strengths/weaknesses, filter roles below, and sync Development.",
+                                "Bấm trực tiếp vào vị trí trên sân để xem điểm mạnh/yếu, lọc vai trò phù hợp và đồng bộ mô phỏng phát triển bên dưới.",
+                            )))
+                        .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                                    "Personality (Editor Preview)",
-                                    "Tính cách (Xem trước Editor)",
-                                )))
-                                .children(rows.into_iter().map(|(label, value)| {
-                                    self.live_rating(label.into(), value, false, cx)
-                                })),
+                                .items_start()
+                                .flex_wrap()
+                                .gap_3()
+                                .child(pitch_canvas)
+                                .child(inspector),
                         );
-                    }
-                } else {
-                    panel = panel.child(self.t(
-                        "Exact ratings are not included in this public observation.",
-                        "Không có chỉ số chính xác trong quan sát công khai này.",
-                    ));
                 }
+                panel = panel
+                    .child(
+                        div()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .child(self.live_player_roles_tab(
+                                observation,
+                                player,
+                                active_pos_for_roles.as_deref(),
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
+                                "3. Development Planner (Synced to Selected Position & Role)",
+                                "3. Mô phỏng Phát triển (Đồng bộ theo vị trí & vai trò đang chọn)",
+                            )))
+                            .child(self.live_player_development_tab(observation, player, cx)),
+                    );
                 panel.into_any_element()
             }
-            LiveTab::Positions => {
-                let mut panel = div().flex().flex_col().gap_1();
-                if let Some(positions) = roster.familiarity(player.uid()) {
-                    panel = panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                        self.t("Observed familiarity · 0–20 · no eligibility inference.", "Độ quen thuộc quan sát được · 0–20 · không suy ra điều kiện thi đấu.")))
-                        .children(positions.map(|(field, value)| self.live_rating(field.native_code().into(), value, true, cx)));
-                } else {
-                    panel = panel.child(self.t(
-                        "Exact positions are withheld in public inspection.",
-                        "Chỉ số vị trí chính xác được ẩn trong quan sát công khai.",
-                    ));
-                }
-                panel.into_any_element()
-            }
-            LiveTab::Roles => self
-                .live_player_roles_tab(observation, player, cx)
-                .into_any_element(),
             LiveTab::Compare => self
                 .live_player_compare_tab(observation, player, cx)
                 .into_any_element(),
-            LiveTab::Development => self
-                .live_player_development_tab(observation, player, cx)
+            LiveTab::Season => {
+                let mut season_box = div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.live_player_season_stats(player, cx));
+                if let Some(values) = editor
+                    && let Some(v) = values.vitals()
+                {
+                    season_box =
+                        season_box.child(
+                            div()
+                                .p_3()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
+                                    self.t(
+                                        "Career International Record (Historical)",
+                                        "Thành tích ĐTQG (Lịch sử sự nghiệp)",
+                                    ),
+                                ))
+                                .child(property(
+                                    self.t("Senior Caps / Goals", "Trận / Bàn ĐTQG").into(),
+                                    format!("{} / {}", v.int_caps, v.int_goals),
+                                    cx,
+                                ))
+                                .child(property(
+                                    self.t("U21 Caps / Goals", "Trận / Bàn U21").into(),
+                                    format!("{} / {}", v.u21_caps, v.u21_goals),
+                                    cx,
+                                )),
+                        );
+                }
+                season_box
+                    .child(self.live_season_stats(StatKind::Player, cx))
+                    .into_any_element()
+            }
+            LiveTab::Contract => self
+                .live_player_contracts(observation, player, cx)
                 .into_any_element(),
-            LiveTab::Season => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.live_player_season_stats(player, cx))
-                .child(self.live_season_stats(StatKind::Player, cx))
-                .into_any_element(),
-            LiveTab::Contract => self.live_player_contracts(player, cx).into_any_element(),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_3()
+        let p_uid = player.uid();
+        let draft_count = self.live.player_draft_count(p_uid);
+        let has_fitness_preset = self
+            .live
+            .draft_edits
+            .contains_key(&(p_uid, "fitness:condition".into()));
+        let club_name = player.club().map(|c| c.club().name().to_owned());
+        let club_uid_link = player
+            .club()
+            .filter(|link| {
+                roster
+                    .clubs()
+                    .club(link.club().uid())
+                    .is_some_and(|club| club.club() == link.club())
+            })
+            .map(|link| link.club().uid());
+        let age_nation = editor.and_then(|v| {
+            let age = v.calendar_age(observation.candidate_game_date());
+            let nat = v.primary_nation().map(|n| n.name().to_owned());
+            match (age, nat) {
+                (Some(a), Some(n)) => Some(format!("{a} {} · {n}", self.t("yo", "tuổi"))),
+                (Some(a), None) => Some(format!("{a} {}", self.t("yo", "tuổi"))),
+                (None, Some(n)) => Some(n),
+                (None, None) => None,
+            }
+        });
+        let identity_card = profiles::identity_surface(cx)
             .child(
                 div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(player.name().to_owned()),
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
+                            .child(player.name().to_owned()),
+                    )
+                    .when_some(club_name, |row, cname| {
+                        row.child(
+                            div()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_sm()
+                                .bg(cx
+                                    .theme()
+                                    .primary
+                                    .opacity(if self.dark { 0.18 } else { 0.12 }))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().primary)
+                                .child(cname),
+                        )
+                    })
+                    .when_some(age_nation, |row, meta| {
+                        row.child(
+                            div()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_sm()
+                                .bg(cx.theme().muted)
+                                .text_xs()
+                                .text_color(cx.theme().foreground)
+                                .child(meta),
+                        )
+                    })
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "UID #{p_uid} · {}",
+                                if player.kind() == CandidateKind::PlayerStaff {
+                                    self.t("Player & staff", "Cầu thủ kiêm nhân sự")
+                                } else {
+                                    self.t("Player", "Cầu thủ")
+                                }
+                            )),
+                    ),
             )
             .child(
                 div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "UID {} · {} · {}",
-                        player.uid(),
-                        if player.kind() == CandidateKind::PlayerStaff {
-                            "PlayerStaff"
-                        } else {
-                            "Player"
-                        },
-                        self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
-                    )),
-            )
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("player-preset-max-fitness")
+                            .disabled(roster.mode() != ObservationMode::EditorPreview)
+                            .small()
+                            .outline()
+                            .label(self.t("Max Fitness & Sharpness", "Max Thể lực & Phong độ"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.apply_player_fitness_preset(p_uid);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("player-preset-renew-header")
+                            .disabled(roster.mode() != ObservationMode::EditorPreview)
+                            .small()
+                            .outline()
+                            .label(self.t("Review renewal", "Xem gia hạn"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.tab = LiveTab::Contract;
+                                this.sync_live_queries(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .when_some(club_uid_link, |bar, c_uid| {
+                        bar.child(
+                            Button::new("live-open-linked-club")
+                                .small()
+                                .outline()
+                                .label(self.t("Open Club", "Mở CLB"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_club(c_uid);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(roster.staff(p_uid).is_some(), |bar| {
+                        bar.child(
+                            Button::new("live-open-staff-facet")
+                                .small()
+                                .outline()
+                                .label(self.t("Staff Profile", "Hồ sơ nhân sự"))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_staff(p_uid);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            );
+        let header = div().min_w_0().flex().flex_col().gap_2()
+            .child(identity_card)
+            .when(has_fitness_preset, |root| {
+                let cond = self.live.draft_value(p_uid, "fitness:condition", 100);
+                let sharp = self.live.draft_value(p_uid, "fitness:sharpness", 100);
+                let morale = self.live.draft_value(p_uid, "fitness:morale", 20);
+                let jade = self.live.draft_value(p_uid, "fitness:jadedness", 0);
+                root.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_4()
+                        .text_xs()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().primary)
+                                .child(self.t(
+                                    "Condition & Sharpness Preset:",
+                                    "Preset Thể lực & Phong độ:",
+                                )),
+                        )
+                        .child(format!("{}: {cond}%", self.t("Condition", "Thể lực")))
+                        .child(format!("{}: {sharp}%", self.t("Match Sharpness", "Phong độ trận")))
+                        .child(format!("{}: {morale}/20", self.t("Morale", "Tinh thần")))
+                        .child(format!("{}: {jade}", self.t("Jadedness", "Mệt mỏi"))),
+                )
+            })
+            .when(draft_count > 0, |root| {
+                let root = if matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
+                    && let Some(preview) = self.live.preview_ability(observation, player)
+                {
+                    root.child(self.ability_preview_card(&preview, cx))
+                } else {
+                    root
+                };
+                let parts: Vec<String> = self
+                    .live
+                    .draft_edits
+                    .iter()
+                    .filter(|((id, _), _)| *id == p_uid)
+                    .map(|(key, v)| {
+                        let label = match key.1.as_str() {
+                            "CA" | "PA" => key.1.clone(),
+                            k if k.starts_with("pos:") => k[4..].to_owned(),
+                            k => self.live_attribute_label(k, k),
+                        };
+                        match self.live.review.originals.get(key) {
+                            Some(original) => format!("{label} {original} → {v}"),
+                            None => format!("{label} {v}"),
+                        }
+                    })
+                    .chain(
+                        self.live
+                            .draft_text_edits
+                            .iter()
+                            .filter(|((id, _), _)| *id == p_uid)
+                            .map(|((_, k), v)| format!("{k}={v}")),
+                    )
+                    .take(5)
+                    .collect();
+                let summary = parts.join(" · ");
+                let heading = format!(
+                        "{} ({draft_count}) · {summary}{}",
+                        self.t("Local changes", "Thay đổi cục bộ"),
+                        if draft_count > 5 { " …" } else { "" }
+                    );
+                root.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().primary.opacity(if self.dark { 0.14 } else { 0.10 }))
+                        .border_1()
+                        .border_color(cx.theme().primary.opacity(0.6))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(heading),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t(
+                                            "Local draft only. Switching career or disconnecting clears these changes.",
+                                            "Bản nháp cục bộ. Khi đổi phiên hoặc ngắt kết nối, các thay đổi này sẽ bị xóa.",
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap_2()
+                                .when(draft_count > 0, |bar| {
+                                    bar.child(
+                                        Button::new("save-player-drafts")
+                                            .small()
+                                            .primary()
+                                            .disabled(self.live.review.pending() || self.busy)
+                                            .label(self.t("Check only (Ctrl+S)", "Chỉ kiểm tra (Ctrl+S)"))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.check_live_apply(cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("reset-player-drafts")
+                                        .small()
+                                        .outline()
+                                        .label(self.t("Clear local overrides", "Xóa điều chỉnh cục bộ"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.clear_player_all_edits(p_uid);
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -1183,7 +3180,7 @@ impl AppView {
                                 this.live.tab = tab;
                                 if tab == LiveTab::Season {
                                     this.ensure_live_layouts(cx);
-                                } else if tab == LiveTab::Development
+                                } else if tab == LiveTab::Tactics
                                     && let Some(Admission::Observed(obs)) = &this.live_admission
                                     && let Some(uid) = this.live.selected
                                 {
@@ -1195,21 +3192,17 @@ impl AppView {
                                 }
                                 cx.notify();
                             }));
-                        if self.live.tab == tab {
-                            button.primary()
-                        } else {
-                            button.ghost()
-                        }
+                        profiles::section_button(button, self.live.tab == tab, cx)
                     })),
-            )
-            .child(
-                div()
-                    .id("live-profile-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(content),
-            )
+            );
+        profiles::profile_frame(
+            "live-player-profile",
+            p_uid,
+            self.live.tab as usize,
+            compact || draft_count > 0,
+            header,
+            content,
+        )
     }
 
     fn live_roster(
@@ -1219,102 +3212,61 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let roster = observation.roster();
-        let search = self.live.search.read(cx).value();
-        let page = if search.trim().is_empty() {
-            roster.browse("", self.live.offset, LIVE_PAGE_SIZE)
-        } else {
-            self.live
-                .queries
-                .player_page(roster, self.live.offset, LIVE_PAGE_SIZE)
-        };
+        let page = self.live.queries.player_page(roster, self.live.offset, LIVE_PAGE_SIZE);
         let mut list = div()
             .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Observed players", "Cầu thủ quan sát được")),
-            )
-            .child(Input::new(&self.live.search).disabled(self.busy));
+            .child(self.player_search_bar(cx));
         if let Some(page) = page {
             let total = page.total;
             let offset = page.offset;
-            list = list
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "{}–{} / {total}",
-                            if total == 0 { 0 } else { offset + 1 },
-                            (offset + LIVE_PAGE_SIZE).min(total)
-                        )),
-                )
-                .child(
-                    div()
-                        .id("live-player-rows")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(page.rows.into_iter().map(|player| {
-                            let uid = player.uid();
-                            let button = Button::new(("live-player", uid as usize))
-                                .small()
-                                .label(format!("{} · {}", player.name(), uid))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_player(uid);
-                                    cx.notify();
-                                }));
-                            if self.live.selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("live-prev")
-                                .small()
-                                .label(self.t("Previous", "Trước"))
-                                .disabled(offset == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.offset = offset.saturating_sub(LIVE_PAGE_SIZE);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("live-next")
-                                .small()
-                                .label(self.t("Next", "Sau"))
-                                .disabled(offset + LIVE_PAGE_SIZE >= total)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.offset = offset + LIVE_PAGE_SIZE;
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            if total == 0 && !search.trim().is_empty() {
-                list = list.child(self.t(
-                    "No matching player in the observed index.",
-                    "Không thấy cầu thủ phù hợp trong chỉ mục đã quan sát.",
-                ));
+            if total == 0 {
+                list = list.child(self.no_player_matches());
+            } else {
+                let end = (offset + page.rows.len()).min(total);
+                list = list
+                    .child(
+                        div().flex().items_center().justify_between().gap_1()
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                                .child(format!("{}–{end} / {total}", offset + 1)))
+                            .when(total > LIVE_PAGE_SIZE, |bar| bar.child(
+                                div().flex().gap_1()
+                                    .child(Button::new("live-prev").xsmall()
+                                        .label(self.t("Previous", "Trước"))
+                                        .disabled(offset == 0 || self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.offset = offset.saturating_sub(LIVE_PAGE_SIZE);
+                                            cx.notify();
+                                        })))
+                                    .child(Button::new("live-next").xsmall()
+                                        .label(self.t("Next", "Sau"))
+                                        .disabled(end >= total || self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.offset = end;
+                                            cx.notify();
+                                        }))),
+                            ))
+                            .when(total == 1 && (self.live.queries.dual_only
+                                || !self.live.search.read(cx).value().trim().is_empty()), |bar| bar.child(
+                                div().text_xs().text_color(cx.theme().primary)
+                                    .child(self.t("Enter to open", "Enter để mở")),
+                            )),
+                    )
+                    .child(
+                        div().id(("live-player-rows", offset)).flex_1().min_h_0()
+                            .overflow_y_scroll().pb_2().flex().flex_col().gap_1()
+                            .children(page.rows.into_iter().map(|player| self.player_result(player, cx))),
+                    );
             }
-        } else if search.len() > 512 {
-            list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
         } else {
-            list = list.child(self.t(
-                "Searching observed players…",
-                "Đang tìm trong danh sách quan sát…",
-            ));
+            list = list.child(self.player_search_status(cx));
         }
         let detail = self
             .live
@@ -1332,7 +3284,7 @@ impl AppView {
                         .into_any_element()
                 },
                 |player| {
-                    self.live_player_detail(observation, player, cx)
+                    self.live_player_detail(observation, player, compact, cx)
                         .into_any_element()
                 },
             );
@@ -1355,6 +3307,7 @@ impl AppView {
         &self,
         observation: &Observation,
         club: &ObservedClub,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let uid = club.club().uid();
@@ -1471,28 +3424,14 @@ impl AppView {
                 self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
             ], cx),
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(club.club().name().to_owned()),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "UID {uid} · {}",
-                        self.t("Linked club · Provisional", "CLB liên kết · Tạm thời")
-                    )),
-            )
+        let header = div().min_w_0().flex().flex_col().gap_2()
+            .child(profiles::identity_surface(cx)
+                .child(div().text_xl().font_weight(FontWeight::BOLD)
+                    .child(club.club().name().to_owned()))
+                .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                    .child(format!("UID #{uid} · {}", self.t(
+                        "Linked club · Provisional", "CLB liên kết · Tạm thời",
+                    )))))
             .child(
                 div().flex().flex_wrap().gap_1().children(
                     [
@@ -1519,22 +3458,18 @@ impl AppView {
                                 }
                                 cx.notify();
                             }));
-                        if self.live.club_tab == tab {
-                            button.primary()
-                        } else {
-                            button.ghost()
-                        }
+                        profiles::section_button(button, self.live.club_tab == tab, cx)
                     }),
                 ),
-            )
-            .child(
-                div()
-                    .id("live-club-detail-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(content),
-            )
+            );
+        profiles::profile_frame(
+            "live-club-profile",
+            uid,
+            self.live.club_tab as usize,
+            compact,
+            header,
+            content,
+        )
     }
 
     fn live_clubs(
@@ -1547,6 +3482,11 @@ impl AppView {
         let search = self.live.club_search.read(cx).value().to_string();
         let mut list = div()
             .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .gap_2()
@@ -1583,28 +3523,25 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
                         .children(page.rows.into_iter().map(|club| {
                             let uid = club.club().uid();
-                            let button = Button::new(("live-club", uid as usize))
-                                .small()
-                                .label(format!(
-                                    "{} · {} · {}",
-                                    club.club().name(),
-                                    uid,
-                                    club.observed_links()
-                                ))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            Self::entity_list_row(
+                                ("live-club", uid as usize),
+                                club.club().name().to_owned(),
+                                format!("{uid} · {}", club.observed_links()),
+                                self.live.club_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.live.open_club(uid);
                                     cx.notify();
-                                }));
-                            if self.live.club_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                                },
+                            ))
                         })),
                 )
                 .child(
@@ -1648,7 +3585,7 @@ impl AppView {
                         .into_any_element()
                 },
                 |club| {
-                    self.live_club_detail(observation, club, cx)
+                    self.live_club_detail(observation, club, compact, cx)
                         .into_any_element()
                 },
             );
@@ -1665,6 +3602,11 @@ impl AppView {
         let search = self.live.stadium_search.read(cx).value().to_string();
         let mut list = div()
             .min_h_0()
+            .p_3()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
             .flex()
             .flex_col()
             .gap_2()
@@ -1678,8 +3620,8 @@ impl AppView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Native STADIUM identity (UID and name). Capacity, seating, pitch and facilities are not yet decoded.",
-                        "Danh tính STADIUM native (UID và tên). Chưa giải mã sức chứa, ghế ngồi, mặt sân và cơ sở vật chất.",
+                        "Observed stadium identity (UID and name). Capacity, seating, pitch and facilities are not yet decoded.",
+                        "Danh tính sân vận động (UID và tên). Chưa giải mã sức chứa, ghế ngồi, mặt sân và cơ sở vật chất.",
                     )),
             )
             .child(Input::new(&self.live.stadium_search).disabled(self.busy));
@@ -1700,24 +3642,25 @@ impl AppView {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb_2()
                         .flex()
                         .flex_col()
                         .gap_1()
                         .children(page.rows.into_iter().map(|stadium| {
                             let uid = stadium.uid();
-                            let button = Button::new(("live-stadium", uid as usize))
-                                .small()
-                                .label(format!("{} · {uid}", stadium.name()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.stadium_selected = Some(uid);
-                                    this.live.compact_detail = true;
+                            Self::entity_list_row(
+                                ("live-stadium", uid as usize),
+                                stadium.name().to_owned(),
+                                uid.to_string(),
+                                self.live.stadium_selected == Some(uid),
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.live.open_stadium(uid);
                                     cx.notify();
-                                }));
-                            if self.live.stadium_selected == Some(uid) {
-                                button.primary()
-                            } else {
-                                button.ghost()
-                            }
+                                },
+                            ))
                         })),
                 )
                 .child(
@@ -1766,29 +3709,19 @@ impl AppView {
                 },
                 |stadium| {
                     div()
+                        .id(("stadium-profile", stadium.uid() as usize))
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_xl()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(stadium.name().to_owned()),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "UID {} · {}",
-                                    stadium.uid(),
-                                    self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
-                                )),
-                        )
-                        .child(property("UID".into(), stadium.uid().to_string(), cx))
+                        .overflow_y_scroll()
+                        .pb_4()
+                        .child(div().flex().flex_col().gap_3()
+                        .child(profiles::identity_surface(cx)
+                            .child(div().text_xl().font_weight(FontWeight::BOLD)
+                                .child(stadium.name().to_owned()))
+                            .child(div().text_xs().text_color(cx.theme().muted_foreground)
+                                .child(format!("UID #{} · {}", stadium.uid(),
+                                    self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")))))
                         .child(property(
                             self.t("Capacity / Seating", "Sức chứa / Ghế ngồi").into(),
                             self.missing_live().into(),
@@ -1803,7 +3736,7 @@ impl AppView {
                             self.t("Owner / City", "Chủ sở hữu / Thành phố").into(),
                             self.missing_live().into(),
                             cx,
-                        ))
+                        )))
                         .into_any_element()
                 },
             );
@@ -1879,7 +3812,7 @@ impl AppView {
             Some(Admission::Choose(candidates)) => candidates.as_slice(),
             _ => &[],
         };
-        let compact_observation = compact && observed.is_some() && !expired;
+        let compact_observation = observed.is_some() && !expired;
         let mut panel = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3().p_4()
             .when(compact, |panel| panel.gap_2().p_2())
             .when(!compact_observation, |panel| panel.child(
@@ -1891,21 +3824,21 @@ impl AppView {
                     .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
                         this.start(Request::DiscoverLive(ObservationMode::Public), cx);
                     })))
-                .child(Button::new("load-editor-preview").outline().label(self.t("Load Game · Editor preview", "Kết nối game · Xem trước Editor"))
+                .child(Button::new("load-editor-preview").outline().label(self.t("Editor preview", "Xem trước Editor"))
                     .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
                         this.start(Request::DiscoverLive(ObservationMode::EditorPreview), cx);
                     })))
                 .when_some(refresh_ticket.cloned(), |bar, ticket| bar.child(
-                    Button::new("refresh-live").outline().label(self.t("Refresh selected FM", "Làm mới phiên FM đã chọn"))
+                    Button::new("refresh-live").outline().label(self.t("Refresh FM", "Làm mới FM"))
                         .disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| {
                             this.start(Request::RefreshLive(ticket.clone()), cx);
                         }))))
                 .when(self.live_admission.is_some() || self.live.stale.is_some(), |bar| bar.child(
-                    Button::new("clear-live-observation").ghost().label(self.t("Clear observation", "Xóa quan sát"))
+                    Button::new("clear-live-observation").outline().label(self.t("Disconnect", "Ngắt kết nối"))
                         .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
                             this.start(Request::ForgetLive, cx);
                         })))))
-            .when(!compact || observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
+            .when(observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                 "Editor preview explicitly includes provisional exact ratings, biography and contract dates; neither option edits FM or opens a save file.",
                 "Xem trước Editor cho phép xem chỉ số chính xác, tiểu sử và ngày hợp đồng tạm thời; cả hai lựa chọn đều không sửa FM hoặc mở tệp save."))))
             .child(div().flex().flex_wrap().gap_2().children(candidates.iter().copied().map(|candidate| {
@@ -1938,47 +3871,20 @@ impl AppView {
             let diagnostics = roster.diagnostics();
             let players = diagnostics.player.accepted;
             let dual = diagnostics.player_staff.accepted;
-            let show_scan_details = !compact || self.live.object == LiveObject::Dashboard;
             let partial_players = [ObjectFamily::Player, ObjectFamily::PlayerStaff]
                 .into_iter()
                 .any(|family| {
                     roster.family_coverage(family) != FamilyCoverage::SelectedMappingsExhausted
                 });
-            let stop = match roster.stop() {
-                ScanStop::SelectedMappingsExhausted => {
-                    self.t("Selected mappings exhausted", "Đã quét hết vùng được chọn")
-                }
-                ScanStop::ByteLimit => self.t("Byte limit", "Giới hạn dung lượng"),
-                ScanStop::TimeLimit => self.t("Time limit", "Giới hạn thời gian"),
-                ScanStop::RecordLimit => self.t("Record limit", "Giới hạn số bản ghi"),
-                ScanStop::MatchLimit => self.t("Match limit", "Giới hạn dấu hiệu"),
-                ScanStop::QueryFailed => self.t("Memory query stopped", "Truy vấn bộ nhớ bị dừng"),
-            };
             panel = panel.child(div().flex().flex_wrap().gap_3().text_sm()
                 .child(format!("PID {} · {} · {}", observation.pid(), observation.build(), observation.candidate_game_date()))
                 .child(if roster.mode() == ObservationMode::EditorPreview { self.t("Editor preview", "Xem trước Editor") } else { self.t("Public inspection", "Quan sát công khai") })
-                .when(!show_scan_details, |summary| summary.child(format!(
+                .child(format!(
                     "{} {}",
                     players + dual,
                     self.t("observed players", "cầu thủ quan sát được")
-                )))
-                .when(show_scan_details, |summary| summary.child(format!(
-                    "{players} Player · {dual} PlayerStaff · {} Staff · {} Team · {} Stadium · {} Nation · {} Comp",
-                    diagnostics.standalone_staff.accepted + dual,
-                    roster.teams().len(),
-                    roster.stadiums().len(),
-                    roster.nations().len(),
-                    roster.competitions().len()
-                )))
-                .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ")))
-                .when(show_scan_details, |summary| summary.child(format!("{:.1} MiB · {stop}", roster.attempted_bytes() as f64 / 1_048_576.))))
-                .when(show_scan_details, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(format!(
-                    "{}: {} / {} / {} / {}", self.t("Matches / rejected / duplicates / chunk faults", "Dấu hiệu / bị loại / trùng / lỗi khối đọc"),
-                    roster.matches(), roster.rejected(), roster.duplicate_records(), roster.read_faults()
-                ))))
-                .when(show_scan_details, |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                    "Checks every 5 seconds. The snapshot expires in 2 minutes. Reloads that keep the same save marker can be missed.",
-                    "Kiểm tra mỗi 5 giây. Dữ liệu quan sát hết hạn sau 2 phút. Có thể bỏ sót lần tải lại có cùng dấu hiệu nhận diện save."))))
+                ))
+                .when(partial_players, |summary| summary.child(self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ"))))
                 .child(div().flex().flex_wrap().gap_2().when(compact, |tabs| tabs.gap_1())
                     .children([
                         LiveObject::Player,
@@ -2006,6 +3912,7 @@ impl AppView {
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.live.stats.cancel();
+                                this.live.queries.cancel_pending_open();
                                 this.live.object = object;
                                 this.live.compact_detail = false;
                                 this.live.recruitment.request = None;
@@ -2046,6 +3953,32 @@ impl AppView {
                             })),
                     )
                 })
+                .when(!self.live.open_tabs.is_empty(), |root| {
+                    root.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                        let ks = &event.keystroke;
+                        if !this.busy && ks.modifiers.control
+                            && (ks.key == "pageup" || ks.key == "pagedown")
+                        {
+                            this.live.cycle_profile(ks.key == "pagedown");
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    })).child(self.profile_strip(roster, compact, cx))
+                })
+                .when_some(self.live.apply_notice.clone(), |root, notice| {
+                    root.child(div().flex().items_center().gap_2()
+                        .child(div().flex_1().min_w_0().text_sm().child(notice))
+                        .child(Button::new("dismiss-live-review").small().ghost()
+                            .label(if self.live.review.pending() {
+                                self.t("Cancel check", "Hủy kiểm tra")
+                            } else {
+                                self.t("Dismiss", "Đóng")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.draft_changed();
+                                cx.notify();
+                            }))))
+                })
                 .child(match self.live.object {
                     LiveObject::Player => self.live_roster(observation, compact, cx).into_any_element(),
                     LiveObject::Staff => self.live_staff(observation, compact, cx).into_any_element(),
@@ -2055,7 +3988,7 @@ impl AppView {
                     LiveObject::Nation => self.live_nations(observation, compact, cx).into_any_element(),
                     LiveObject::Competition => self.live_competitions(observation, compact, cx).into_any_element(),
                     LiveObject::Recruitment => self.live_recruitment(observation, cx).into_any_element(),
-                    LiveObject::Dashboard => self.live_dashboard(observation, cx).into_any_element(),
+                    LiveObject::Dashboard => self.live_dashboard(observation, compact, cx).into_any_element(),
                 });
         }
         panel

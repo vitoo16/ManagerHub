@@ -252,6 +252,8 @@ impl AppView {
             if matches!(event, InputEvent::Change) {
                 this.live.reset_player();
                 cx.notify();
+            } else if matches!(event, InputEvent::PressEnter { .. }) {
+                this.open_unique_player(cx);
             }
         });
         let live_club_search_subscription =
@@ -1168,18 +1170,7 @@ impl AppView {
         let can_open = !self.busy && !self.pending();
         let selection = self.selection.as_ref();
         let live_mode = match self.live_admission.as_ref() {
-            Some(managerhub_fm_live::Admission::Observed(observation))
-                if !observation.ticket().expired() =>
-            {
-                Some(match observation.ticket().mode() {
-                    managerhub_fm_live::ObservationMode::Public => {
-                        self.t("Public inspection", "Quan sát công khai")
-                    }
-                    managerhub_fm_live::ObservationMode::EditorPreview => {
-                        self.t("Editor preview", "Xem trước Editor")
-                    }
-                })
-            }
+            Some(managerhub_fm_live::Admission::Observed(_)) => Some("Live Editor"),
             _ => None,
         };
         let status = selection
@@ -1256,60 +1247,63 @@ impl AppView {
                                 cx.listener(|this, _, window, cx| this.open(false, window, cx)),
                             ),
                     )
-                    .child(
-                        Button::new("language-db")
-                            .label(self.t("Attach .dat", "Gắn .dat"))
-                            .disabled(selection.is_none() || self.busy)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open(true, window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("close")
-                            .label(self.t("Close save", "Đóng save"))
-                            .disabled(selection.is_none() || !can_open)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(id) = this.id() {
-                                    this.start(Request::Close { id }, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("mode")
-                            .label(if selection.is_none() {
-                                live_mode
-                                    .unwrap_or_else(|| self.t("No active mode", "Chưa có chế độ"))
-                            } else if self.editor() {
-                                "Editor"
-                            } else {
-                                "Realism"
-                            })
-                            .disabled(selection.is_none() || self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(id) = this.id() {
-                                    let mode = if this.editor() {
-                                        ReadMode::Realism
-                                    } else {
-                                        ReadMode::Editor
-                                    };
-                                    this.start(Request::Mode { id, mode }, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        Button::new("save-library")
-                            .label(
-                                if self.inspection_library.view.is_some()
-                                    || self.player_library.view.is_some()
-                                    || self.historical_library.view.is_some()
-                                {
-                                    self.t("Back", "Quay lại")
+                    .when(selection.is_some(), |row| {
+                        row.child(
+                            Button::new("language-db")
+                                .label(self.t("Attach .dat", "Gắn .dat"))
+                                .disabled(self.busy)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.open(true, window, cx)),
+                                ),
+                        )
+                        .child(
+                            Button::new("close")
+                                .label(self.t("Close save", "Đóng save"))
+                                .disabled(!can_open)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(id) = this.id() {
+                                        this.start(Request::Close { id }, cx);
+                                    }
+                                })),
+                        )
+                    })
+                    .when(selection.is_some() || live_mode.is_some(), |row| {
+                        row.child(
+                            Button::new("mode")
+                                .label(if selection.is_none() {
+                                    live_mode.unwrap_or("Realism")
+                                } else if self.editor() {
+                                    "Editor"
                                 } else {
-                                    self.t("Library", "Thư viện")
-                                },
-                            )
+                                    "Realism"
+                                })
+                                .disabled(selection.is_none() || self.busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(id) = this.id() {
+                                        let mode = if this.editor() {
+                                            ReadMode::Realism
+                                        } else {
+                                            ReadMode::Editor
+                                        };
+                                        this.start(Request::Mode { id, mode }, cx);
+                                    }
+                                })),
+                        )
+                    })
+                    .child({
+                        let library_active = self.inspection_library.view.is_some()
+                            || self.player_library.view.is_some()
+                            || self.historical_library.view.is_some();
+                        let button = Button::new("save-library")
+                            .label(if library_active {
+                                self.t("Back", "Quay lại")
+                            } else {
+                                self.t("Library", "Thư viện")
+                            })
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
+                                this.appearance.open = false;
+                                this.appearance.review = None;
                                 if this.historical_library.view.is_some() {
                                     this.start(
                                         Request::HistoricalLibrary(
@@ -1335,8 +1329,13 @@ impl AppView {
                                         cx,
                                     );
                                 }
-                            })),
-                    )
+                            }));
+                        if library_active {
+                            button.primary()
+                        } else {
+                            button
+                        }
+                    })
                     .child(
                         Button::new("theme")
                             .label(if self.dark {
@@ -1360,16 +1359,21 @@ impl AppView {
                                 cx.listener(|this, _, _, cx| this.change_preferences(false, cx)),
                             ),
                     )
-                    .child(
-                        Button::new("appearance-backup")
+                    .child({
+                        let button = Button::new("appearance-backup")
                             .label(self.t("Appearance", "Giao diện"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.appearance.open = !this.appearance.open;
                                 this.appearance.review = None;
                                 cx.notify();
-                            })),
-                    )
+                            }));
+                        if self.appearance.open {
+                            button.primary()
+                        } else {
+                            button
+                        }
+                    })
                     .when(self.preferences.is_none() && !self.busy, |row| {
                         row.child(
                             Button::new("reload-settings")
@@ -2095,6 +2099,15 @@ impl Render for AppView {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                let ks = &event.keystroke;
+                if (ks.modifiers.control || ks.modifiers.platform)
+                    && ks.key.eq_ignore_ascii_case("s")
+                    && this.live.total_draft_count() > 0
+                {
+                    this.check_live_apply(cx);
+                }
+            }))
             .child(self.toolbar(compact, cx))
             .when(self.appearance.open, |root| {
                 root.child(self.appearance_panel(cx))
@@ -2166,21 +2179,28 @@ fn colored_property(
 ) -> impl IntoElement {
     div()
         .flex()
-        .items_start()
+        .items_center()
         .justify_between()
         .gap_3()
+        .px_2()
+        .py(px(6.))
+        .rounded_sm()
         .border_b_1()
-        .border_color(cx.theme().border)
-        .py_1()
+        .border_color(cx.theme().border.opacity(0.65))
+        .hover(|s| s.bg(cx.theme().accent.opacity(0.65)))
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child(label),
         )
         .child(
             div()
+                .flex_1()
+                .min_w_0()
+                .text_right()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color.unwrap_or(cx.theme().foreground))
