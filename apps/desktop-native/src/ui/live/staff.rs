@@ -313,154 +313,162 @@ impl AppView {
             }
         };
         let staff_draft_count = self.live.player_draft_count(uid);
-        let header = div().min_w_0().flex().flex_col().gap_2()
-            .child(
-                profiles::identity_surface(cx)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(staff.name().to_owned()),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "UID #{uid} · {}",
-                                        if is_dual {
-                                            self.t("Player & staff", "Cầu thủ kiêm nhân sự")
-                                        } else {
-                                            self.t("Staff", "Nhân sự")
-                                        }
-                                    )),
-                            ),
-                    )
-                    .child(div().flex().flex_wrap().gap_2().when(is_dual, |bar| {
-                        bar.child(
-                            Button::new("staff-hdr-open-player")
-                                .small()
-                                .outline()
-                                .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_player(uid);
-                                    cx.notify();
-                                })),
-                        )
-                    })),
-            )
-            .when(staff_draft_count > 0, |root| {
-                let parts: Vec<String> = self
-                    .live
-                    .draft_edits
-                    .iter()
-                    .filter(|((id, _), _)| *id == uid)
-                    .map(|((_, k), v)| format!("{k}={v}"))
-                    .chain(
-                        self.live
-                            .draft_text_edits
-                            .iter()
-                            .filter(|((id, _), _)| *id == uid)
-                            .map(|((_, k), v)| format!("{k}={v}")),
-                    )
-                    .take(5)
-                    .collect();
-                let summary = parts.join(" · ");
-                let heading = format!(
-                        "{} ({staff_draft_count}): {summary}",
-                        self.t("Unsaved Staff Edits", "Thay đổi nhân sự chưa lưu")
-                    );
-                root.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .rounded(cx.theme().radius)
-                        .bg(cx
-                            .theme()
-                            .primary
-                            .opacity(if self.dark { 0.14 } else { 0.10 }))
-                        .border_1()
-                        .border_color(cx.theme().primary.opacity(0.6))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().primary)
-                                .child(heading),
-                        )
+        let header =
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    profiles::identity_surface(cx)
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
+                                .items_center()
                                 .gap_2()
-                                .when(staff_draft_count > 0, |bar| {
-                                    bar.child(
-                                        Button::new("save-staff-drafts")
-                                            .small()
-                                            .primary()
-                                            .label(self.t(
-                                                "Check apply status (Ctrl+S)",
-                                                "Kiểm tra khả năng ghi (Ctrl+S)",
-                                            ))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.check_live_apply(cx);
-                                            })),
-                                    )
-                                })
                                 .child(
-                                    Button::new("reset-staff-drafts")
-                                        .small()
-                                        .outline()
-                                        .label(self.t("Clear local overrides", "Xóa điều chỉnh cục bộ"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.clear_player_all_edits(uid);
-                                            cx.notify();
-                                        })),
+                                    div()
+                                        .text_xl()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(staff.name().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "UID #{uid} · {}",
+                                            if is_dual {
+                                                self.t("Player & staff", "Cầu thủ kiêm nhân sự")
+                                            } else {
+                                                self.t("Staff", "Nhân sự")
+                                            }
+                                        )),
                                 ),
-                        ),
+                        )
+                        .child(div().flex().flex_wrap().gap_2().when(is_dual, |bar| {
+                            bar.child(
+                                Button::new("staff-hdr-open-player")
+                                    .small()
+                                    .outline()
+                                    .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.open_player(uid);
+                                        cx.notify();
+                                    })),
+                            )
+                        })),
                 )
-            })
-            .child(
-                div().flex().flex_wrap().gap_1().children(
-                    [
-                        StaffTab::Overview,
-                        StaffTab::Coaching,
-                        StaffTab::Contract,
-                        StaffTab::Career,
-                        StaffTab::Season,
-                        StaffTab::Tactics,
-                        StaffTab::Editor,
-                    ]
-                    .into_iter()
-                    .filter(|tab| *tab != StaffTab::Editor || editor)
-                    .enumerate()
-                    .map(|(i, tab)| {
-                        let button = Button::new(("live-staff-tab", i))
-                            .small()
-                            .label(self.live_staff_tab_label(tab))
-                            .disabled(self.busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.stats.cancel();
-                                this.live.staff_tab = tab;
-                                if tab == StaffTab::Season {
-                                    this.ensure_live_layouts(cx);
-                                }
-                                cx.notify();
-                            }));
-                        profiles::section_button(button, selected_tab == tab, cx)
-                    }),
-                ),
-            );
+                .when(staff_draft_count > 0, |root| {
+                    let parts: Vec<String> = self
+                        .live
+                        .draft_edits
+                        .iter()
+                        .filter(|((id, _), _)| *id == uid)
+                        .map(|((_, k), v)| format!("{k}={v}"))
+                        .chain(
+                            self.live
+                                .draft_text_edits
+                                .iter()
+                                .filter(|((id, _), _)| *id == uid)
+                                .map(|((_, k), v)| format!("{k}={v}")),
+                        )
+                        .take(5)
+                        .collect();
+                    let summary = parts.join(" · ");
+                    let heading = format!(
+                        "{} ({staff_draft_count}): {summary}",
+                        self.t("Unsaved Staff Edits", "Thay đổi nhân sự chưa lưu")
+                    );
+                    root.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(cx.theme().radius)
+                            .bg(cx
+                                .theme()
+                                .primary
+                                .opacity(if self.dark { 0.14 } else { 0.10 }))
+                            .border_1()
+                            .border_color(cx.theme().primary.opacity(0.6))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(heading),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .when(staff_draft_count > 0, |bar| {
+                                        bar.child(
+                                            Button::new("save-staff-drafts")
+                                                .small()
+                                                .primary()
+                                                .label(self.t(
+                                                    "Check apply status (Ctrl+S)",
+                                                    "Kiểm tra khả năng ghi (Ctrl+S)",
+                                                ))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.check_live_apply(cx);
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        Button::new("reset-staff-drafts")
+                                            .small()
+                                            .outline()
+                                            .label(self.t(
+                                                "Clear local overrides",
+                                                "Xóa điều chỉnh cục bộ",
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.live.clear_player_all_edits(uid);
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                })
+                .child(
+                    div().flex().flex_wrap().gap_1().children(
+                        [
+                            StaffTab::Overview,
+                            StaffTab::Coaching,
+                            StaffTab::Contract,
+                            StaffTab::Career,
+                            StaffTab::Season,
+                            StaffTab::Tactics,
+                            StaffTab::Editor,
+                        ]
+                        .into_iter()
+                        .filter(|tab| *tab != StaffTab::Editor || editor)
+                        .enumerate()
+                        .map(|(i, tab)| {
+                            let button = Button::new(("live-staff-tab", i))
+                                .small()
+                                .label(self.live_staff_tab_label(tab))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.stats.cancel();
+                                    this.live.staff_tab = tab;
+                                    if tab == StaffTab::Season {
+                                        this.ensure_live_layouts(cx);
+                                    }
+                                    cx.notify();
+                                }));
+                            profiles::section_button(button, selected_tab == tab, cx)
+                        }),
+                    ),
+                );
         profiles::profile_frame(
             "live-staff-profile",
             uid,

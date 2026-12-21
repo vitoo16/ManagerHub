@@ -245,7 +245,18 @@ export function evaluatePlayerRca(
   const pa = isValidAbility200(player.potentialAbility) ? player.potentialAbility : null;
   const advisoryRca = winner.candidate.advisoryRca;
 
-  const autoMatchAllowed = build === '13.3.3f359652' && profile.certifiedForAutoMatch;
+  // This decision is limited to a draft. The live writer requires separate evidence.
+  const autoMatchAllowed = build === '13.3.3f359652' && profile.edition === 'FM2013'
+    && profile.certifiedForAutoMatch && profile.formulaStatus === 'CERTIFIED'
+    && profile.weightStatus === 'CERTIFIED'
+    && (profile.compatibilityStatus === 'Shared and verified' || profile.compatibilityStatus === 'Version-specific')
+    && basis === 'natural-20' && naturalPositions.length === 1 && accomplishedPositions.length === 0
+    && profile.positionsSupported.every(pos => {
+      const value = rawPos[pos];
+      return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 20;
+    })
+    && winner.coverage === 1 && actualCa !== null && pa !== null
+    && actualCa <= pa && advisoryRca <= pa && actualCa !== advisoryRca;
 
   const multiPositionPenaltyNote =
     basis === 'explicit-override' ? 'Selected target-position hypothesis; no observed familiarity or native position change is inferred.'

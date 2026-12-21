@@ -266,6 +266,7 @@ pub struct PlayerVitals {
 /// No raw bytes or native addresses are retained.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EditorValues {
+    ratings_fingerprint: Option<[u8; 32]>,
     ratings: [u8; 49],
     positions: [u8; 15],
     ability: Option<AbilitySummary>,
@@ -284,6 +285,12 @@ impl std::fmt::Debug for EditorValues {
 }
 
 impl EditorValues {
+    /// Compare unrounded ratings and positions without exposing native values.
+    /// A missing projection can never establish equality.
+    pub fn same_rating_inputs(&self, other: &Self) -> bool {
+        self.ratings_fingerprint.is_some() && self.ratings_fingerprint == other.ratings_fingerprint
+    }
+
     pub fn ability(&self) -> Option<AbilitySummary> {
         self.ability
     }
@@ -1447,6 +1454,7 @@ impl RosterObservation {
                         .try_into()
                         .expect("FM2013 live profile has exactly 15 positions");
                     Box::new(EditorValues {
+                        ratings_fingerprint: None,
                         ratings,
                         positions,
                         ability: f.ability,
@@ -2438,7 +2446,17 @@ mod decode {
             };
             let biography = fields.contains(PlayerFields::BIOGRAPHY);
             let personality_requested = fields.contains(PlayerFields::PERSONALITY);
+            let ratings_fingerprint = fields.contains(PlayerFields::RATINGS).then(|| {
+                use sha2::{Digest, Sha256};
+                let mut hash = Sha256::new();
+                for field in &profile.attributes {
+                    hash.update([first[(field.offset - 32) as usize]]);
+                }
+                hash.update(positions);
+                hash.finalize().into()
+            });
             Some(Box::new(EditorValues {
+                ratings_fingerprint,
                 ratings,
                 positions,
                 ability,
@@ -2644,6 +2662,14 @@ mod decode {
                     .position(|f| f.native_code() == "DC")
                     .unwrap();
                 assert_eq!(values.ratings[passing], 16);
+                let mut changed = memory.clone();
+                put(&mut changed, 0x40000 + 54, &[79]);
+                let again = observe(&memory, false, ObservationMode::EditorPreview).unwrap();
+                assert!(values.same_rating_inputs(again.editor_values().unwrap()));
+                let newer = observe(&changed, false, ObservationMode::EditorPreview).unwrap();
+                let newer = newer.editor_values().unwrap();
+                assert_eq!(values.ratings, newer.ratings);
+                assert!(!values.same_rating_inputs(newer));
                 assert_eq!(values.positions[dc], 20);
                 assert_eq!(values.positions[0], 0);
                 assert_eq!(values.primary_nation().unwrap().uid(), 77);
@@ -2908,6 +2934,7 @@ mod decode {
         #[test]
         fn staff_facet_is_dual_only_bounded_and_mode_gated() {
             let editor = EditorValues {
+                ratings_fingerprint: None,
                 ratings: [9; 49],
                 positions: [10; 15],
                 ability: None,

@@ -32,7 +32,10 @@ pub(super) struct RoleBrief {
 impl RoleBrief {
     pub(super) fn new(source: u32, selected: &analysis::ConcreteRoleEval) -> Option<Self> {
         let role = roles::role_choices().find(|r| r.id == selected.role_id)?;
-        let duty = role.duties.iter().find(|d| d.as_str() == selected.duty.as_str())?;
+        let duty = role
+            .duties
+            .iter()
+            .find(|d| d.as_str() == selected.duty.as_str())?;
         RoleTarget::new(selected.position, role.id, duty)?;
         Some(Self {
             source,
@@ -70,7 +73,8 @@ impl RecruitmentControls {
     }
 
     pub(super) fn has_return_path(&self, ticket: &ObservationTicket, uid: u32) -> bool {
-        self.saved_for(ticket).is_some_and(|result| result.shortlist.iter().any(|r| r.uid == uid))
+        self.saved_for(ticket)
+            .is_some_and(|result| result.shortlist.iter().any(|r| r.uid == uid))
     }
 
     pub(super) fn select_brief(&mut self, brief: RoleBrief) {
@@ -149,7 +153,8 @@ impl RecruitmentResult {
         if uid == brief.source {
             return;
         }
-        let Some(familiarity) = roster.familiarity_for(player)
+        let Some(familiarity) = roster
+            .familiarity_for(player)
             .and_then(|mut rows| rows.find(|(pos, _)| pos.native_code() == brief.position))
             .map(|(_, rating)| rating)
             .filter(|value| (1..=20).contains(value))
@@ -163,9 +168,9 @@ impl RecruitmentResult {
         }
         // Iterate the fixed live profile in place instead of allocating a map per player.
         let fit = scorer.fit(|key| {
-            roster.ratings_for(player)?.find_map(|(attr, value)| {
-                (analysis::model_key(attr.key()) == key).then_some(value)
-            })
+            roster
+                .ratings_for(player)?
+                .find_map(|(attr, value)| (analysis::model_key(attr.key()) == key).then_some(value))
         });
         // All shortlisted players must be ranked on the same full set of demands.
         let Some(score) = fit.score.filter(|_| fit.coverage == 1.0) else {
@@ -178,17 +183,20 @@ impl RecruitmentResult {
         {
             return;
         }
-        retain(&mut self.shortlist, RecruitmentRow {
-            uid,
-            fit: squad::Candidate {
-                player_id: uid.to_string(),
-                name: player.name().to_owned(),
-                score,
-                coverage: fit.coverage,
+        retain(
+            &mut self.shortlist,
+            RecruitmentRow {
+                uid,
+                fit: squad::Candidate {
+                    player_id: uid.to_string(),
+                    name: player.name().to_owned(),
+                    score,
+                    coverage: fit.coverage,
+                },
+                familiarity: Some(familiarity),
+                club: verified_club(roster, player).map(|club| club.club().name().to_owned()),
             },
-            familiarity: Some(familiarity),
-            club: verified_club(roster, player).map(|club| club.club().name().to_owned()),
-        });
+        );
     }
 
     fn score(&mut self, slot: &squad::Slot, roster: &RosterObservation, player: &CandidatePlayer) {
@@ -232,7 +240,15 @@ impl RecruitmentResult {
             .is_none_or(|row| self.shortlist.len() < SHORTLIST_SIZE || fit.score >= row.fit.score)
         {
             let club = verified_club(roster, player).map(|club| club.club().name().to_owned());
-            retain(&mut self.shortlist, RecruitmentRow { uid, fit, club, familiarity: None });
+            retain(
+                &mut self.shortlist,
+                RecruitmentRow {
+                    uid,
+                    fit,
+                    club,
+                    familiarity: None,
+                },
+            );
         }
     }
 }
@@ -259,7 +275,8 @@ pub(super) fn read_recruitment(
         .get(request.slot)
         .ok_or_else(|| fail(LiveError::MemoryUnavailable, 0))?;
     let role = if let Some(brief) = request.brief {
-        let scorer = brief.target()
+        let scorer = brief
+            .target()
             .filter(|_| roster.player(brief.source).is_some())
             .and_then(|target| DutyScorer::new("FM2013", &target))
             .ok_or_else(|| fail(LiveError::MemoryUnavailable, 0))?;
@@ -273,7 +290,10 @@ pub(super) fn read_recruitment(
         if cancel.load(Ordering::Acquire) {
             return Err(fail(LiveError::Cancelled, uids.len()));
         }
-        if request.brief.is_some_and(|brief| player.uid() == brief.source) {
+        if request
+            .brief
+            .is_some_and(|brief| player.uid() == brief.source)
+        {
             continue;
         }
         let eligible = match request.filter {
@@ -330,8 +350,15 @@ impl AppView {
         brief: RoleBrief,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut card = div().flex().flex_col().gap_2().p_3().rounded(px(16.))
-            .border_1().border_color(cx.theme().border).bg(cx.theme().sidebar);
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(16.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar);
         let Some(source) = observation.roster().player(brief.source) else {
             return card.child(self.t("Source player unavailable.", "Không tìm thấy cầu thủ gốc."));
         };
@@ -350,11 +377,15 @@ impl AppView {
         let mut duties = div().flex().flex_wrap().items_center().gap_1();
         if let Some(role) = roles::role_choices().find(|r| r.id == brief.role) {
             for (i, duty) in role.duties.iter().enumerate() {
-                let next = RoleBrief { duty: duty.as_str(), ..brief };
+                let next = RoleBrief {
+                    duty: duty.as_str(),
+                    ..brief
+                };
                 if next.target().is_none() {
                     continue;
                 }
-                let button = Button::new(("replacement-duty", i)).small()
+                let button = Button::new(("replacement-duty", i))
+                    .small()
                     .label(self.recruitment_duty_label(duty))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.live.recruitment.draft.brief == Some(brief) && next != brief {
@@ -363,30 +394,56 @@ impl AppView {
                             cx.notify();
                         }
                     }));
-                duties = duties.child(if next == brief { button.primary() } else { button.ghost() });
+                duties = duties.child(if next == brief {
+                    button.primary()
+                } else {
+                    button.ghost()
+                });
             }
         }
         card.child(duties)
-            .child(div().flex().flex_wrap().items_center().gap_1()
-                .child(div().text_sm().child(self.t("Minimum familiarity", "Độ quen vị trí tối thiểu")))
-                .children([10, 15, 18].into_iter().enumerate().map(|(i, minimum)| {
-                    let button = Button::new(("replacement-minimum", i)).small()
-                        .label(format!("{minimum}/20"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.live.recruitment.draft.brief == Some(brief) && minimum != brief.minimum {
-                                this.live.recruitment.draft.brief = Some(RoleBrief { minimum, ..brief });
-                                this.live.recruitment.request = None;
-                                cx.notify();
-                            }
-                        }));
-                    if brief.minimum == minimum { button.primary() } else { button.ghost() }
-                })))
-            .child(Button::new("replacement-clear").small().outline()
-                .label(self.t("Switch to 4-3-3 slots", "Chuyển sang sơ đồ 4-3-3"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.live.recruitment = RecruitmentControls::default();
-                    cx.notify();
-                })))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.t("Minimum familiarity", "Độ quen vị trí tối thiểu")),
+                    )
+                    .children([10, 15, 18].into_iter().enumerate().map(|(i, minimum)| {
+                        let button = Button::new(("replacement-minimum", i))
+                            .small()
+                            .label(format!("{minimum}/20"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.live.recruitment.draft.brief == Some(brief)
+                                    && minimum != brief.minimum
+                                {
+                                    this.live.recruitment.draft.brief =
+                                        Some(RoleBrief { minimum, ..brief });
+                                    this.live.recruitment.request = None;
+                                    cx.notify();
+                                }
+                            }));
+                        if brief.minimum == minimum {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        }
+                    })),
+            )
+            .child(
+                Button::new("replacement-clear")
+                    .small()
+                    .outline()
+                    .label(self.t("Switch to 4-3-3 slots", "Chuyển sang sơ đồ 4-3-3"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live.recruitment = RecruitmentControls::default();
+                        cx.notify();
+                    })),
+            )
     }
 
     fn open_recruitment_comparison(
@@ -398,19 +455,32 @@ impl AppView {
     ) {
         let Some(brief) = expected.brief else { return };
         let Some(target) = brief.target() else { return };
-        let Some(Admission::Observed(obs)) = &self.live_admission else { return };
-        if self.busy || ticket.expired() || obs.ticket() != ticket
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if self.busy
+            || ticket.expired()
+            || obs.ticket() != ticket
             || self.live.object != LiveObject::Recruitment
             || self.live.recruitment.draft != expected
-            || !self.live.queries.recruitment_result.as_ref()
+            || !self
+                .live
+                .queries
+                .recruitment_result
+                .as_ref()
                 .filter(|_| self.live.recruitment.request == Some(expected))
                 .or_else(|| self.live.recruitment.saved_for(ticket))
                 .is_some_and(|r| r.shortlist.iter().any(|row| row.uid == uid))
-            || uid == brief.source || obs.roster().player(uid).is_none()
+            || uid == brief.source
+            || obs.roster().player(uid).is_none()
         {
             return;
         }
-        if self.live.analysis.pin_compare(analysis::analysis_key(obs), obs.roster(), brief.source) {
+        if self
+            .live
+            .analysis
+            .pin_compare(analysis::analysis_key(obs), obs.roster(), brief.source)
+        {
             if let Some(result) = self.live.queries.recruitment_result.take() {
                 self.live.recruitment.saved = Some((ticket.clone(), expected, result));
             }
@@ -434,10 +504,7 @@ impl AppView {
             .min_w_0()
             .overflow_y_scroll()
             .pb_4();
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2();
+        let mut panel = div().flex().flex_col().gap_2();
         if observation.roster().mode() != ObservationMode::EditorPreview {
             return viewport.child(self.t(
                 "Verified ratings for recruitment require Editor Preview.",
@@ -448,12 +515,14 @@ impl AppView {
         let ticket = observation.ticket().clone();
         let draft = controls.draft;
         let roster = observation.roster();
-        let excluded_club = draft.brief
+        let excluded_club = draft
+            .brief
             .and_then(|brief| roster.player(brief.source))
             .and_then(|p| verified_club(roster, p))
             .map(|club| club.club().uid())
             .or(self.live.club_selected);
-        let stale_filter = matches!(draft.filter, ClubFilter::Outside(uid) if Some(uid) != excluded_club);
+        let stale_filter =
+            matches!(draft.filter, ClubFilter::Outside(uid) if Some(uid) != excluded_club);
         if stale_filter {
             panel = panel.child(div().text_sm().child(self.t(
                 "The selected club changed. Choose a club filter before ranking again.",
@@ -527,8 +596,13 @@ impl AppView {
                 "Đang xem bảng xếp hạng trước trong cùng phiên. Chọn Xếp hạng cầu thủ để cập nhật.",
             )));
         }
-        if let Some(result) = self.live.queries.recruitment_result.as_ref()
-            .filter(|_| controls.request == Some(draft)).or(saved)
+        if let Some(result) = self
+            .live
+            .queries
+            .recruitment_result
+            .as_ref()
+            .filter(|_| controls.request == Some(draft))
+            .or(saved)
         {
             panel = panel.child(self.live_analysis_coverage(
                 observation.roster().players().len(),
@@ -556,8 +630,10 @@ impl AppView {
             }
             if !result.shortlist.is_empty() {
                 panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
-                    "{} · {} / {}", self.t("Shortlist", "Danh sách ứng viên"),
-                    result.shortlist.len(), result.scored,
+                    "{} · {} / {}",
+                    self.t("Shortlist", "Danh sách ứng viên"),
+                    result.shortlist.len(),
+                    result.scored,
                 )));
             }
             panel = panel.children(result.shortlist.iter().enumerate().map(|(index, row)| {
@@ -686,24 +762,33 @@ mod tests {
             duty: "support",
             minimum: 15,
         };
-        let fixture = (1..=5).map(|uid| {
-            let mut ratings = vec![
-                ("firstTouch", 14), ("passing", 14), ("teamwork", 14),
-                ("creativity", 14), ("technique", 14), ("strength", 14),
-                ("offTheBall", 14), ("decisions", 14), ("composure", 14),
-            ];
-            if uid != 5 {
-                ratings.push(("finishing", if uid == 3 { 19 } else { 10 }));
-            }
-            SyntheticPlayerFixture {
-                uid,
-                name: format!("Forward {uid}"),
-                positions: vec![("ST", if uid == 4 { 14 } else { 15 })],
-                ratings,
-                ..Default::default()
-            }
-        }).collect();
-        let roster = RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, fixture);
+        let fixture = (1..=5)
+            .map(|uid| {
+                let mut ratings = vec![
+                    ("firstTouch", 14),
+                    ("passing", 14),
+                    ("teamwork", 14),
+                    ("creativity", 14),
+                    ("technique", 14),
+                    ("strength", 14),
+                    ("offTheBall", 14),
+                    ("decisions", 14),
+                    ("composure", 14),
+                ];
+                if uid != 5 {
+                    ratings.push(("finishing", if uid == 3 { 19 } else { 10 }));
+                }
+                SyntheticPlayerFixture {
+                    uid,
+                    name: format!("Forward {uid}"),
+                    positions: vec![("ST", if uid == 4 { 14 } else { 15 })],
+                    ratings,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let roster =
+            RosterObservation::synthetic_player_fixture(ObservationMode::EditorPreview, fixture);
         let rank = |request: super::RoleBrief| {
             let scorer = super::DutyScorer::new("FM2013", &request.target().unwrap()).unwrap();
             let mut result = RecruitmentResult::default();
@@ -714,11 +799,27 @@ mod tests {
         };
         let support = rank(brief);
         assert_eq!(support.shortlist[0].uid, 2);
-        assert_eq!((support.scored, support.ineligible, support.unavailable), (3, 1, 0));
-        let attack = rank(super::RoleBrief { duty: "attack", ..brief });
+        assert_eq!(
+            (support.scored, support.ineligible, support.unavailable),
+            (3, 1, 0)
+        );
+        let attack = rank(super::RoleBrief {
+            duty: "attack",
+            ..brief
+        });
         assert_eq!(attack.shortlist[0].uid, 3);
-        assert_eq!((attack.scored, attack.ineligible, attack.unavailable), (2, 1, 1));
-        assert_eq!(rank(super::RoleBrief { minimum: 10, ..brief }).scored, 4);
+        assert_eq!(
+            (attack.scored, attack.ineligible, attack.unavailable),
+            (2, 1, 1)
+        );
+        assert_eq!(
+            rank(super::RoleBrief {
+                minimum: 10,
+                ..brief
+            })
+            .scored,
+            4
+        );
     }
 
     #[test]

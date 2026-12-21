@@ -7,16 +7,26 @@ impl AppView {
         let by_name = self.live.queries.order == PlayerOrder::Name;
         let dual = self.live.queries.dual_only;
         let clear = !self.live.search.read(cx).value().is_empty() || dual || by_name;
-        let sort = Button::new("player-order").xsmall()
-            .label(if by_name { self.t("Name A–Z", "Tên A–Z") } else { "UID ↑" })
+        let sort = Button::new("player-order")
+            .xsmall()
+            .label(if by_name {
+                self.t("Name A–Z", "Tên A–Z")
+            } else {
+                "UID ↑"
+            })
             .disabled(self.busy)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.live.queries.reset_search();
-                this.live.queries.order = if by_name { PlayerOrder::Uid } else { PlayerOrder::Name };
+                this.live.queries.order = if by_name {
+                    PlayerOrder::Uid
+                } else {
+                    PlayerOrder::Name
+                };
                 this.live.offset = 0;
                 cx.notify();
             }));
-        let filter = Button::new("player-dual").xsmall()
+        let filter = Button::new("player-dual")
+            .xsmall()
             .label(self.t("Player & staff only", "Kiêm nhân sự"))
             .disabled(self.busy)
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -25,24 +35,43 @@ impl AppView {
                 this.live.offset = 0;
                 cx.notify();
             }));
-        div().flex().flex_col().gap_1()
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
             .child(Input::new(&self.live.search).disabled(self.busy))
-            .child(div().flex().flex_wrap().items_center().gap_1()
-                .child(sort.outline())
-                .child(if dual { filter.primary() } else { filter.ghost() })
-                .when(clear, |bar| bar.child(
-                    Button::new("player-search-clear").xsmall().ghost()
-                        .label(self.t("Reset", "Đặt lại"))
-                        .disabled(self.busy)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.live.queries.reset_search();
-                            this.live.queries.order = PlayerOrder::Uid;
-                            this.live.queries.dual_only = false;
-                            this.live.offset = 0;
-                            this.live.search.update(cx, |input, cx| input.set_value("", window, cx));
-                            cx.notify();
-                        })),
-                )))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(sort.outline())
+                    .child(if dual {
+                        filter.primary()
+                    } else {
+                        filter.ghost()
+                    })
+                    .when(clear, |bar| {
+                        bar.child(
+                            Button::new("player-search-clear")
+                                .xsmall()
+                                .ghost()
+                                .label(self.t("Reset", "Đặt lại"))
+                                .disabled(self.busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.live.queries.reset_search();
+                                    this.live.queries.order = PlayerOrder::Uid;
+                                    this.live.queries.dual_only = false;
+                                    this.live.offset = 0;
+                                    this.live
+                                        .search
+                                        .update(cx, |input, cx| input.set_value("", window, cx));
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
     }
 
     pub(super) fn player_search_status(&self, cx: &mut Context<Self>) -> Div {
@@ -50,21 +79,34 @@ impl AppView {
         let query = value.trim();
         let note = div().text_sm().text_color(cx.theme().muted_foreground);
         if query.len() > 512 {
-            note.child(self.t("Shorten your search to 512 bytes.", "Rút ngắn nội dung tìm kiếm xuống tối đa 512 byte."))
+            note.child(self.t(
+                "Shorten your search to 512 bytes.",
+                "Rút ngắn nội dung tìm kiếm xuống tối đa 512 byte.",
+            ))
         } else if queries::invalid_uid_query(query) {
-            note.child(self.t("Enter a numeric UID, e.g. uid:5108390.", "Nhập UID bằng số, ví dụ uid:5108390."))
+            note.child(self.t(
+                "Enter a numeric UID, e.g. uid:5108390.",
+                "Nhập UID bằng số, ví dụ uid:5108390.",
+            ))
         } else if self.live.queries.searching() {
             note.child(self.t("Searching players…", "Đang tìm cầu thủ…"))
         } else {
-            note.flex().flex_wrap().items_center().gap_2()
+            note.flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
                 .child(self.t("Search unavailable.", "Chưa lấy được kết quả."))
-                .child(Button::new("player-search-retry").small().outline()
-                    .label(self.t("Retry", "Thử lại"))
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.live.queries.reset_search();
-                        cx.notify();
-                    })))
+                .child(
+                    Button::new("player-search-retry")
+                        .small()
+                        .outline()
+                        .label(self.t("Retry", "Thử lại"))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.queries.reset_search();
+                            cx.notify();
+                        })),
+                )
         }
     }
 
@@ -84,7 +126,11 @@ impl AppView {
             name.push_str(self.t(" · Staff", " · Nhân sự"));
         }
         Self::entity_list_row(
-            ("live-player", uid as usize), name, meta, self.live.selected == Some(uid), cx,
+            ("live-player", uid as usize),
+            name,
+            meta,
+            self.live.selected == Some(uid),
+            cx,
         )
         .flex_none()
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -95,15 +141,30 @@ impl AppView {
         }))
     }
 
-    pub(super) fn dashboard_finder(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn dashboard_finder(
+        &self,
+        observation: &Observation,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let roster = observation.roster();
-        let mut panel = div().flex().flex_col().gap_2().p_3().rounded(px(16.))
-            .border_1().border_color(cx.theme().border).bg(cx.theme().sidebar)
-            .child(div().font_weight(FontWeight::SEMIBOLD)
-                .child(self.t("Find a player", "Tìm cầu thủ")))
+        let mut panel = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(16.))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(self.t("Find a player", "Tìm cầu thủ")),
+            )
             .child(self.player_search_bar(cx));
         let searching = !self.live.search.read(cx).value().trim().is_empty()
-            || self.live.queries.dual_only || self.live.queries.order == PlayerOrder::Name;
+            || self.live.queries.dual_only
+            || self.live.queries.order == PlayerOrder::Name;
         if searching {
             let Some(page) = self.live.queries.player_page(roster, 0, 4) else {
                 return panel.child(self.player_search_status(cx));
@@ -114,30 +175,47 @@ impl AppView {
             let count = page.total;
             panel = panel.children(page.rows.into_iter().map(|p| self.player_result(p, cx)));
             if count > 4 {
-                panel = panel.child(Button::new("dashboard-all-players").small().outline()
-                    .label(format!("{} ({count})", self.t("All matches", "Xem tất cả kết quả")))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.live.object = LiveObject::Player;
-                        this.live.compact_detail = false;
-                        this.live.offset = 0;
-                        cx.notify();
-                    })));
+                panel = panel.child(
+                    Button::new("dashboard-all-players")
+                        .small()
+                        .outline()
+                        .label(format!(
+                            "{} ({count})",
+                            self.t("All matches", "Xem tất cả kết quả")
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.object = LiveObject::Player;
+                            this.live.compact_detail = false;
+                            this.live.offset = 0;
+                            cx.notify();
+                        })),
+                );
             }
         } else {
-            panel = panel.child(div().text_xs().text_color(cx.theme().muted_foreground)
-                .child(self.t(
-                    "Press Enter to open a single match. Use uid:5108390 for an exact lookup.",
-                    "Nhấn Enter khi chỉ có một kết quả. Nhập uid:5108390 để tìm chính xác.",
-                )));
+            panel = panel.child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Press Enter to open a single match. Use uid:5108390 for an exact lookup.",
+                        "Nhấn Enter khi chỉ có một kết quả. Nhập uid:5108390 để tìm chính xác.",
+                    )),
+            );
         }
         panel
     }
 
     pub(super) fn no_player_matches(&self) -> &'static str {
         if self.live.queries.dual_only {
-            self.t("No matches. Try turning off the staff filter.", "Không có kết quả. Thử tắt bộ lọc kiêm nhân sự.")
+            self.t(
+                "No matches. Try turning off the staff filter.",
+                "Không có kết quả. Thử tắt bộ lọc kiêm nhân sự.",
+            )
         } else {
-            self.t("No matches in the current index.", "Không tìm thấy trong danh sách hiện tại.")
+            self.t(
+                "No matches in the current index.",
+                "Không tìm thấy trong danh sách hiện tại.",
+            )
         }
     }
 }
@@ -145,10 +223,19 @@ impl AppView {
 const DRAFT_PAGE_SIZE: usize = 5;
 
 impl AppView {
-    pub(super) fn dashboard_drafts(&self, observation: &Observation, cx: &mut Context<Self>) -> Div {
+    pub(super) fn dashboard_drafts(
+        &self,
+        observation: &Observation,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let roster = observation.roster();
         let mut drafts = std::collections::BTreeMap::<u32, (usize, bool)>::new();
-        for (uid, key) in self.live.draft_edits.keys().chain(self.live.draft_text_edits.keys()) {
+        for (uid, key) in self
+            .live
+            .draft_edits
+            .keys()
+            .chain(self.live.draft_text_edits.keys())
+        {
             let entry = drafts.entry(*uid).or_default();
             entry.0 += 1;
             entry.1 |= key.starts_with("staff:");
@@ -192,26 +279,39 @@ impl AppView {
                 player.map(|p| p.name().to_owned())
             };
             let Some(name) = name else {
-                panel = panel.child(format!("UID {uid} · {}", self.t("Unavailable", "Không có dữ liệu")));
+                panel = panel.child(format!(
+                    "UID {uid} · {}",
+                    self.t("Unavailable", "Không có dữ liệu")
+                ));
                 continue;
             };
-            let kind = if is_staff { self.t("Staff", "Nhân sự") } else { self.t("Player", "Cầu thủ") };
-            panel = panel.child(Self::entity_list_row(
-                ("draft-profile", uid as usize), format!("{name} · {kind}"),
-                format!("UID {uid} · {fields} {}", self.t("edits", "thay đổi")), false, cx,
-            ).on_click(cx.listener(move |this, _, _, cx| {
-                if this.busy {
-                    return;
-                }
-                if is_staff {
-                    this.live.open_staff(uid);
-                    this.live.staff_tab = StaffTab::Editor;
-                } else {
-                    this.live.open_player(uid);
-                    this.live.tab = LiveTab::Overview;
-                }
-                cx.notify();
-            })));
+            let kind = if is_staff {
+                self.t("Staff", "Nhân sự")
+            } else {
+                self.t("Player", "Cầu thủ")
+            };
+            panel = panel.child(
+                Self::entity_list_row(
+                    ("draft-profile", uid as usize),
+                    format!("{name} · {kind}"),
+                    format!("UID {uid} · {fields} {}", self.t("edits", "thay đổi")),
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.busy {
+                        return;
+                    }
+                    if is_staff {
+                        this.live.open_staff(uid);
+                        this.live.staff_tab = StaffTab::Editor;
+                    } else {
+                        this.live.open_player(uid);
+                        this.live.tab = LiveTab::Overview;
+                    }
+                    cx.notify();
+                })),
+            );
         }
         panel
     }

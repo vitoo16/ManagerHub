@@ -451,6 +451,33 @@ fn unavailable(
     (profile.edition != "FM2013").then_some("reference-only")
 }
 
+fn eligible_draft(
+    player: &RcaPlayerInput,
+    profile: &RcaProfile,
+    report: &RcaDiagnosticReport,
+) -> bool {
+    let (Some(ca), Some(pa), Some(next)) = (
+        valid_integer(player.actual_ca, 200),
+        valid_integer(player.potential_ability, 200),
+        report.advisory_rca,
+    ) else {
+        return false;
+    };
+    ca <= pa
+        && next <= pa
+        && next != ca
+        && report.observed_weight_coverage == 1.0
+        && report.position_selection_basis == "natural-20"
+        && report.natural_positions.len() == 1
+        && report.accomplished_positions.is_empty()
+        && profile.positions_supported.iter().all(|pos| {
+            player
+                .positions
+                .get(pos)
+                .is_some_and(|v| v.fract() == 0.0 && (0.0..=20.0).contains(v))
+        })
+}
+
 /// Pure diagnostic with explicit version and coverage gates.
 pub fn evaluate_player_rca(
     player: &RcaPlayerInput,
@@ -595,7 +622,27 @@ pub fn evaluate_player_rca(
     } else {
         None
     };
-    report.auto_match_decision.reason = "profile-not-certified";
+    // A draft recommendation never confers permission to write to FM.
+    let allowed = build == Some("13.3.3f359652")
+        && profile.edition == "FM2013"
+        && profile.certified_for_auto_match
+        && profile.formula_status == "CERTIFIED"
+        && profile.weight_status == "CERTIFIED"
+        && matches!(
+            profile.compatibility_status.as_str(),
+            "Shared and verified" | "Version-specific"
+        )
+        && eligible_draft(player, profile, &report);
+    report.auto_match_decision = AutoMatchDecision {
+        allowed,
+        next_ca: allowed.then_some(winner.advisory_rca),
+        preserves_pa: true,
+        reason: if allowed {
+            "certified"
+        } else {
+            "profile-not-certified"
+        },
+    };
     report.provenance_summary = format!(
         "Advisory RCA ({}, weights {} from rca.json v{}, scaling {}). Not certified for automatic CA write.",
         profile.profile_id, profile.weight_status, profile.settings_version, profile.formula_status
@@ -666,9 +713,12 @@ pub fn inspect_ability(
         ca: valid_integer(player.actual_ca, 200),
         pa: valid_integer(player.potential_ability, 200),
         remaining_potential: remaining_potential(player),
-        recommended_ca: None,
-        remaining_rca_budget: None,
-        auto_match_available: false,
+        recommended_ca: report.auto_match_decision.next_ca,
+        remaining_rca_budget: report
+            .auto_match_decision
+            .next_ca
+            .and(report.pa_minus_advisory_rca),
+        auto_match_available: report.auto_match_decision.allowed,
         advisory_rca: report.advisory_rca,
         ca_minus_advisory_rca: report.ca_minus_advisory_rca,
         pa_minus_advisory_rca: report.pa_minus_advisory_rca,
@@ -700,5 +750,56 @@ pub fn summarize_report(report: RcaDiagnosticReport) -> RcaSummary {
             weaker_foot_rating: foot.weaker_foot_rating,
             weaker_foot_weight: foot.weaker_foot_weight,
         }),
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    #[test]
+    fn complete_inputs_are_necessary_but_do_not_certify_the_profile() {
+        let profile = profile(Some("FM2013")).unwrap();
+        let mut player = RcaPlayerInput {
+            attributes: model().archetypes["Striker"]
+                .attribute_weights
+                .keys()
+                .map(|k| (k.clone(), 12.0))
+                .collect(),
+            positions: profile
+                .positions_supported
+                .iter()
+                .map(|p| (p.clone(), if p == "ST" { 20.0 } else { 0.0 }))
+                .collect(),
+            actual_ca: Some(80.0),
+            potential_ability: Some(200.0),
+            left_foot: Some(10.0),
+            right_foot: Some(20.0),
+        };
+        let evaluate = |p: &RcaPlayerInput, target| {
+            evaluate_player_rca(p, Some("FM2013"), Some("13.3.3f359652"), target)
+        };
+        let result = evaluate(&player, None);
+        assert!(eligible_draft(&player, profile, &result));
+        assert!(!result.auto_match_decision.allowed);
+        assert_eq!(result.auto_match_decision.next_ca, None);
+        assert!(!eligible_draft(
+            &player,
+            profile,
+            &evaluate(&player, Some("ST"))
+        ));
+        for pa in [None, Some(-9.0), Some(80.0), Some(79.0), Some(201.0)] {
+            player.potential_ability = pa;
+            assert!(!eligible_draft(&player, profile, &evaluate(&player, None)));
+        }
+        player.potential_ability = Some(200.0);
+        for pos in [15.0, 20.0, 21.0] {
+            player.positions.insert("MC".into(), pos);
+            assert!(!eligible_draft(&player, profile, &evaluate(&player, None)));
+        }
+        player.positions.remove("MC");
+        assert!(!eligible_draft(&player, profile, &evaluate(&player, None)));
+        player.positions.insert("MC".into(), 0.0);
+        player.left_foot = None;
+        assert!(!eligible_draft(&player, profile, &evaluate(&player, None)));
     }
 }

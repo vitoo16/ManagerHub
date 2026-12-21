@@ -271,9 +271,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
                 LiveTab::Season if editor => PlayerFields::SEASON.with(PlayerFields::BIOGRAPHY),
                 LiveTab::Season => PlayerFields::SEASON,
                 LiveTab::Overview if editor => profile,
-                LiveTab::Attributes if editor => {
-                    profile.with(PlayerFields::PERSONALITY)
-                }
+                LiveTab::Attributes if editor => profile.with(PlayerFields::PERSONALITY),
                 LiveTab::Contract if editor => PlayerFields::CONTRACTS,
                 LiveTab::Compare if editor => {
                     if let Some(uid) = controls.analysis.compare_uid {
@@ -346,13 +344,16 @@ impl AppView {
     }
 
     pub(in crate::ui) fn open_unique_player(&mut self, cx: &mut Context<Self>) {
-        if self.busy || !matches!(self.live.object, LiveObject::Player | LiveObject::Dashboard)
+        if self.busy
+            || !matches!(self.live.object, LiveObject::Player | LiveObject::Dashboard)
             || (self.live.search.read(cx).value().trim().is_empty() && !self.live.queries.dual_only)
         {
             return;
         }
         self.sync_live_search(cx);
-        let Some(Admission::Observed(obs)) = &self.live_admission else { return };
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
         if obs.ticket().expired() {
             return;
         }
@@ -377,7 +378,8 @@ impl AppView {
         let queries = &mut self.live.queries;
         let query = text.trim();
         let visible = matches!(self.live.object, LiveObject::Player | LiveObject::Dashboard);
-        let active = visible && (!query.is_empty() || queries.dual_only || queries.order != PlayerOrder::Uid);
+        let active = visible
+            && (!query.is_empty() || queries.dual_only || queries.order != PlayerOrder::Uid);
         if queries.open_when_ready != Some(self.live.object) {
             queries.open_when_ready = None;
         }
@@ -392,14 +394,11 @@ impl AppView {
             return;
         }
         let submitted = trace_search().then(Instant::now);
-        let Some(job) = observation
-            .roster()
-            .prepare_player_search(
-                query,
-                queries.dual_only.then_some(CandidateKind::PlayerStaff),
-                queries.order,
-            )
-        else {
+        let Some(job) = observation.roster().prepare_player_search(
+            query,
+            queries.dual_only.then_some(CandidateKind::PlayerStaff),
+            queries.order,
+        ) else {
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));

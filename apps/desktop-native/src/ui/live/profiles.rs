@@ -56,9 +56,17 @@ pub(super) fn profile_frame(
     let frame = if scroll_header {
         viewport.child(scroll.child(header.child(content)))
     } else {
-        viewport.child(header.flex_none()).child(scroll.child(content))
+        viewport
+            .child(header.flex_none())
+            .child(scroll.child(content))
     };
-    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(frame)
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(frame)
 }
 
 impl LiveControls {
@@ -111,7 +119,11 @@ impl AppView {
             let prev = tabs[range.start.checked_sub(1).unwrap_or(tabs.len() - 1)];
             let next = tabs[range.end % tabs.len()];
             let step = |id: &'static str, label: &'static str, tab, cx: &mut Context<Self>| {
-                Button::new(id).small().ghost().label(label).disabled(self.busy)
+                Button::new(id)
+                    .small()
+                    .ghost()
+                    .label(label)
+                    .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.live.activate_tab(tab);
                         cx.notify();
@@ -119,8 +131,12 @@ impl AppView {
             };
             row = row
                 .child(step("profiles-prev", "‹", prev, cx))
-                .child(div().text_xs().text_color(cx.theme().muted_foreground)
-                    .child(format!("{}–{}/{}", range.start + 1, range.end, tabs.len())))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("{}–{}/{}", range.start + 1, range.end, tabs.len())),
+                )
                 .child(step("profiles-next", "›", next, cx));
         }
         for i in range {
@@ -128,41 +144,77 @@ impl AppView {
             let active = Some(tab) == current;
             let (kind, uid, name, drafts) = match tab {
                 OpenTab::Player(id) => (
-                    self.t("P", "CT"), id, roster.player(id).map(|p| p.name().to_owned()),
+                    self.t("P", "CT"),
+                    id,
+                    roster.player(id).map(|p| p.name().to_owned()),
                     self.live.player_draft_count(id),
                 ),
                 OpenTab::Staff(id) => (
-                    self.t("S", "NS"), id, roster.staff(id).map(|s| s.name().to_owned()),
+                    self.t("S", "NS"),
+                    id,
+                    roster.staff(id).map(|s| s.name().to_owned()),
                     self.live.player_draft_count(id),
                 ),
                 OpenTab::Club(id) => (
-                    self.t("C", "CLB"), id, roster.clubs().club(id).map(|c| c.club().name().to_owned()), 0,
+                    self.t("C", "CLB"),
+                    id,
+                    roster.clubs().club(id).map(|c| c.club().name().to_owned()),
+                    0,
                 ),
                 OpenTab::Stadium(id) => (
-                    self.t("ST", "SVĐ"), id, roster.stadium(id).map(|s| s.name().to_owned()), 0,
+                    self.t("ST", "SVĐ"),
+                    id,
+                    roster.stadium(id).map(|s| s.name().to_owned()),
+                    0,
                 ),
             };
-            let title = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| format!("#{uid}"));
+            let title = name
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| format!("#{uid}"));
             let subtitle = if compact {
                 None
             } else {
                 let club = match tab {
-                    OpenTab::Player(id) => roster.player(id)
+                    OpenTab::Player(id) => roster
+                        .player(id)
                         .and_then(|p| p.club().map(|link| link.club().name().to_owned())),
                     _ => None,
                 };
                 Some(club.unwrap_or_else(|| format!("UID #{uid}")))
             };
-            let ink = if active { cx.theme().primary } else { cx.theme().foreground };
+            let ink = if active {
+                cx.theme().primary
+            } else {
+                cx.theme().foreground
+            };
             row = row.child(
-                div().flex_1().min_w_0().flex().items_center().gap_1()
-                    .rounded(cx.theme().radius).border_1()
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .rounded(cx.theme().radius)
+                    .border_1()
                     .border_color(if active { ink } else { cx.theme().border })
-                    .bg(if active { cx.theme().accent } else { cx.theme().sidebar })
+                    .bg(if active {
+                        cx.theme().accent
+                    } else {
+                        cx.theme().sidebar
+                    })
                     .child(
-                        div().id(("global-open-tab", i)).min_w_0().flex_1()
-                            .flex().items_center().gap_1().pl_2().py_1().cursor_pointer()
-                            .text_xs().text_color(ink)
+                        div()
+                            .id(("global-open-tab", i))
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .pl_2()
+                            .py_1()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(ink)
                             .hover(|s| s.bg(cx.theme().muted))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.busy {
@@ -172,18 +224,35 @@ impl AppView {
                             }))
                             .child(div().flex_none().font_weight(FontWeight::BOLD).child(kind))
                             .child(
-                                div().flex_1().min_w_0().flex().flex_col()
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
                                     .child(div().truncate().child(title))
                                     .when_some(subtitle, |el, sub| {
-                                        el.child(div().truncate().text_color(cx.theme().muted_foreground).child(sub))
+                                        el.child(
+                                            div()
+                                                .truncate()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(sub),
+                                        )
                                     }),
                             )
-                            .when(drafts > 0, |chip| chip.child(
-                                div().flex_none().text_color(cx.theme().primary).child(format!("*{drafts}")),
-                            )),
+                            .when(drafts > 0, |chip| {
+                                chip.child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(cx.theme().primary)
+                                        .child(format!("*{drafts}")),
+                                )
+                            }),
                     )
                     .child(
-                        Button::new(("close-global-tab", i)).xsmall().ghost().label("×")
+                        Button::new(("close-global-tab", i))
+                            .xsmall()
+                            .ghost()
+                            .label("×")
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.live.close_tab(tab);

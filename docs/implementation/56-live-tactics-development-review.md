@@ -101,3 +101,10 @@ Pending verification on Windows
 - In a disposable Editor Preview career, change Passing once and check the original, proposed and freshly read rating. Verify that no FM value changes and the draft remains. Repeat after changing the source value independently, moving to another player, canceling, reloading and closing FM.
 - Check a second player's draft, a mixed preset, unknown ratings, dual PlayerStaff, dynamic PA, CA above PA, an ambiguous position, foot changes, absent contracts and February expiry dates. Confirm that controls and status text stay reachable at minimum size in VI and EN.
 - L5 still needs independent career/load identity, a live field-specific mutation guard, explicit confirmation, verified post-write readback, persistence via FM Save Game and negative evidence per 44. The synthetic transaction is test-only. Auto Match CA additionally needs independently validated FM2013 calculations, an approved CA write path and separate admission. No gate is promoted here.
+
+## 2026-12-21 preflight regression
+
+- Preview and Ctrl+S share validation of the first observed values. A missing position differs from an observed zero. Raw rating changes that round to the same displayed value invalidate the comparison between the current projection and the fresh read. Only a digest is retained for that comparison. This does not establish career or load identity.
+- The Rust and TypeScript draft decisions require certified weights and formula, supported compatibility, complete weighted inputs and positions, one natural position with no secondary accomplished position, and bounded CA/PA. The current profile remains inferred. No live mutation was attempted.
+- Linux ran 104 passing Rust tests with one ignored across desktop-native, domain and fm-live. Windows MSVC cross-target Clippy passed with warnings denied for these packages plus fm-save and save-session. Vitest passed 479 tests, Node passed 165 with two skips, and four separate RCA validation tests passed on synthetic evidence.
+- Installed Windows release-native, FM2013 UAT, persistence and recovery remain unverified on this candidate. Production remains NO-GO.

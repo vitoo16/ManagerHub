@@ -13,9 +13,7 @@ use managerhub_domain::{
 use managerhub_fm_live::{AttributeCategory, RosterObservation};
 use std::collections::BTreeMap;
 
-pub(super) const ALL_POSITIONS: &[&str] = &[
-    "GK", "SW", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
-];
+pub(super) use crate::live_review::{ALL_POSITIONS, model_key};
 const BUDGET_PRESETS: &[u8] = &[5, 10, 15, 20, 30, development::MAX_POINTS];
 const BENCHMARK_PRESETS: &[u8] = &[12, 14, 16, 18, 20];
 
@@ -298,9 +296,16 @@ impl LiveAnalysisState {
     fn restore_player(&mut self, uid: u32) {
         if self.dev.player_uid != Some(uid) {
             if let Some(previous) = self.dev.player_uid {
-                self.plans.entry(previous).or_default().push(std::mem::take(&mut self.dev));
+                self.plans
+                    .entry(previous)
+                    .or_default()
+                    .push(std::mem::take(&mut self.dev));
             }
-            self.dev = self.plans.get_mut(&uid).and_then(Vec::pop).unwrap_or_default();
+            self.dev = self
+                .plans
+                .get_mut(&uid)
+                .and_then(Vec::pop)
+                .unwrap_or_default();
         }
     }
 
@@ -311,9 +316,12 @@ impl LiveAnalysisState {
     }
 
     fn recent_target(&self, uid: u32, position: &str, role: Option<&str>) -> Option<RoleTarget> {
-        self.plans.get(&uid)?.iter().rev().find(|plan| {
-            plan.position == position && role.is_none_or(|id| plan.role_id == id)
-        })?.target()
+        self.plans
+            .get(&uid)?
+            .iter()
+            .rev()
+            .find(|plan| plan.position == position && role.is_none_or(|id| plan.role_id == id))?
+            .target()
     }
 
     fn switch_target(&mut self, uid: u32, target: RoleTarget) {
@@ -321,17 +329,21 @@ impl LiveAnalysisState {
             return;
         }
         let plans = self.plans.entry(uid).or_default();
-        let next = plans.iter().position(|plan| {
-            plan.position == target.position()
-                && plan.role_id == target.role_id()
-                && plan.duty == target.duty()
-        }).map(|index| plans.remove(index)).unwrap_or_else(|| LiveDevState {
-            player_uid: Some(uid),
-            position: target.position().into(),
-            role_id: target.role_id().into(),
-            duty: target.duty().into(),
-            ..Default::default()
-        });
+        let next = plans
+            .iter()
+            .position(|plan| {
+                plan.position == target.position()
+                    && plan.role_id == target.role_id()
+                    && plan.duty == target.duty()
+            })
+            .map(|index| plans.remove(index))
+            .unwrap_or_else(|| LiveDevState {
+                player_uid: Some(uid),
+                position: target.position().into(),
+                role_id: target.role_id().into(),
+                duty: target.duty().into(),
+                ..Default::default()
+            });
         let previous = std::mem::replace(&mut self.dev, next);
         if previous.player_uid == Some(uid) {
             plans.push(previous);
@@ -408,7 +420,8 @@ impl LiveAnalysisState {
         self.focus_player(&input, target_uid);
         match action {
             DevAction::SelectTarget(target) => {
-                let selected = self.recent_target(target_uid, target.position(), Some(target.role_id()));
+                let selected =
+                    self.recent_target(target_uid, target.position(), Some(target.role_id()));
                 self.switch_target(target_uid, selected.unwrap_or(target));
             }
             DevAction::SelectPosition(pos) => {
@@ -425,12 +438,15 @@ impl LiveAnalysisState {
             }
             DevAction::SelectRole(role_id) => {
                 if role_id != self.dev.role_id {
-                    let Some(target) = self.recent_target(target_uid, &self.dev.position, Some(&role_id))
+                    let Some(target) = self
+                        .recent_target(target_uid, &self.dev.position, Some(&role_id))
                         .or_else(|| {
                             concrete_role_duties_for_position(&input, &self.dev.position)
                                 .iter()
                                 .find(|row| row.role_id == role_id)
-                                .and_then(|row| RoleTarget::new(row.position, row.role_id, &row.duty))
+                                .and_then(|row| {
+                                    RoleTarget::new(row.position, row.role_id, &row.duty)
+                                })
                         })
                     else {
                         return false;
@@ -539,19 +555,6 @@ pub(super) struct ConcreteRoleEval {
     pub(super) familiarity: Option<u8>,
 }
 
-pub(super) fn model_key(native: &str) -> &str {
-    match native {
-        "creativity" => "vision",
-        "workrate" => "workRate",
-        "influence" => "leadership",
-        "jumping" => "jumpingReach",
-        "aerialAbility" => "aerialReach",
-        "freekicks" => "freeKickTaking",
-        "longthrows" => "longThrows",
-        _ => native,
-    }
-}
-
 pub(super) fn build_rca_input(
     roster: &RosterObservation,
     player: &CandidatePlayer,
@@ -579,7 +582,7 @@ pub(super) fn build_rca_input(
     }
     let mut positions = BTreeMap::new();
     for (def, val) in familiarity {
-        if (1..=20).contains(&val) {
+        if val <= 20 {
             positions.insert(def.native_code().to_owned(), f64::from(val));
         }
     }
@@ -747,7 +750,9 @@ pub(super) fn position_strengths_weaknesses(
     let Some(ratings) = roster.ratings(player.uid()) else {
         return (Vec::new(), Vec::new());
     };
-    let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (model_key(def.key()), val)).collect();
+    let attr_map: BTreeMap<&str, u8> = ratings
+        .map(|(def, val)| (model_key(def.key()), val))
+        .collect();
     let mut keys: Vec<(String, u8)> = Vec::new();
     if let Some(target) = view.target()
         && let Some(scored) = roles::score_duty("FM2013", &target, |k| attr_map.get(k).copied())
@@ -801,11 +806,15 @@ impl AppView {
     }
 
     pub(super) fn recruitment_role_label(&self, target: &RoleTarget) -> String {
-        let title = roles::role_choices().find(|role| role.id == target.role_id())
+        let title = roles::role_choices()
+            .find(|role| role.id == target.role_id())
             .map_or("—", |role| role.title);
-        format!("{} · {} · {}", target.position(),
+        format!(
+            "{} · {} · {}",
+            target.position(),
             self.t(title, guide::role(target.role_id()).0),
-            guide::duty(target.duty(), self.vi()))
+            guide::duty(target.duty(), self.vi())
+        )
     }
 
     fn describe_role(&self, active: &ConcreteRoleEval) -> String {
@@ -831,7 +840,9 @@ impl AppView {
         let p_uid = player.uid();
         let mut panel = div().flex().flex_col().gap_3();
         if let Some(ratings) = roster.ratings(player.uid()) {
-            let attr_map: BTreeMap<&str, u8> = ratings.map(|(def, val)| (model_key(def.key()), val)).collect();
+            let attr_map: BTreeMap<&str, u8> = ratings
+                .map(|(def, val)| (model_key(def.key()), val))
+                .collect();
 
             let section_heading = match filter_position {
                 Some(pos) => format!(
@@ -901,7 +912,11 @@ impl AppView {
                     let view = self.live.analysis.dev_view_for_player(&input, p_uid);
                     let sel_idx = concrete
                         .iter()
-                        .position(|row| row.role_id == view.role_id && row.duty == view.duty && row.position == view.position)
+                        .position(|row| {
+                            row.role_id == view.role_id
+                                && row.duty == view.duty
+                                && row.position == view.position
+                        })
                         .unwrap_or(0);
                     let active_item = &concrete[sel_idx];
                     let active_score = active_item.fit_score.unwrap_or(0);
@@ -1142,7 +1157,10 @@ impl AppView {
                             let pos = item.position;
                             let duty = item.duty.clone();
                             let title = self.t(item.role_title, guide::role(role).0);
-                            let label = item.fit_score.map_or_else(|| title.to_owned(), |score| format!("{title} · {score}"));
+                            let label = item.fit_score.map_or_else(
+                                || title.to_owned(),
+                                |score| format!("{title} · {score}"),
+                            );
                             let btn = Button::new(("role-group", idx))
                                 .small()
                                 .label(label)
@@ -1152,11 +1170,18 @@ impl AppView {
                                     }
                                     if let Some(target) = RoleTarget::new(pos, role, &duty) {
                                         this.dispatch_live_dev_action(
-                                            expected_key, p_uid, DevAction::SelectTarget(target), cx,
+                                            expected_key,
+                                            p_uid,
+                                            DevAction::SelectTarget(target),
+                                            cx,
                                         );
                                     }
                                 }));
-                            choices = choices.child(if selected { btn.primary() } else { btn.outline() });
+                            choices = choices.child(if selected {
+                                btn.primary()
+                            } else {
+                                btn.outline()
+                            });
                         }
                         if selected {
                             let duty = item.duty.clone();
@@ -1164,10 +1189,19 @@ impl AppView {
                                 .small()
                                 .label(guide::duty(&duty, self.vi()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.dispatch_live_dev_action(expected_key, p_uid,
-                                        DevAction::SelectDuty(duty.clone()), cx);
+                                    this.dispatch_live_dev_action(
+                                        expected_key,
+                                        p_uid,
+                                        DevAction::SelectDuty(duty.clone()),
+                                        cx,
+                                    );
                                 }));
-                            duties = duties.child(if idx == sel_idx { btn.primary() } else { btn.ghost() })
+                            duties = duties
+                                .child(if idx == sel_idx {
+                                    btn.primary()
+                                } else {
+                                    btn.ghost()
+                                })
                                 .child(score_badge(item.fit_score));
                         }
                     }
@@ -1276,19 +1310,28 @@ impl AppView {
                     )
                 }),
         );
-        if self.live.recruitment.has_return_path(observation.ticket(), uid) {
-            panel = panel.child(Button::new("comparison-return-shortlist").small().outline()
-                .label(self.t("Back to shortlist", "Về danh sách ứng viên"))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(Admission::Observed(obs)) = &this.live_admission
-                        && analysis_key(obs) == key && this.live.selected == Some(uid)
-                        && this.live.recruitment.has_return_path(obs.ticket(), uid)
-                    {
-                        this.live.object = LiveObject::Recruitment;
-                        this.live.compact_detail = false;
-                        cx.notify();
-                    }
-                })));
+        if self
+            .live
+            .recruitment
+            .has_return_path(observation.ticket(), uid)
+        {
+            panel = panel.child(
+                Button::new("comparison-return-shortlist")
+                    .small()
+                    .outline()
+                    .label(self.t("Back to shortlist", "Về danh sách ứng viên"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(Admission::Observed(obs)) = &this.live_admission
+                            && analysis_key(obs) == key
+                            && this.live.selected == Some(uid)
+                            && this.live.recruitment.has_return_path(obs.ticket(), uid)
+                        {
+                            this.live.object = LiveObject::Recruitment;
+                            this.live.compact_detail = false;
+                            cx.notify();
+                        }
+                    })),
+            );
         }
         let Some(other_uid) = self.live.analysis.compare_uid else {
             return panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
@@ -1611,17 +1654,26 @@ impl AppView {
         let pathway = player.editor_values().and_then(|values| {
             let context = development::pathway::Context {
                 age: values.calendar_age(observation.candidate_game_date())?,
-                size: values.vitals()
+                size: values
+                    .vitals()
                     .filter(|v| v.height_cm > 0 && v.weight_kg > 0)
                     .map(|v| (v.height_cm, v.weight_kg)),
-                susceptibility: values.hidden().map(|v| v.injury_proneness)
+                susceptibility: values
+                    .hidden()
+                    .map(|v| v.injury_proneness)
                     .filter(|v| (1..=20).contains(v)),
                 budget: cur_budget,
             };
-            development::pathway::project(&input, &dev_view.scenario()?, context, observation.build())
+            development::pathway::project(
+                &input,
+                &dev_view.scenario()?,
+                context,
+                observation.build(),
+            )
         });
         panel = panel.child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-            "Three-season outlook · simulated CA", "Lộ trình ba mùa · CA giả lập",
+            "Three-season outlook · simulated CA",
+            "Lộ trình ba mùa · CA giả lập",
         )));
         if let Some(seasons) = pathway
             && let Some(last) = seasons.last()
@@ -1630,13 +1682,26 @@ impl AppView {
             let used = cur_budget.saturating_sub(last.remaining);
             let gain = f64::from(last.virtual_ca) - ca;
             panel = panel.child(
-                div().flex().flex_wrap().gap_2().text_sm()
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .text_sm()
                     .child(format!("CA {ca:.0} → {} ({gain:+.0})", last.virtual_ca))
                     .child(format!("PA {pa:.0}"))
-                    .child(format!("{used}/{cur_budget} {}", self.t("attribute points used", "điểm thuộc tính đã dùng")))
-                    .child(format!("{} {}", dev_view.locked.len(), self.t("locked", "chỉ số đã khóa"))),
+                    .child(format!(
+                        "{used}/{cur_budget} {}",
+                        self.t("attribute points used", "điểm thuộc tính đã dùng")
+                    ))
+                    .child(format!(
+                        "{} {}",
+                        dev_view.locked.len(),
+                        self.t("locked", "chỉ số đã khóa")
+                    )),
             );
-            let familiarity = last.familiarity.map_or_else(|| "—".to_owned(), |n| format!("{n}/20"));
+            let familiarity = last
+                .familiarity
+                .map_or_else(|| "—".to_owned(), |n| format!("{n}/20"));
             let transition = match last.familiarity {
                 None => self.t(
                     "Unknown familiarity. The plan reserves time for retraining as a precaution.",
@@ -1659,18 +1724,42 @@ impl AppView {
             for (index, season) in seasons.iter().enumerate() {
                 let delta = f64::from(season.virtual_ca) - previous;
                 previous = f64::from(season.virtual_ca);
-                let fit = season.fit.map_or_else(|| "—".to_owned(), |n| format!("{n}/100"));
-                let mut card = div().flex().flex_col().gap_1().p_2().rounded_md()
-                    .border_1().border_color(cx.theme().border).bg(cx.theme().sidebar)
-                    .child(div().flex().flex_wrap().gap_2().text_sm().font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("{} {} · {} {}", self.t("Season", "Mùa"), index + 1,
-                            self.t("Age", "Tuổi"), season.age))
-                        .child(format!("CA {} ({delta:+.0})", season.virtual_ca))
-                        .child(format!("{} {fit}", self.t("Fit", "Phù hợp"))));
+                let fit = season
+                    .fit
+                    .map_or_else(|| "—".to_owned(), |n| format!("{n}/100"));
+                let mut card = div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(cx.theme().sidebar)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!(
+                                "{} {} · {} {}",
+                                self.t("Season", "Mùa"),
+                                index + 1,
+                                self.t("Age", "Tuổi"),
+                                season.age
+                            ))
+                            .child(format!("CA {} ({delta:+.0})", season.virtual_ca))
+                            .child(format!("{} {fit}", self.t("Fit", "Phù hợp"))),
+                    );
                 if !season.changes.is_empty() {
                     card = card.child(div().flex().flex_wrap().gap_2().text_xs().children(
                         season.changes.iter().map(|&(key, from, to)| {
-                            div().child(format!("{} {from} → {to}", self.live_attribute_label(key, key)))
+                            div().child(format!(
+                                "{} {from} → {to}",
+                                self.live_attribute_label(key, key)
+                            ))
                         }),
                     ));
                 }
@@ -1679,14 +1768,25 @@ impl AppView {
                 } else if season.remaining == 0 {
                     Some(self.t("All training points used", "Đã dùng hết điểm tập luyện"))
                 } else if season.retraining {
-                    Some(self.t("One workload unit reserved for retraining", "Dành một đơn vị tải tập để làm quen vị trí"))
+                    Some(self.t(
+                        "One workload unit reserved for retraining",
+                        "Dành một đơn vị tải tập để làm quen vị trí",
+                    ))
                 } else if season.changes.is_empty() {
-                    Some(self.t("No further gain within this season’s limits", "Không thể tăng thêm trong giới hạn mùa này"))
+                    Some(self.t(
+                        "No further gain within this season’s limits",
+                        "Không thể tăng thêm trong giới hạn mùa này",
+                    ))
                 } else {
                     None
                 };
                 if let Some(note) = note {
-                    card = card.child(div().text_xs().text_color(cx.theme().muted_foreground).child(note));
+                    card = card.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(note),
+                    );
                 }
                 panel = panel.child(card);
             }
@@ -1703,9 +1803,11 @@ impl AppView {
                     if gap.locked {
                         label.push_str(self.t(" · Locked", " · Đã khóa"));
                     }
-                    panel = panel.child(property(label, format!(
-                        "{} → {} / {}", gap.initial, gap.projected, gap.target,
-                    ), cx));
+                    panel = panel.child(property(
+                        label,
+                        format!("{} → {} / {}", gap.initial, gap.projected, gap.target,),
+                        cx,
+                    ));
                 }
                 if last.gaps.iter().any(|gap| gap.target == 20) {
                     panel = panel.child(div().text_xs().child(self.t(
@@ -1714,18 +1816,42 @@ impl AppView {
                     )));
                 }
             } else if last.missing_goals == 0 {
-                panel = panel.child(self.t("All attribute targets met.", "Đã đạt mọi mục tiêu chỉ số."));
+                panel = panel
+                    .child(self.t("All attribute targets met.", "Đã đạt mọi mục tiêu chỉ số."));
             }
             if last.missing_goals > 0 {
-                panel = panel.child(div().text_xs().child(format!("{} {}",
-                    last.missing_goals, self.t("attributes lack data", "chỉ số chưa đủ dữ liệu"))));
+                panel = panel.child(div().text_xs().child(format!(
+                    "{} {}",
+                    last.missing_goals,
+                    self.t("attributes lack data", "chỉ số chưa đủ dữ liệu")
+                )));
             }
             for (condition, en, vi) in [
-                (seasons.iter().any(|s| s.maintenance), "Physical maintenance takes priority at older ages.", "Ở tuổi cao hơn, ưu tiên duy trì thể lực."),
-                (seasons.iter().any(|s| s.demanding_build), "High power profile. Avoid stacking strength and speed gains.", "Thể chất mạnh. Hạn chế tăng đồng thời sức mạnh và tốc độ."),
-                (last.reduced_load, "Higher injury proneness. Reduce workload and defer physical gains in season one.", "Chỉ số dễ chấn thương cao. Giảm tải và hoãn tăng thể chất trong mùa đầu."),
-                (last.missing_context, "Missing body measurements or injury proneness. Allow at most one physical gain per season.", "Thiếu số đo thể hình hoặc chỉ số dễ chấn thương. Mỗi mùa chỉ tăng tối đa một điểm thể chất."),
-                (true, "Illustrative estimates from advisory RCA changes, capped by PA. No game changes.", "Ước tính theo thay đổi RCA tham khảo, tối đa bằng PA. Không ghi vào game."),
+                (
+                    seasons.iter().any(|s| s.maintenance),
+                    "Physical maintenance takes priority at older ages.",
+                    "Ở tuổi cao hơn, ưu tiên duy trì thể lực.",
+                ),
+                (
+                    seasons.iter().any(|s| s.demanding_build),
+                    "High power profile. Avoid stacking strength and speed gains.",
+                    "Thể chất mạnh. Hạn chế tăng đồng thời sức mạnh và tốc độ.",
+                ),
+                (
+                    last.reduced_load,
+                    "Higher injury proneness. Reduce workload and defer physical gains in season one.",
+                    "Chỉ số dễ chấn thương cao. Giảm tải và hoãn tăng thể chất trong mùa đầu.",
+                ),
+                (
+                    last.missing_context,
+                    "Missing body measurements or injury proneness. Allow at most one physical gain per season.",
+                    "Thiếu số đo thể hình hoặc chỉ số dễ chấn thương. Mỗi mùa chỉ tăng tối đa một điểm thể chất.",
+                ),
+                (
+                    true,
+                    "Illustrative estimates from advisory RCA changes, capped by PA. No game changes.",
+                    "Ước tính theo thay đổi RCA tham khảo, tối đa bằng PA. Không ghi vào game.",
+                ),
             ] {
                 if condition {
                     panel = panel.child(div().text_xs().child(self.t(en, vi)));
@@ -1948,17 +2074,11 @@ impl AppView {
             ScanStop::QueryFailed => self.t("Memory query stopped", "Truy vấn bộ nhớ bị dừng"),
         };
         let mode_str = if roster.mode() == ObservationMode::EditorPreview {
-            self.t(
-                "Editor preview",
-                "Xem trước Editor",
-            )
+            self.t("Editor preview", "Xem trước Editor")
         } else {
-            self.t(
-                "Public data only",
-                "Chỉ dữ liệu công khai",
-            )
+            self.t("Public data only", "Chỉ dữ liệu công khai")
         };
-        let kpi_card = |label: &'static str, value: String, sub: String, accent: bool| {
+        let kpi_card = |cx: &App, label: &'static str, value: String, sub: String, accent: bool| {
             div()
                 .flex_1()
                 .min_w(px(150.))
@@ -2119,7 +2239,7 @@ impl AppView {
                     .flex()
                     .flex_wrap()
                     .gap_3()
-                    .child(kpi_card(
+                    .child(kpi_card(cx,
                         self.t("People", "Cầu thủ và nhân sự"),
                         d.unique_persons().to_string(),
                         format!(
@@ -2128,7 +2248,7 @@ impl AppView {
                         ),
                         true,
                     ))
-                    .child(kpi_card(
+                    .child(kpi_card(cx,
                         self.t("Linked Clubs", "CLB liên kết"),
                         d.clubs_indexed.to_string(),
                         format!(
@@ -2138,7 +2258,7 @@ impl AppView {
                         ),
                         false,
                     ))
-                    .child(kpi_card(
+                    .child(kpi_card(cx,
                         self.t("Teams", "Đội bóng"),
                         d.team.accepted.to_string(),
                         format!(
@@ -2148,7 +2268,7 @@ impl AppView {
                         ),
                         false,
                     ))
-                    .child(kpi_card(
+                    .child(kpi_card(cx,
                         self.t("Stadiums", "Sân vận động"),
                         d.stadium.accepted.to_string(),
                         format!("{} {}", d.nation.accepted, self.t("nations", "quốc gia")),
@@ -2288,11 +2408,11 @@ impl AppView {
 #[cfg(test)]
 mod tests {
     use super::{
-        DevAction, FeasibilityWarning, LiveAnalysisState, LiveDevState, build_rca_input,
-        ALL_POSITIONS, concrete_role_duties, concrete_role_duties_for_position, inspect_live_ability,
-        position_strengths_weaknesses, strengths_and_weaknesses,
+        ALL_POSITIONS, DevAction, FeasibilityWarning, LiveAnalysisState, LiveDevState,
+        build_rca_input, concrete_role_duties, concrete_role_duties_for_position,
+        inspect_live_ability, position_strengths_weaknesses, strengths_and_weaknesses,
     };
-    use managerhub_domain::roles;
+    use managerhub_domain::roles::{self, RoleTarget};
     use managerhub_fm_live::{
         AbilitySummary, CandidateKind, ObservationMode, RosterObservation, SyntheticPlayerFixture,
     };
@@ -2681,7 +2801,10 @@ mod tests {
         state.dev.toggle_lock("passing");
         let saved = state.dev.clone();
         state.switch_target(1001, target("attack"));
-        assert_eq!(state.recent_target(1001, "ST", None), Some(target("support")));
+        assert_eq!(
+            state.recent_target(1001, "ST", None),
+            Some(target("support"))
+        );
         assert!(state.dev.locked.is_empty());
         state.switch_target(1001, target("support"));
         assert_eq!(state.dev, saved);

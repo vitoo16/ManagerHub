@@ -37,7 +37,10 @@ pub struct Season {
 }
 
 fn physical(key: &str) -> bool {
-    matches!(key, "strength" | "pace" | "acceleration" | "agility" | "stamina" | "jumpingReach" | "balance")
+    matches!(
+        key,
+        "strength" | "pace" | "acceleration" | "agility" | "stamina" | "jumpingReach" | "balance"
+    )
 }
 
 fn physical_slots(age: u32, season: u32, cautious: bool) -> u8 {
@@ -57,7 +60,9 @@ fn high_power(player: &RcaPlayerInput, size: Option<(i16, i16)>) -> bool {
 }
 
 fn ability(value: Option<f64>) -> Option<u16> {
-    value.filter(|v| v.fract() == 0.0 && (1.0..=200.0).contains(v)).map(|v| v as u16)
+    value
+        .filter(|v| v.fract() == 0.0 && (1.0..=200.0).contains(v))
+        .map(|v| v as u16)
 }
 
 /// Manual overrides are goals, never free improvements. A cumulative budget
@@ -87,7 +92,9 @@ pub fn project(
     }
     let mut forecast = player.clone();
     let mut remaining = context.budget;
-    let fragile = context.susceptibility.is_some_and(|n| (15..=20).contains(&n));
+    let fragile = context
+        .susceptibility
+        .is_some_and(|n| (15..=20).contains(&n));
     let unknown = context.size.is_none() || context.susceptibility.is_none();
     let retraining = plan.familiarity.unwrap_or(0) < 10;
     let mut result = Vec::new();
@@ -110,7 +117,11 @@ pub fn project(
         let mut candidates: Vec<_> = plan.rows.iter().filter(|r| !r.locked).collect();
         let value = |key: &str| super::rating(forecast.attributes.get(key), 1);
         candidates.sort_by_key(|row| {
-            let goal = scenario.overrides.get(row.key).copied().unwrap_or(scenario.benchmark);
+            let goal = scenario
+                .overrides
+                .get(row.key)
+                .copied()
+                .unwrap_or(scenario.benchmark);
             let gap = value(row.key).map_or(0, |v| priority(v, goal, row.weight));
             (std::cmp::Reverse(gap), row.key)
         });
@@ -119,17 +130,40 @@ pub fn project(
                 break;
             }
             let key = row.key;
-            let Some(before) = super::rating(forecast.attributes.get(key), 1) else { continue };
-            let goal = scenario.overrides.get(key).copied().unwrap_or(scenario.benchmark);
+            let Some(before) = super::rating(forecast.attributes.get(key), 1) else {
+                continue;
+            };
+            let goal = scenario
+                .overrides
+                .get(key)
+                .copied()
+                .unwrap_or(scenario.benchmark);
             let speed = matches!(key, "pace" | "acceleration" | "agility");
-            let cost = if before >= 16 || (speed && demanding_build) { 2 } else { 1 };
-            if before >= goal || before >= 19 || cost > slots
+            let cost = if before >= 16 || (speed && demanding_build) {
+                2
+            } else {
+                1
+            };
+            if before >= goal
+                || before >= 19
+                || cost > slots
                 || (physical(key) && physical_left == 0)
-                || (speed && (speed_added || power_added || age >= 29
-                    || (before >= 15 && forecast.attributes.get("strength").is_some_and(|v| *v >= 16.0))))
-                || (key == "strength" && (speed_added || demanding_build
-                    || (before >= 15 && ["pace", "acceleration", "agility"].iter()
-                        .any(|k| forecast.attributes.get(*k).is_some_and(|v| *v >= 16.0)))))
+                || (speed
+                    && (speed_added
+                        || power_added
+                        || age >= 29
+                        || (before >= 15
+                            && forecast
+                                .attributes
+                                .get("strength")
+                                .is_some_and(|v| *v >= 16.0))))
+                || (key == "strength"
+                    && (speed_added
+                        || demanding_build
+                        || (before >= 15
+                            && ["pace", "acceleration", "agility"]
+                                .iter()
+                                .any(|k| forecast.attributes.get(*k).is_some_and(|v| *v >= 16.0)))))
                 || (physical(key) && fragile && year == 0)
                 || row.rca_weight.is_none_or(|w| w <= 0.0)
             {
@@ -137,9 +171,14 @@ pub fn project(
             }
             // Track both directions of the trade-off, including across seasons.
             let mut next = forecast.clone();
-            next.attributes.insert(key.to_owned(), f64::from(before + 1));
-            let Some(after_rca) = rca(&next) else { continue };
-            let Some(delta) = after_rca.checked_sub(baseline) else { continue };
+            next.attributes
+                .insert(key.to_owned(), f64::from(before + 1));
+            let Some(after_rca) = rca(&next) else {
+                continue;
+            };
+            let Some(delta) = after_rca.checked_sub(baseline) else {
+                continue;
+            };
             if after_rca > pa || ca + delta > pa || ca + delta < virtual_ca {
                 continue;
             }
@@ -155,7 +194,8 @@ pub fn project(
         }
         let fit = crate::roles::score_duty("FM2013", &scenario.target, |key| {
             super::rating(forecast.attributes.get(key), 1)
-        })?.score;
+        })?
+        .score;
         let mut gaps = Vec::new();
         let mut missing_goals = 0;
         for row in &plan.rows {
@@ -164,7 +204,11 @@ pub fn project(
                 continue;
             };
             let projected = super::rating(forecast.attributes.get(row.key), 1)?;
-            let target = scenario.overrides.get(row.key).copied().unwrap_or(scenario.benchmark);
+            let target = scenario
+                .overrides
+                .get(row.key)
+                .copied()
+                .unwrap_or(scenario.benchmark);
             if projected < target {
                 gaps.push(GoalGap {
                     key: row.key,
@@ -228,8 +272,13 @@ mod tests {
         };
         let model: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../packages/domain/src/rca-model.json"
-        )).unwrap();
-        for key in model["archetypes"]["Striker"]["attributeWeights"].as_object().unwrap().keys() {
+        ))
+        .unwrap();
+        for key in model["archetypes"]["Striker"]["attributeWeights"]
+            .as_object()
+            .unwrap()
+            .keys()
+        {
             player.attributes.insert(key.clone(), 12.0);
         }
         player.positions.insert("ST".into(), 20.0);
@@ -250,25 +299,48 @@ mod tests {
         assert_eq!(youth.len(), 3);
         let last = &youth[2];
         assert_eq!(last.familiarity, Some(20));
-        assert!(last.gaps.iter().all(|g| g.projected < g.target && g.projected >= g.initial));
+        assert!(
+            last.gaps
+                .iter()
+                .all(|g| g.projected < g.target && g.projected >= g.initial)
+        );
         assert!(last.gaps.windows(2).all(|w| w[0].priority >= w[1].priority));
-        assert!(last.gaps.iter().any(|g| g.key == "finishing" && g.locked && g.projected == 12));
+        assert!(
+            last.gaps
+                .iter()
+                .any(|g| g.key == "finishing" && g.locked && g.projected == 12)
+        );
         let count = youth.iter().map(|s| s.changes.len()).sum::<usize>();
         assert!((1..=8).contains(&count));
         assert_eq!(usize::from(youth[2].remaining) + count, 8);
         assert!(!youth[0].missing_context);
         assert!(!youth[0].reduced_load);
         assert!(youth.iter().all(|s| (130..=150).contains(&s.virtual_ca)));
-        assert!(youth.iter().flat_map(|s| &s.changes).all(|&(k, a, b)| k != "finishing" && b == a + 1));
+        assert!(
+            youth
+                .iter()
+                .flat_map(|s| &s.changes)
+                .all(|&(k, a, b)| k != "finishing" && b == a + 1)
+        );
         context.susceptibility = Some(19);
         let cautious = run(&player, context).unwrap();
         assert!(cautious[0].reduced_load);
         assert!(cautious[0].changes.iter().all(|(k, _, _)| !physical(k)));
         context.age = 34;
-        assert!(run(&player, context).unwrap().iter().all(|s| s.changes.is_empty()));
+        assert!(
+            run(&player, context)
+                .unwrap()
+                .iter()
+                .all(|s| s.changes.is_empty())
+        );
         context.age = 18;
         player.potential_ability = Some(130.0);
-        assert!(run(&player, context).unwrap().iter().all(|s| s.at_potential && s.virtual_ca == 130 && s.changes.is_empty()));
+        assert!(
+            run(&player, context)
+                .unwrap()
+                .iter()
+                .all(|s| s.at_potential && s.virtual_ca == 130 && s.changes.is_empty())
+        );
         player.potential_ability = Some(-9.0);
         assert!(run(&player, context).is_none());
     }

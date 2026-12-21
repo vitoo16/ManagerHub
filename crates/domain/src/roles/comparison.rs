@@ -70,9 +70,15 @@ mod tests {
         let role = RoleTarget::new("ST", "advanced-forward", "attack").unwrap();
         let full = compare("FM2013", &role, |_| Some(18), |_| Some(12)).unwrap();
         let key = full.differences[0].attribute;
-        let partial = compare("FM2013", &role, |_| Some(12), |k| {
-            if k == key { Some(0) } else { Some(12) }
-        }).unwrap();
+        let partial = compare(
+            "FM2013",
+            &role,
+            |_| Some(12),
+            |k| {
+                if k == key { Some(0) } else { Some(12) }
+            },
+        )
+        .unwrap();
         assert!(partial.excluded.contains(&key));
         assert!(partial.coverage < 1.0);
         assert!(partial.differences.is_empty());
@@ -88,9 +94,22 @@ mod tests {
             compare(
                 "FM2013",
                 &role,
-                |key| Some(if matches!(key, "finishing" | "composure") { 8 } else { 15 }),
-                |key| Some(if matches!(key, "finishing" | "composure") { 19 } else { 14 }),
-            ).unwrap()
+                |key| {
+                    Some(if matches!(key, "finishing" | "composure") {
+                        8
+                    } else {
+                        15
+                    })
+                },
+                |key| {
+                    Some(if matches!(key, "finishing" | "composure") {
+                        19
+                    } else {
+                        14
+                    })
+                },
+            )
+            .unwrap()
         };
         let support = compare_duty("support");
         let attack = compare_duty("attack");
@@ -106,7 +125,11 @@ mod tests {
         let b = compare("FM2013", &role, |_| Some(11), |_| Some(17)).unwrap();
         assert_eq!(a.scores, Some((84, 53)));
         assert_eq!(b.scores, Some((53, 84)));
-        assert!(a.differences.windows(2).all(|w| w[0].impact() >= w[1].impact()));
+        assert!(
+            a.differences
+                .windows(2)
+                .all(|w| w[0].impact() >= w[1].impact())
+        );
         for (x, y) in a.differences.iter().zip(&b.differences) {
             assert_eq!(x.attribute, y.attribute);
             assert_eq!(x.delta(), -y.delta());
