@@ -408,6 +408,9 @@ impl AppView {
                                 div()
                                     .flex()
                                     .gap_2()
+                                    .when(self.live.review.history.has(uid), |bar| {
+                                        bar.child(self.undo_draft_button(cx))
+                                    })
                                     .when(staff_draft_count > 0, |bar| {
                                         bar.child(
                                             Button::new("save-staff-drafts")

@@ -496,6 +496,7 @@ impl LiveControls {
     }
 
     pub(super) fn reset_player(&mut self) {
+        self.draft_changed();
         self.queries.reset_search();
         self.stats.cancel();
         self.offset = 0;
@@ -555,7 +556,7 @@ impl LiveControls {
         self.open_tabs.clear();
         self.draft_offset = 0;
         self.review.cancel();
-        self.review.originals.clear();
+        self.review = preflight::Review::default();
         self.draft_edits.clear();
         self.draft_text_edits.clear();
         self.apply_notice = None;
@@ -653,6 +654,9 @@ impl LiveControls {
     }
 
     fn open_player(&mut self, uid: u32) {
+        if self.selected != Some(uid) {
+            self.draft_changed();
+        }
         self.queries.cancel_pending_open();
         self.compact_detail = true;
         self.stats.cancel();
@@ -671,6 +675,16 @@ impl LiveControls {
         self.draft_text_edits.get(&k).map(String::as_str)
     }
 
+    fn before_draft_change(&mut self, uid: u32) {
+        self.review.history.record(
+            uid,
+            &self.review.originals,
+            &self.draft_edits,
+            &self.draft_text_edits,
+        );
+        self.draft_changed();
+    }
+
     pub(super) fn set_draft_value(
         &mut self,
         uid: u32,
@@ -680,8 +694,11 @@ impl LiveControls {
         min: i32,
         max: i32,
     ) {
-        self.draft_changed();
         let clamped = next.clamp(min, max);
+        if self.draft_value(uid, &key, base) == clamped {
+            return;
+        }
+        self.before_draft_change(uid);
         let k = (uid, key);
         let original = *self.review.originals.entry(k.clone()).or_insert(base);
         if clamped == original {
@@ -693,7 +710,10 @@ impl LiveControls {
     }
 
     pub(super) fn set_draft_text(&mut self, uid: u32, key: String, value: String) {
-        self.draft_changed();
+        if self.draft_text(uid, &key) == Some(value.as_str()) {
+            return;
+        }
+        self.before_draft_change(uid);
         self.draft_text_edits.insert((uid, key), value);
     }
 
@@ -711,7 +731,7 @@ impl LiveControls {
     }
 
     pub(super) fn clear_player_drafts(&mut self, uid: u32) {
-        self.draft_changed();
+        self.before_draft_change(uid);
         self.review.originals.retain(|(id, _), _| *id != uid);
         self.draft_edits.retain(|(id, _), _| *id != uid);
         self.draft_text_edits.retain(|(id, _), _| *id != uid);
@@ -723,7 +743,7 @@ impl LiveControls {
     }
 
     pub(super) fn apply_player_fitness_preset(&mut self, uid: u32) {
-        self.draft_changed();
+        self.before_draft_change(uid);
         self.draft_edits
             .insert((uid, "fitness:condition".into()), 100);
         self.draft_edits
@@ -734,7 +754,7 @@ impl LiveControls {
     }
 
     pub(super) fn apply_staff_role_preset(&mut self, uid: u32, role: StaffPresetRole) {
-        self.draft_changed();
+        self.before_draft_change(uid);
         self.staff_preset_role = role;
         // Clear previous staff:* drafts for this staff so switching role never leaks unrelated attributes.
         self.draft_edits
@@ -764,6 +784,51 @@ impl LiveControls {
 }
 
 impl AppView {
+    fn undo_draft_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("undo-live-draft")
+            .small()
+            .outline()
+            .label(self.t("Undo draft (Ctrl+Z)", "Hoàn tác nháp (Ctrl+Z)"))
+            .disabled(self.busy)
+            .on_click(cx.listener(|this, _, _, cx| this.undo_live_draft(cx)))
+    }
+
+    pub(super) fn undo_live_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if self.busy
+            || obs.ticket().expired()
+            || obs.roster().mode() != ObservationMode::EditorPreview
+        {
+            return;
+        }
+        let live = &mut self.live;
+        let Some(uid) = (match live.object {
+            LiveObject::Player => live.selected,
+            LiveObject::Staff => live.staff_selected,
+            _ => None,
+        }) else {
+            return;
+        };
+        if live.review.history.undo(
+            uid,
+            &mut live.review.originals,
+            &mut live.draft_edits,
+            &mut live.draft_text_edits,
+        ) {
+            live.draft_changed();
+            self.live.apply_notice = Some(
+                self.t(
+                    "Last draft change undone. FM is unchanged.",
+                    "Đã hoàn tác thay đổi gần nhất trong bản nháp. Game không đổi.",
+                )
+                .into(),
+            );
+            cx.notify();
+        }
+    }
+
     /// One watcher per observation; weak view, cancellation, no roster scan and
     /// no waiting on a busy Workspace. The ticket equality check rejects late
     /// results from an overwritten observation or a changed mode.
@@ -3064,11 +3129,12 @@ impl AppView {
                         .child(format!("{}: {jade}", self.t("Jadedness", "Mệt mỏi"))),
                 )
             })
+            .when(self.live.review.history.has(p_uid), |root| root.child(self.undo_draft_button(cx)))
             .when(draft_count > 0, |root| {
                 let root = if matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
                     && let Some(preview) = self.live.preview_ability(observation, player)
                 {
-                    root.child(self.ability_preview_card(&preview, cx))
+                    root.child(self.ability_preview_card(p_uid, &preview, cx))
                 } else {
                     root
                 };
@@ -3150,7 +3216,7 @@ impl AppView {
                                             .small()
                                             .primary()
                                             .disabled(self.live.review.pending() || self.busy)
-                                            .label(self.t("Check only (Ctrl+S)", "Chỉ kiểm tra (Ctrl+S)"))
+                                            .label(self.t("Review (Ctrl+S)", "Kiểm tra (Ctrl+S)"))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.check_live_apply(cx);
                                             })),
@@ -3919,6 +3985,12 @@ impl AppView {
                         .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
                             this.start(Request::ForgetLive, cx);
                         })))))
+            .when(cfg!(all(debug_assertions,feature="watford-qa")), |panel| {
+                panel.child(div().text_sm().text_color(cx.theme().warning_foreground).child(self.t(
+                    "Watford QA only · Confirming the trial changes Passing and immediately restores it. Do not save.",
+                    "Chỉ dùng Watford QA · Khi xác nhận, ứng dụng sẽ đổi Chuyền bóng và hoàn tác ngay. Không lưu game.",
+                )))
+            })
             .when(observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
                 "Editor preview explicitly includes provisional exact ratings, biography and contract dates; neither option edits FM or opens a save file.",
                 "Xem trước Editor cho phép xem chỉ số chính xác, tiểu sử và ngày hợp đồng tạm thời; cả hai lựa chọn đều không sửa FM hoặc mở tệp save."))))
@@ -4102,6 +4174,24 @@ impl AppView {
                             .items_center()
                             .gap_2()
                             .child(div().flex_1().min_w_0().text_sm().child(notice))
+                            .map(|bar| {
+                                #[cfg(all(debug_assertions, feature = "watford-qa"))]
+                                if self.can_confirm_qa() {
+                                    return bar.child(
+                                        Button::new("qa-confirm-passing")
+                                            .small()
+                                            .primary()
+                                            .label(self.t(
+                                                "QA · Confirm Passing 14 → 15 → 14",
+                                                "QA · Xác nhận Chuyền bóng 14 → 15 → 14",
+                                            ))
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.confirm_qa(cx)),
+                                            ),
+                                    );
+                                }
+                                bar
+                            })
                             .child(
                                 Button::new("dismiss-live-review")
                                     .small()

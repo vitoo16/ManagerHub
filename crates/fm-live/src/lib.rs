@@ -20,6 +20,8 @@ use std::{
 mod clubs;
 #[cfg(windows)]
 mod platform;
+#[cfg(all(windows, debug_assertions, feature = "watford-qa"))]
+pub use platform::watford_qa::WatfordReview;
 mod players;
 #[cfg(test)]
 mod transaction;

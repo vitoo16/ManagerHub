@@ -481,6 +481,20 @@ fn eligible_draft(
         })
 }
 
+/// Explicit local what-if only. A projection never changes CA, PA or the
+/// certified Auto Match decision. The caller must keep the estimate labeled.
+pub fn fm2013_ca_draft_estimate(player: &RcaPlayerInput, build: &str) -> Option<u16> {
+    if build != "13.3.3f359652" {
+        return None;
+    }
+    let profile = profile(Some("FM2013"))?;
+    let report = evaluate_player_rca(player, Some("FM2013"), Some(build), None);
+    if !eligible_draft(player, profile, &report) {
+        return None;
+    }
+    report.advisory_rca
+}
+
 /// Pure diagnostic with explicit version and coverage gates.
 pub fn evaluate_player_rca(
     player: &RcaPlayerInput,
@@ -783,6 +797,14 @@ mod admission_tests {
         };
         let result = evaluate(&player, None);
         assert!(eligible_draft(&player, profile, &result));
+        assert_eq!(
+            fm2013_ca_draft_estimate(&player, "13.3.3f359652"),
+            result.advisory_rca
+        );
+        assert_eq!(fm2013_ca_draft_estimate(&player, "other"), None);
+        let mut dynamic = player.clone();
+        dynamic.potential_ability = Some(-7.0);
+        assert_eq!(fm2013_ca_draft_estimate(&dynamic, "13.3.3f359652"), None);
         let mut sweeper = player.clone();
         sweeper.positions.insert("ST".into(), 0.0);
         sweeper.positions.insert("SW".into(), 20.0);
@@ -797,6 +819,7 @@ mod admission_tests {
         assert_eq!(fallback.observed_weight_coverage, 1.0);
         assert!(fallback.advisory_rca.is_some_and(|ca| ca != 80));
         assert!(!eligible_draft(&sweeper, profile, &fallback));
+        assert_eq!(fm2013_ca_draft_estimate(&sweeper, "13.3.3f359652"), None);
         assert!(!result.auto_match_decision.allowed);
         assert_eq!(result.auto_match_decision.next_ca, None);
         assert!(!eligible_draft(

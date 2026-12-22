@@ -1,6 +1,6 @@
 # ManagerHub — 27-module implementation and acceptance ledger
 
-**2026-12-22 — MH-03, L5 QA.** [Watford B live Passing trial](54-windows-desktop-uat.md#watford-b-live-passing-trial) verified one supervised change and compensation via fresh reads. The installed editor stays read-only. L5 and production remain blocked.
+**2026-12-22 — MH-03, L5 QA.** [Watford B live Passing trial](54-windows-desktop-uat.md#watford-b-live-passing-trial) verified one supervised change and compensation via fresh reads. The [debug Editor integration](54-windows-desktop-uat.md#watford-debug-editor-integration) adds supervised confirmation, local draft undo and an explicit CA estimate. The installed editor stays read-only. L5 and production remain blocked.
 
 **2026-12-13 — Laptop acceptance follow-up.** Installed Windows evidence adds the sampled A/B reload invalidations, a cleared comparison and simulator, a confirmed loan and independent domestic cup and Non Competitive statistics samples. On `f3fae93`, the U20 desktop retest passed for the unset expiry, valid loan dates and scoped Watford wages. Separate portable and installed smoke passed. The configured `release-native` run stopped at the Windows PowerShell 5.1 script policy. The release remains **NO-GO** with the rapid heartbeat boundary, wider matched contract/statistics scope, 200% DPI and the remaining D/L gates open. L5 remains blocked and Auto Match CA disabled. [Laptop evidence and candidate receipt](54-windows-desktop-uat.md#laptop-acceptance-follow-up--2026-12-13-ict)
 

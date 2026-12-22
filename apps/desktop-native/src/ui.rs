@@ -249,19 +249,24 @@ impl AppView {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Value / Giá trị"));
         let live = live::LiveControls::new(window, cx);
         // Attribute steppers do not hold focus. Observe only this window's unbound
-        // Ctrl+S while the live workspace is visible, even with no focused child.
+        // Ctrl+S and Ctrl+Z while the live workspace is visible, even with no focused child.
         let owner = window.window_handle().window_id();
         let live_shortcut = cx.observe_keystrokes(move |this, event, window, cx| {
             if event.action.is_none()
                 && window.window_handle().window_id() == owner
-                && is_live_check_shortcut(&event.keystroke)
+                && (is_live_check_shortcut(&event.keystroke)
+                    || is_live_undo_shortcut(&event.keystroke))
                 && this.selection.is_none()
                 && this.historical_library.view.is_none()
                 && this.player_library.view.is_none()
                 && this.inspection_library.view.is_none()
                 && !this.appearance.open
             {
-                this.check_live_apply(cx);
+                if is_live_undo_shortcut(&event.keystroke) {
+                    this.undo_live_draft(cx);
+                } else {
+                    this.check_live_apply(cx);
+                }
             }
         });
         let live_search_subscription = cx.subscribe(&live.search, |this, _, event, cx| {
@@ -2104,6 +2109,10 @@ impl AppView {
     }
 }
 
+fn is_live_undo_shortcut(key: &gpui::Keystroke) -> bool {
+    key.modifiers == gpui::Modifiers::control() && key.key.eq_ignore_ascii_case("z")
+}
+
 fn is_live_check_shortcut(key: &gpui::Keystroke) -> bool {
     key.modifiers == gpui::Modifiers::control() && key.key.eq_ignore_ascii_case("s")
 }
@@ -2257,6 +2266,17 @@ pub(crate) fn run() {
 #[cfg(test)]
 mod layout_tests {
     use super::{compact_workbench, gpui, px, size};
+
+    #[test]
+    fn live_undo_only_accepts_plain_ctrl_z() {
+        for key in ["ctrl-z", "ctrl-s", "ctrl-shift-z", "ctrl-alt-z", "z"] {
+            let stroke = gpui::Keystroke::parse(key).unwrap();
+            assert_eq!(super::is_live_undo_shortcut(&stroke), key == "ctrl-z");
+            assert!(
+                !(super::is_live_undo_shortcut(&stroke) && super::is_live_check_shortcut(&stroke))
+            );
+        }
+    }
 
     #[test]
     fn live_check_requires_plain_ctrl_s() {

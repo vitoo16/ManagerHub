@@ -1,4 +1,4 @@
-//! Live read-only rehearsal. No write handle, consent token or cached authorization.
+//! Review never writes. Only a supervised Windows debug build can offer the paired QA trial.
 use super::*;
 use crate::live_review::{Check, check_passing, observed, project};
 use managerhub_domain::rca::{self, AbilitySnapshot};
@@ -7,6 +7,11 @@ use managerhub_fm_live::PlayerFields;
 #[derive(Default)]
 pub(super) struct Review {
     pub(super) originals: std::collections::BTreeMap<(u32, String), i32>,
+    pub(super) history: crate::live_review::DraftHistory,
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    qa_review: Option<managerhub_fm_live::WatfordReview>,
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    qa_consumed: bool,
     pending: Option<Arc<AtomicBool>>,
 }
 
@@ -16,6 +21,10 @@ impl Review {
     }
 
     pub(super) fn cancel(&mut self) {
+        #[cfg(all(debug_assertions, feature = "watford-qa"))]
+        {
+            self.qa_review = None;
+        }
         if let Some(token) = self.pending.take() {
             token.store(true, Ordering::Release);
         }
@@ -48,7 +57,44 @@ impl LiveControls {
 }
 
 impl AppView {
-    pub(super) fn ability_preview_card(&self, preview: &AbilitySnapshot, cx: &App) -> Div {
+    fn ca_draft_choice(&self, uid: u32) -> Option<(u16, u16, bool)> {
+        let Admission::Observed(obs) = self.live_admission.as_ref()? else {
+            return None;
+        };
+        let live = &self.live;
+        if self.busy
+            || obs.ticket().expired()
+            || live.object != LiveObject::Player
+            || live.selected != Some(uid)
+            || !live.draft_text_edits.is_empty()
+            || live
+                .draft_edits
+                .keys()
+                .any(|(id, k)| *id != uid || matches!(k.as_str(), "CA" | "PA"))
+        {
+            return None;
+        }
+        let player = obs.roster().player(uid)?;
+        if player.kind() != CandidateKind::Player {
+            return None;
+        }
+        let source = analysis::build_rca_input(obs.roster(), player)?;
+        let draft = project(uid, &source, &live.review.originals, &live.draft_edits)?;
+        let snapshot = rca::inspect_ability(&draft, Some("FM2013"), Some(obs.build()));
+        let next = if snapshot.auto_match_available {
+            snapshot.recommended_ca?
+        } else {
+            rca::fm2013_ca_draft_estimate(&draft, obs.build())?
+        };
+        Some((snapshot.ca?, next, snapshot.auto_match_available))
+    }
+
+    pub(super) fn ability_preview_card(
+        &self,
+        uid: u32,
+        preview: &AbilitySnapshot,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let number = |n: Option<u16>| n.map_or_else(|| "—".to_owned(), |v| v.to_string());
         let mut card = div()
             .p_2()
@@ -110,16 +156,138 @@ impl AppView {
         if let Some(gap) = preview.ca_minus_advisory_rca {
             card = card.child(div().text_xs().child(format!("CA − RCA {gap:+}")));
         }
-        card.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-            "Auto Match CA is off. The FM2013 calculation is advisory and cannot change CA or PA.",
-            "Auto Match CA đang tắt. Công thức FM2013 chỉ dùng để tham khảo, không tự thay đổi CA hoặc PA.",
-        )))
+        if let Some(choice @ (before, next, certified)) = self.ca_draft_choice(uid) {
+            let label = if certified {
+                self.t("Auto Match CA · draft", "Auto Match CA · bản nháp")
+            } else {
+                self.t(
+                    "Use estimated CA in draft",
+                    "Dùng CA ước tính trong bản nháp",
+                )
+            };
+            card = card.child(
+                Button::new("draft-match-ca")
+                    .small()
+                    .outline()
+                    .label(format!("{label} {before} → {next}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.ca_draft_choice(uid) == Some(choice) {
+                            this.live.set_draft_value(
+                                uid,
+                                "CA".into(),
+                                before.into(),
+                                next.into(),
+                                1,
+                                200,
+                            );
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        let note = if preview.auto_match_available {
+            self.t(
+                "Only the draft CA changes. PA stays fixed.",
+                "Chỉ đổi CA trong bản nháp. Giữ nguyên PA.",
+            )
+        } else {
+            self.t("Auto Match CA is off. RCA is an estimate. Draft changes never adjust PA automatically.",
+            "Auto Match CA đang tắt. RCA là ước tính. Chỉnh bản nháp không tự thay đổi PA.")
+        };
+        card.child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(note),
+        )
+    }
+
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    pub(super) fn can_confirm_qa(&self) -> bool {
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return false;
+        };
+        !self.busy
+            && self.live.object == LiveObject::Player
+            && self.live.selected == Some(66)
+            && self.live.total_draft_count() == 1
+            && self.live.draft_edits.get(&(66, "passing".into())) == Some(&15)
+            && self.live.review.originals.get(&(66, "passing".into())) == Some(&14)
+            && self
+                .live
+                .review
+                .qa_review
+                .as_ref()
+                .is_some_and(|q| q.current(obs))
+    }
+
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    pub(super) fn confirm_qa(&mut self, cx: &mut Context<Self>) {
+        if !self.can_confirm_qa() {
+            self.live.draft_changed();
+            cx.notify();
+            return;
+        }
+        let Some(review) = self.live.review.qa_review.take() else {
+            return;
+        };
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        self.live.review.qa_consumed = true;
+        let captured = obs.clone();
+        let ticket = obs.ticket().clone();
+        let worker = self.live.queries.worker.clone();
+        let token = Arc::new(AtomicBool::new(false));
+        self.live.review.pending = Some(token.clone());
+        let prompt = self.t(
+            "QA · Return to the FM dashboard within 12 seconds. Keep it idle through verification and undo.",
+            "QA · Về trang chủ FM trong 12 giây. Giữ nguyên đến khi xác minh và hoàn tác xong.",
+        );
+        self.live.apply_notice = Some(prompt.into());
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let stop = token.clone();
+            let result = cx.background_spawn(async move {
+                let _guard = worker.lock().map_err(|_| LiveError::OsFailure)?;
+                review.confirm_and_restore(captured, &stop)
+            }).await;
+            let _ = view.update(cx, |this, cx| {
+                if !matches!(&this.live_admission, Some(Admission::Observed(obs)) if obs.ticket()==&ticket) {
+                    return;
+                }
+                if this.live.review.pending.as_ref().is_some_and(|t| Arc::ptr_eq(t,&token)) {
+                    this.live.review.pending = None;
+                }
+                if result.is_err() && token.load(Ordering::Acquire) && result != Err(LiveError::OsFailure) {
+                    return;
+                }
+                let message = match result {
+                    Ok(()) => this.t(
+                        "QA · Passing 15 verified. Restored and verified 14.",
+                        "QA · Đã xác minh Chuyền bóng 15, hoàn tác và đọc lại 14.",
+                    ),
+                    Err(LiveError::OsFailure) => this.t(
+                        "QA result uncertain. Do not save or retry. Reload the disposable copy.",
+                        "Chưa xác minh được kết quả QA. Không lưu hay thử lại. Nạp lại bản sao QA.",
+                    ),
+                    Err(_) => this.t(
+                        "QA blocked before writing. Review the session and dashboard.",
+                        "QA đã chặn trước khi ghi. Kiểm tra lại phiên và trang chủ FM.",
+                    ),
+                };
+                this.live.queries.clear();
+                this.live.apply_notice = Some(message.into());
+                cx.notify();
+            });
+        }).detach();
     }
 
     pub(in crate::ui) fn check_live_apply(&mut self, cx: &mut Context<Self>) {
         if self.live.total_draft_count() == 0 || self.live.review.pending() {
             return;
         }
+        self.live.review.cancel();
         let Some(uid) = self
             .live
             .selected
@@ -271,18 +439,18 @@ impl AppView {
                     return;
                 };
                 let unchanged = same_inputs && fresh == original;
+                let valid_ability = projected
+                    .actual_ca
+                    .zip(projected.potential_ability)
+                    .is_some_and(|(ca, pa)| {
+                        (1.0..=200.0).contains(&ca) && (ca..=200.0).contains(&pa)
+                    });
                 let status = if !unchanged {
                     this.t(
                         "FM data changed. Draft retained.",
                         "Dữ liệu FM đã đổi. Đã giữ bản nháp.",
                     )
-                } else if projected
-                    .actual_ca
-                    .zip(projected.potential_ability)
-                    .is_none_or(|(ca, pa)| {
-                        !(1.0..=200.0).contains(&ca) || !(ca..=200.0).contains(&pa)
-                    })
-                {
+                } else if !valid_ability {
                     this.t(
                         "Check CA and PA before continuing.",
                         "Cần kiểm tra lại CA và PA.",
@@ -298,6 +466,13 @@ impl AppView {
                             this.t("Passing", "Chuyền bóng")
                         ),
                         Check::Matched => {
+                            #[cfg(all(debug_assertions, feature = "watford-qa"))]
+                            if unchanged && valid_ability && !this.live.review.qa_consumed {
+                                this.live.review.qa_review =
+                                    managerhub_fm_live::WatfordReview::prepare(
+                                        current, uid, before, next,
+                                    );
+                            }
                             format!("{} {before} → {next}", this.t("Passing", "Chuyền bóng"))
                         }
                         Check::Invalid => this

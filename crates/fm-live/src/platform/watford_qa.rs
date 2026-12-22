@@ -1,4 +1,4 @@
-//! Opt-in local Windows test only. This interlock recognizes one supervised
+//! Opt-in Windows tests and supervised debug QA only. This interlock recognizes one supervised
 //! Watford fixture layout. It cannot authorize a production operation.
 use super::*;
 use windows_sys::Win32::{
@@ -114,6 +114,7 @@ fn classify(c: [[u8; 3]; 10]) -> Scene {
     }
 }
 
+#[cfg(test)]
 fn observe_fixture() -> Box<Observation> {
     assert_eq!(std::env::var("MANAGERHUB_QA_LIFECYCLE").as_deref(), Ok("1"));
     let Admission::Observed(obs) =
@@ -164,8 +165,12 @@ struct Trial {
 }
 
 impl Trial {
+    #[cfg(test)]
     fn bind() -> Self {
-        let obs = observe_fixture();
+        Self::from_observation(observe_fixture())
+    }
+
+    fn from_observation(obs: Box<Observation>) -> Self {
         assert_eq!(profile().unwrap().binary_sha256, EXPECTED_EXE);
         let (Scene::Dashboard, input) = scene(obs.pid()).unwrap() else {
             panic!("requires visible dashboard")
@@ -279,14 +284,19 @@ impl Trial {
 
     // Bind operator confirmation to this observation and input epoch, without
     // printing any native addresses. Never use this as a production revision.
-    fn challenge(&self, version: &Version) -> String {
+    fn challenge(&self, version: &Version, editor: bool) -> String {
         let mut hash = Sha256::new();
         let ticket = self.obs.ticket();
+        // Editor confirmation requires switching windows. Bind the enrollment
+        // to the observation and pin the input epoch anew at the FM handoff.
+        if editor {
+            hash.update(b"watford-editor-14-15-14");
+        }
         hash.update(ticket.candidate.creation_ticks.unwrap().to_le_bytes());
         let roots = ticket.incarnation.roots;
         for v in [
             self.obs.pid(),
-            self.input,
+            if editor { 0 } else { self.input },
             ticket.career_marker.0.get(),
             ticket.career_marker.1.get(),
             roots.database_ptr,
@@ -320,9 +330,14 @@ fn watford_enroll() {
     let baseline = trial.version(&process, 70);
     std::thread::sleep(Duration::from_millis(800));
     assert!(baseline == trial.version(&process, 70));
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    println!(
+        "watford-editor-session={}",
+        trial.challenge(&baseline, true)
+    );
     println!(
         "watford-session={} passing=14 raw=70 stable-control=true",
-        trial.challenge(&baseline)
+        trial.challenge(&baseline, false)
     );
 }
 
@@ -360,7 +375,13 @@ fn fixture_lock() -> File {
 
 impl Trial {
     #[allow(unsafe_code)]
-    fn transition(&self, process: &OwnedHandle, prior: &Version, step: Step) -> Version {
+    fn transition(
+        &self,
+        process: &OwnedHandle,
+        prior: &Version,
+        step: Step,
+        cancel: &AtomicBool,
+    ) -> Version {
         use windows_sys::Win32::System::{
             Diagnostics::Debug::WriteProcessMemory,
             Memory::MEM_PRIVATE,
@@ -397,6 +418,7 @@ impl Trial {
         self.dashboard();
         self.validate(&transfer);
         assert!(self.inputs(&transfer) == prior.inputs, "late conflict");
+        assert!(!cancel.load(Ordering::Acquire), "cancelled before transfer");
         let mut transferred = 0usize;
         // SAFETY: exact one-byte stack source, initialized count, checked
         // non-executable private destination on the bound handle. No retries,
@@ -442,12 +464,12 @@ fn watford_passing_roundtrip() {
     let _image = verified_file(&trial.obs.ticket().image_path, profile().unwrap(), &STOP).unwrap();
     let baseline = trial.version(&process, 70);
     assert!(
-        trial.challenge(&baseline) == consent,
+        trial.challenge(&baseline, false) == consent,
         "not the enrolled session"
     );
     std::thread::sleep(Duration::from_millis(800));
-    let applied = trial.transition(&process, &baseline, Step::Apply);
-    let restored = trial.transition(&process, &applied, Step::Restore);
+    let applied = trial.transition(&process, &baseline, Step::Apply, &STOP);
+    let restored = trial.transition(&process, &applied, Step::Restore, &STOP);
     assert!(restored == baseline);
     std::thread::sleep(Duration::from_millis(600));
     assert!(trial.version(&process, 70) == baseline);
@@ -470,3 +492,139 @@ fn ambiguous_surfaces_never_match_the_fixture_dashboard() {
     assert_eq!(classify(colors), Scene::Modal);
     assert_eq!(classify([[0, 0, 0]; 10]), Scene::Unknown);
 }
+
+#[cfg(all(debug_assertions, feature = "watford-qa"))]
+mod editor {
+    use super::*;
+
+    /// A single-use QA review, neither a generic edit nor a production capability.
+    pub struct WatfordReview {
+        ticket: ObservationTicket,
+        issued: Instant,
+        before: EditorValues,
+    }
+
+    fn requested_trial(uid: u32, before: i32, next: i32) -> bool {
+        (uid, before, next) == (UID, 14, 15)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn qa_editor_accepts_only_the_authorized_change() {
+        assert!(requested_trial(66, 14, 15));
+        for (uid, old, new) in [
+            (67, 14, 15),
+            (66, 13, 15),
+            (66, 14, 16),
+            (66, 15, 14),
+            (66, 14, 14),
+        ] {
+            assert!(!requested_trial(uid, old, new));
+        }
+    }
+
+    impl WatfordReview {
+        pub fn prepare(obs: &Observation, uid: u32, before: i32, next: i32) -> Option<Self> {
+            if !requested_trial(uid, before, next)
+                || obs.ticket().expired()
+                || obs.ticket().mode() != ObservationMode::EditorPreview
+                || obs.candidate_game_date() != NaiveDate::from_ymd_opt(2012, 7, 17)?
+                || obs.roster().players().len() != 5087
+                || std::env::var("MANAGERHUB_QA_OPERATION").as_deref()
+                    != Ok("MH195-QA-B/66/14-15-14")
+                || std::env::var("MANAGERHUB_QA_EDITOR_SESSION").ok()?.len() != 64
+                || std::env::var_os("MANAGERHUB_QA_GAMES").is_none()
+            {
+                return None;
+            }
+            let player = obs.roster().player(uid)?;
+            let values = player.editor_values()?;
+            if player.kind() != CandidateKind::Player
+                || values.qa_passing != Some(70)
+                || values.ability().is_none()
+            {
+                return None;
+            }
+            Some(Self {
+                ticket: obs.ticket().clone(),
+                issued: Instant::now(),
+                before: values.clone(),
+            })
+        }
+
+        pub fn current(&self, obs: &Observation) -> bool {
+            self.ticket == *obs.ticket()
+                && !self.ticket.expired()
+                && self.issued.elapsed() < Duration::from_secs(30)
+        }
+
+        /// Caller has explicitly confirmed both transfers. Any ambiguous result
+        /// requires discarding the disposable session, never an automatic retry.
+        pub fn confirm_and_restore(
+            self,
+            obs: Box<Observation>,
+            cancel: &AtomicBool,
+        ) -> Result<(), LiveError> {
+            if !self.current(&obs) {
+                return Err(LiveError::CareerChanged);
+            }
+            let key = std::env::var("MANAGERHUB_QA_EDITOR_SESSION")
+                .map_err(|_| LiveError::AccessDenied)?;
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(12) {
+                check_cancel(cancel)?;
+                match scene(obs.pid()) {
+                    Ok((Scene::Dashboard, _)) => break,
+                    Ok(_) => return Err(LiveError::AccessDenied),
+                    Err(_) => std::thread::sleep(Duration::from_millis(120)),
+                }
+            }
+            if started.elapsed() >= Duration::from_secs(12) || !self.current(&obs) {
+                return Err(LiveError::AccessDenied);
+            }
+            check_cancel(cancel)?;
+            // Contain assertion failures in the pre-existing supervised trial.
+            // Never unwind through the UI or infer a successful rollback.
+            std::panic::catch_unwind(move || {
+                let _lock = fixture_lock();
+                let trial = Trial::from_observation(obs);
+                let process = open(trial.obs.pid(), true).unwrap();
+                let _image =
+                    verified_file(&trial.obs.ticket().image_path, profile().unwrap(), cancel)
+                        .unwrap();
+                let baseline = trial.version(&process, 70);
+                if trial.challenge(&baseline, true) != key {
+                    return Err(LiveError::CareerChanged);
+                }
+                let current = trial
+                    .obs
+                    .prepare_players(&[UID], PlayerFields::RATINGS.with(PlayerFields::ABILITY))
+                    .ok_or(LiveError::MemoryUnavailable)?
+                    .read_for_review(cancel)?;
+                let values = current
+                    .player(UID)
+                    .and_then(CandidatePlayer::editor_values)
+                    .ok_or(LiveError::MemoryUnavailable)?;
+                if !values.same_review_inputs(&self.before) {
+                    return Err(LiveError::CareerChanged);
+                }
+                std::thread::sleep(Duration::from_millis(800));
+                check_cancel(cancel)?;
+                if !self.current(&trial.obs) {
+                    return Err(LiveError::CareerChanged);
+                }
+                let applied = trial.transition(&process, &baseline, Step::Apply, cancel);
+                // After a verified change the paired restoration is mandatory,
+                // independently rechecked even if the view has been dismissed.
+                let restored = trial.transition(&process, &applied, Step::Restore, &STOP);
+                assert!(restored == baseline);
+                std::thread::sleep(Duration::from_millis(600));
+                assert!(trial.version(&process, 70) == baseline);
+                Ok(())
+            })
+            .unwrap_or(Err(LiveError::OsFailure))
+        }
+    }
+}
+#[cfg(all(debug_assertions, feature = "watford-qa"))]
+pub use editor::WatfordReview;

@@ -1,5 +1,5 @@
 //! The runtime Win32 boundary is read-only. No write, injection, suspension, elevation,
-//! or raw address API is exposed. The Watford QA trial exists only in Windows unit tests.
+//! or raw address API is exposed. The Watford trial is restricted to tests and explicit debug QA builds.
 
 use super::*;
 mod roster;
@@ -673,5 +673,5 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod watford_qa;
+#[cfg(any(test, all(feature = "watford-qa", debug_assertions)))]
+pub(crate) mod watford_qa;

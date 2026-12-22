@@ -149,7 +149,7 @@ pub struct AttributeDefinition {
 }
 
 impl AttributeDefinition {
-    #[cfg(all(test, windows))]
+    #[cfg(all(windows, any(test, all(debug_assertions, feature = "watford-qa"))))]
     pub(crate) fn qa_passing_offset(&self) -> Option<u32> {
         (self.key == "passing" && self.offset == 54).then_some(self.offset)
     }
@@ -271,7 +271,7 @@ pub struct PlayerVitals {
 /// No raw bytes or native addresses are retained.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EditorValues {
-    #[cfg(test)]
+    #[cfg(any(test, all(windows, debug_assertions, feature = "watford-qa")))]
     pub(crate) qa_passing: Option<u8>,
     ratings_fingerprint: Option<[u8; 32]>,
     ratings: [u8; 49],
@@ -1466,7 +1466,7 @@ impl RosterObservation {
                         .try_into()
                         .expect("FM2013 live profile has exactly 15 positions");
                     Box::new(EditorValues {
-                        #[cfg(test)]
+                        #[cfg(any(test, all(windows, debug_assertions, feature = "watford-qa")))]
                         qa_passing: None,
                         ratings_fingerprint: None,
                         ratings,
@@ -2470,7 +2470,7 @@ mod decode {
                 hash.finalize().into()
             });
             Some(Box::new(EditorValues {
-                #[cfg(test)]
+                #[cfg(any(test, all(windows, debug_assertions, feature = "watford-qa")))]
                 qa_passing: fields
                     .contains(PlayerFields::RATINGS)
                     .then(|| {
@@ -2973,7 +2973,7 @@ mod decode {
         #[test]
         fn staff_facet_is_dual_only_bounded_and_mode_gated() {
             let editor = EditorValues {
-                #[cfg(test)]
+                #[cfg(any(test, all(windows, debug_assertions, feature = "watford-qa")))]
                 qa_passing: None,
                 ratings_fingerprint: None,
                 ratings: [9; 49],

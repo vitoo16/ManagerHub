@@ -87,6 +87,81 @@ fn overlay(input: &mut RcaPlayerInput, key: &str, value: i32) -> bool {
 }
 
 type Edits = BTreeMap<(u32, String), i32>;
+type TextEdits = BTreeMap<(u32, String), String>;
+
+#[derive(Default)]
+pub(crate) struct DraftHistory(std::collections::VecDeque<Snapshot>);
+
+#[derive(PartialEq)]
+struct Snapshot {
+    uid: u32,
+    originals: Edits,
+    numbers: Edits,
+    text: TextEdits,
+}
+
+fn for_uid<T: Clone>(map: &BTreeMap<(u32, String), T>, uid: u32) -> BTreeMap<(u32, String), T> {
+    map.range((uid, String::new())..)
+        .take_while(|(k, _)| k.0 == uid)
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+impl DraftHistory {
+    pub(crate) fn record(
+        &mut self,
+        uid: u32,
+        originals: &Edits,
+        numbers: &Edits,
+        text: &TextEdits,
+    ) {
+        let entry = Snapshot {
+            uid,
+            originals: for_uid(originals, uid),
+            numbers: for_uid(numbers, uid),
+            text: for_uid(text, uid),
+        };
+        if self.0.back() == Some(&entry) {
+            return;
+        }
+        if self.0.len() >= 32 {
+            self.0.pop_front();
+        }
+        self.0.push_back(entry);
+    }
+
+    pub(crate) fn has(&self, uid: u32) -> bool {
+        self.0.iter().any(|s| s.uid == uid)
+    }
+
+    pub(crate) fn undo(
+        &mut self,
+        uid: u32,
+        originals: &mut Edits,
+        numbers: &mut Edits,
+        text: &mut TextEdits,
+    ) -> bool {
+        while let Some(i) = self.0.iter().rposition(|s| s.uid == uid) {
+            let Some(previous) = self.0.remove(i) else {
+                return false;
+            };
+            if previous.originals == for_uid(originals, uid)
+                && previous.numbers == for_uid(numbers, uid)
+                && previous.text == for_uid(text, uid)
+            {
+                continue;
+            }
+            originals.retain(|k, _| k.0 != uid);
+            numbers.retain(|k, _| k.0 != uid);
+            text.retain(|k, _| k.0 != uid);
+            originals.extend(previous.originals);
+            numbers.extend(previous.numbers);
+            text.extend(previous.text);
+            return true;
+        }
+        false
+    }
+}
 
 /// Every proposed value must match its first observation. Never show a partial projection.
 pub(crate) fn project(
@@ -118,6 +193,29 @@ pub(crate) fn project(
 mod tests {
     use super::*;
     use managerhub_domain::rca;
+
+    #[test]
+    fn undo_restores_grouped_edits_and_originals_for_only_the_selected_uid() {
+        let mut history = DraftHistory::default();
+        let (mut o, mut n, mut t) = (Edits::new(), Edits::new(), TextEdits::new());
+        history.record(66, &o, &n, &t);
+        let key = (66, "passing".into());
+        o.insert(key.clone(), 14);
+        n.insert(key.clone(), 15);
+        t.insert((66, "contract:expiry".into()), "2016-01-01".into());
+        history.record(66, &o, &n, &t);
+        o.clear();
+        n.clear();
+        t.clear();
+        n.insert((99, "CA".into()), 110);
+        assert!(history.has(66));
+        assert!(history.undo(66, &mut o, &mut n, &mut t));
+        assert_eq!((o[&key], n[&key], t.len()), (14, 15, 1));
+        assert!(history.undo(66, &mut o, &mut n, &mut t));
+        assert!(o.is_empty() && t.is_empty() && !history.has(66));
+        assert_eq!(n, Edits::from([((99, "CA".into()), 110)]));
+        assert!(!history.undo(66, &mut o, &mut n, &mut t));
+    }
 
     #[test]
     fn fresh_passing_must_match_the_original_even_if_fm_now_equals_the_draft() {
