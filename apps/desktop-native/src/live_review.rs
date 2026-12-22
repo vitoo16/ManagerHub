@@ -111,6 +111,41 @@ fn for_uid<T: Clone>(map: &BTreeMap<(u32, String), T>, uid: u32) -> BTreeMap<(u3
         .collect()
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct FieldReview {
+    pub(crate) key: String,
+    pub(crate) original: Option<i32>,
+    pub(crate) draft: i32,
+    pub(crate) current: Option<i32>,
+}
+
+impl FieldReview {
+    pub(crate) fn matches(&self) -> bool {
+        self.original.is_some() && self.current == self.original
+    }
+}
+
+/// Compare displayed values only. Raw ratings and unedited inputs still require
+/// the independent whole-player comparison before any action can be offered.
+pub(crate) fn compare_fields(
+    uid: u32,
+    originals: &Edits,
+    drafts: &Edits,
+    fresh: &RcaPlayerInput,
+) -> Vec<FieldReview> {
+    let mut rows: Vec<_> = for_uid(drafts, uid)
+        .into_iter()
+        .map(|(k, draft)| FieldReview {
+            original: originals.get(&k).copied(),
+            current: observed(fresh, &k.1),
+            key: k.1,
+            draft,
+        })
+        .collect();
+    rows.sort_by_key(FieldReview::matches);
+    rows
+}
+
 impl DraftHistory {
     pub(crate) fn mark_derived_ca(&mut self, uid: u32) {
         self.derived_ca.insert(uid);
@@ -230,6 +265,44 @@ pub(crate) fn project(
 mod tests {
     use super::*;
     use managerhub_domain::rca;
+
+    #[test]
+    fn review_lists_every_selected_edit_with_conflicts_first() {
+        let mut fresh = RcaPlayerInput {
+            actual_ca: Some(140.0),
+            potential_ability: Some(160.0),
+            left_foot: Some(9.0),
+            ..Default::default()
+        };
+        fresh.attributes.insert("vision".into(), 13.0);
+        fresh.attributes.insert("passing".into(), 15.0);
+        fresh.positions.insert("ST".into(), 0.0);
+        let mut originals: Edits = [
+            ("CA", 140),
+            ("PA", 160),
+            ("pos:ST", 0),
+            ("leftFoot", 9),
+            ("rightFoot", 19),
+            ("creativity", 13),
+            ("passing", 14),
+        ]
+        .into_iter()
+        .map(|(key, v)| ((42, key.into()), v))
+        .collect();
+        originals.insert((43, "passing".into()), 9);
+        let drafts = originals.iter().map(|(k, v)| (k.clone(), v + 1)).collect();
+        let rows = compare_fields(42, &originals, &drafts, &fresh);
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].key, "passing");
+        assert_eq!(
+            (rows[0].original, rows[0].draft, rows[0].current),
+            (Some(14), 15, Some(15))
+        );
+        assert_eq!(rows[1].key, "rightFoot");
+        assert_eq!(rows[1].current, None);
+        assert!(rows[..2].iter().all(|r| !r.matches()));
+        assert!(rows[2..].iter().all(FieldReview::matches));
+    }
 
     #[test]
     fn undo_restores_grouped_edits_and_originals_for_only_the_selected_uid() {

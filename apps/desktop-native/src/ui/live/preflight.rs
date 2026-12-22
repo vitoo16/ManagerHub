@@ -1,6 +1,6 @@
 //! Review never writes. Only a supervised Windows debug build can offer the paired QA trial.
 use super::*;
-use crate::live_review::{Check, check_passing, observed, project};
+use crate::live_review::{Check, FieldReview, check_passing, compare_fields, observed, project};
 use managerhub_domain::rca::{self, AbilitySnapshot, DraftCa};
 use managerhub_fm_live::PlayerFields;
 
@@ -13,6 +13,8 @@ pub(super) struct Review {
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
     qa_consumed: bool,
     pending: Option<Arc<AtomicBool>>,
+    checked: Option<(u32, Vec<FieldReview>)>,
+    unverified: std::collections::BTreeSet<u32>,
 }
 
 impl Review {
@@ -20,7 +22,24 @@ impl Review {
         self.pending.is_some()
     }
 
+    pub(super) fn unverified(&self, uid: u32) -> bool {
+        self.unverified.contains(&uid)
+    }
+
+    fn complete(&mut self, uid: u32, rows: Vec<FieldReview>, inputs_match: bool) -> bool {
+        let matched = inputs_match && !rows.is_empty() && rows.iter().all(FieldReview::matches);
+        if matched {
+            self.unverified.remove(&uid);
+        } else {
+            self.unverified.insert(uid);
+        }
+        self.checked = (!rows.is_empty()).then_some((uid, rows));
+        matched
+    }
+
     pub(super) fn cancel(&mut self) {
+        // Dismissing or editing a draft cannot make a failed read trustworthy.
+        self.checked = None;
         #[cfg(all(debug_assertions, feature = "watford-qa"))]
         {
             self.qa_review = None;
@@ -44,7 +63,11 @@ impl LiveControls {
     ) -> Option<(AbilitySnapshot, DraftCa)> {
         let input = analysis::build_rca_input(obs.roster(), player)?;
         let uid = player.uid();
-        if self.draft_text_edits.keys().any(|(id, _)| *id == uid) {
+        if self.review.unverified(uid)
+            || obs.ticket().expired()
+            || obs.roster().mode() != ObservationMode::EditorPreview
+            || self.draft_text_edits.keys().any(|(id, _)| *id == uid)
+        {
             return None;
         }
         let draft = project(uid, &input, &self.review.originals, &self.draft_edits)?;
@@ -53,6 +76,127 @@ impl LiveControls {
 }
 
 impl AppView {
+    pub(super) fn local_draft_summary(&self, p_uid: u32, draft_count: usize) -> String {
+        let parts: Vec<String> = self
+            .live
+            .draft_edits
+            .iter()
+            .filter(|((id, _), _)| *id == p_uid)
+            .map(|(key, v)| {
+                let label = self.draft_field_label(&key.1);
+                match self.live.review.originals.get(key) {
+                    Some(original) => format!("{label} {original} → {v}"),
+                    None => format!("{label} {v}"),
+                }
+            })
+            .chain(
+                self.live
+                    .draft_text_edits
+                    .iter()
+                    .filter(|((id, _), _)| *id == p_uid)
+                    .map(|((_, k), v)| format!("{k}={v}")),
+            )
+            .take(5)
+            .collect();
+        let summary = parts.join(" · ");
+        if draft_count > 5 {
+            format!("{summary} …")
+        } else {
+            summary
+        }
+    }
+
+    fn draft_field_label(&self, key: &str) -> String {
+        match key {
+            "CA" | "PA" => key.into(),
+            k if k.starts_with("pos:") => k[4..].to_owned(),
+            k => self.live_attribute_label(k, k),
+        }
+    }
+
+    pub(super) fn live_field_review(&self, uid: u32, cx: &mut Context<Self>) -> Option<Div> {
+        let (id, rows) = self.live.review.checked.as_ref()?;
+        if *id != uid || self.live.selected != Some(uid) || self.live.object != LiveObject::Player {
+            return None;
+        }
+        let number = |v: Option<i32>| v.map_or_else(|| "—".to_owned(), |n| n.to_string());
+        let line = || div().flex().flex_none().items_center().gap_1().text_sm();
+        let name = || div().flex_1().min_w_0().truncate();
+        let value = || div().flex_none().w(px(66.)).text_right();
+        let status = || div().flex_none().w(px(85.)).text_right();
+        let action = || div().flex_none().w(px(82.)).flex().justify_end();
+        let header = line()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(name().child(self.t("Field", "Trường")))
+            .child(value().child(self.t("Original", "Gốc")))
+            .child(value().child(self.t("Draft", "Nháp")))
+            .child(value().child(self.t("FM at check", "FM khi đọc")))
+            .child(status().child(self.t("vs original", "So với gốc")))
+            .child(action());
+        let mut table = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(header);
+        for (index, row) in rows.iter().enumerate() {
+            let (text, color) = if row.matches() {
+                (self.t("Same", "Khớp"), cx.theme().muted_foreground)
+            } else if row.current.is_none() || row.original.is_none() {
+                (self.t("Unknown", "Chưa rõ"), cx.theme().danger)
+            } else {
+                (self.t("Changed", "Đã đổi"), cx.theme().danger)
+            };
+            let mut button = action();
+            if let Some(original) = row.original {
+                let field = row.clone();
+                button = button.child(
+                    Button::new(("discard-reviewed-edit", index))
+                        .outline()
+                        .small()
+                        .label(self.t("Discard", "Bỏ sửa"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let live = &mut this.live;
+                            if live.selected == Some(uid)
+                                && live.object == LiveObject::Player
+                                && live.review.checked.as_ref().is_some_and(|(id, rows)| {
+                                    *id == uid && rows.get(index) == Some(&field)
+                                })
+                            {
+                                live.set_draft_value(
+                                    uid,
+                                    field.key.clone(),
+                                    original,
+                                    original,
+                                    0,
+                                    200,
+                                );
+                                cx.notify();
+                            }
+                        })),
+                );
+            }
+            table = table.child(
+                line()
+                    .child(name().child(self.draft_field_label(&row.key)))
+                    .child(value().child(number(row.original)))
+                    .child(
+                        value()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(row.draft.to_string()),
+                    )
+                    .child(value().text_color(color).child(number(row.current)))
+                    .child(status().text_color(color).child(text))
+                    .child(button),
+            );
+        }
+        Some(table)
+    }
+
     fn ca_draft_choice(
         &self,
         uid: u32,
@@ -67,11 +211,13 @@ impl AppView {
             || obs.ticket().expired()
             || live.object != LiveObject::Player
             || live.selected != Some(uid)
-            || !live.draft_text_edits.is_empty()
+            || live.review.pending()
+            || live.review.unverified(uid)
+            || live.draft_text_edits.keys().any(|(id, _)| *id == uid)
             || live
                 .draft_edits
                 .keys()
-                .any(|(id, k)| *id != uid || matches!(k.as_str(), "CA" | "PA"))
+                .any(|(id, k)| *id == uid && matches!(k.as_str(), "CA" | "PA"))
         {
             return None;
         }
@@ -274,6 +420,7 @@ impl AppView {
         let Some(Admission::Observed(obs)) = &self.live_admission else {
             return;
         };
+        self.live.review.checked = None;
         self.live.review.qa_consumed = true;
         let captured = obs.clone();
         let ticket = obs.ticket().clone();
@@ -306,6 +453,9 @@ impl AppView {
                 }
                 if result.is_err() && token.load(Ordering::Acquire) && result != Err(LiveError::OsFailure) {
                     return;
+                }
+                if result.is_err() {
+                    this.live.review.unverified.insert(66);
                 }
                 let message = match result {
                     Ok(()) => this.t(
@@ -364,12 +514,25 @@ impl AppView {
             cx.notify();
             return;
         }
-        let Some(original) = obs
-            .roster()
-            .player(uid)
-            .and_then(|p| analysis::build_rca_input(obs.roster(), p))
-            .filter(|p| p.actual_ca.is_some() && p.potential_ability.is_some())
-        else {
+        let count = self.live.player_draft_count(uid);
+        if count == 0 {
+            self.live.apply_notice = Some(
+                self.t(
+                    "Open a player with local edits to review them.",
+                    "Mở cầu thủ có thay đổi cục bộ để kiểm tra.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let Some((original, baseline)) = obs.roster().player(uid).and_then(|player| {
+            let input = analysis::build_rca_input(obs.roster(), player)?;
+            input.actual_ca?;
+            input.potential_ability?;
+            Some((input, player.editor_values()?.clone()))
+        }) else {
+            self.live.review.complete(uid, Vec::new(), false);
             self.live.apply_notice = Some(
                 self.t(
                     "Open Overview and wait for the ratings and ability data. No changes written.",
@@ -380,20 +543,16 @@ impl AppView {
             cx.notify();
             return;
         };
-        let count = self.live.total_draft_count();
         let Some(projected) = project(
             uid,
             &original,
             &self.live.review.originals,
             &self.live.draft_edits,
         )
-        .filter(|_| {
-            self.live.draft_text_edits.is_empty()
-                && self.live.draft_edits.keys().all(|(id, _)| *id == uid)
-        }) else {
+        .filter(|_| !self.live.draft_text_edits.keys().any(|(id, _)| *id == uid)) else {
             self.live.apply_notice = Some(self.t(
-                "Review requires one player's ratings, positions or CA/PA with matching originals. Mixed or conflicting drafts were kept.",
-                "Chỉ kiểm tra chỉ số, vị trí hoặc CA/PA của một cầu thủ có dữ liệu gốc khớp. Giữ nguyên bản nháp hỗn hợp hoặc xung đột.",
+                "Review the selected player's ratings, positions or CA/PA with matching originals. Other drafts are kept locally.",
+                "Chỉ kiểm tra chỉ số, vị trí hoặc CA/PA của cầu thủ đang mở khi dữ liệu gốc khớp. Các bản nháp khác vẫn được giữ.",
             ).into());
             cx.notify();
             return;
@@ -408,6 +567,7 @@ impl AppView {
             .filter(|_| count == 1);
         let fields = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
         let Some(job) = obs.prepare_players(&[uid], fields) else {
+            self.live.review.complete(uid, Vec::new(), false);
             self.live.apply_notice = Some(
                 self.t("Cannot prepare a fresh read.", "Không thể đọc lại từ FM.")
                     .into(),
@@ -466,14 +626,16 @@ impl AppView {
                     if row.uid() != uid || row.kind() != CandidateKind::Player {
                         return None;
                     }
-                    let matches = current
-                        .roster()
-                        .player(uid)?
-                        .editor_values()?
-                        .same_rating_inputs(row.editor_values()?);
+                    let matches = baseline.same_rating_inputs(row.editor_values()?)
+                        && current
+                            .roster()
+                            .player(uid)?
+                            .editor_values()?
+                            .same_rating_inputs(&baseline);
                     Some((analysis::build_rca_input(current.roster(), row)?, matches))
                 });
                 let Some((fresh, same_inputs)) = fresh else {
+                    this.live.review.complete(uid, Vec::new(), false);
                     this.live.apply_notice = Some(
                         this.t(
                             "Could not verify current data. Drafts retained.",
@@ -483,7 +645,16 @@ impl AppView {
                     );
                     return;
                 };
-                let unchanged = same_inputs && fresh == original;
+                let rows = compare_fields(
+                    uid,
+                    &this.live.review.originals,
+                    &this.live.draft_edits,
+                    &fresh,
+                );
+                let unchanged =
+                    this.live
+                        .review
+                        .complete(uid, rows, same_inputs && fresh == original);
                 let valid_ability = projected
                     .actual_ca
                     .zip(projected.potential_ability)
@@ -512,7 +683,11 @@ impl AppView {
                         ),
                         Check::Matched => {
                             #[cfg(all(debug_assertions, feature = "watford-qa"))]
-                            if unchanged && valid_ability && !this.live.review.qa_consumed {
+                            if unchanged
+                                && valid_ability
+                                && this.live.total_draft_count() == 1
+                                && !this.live.review.qa_consumed
+                            {
                                 this.live.review.qa_review =
                                     managerhub_fm_live::WatfordReview::prepare(
                                         current, uid, before, next,
@@ -544,6 +719,29 @@ mod tests {
         Arc,
         atomic::{AtomicBool, Ordering},
     };
+    #[test]
+    fn review_blocks_stale_estimates_even_if_rounded_values_match() {
+        let mut review = Review::default();
+        let row = super::FieldReview {
+            key: "passing".into(),
+            original: Some(14),
+            current: Some(14),
+            draft: 15,
+        };
+        assert!(!review.complete(66, vec![row.clone()], false));
+        review.cancel();
+        assert!(review.checked.is_none());
+        assert!(review.unverified(66));
+        assert!(!review.unverified(67));
+        assert!(review.complete(67, vec![row.clone()], true));
+        assert!(review.unverified(66));
+        assert!(review.complete(66, vec![row], true));
+        assert!(!review.unverified(66));
+        assert!(!review.complete(66, Vec::new(), false));
+        assert!(review.unverified(66));
+        assert!(review.checked.is_none());
+    }
+
     #[test]
     fn cancelling_a_review_retains_the_expected_value() {
         let token = Arc::new(AtomicBool::new(false));

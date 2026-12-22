@@ -3131,44 +3131,27 @@ impl AppView {
             })
             .when(self.live.review.history.has(p_uid), |root| root.child(self.undo_draft_button(cx)))
             .when(draft_count > 0, |root| {
-                let root = if matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
+                let can_review = roster.mode() == ObservationMode::EditorPreview
+                    && player.kind() == CandidateKind::Player && !observation.ticket().expired();
+                let root = if can_review && self.live.review.unverified(p_uid) {
+                    root.child(div().text_sm().text_color(cx.theme().danger).child(self.t(
+                        "CA estimate paused. FM inputs could not be verified, including unrounded values and other fields. Draft kept. Check again with Ctrl+S.",
+                        "Tạm dừng ước tính CA vì chưa xác minh được dữ liệu FM, kể cả giá trị chưa làm tròn và các trường khác. Đã giữ bản nháp. Nhấn Ctrl+S để kiểm tra lại.",
+                    )))
+                } else if can_review && matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
                     && let Some((preview,decision)) = self.live.preview_ability(observation, player)
                 {
                     root.child(self.ability_preview_card(p_uid, &preview, decision, cx))
                 } else {
                     root
                 };
-                let parts: Vec<String> = self
-                    .live
-                    .draft_edits
-                    .iter()
-                    .filter(|((id, _), _)| *id == p_uid)
-                    .map(|(key, v)| {
-                        let label = match key.1.as_str() {
-                            "CA" | "PA" => key.1.clone(),
-                            k if k.starts_with("pos:") => k[4..].to_owned(),
-                            k => self.live_attribute_label(k, k),
-                        };
-                        match self.live.review.originals.get(key) {
-                            Some(original) => format!("{label} {original} → {v}"),
-                            None => format!("{label} {v}"),
-                        }
-                    })
-                    .chain(
-                        self.live
-                            .draft_text_edits
-                            .iter()
-                            .filter(|((id, _), _)| *id == p_uid)
-                            .map(|((_, k), v)| format!("{k}={v}")),
-                    )
-                    .take(5)
-                    .collect();
-                let summary = parts.join(" · ");
-                let heading = format!(
-                        "{} ({draft_count}) · {summary}{}",
-                        self.t("Local changes", "Thay đổi cục bộ"),
-                        if draft_count > 5 { " …" } else { "" }
-                    );
+                let title = format!("{} ({draft_count})", self.t("Local changes", "Thay đổi cục bộ"));
+                let (root, heading) = if can_review && let Some(table) = self.live_field_review(p_uid, cx) {
+                    (root.child(table), title)
+                } else {
+                    let summary = self.local_draft_summary(p_uid, draft_count);
+                    (root, format!("{title} · {summary}"))
+                };
                 root.child(
                     div()
                         .px_3()
