@@ -2419,6 +2419,66 @@ mod tests {
 
     const BUILD: &str = "13.3.3f359652";
 
+    /// Cross-sectional diagnostic only. Stored CA is not the engine's target RCA.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a disposable FM2013 career in a local Windows QA session"]
+    fn live_rca_diagnostic() {
+        use managerhub_fm_live::{Admission, PlayerFields, discover_with_mode};
+        use std::sync::atomic::AtomicBool;
+        let cancel = AtomicBool::new(false);
+        let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+        else {
+            panic!("expected one supported QA career");
+        };
+        assert_eq!(obs.build(), BUILD);
+        let roster = obs.roster();
+        let mut ids: Vec<_> = roster.players().iter().map(|p| p.uid()).collect();
+        ids.sort_unstable();
+        let fields = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
+        let (mut errors, above_pa) = obs
+            .fold_player_projections(
+                &ids,
+                fields,
+                (Vec::new(), 0usize),
+                &cancel,
+                |(errors, above), batch| {
+                    for player in batch.rows() {
+                        let Some(mut input) = build_rca_input(roster, player) else {
+                            continue;
+                        };
+                        let result =
+                            super::rca::inspect_ability(&input, Some("FM2013"), Some(BUILD));
+                        assert!(!result.auto_match_available && result.recommended_ca.is_none());
+                        input.actual_ca = None;
+                        input.potential_ability = None;
+                        let blind =
+                            super::rca::inspect_ability(&input, Some("FM2013"), Some(BUILD));
+                        assert_eq!(result.advisory_rca, blind.advisory_rca);
+                        if let (Some(ca), Some(prediction)) = (result.ca, blind.advisory_rca) {
+                            errors.push(ca.abs_diff(prediction));
+                            *above += usize::from(result.pa.is_some_and(|pa| prediction > pa));
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .expect("stable live data throughout the fold");
+        errors.sort_unstable();
+        let n = errors.len();
+        assert!(n > 0);
+        let exact = errors.partition_point(|e| *e == 0);
+        let within_one = errors.partition_point(|e| *e <= 1);
+        let mae = errors.iter().map(|e| usize::from(*e)).sum::<usize>() as f64 / n as f64;
+        println!(
+            "date={} roster={} compared={n} exact={exact} within_one={within_one} mae={mae:.3} p95={} max={} above_known_pa={above_pa}",
+            obs.candidate_game_date(),
+            ids.len(),
+            errors[(95 * n).div_ceil(100) - 1],
+            errors[n - 1]
+        );
+    }
+
     fn outfield_ratings(base: u8, left_foot: u8, right_foot: u8) -> Vec<(&'static str, u8)> {
         vec![
             ("corners", base),

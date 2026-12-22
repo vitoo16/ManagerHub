@@ -9,11 +9,17 @@ use super::CandidateKind;
 struct Passing(u8);
 
 impl Passing {
-    fn new(value: u8) -> Result<Self, Rejection> {
+    // Test-only encoding. Keep the original byte, including its rounding residue.
+    // No production writer or inverse mapping is certified by this fixture.
+    fn new(display: u8) -> Result<Self, Rejection> {
         (1..=20)
-            .contains(&value)
-            .then_some(Self(value))
+            .contains(&display)
+            .then(|| Self(display * 5))
             .ok_or(Rejection::OutOfRange)
+    }
+
+    fn displayed(self) -> u8 {
+        ((self.0 + 2) / 5).max(1)
     }
 }
 
@@ -66,7 +72,7 @@ impl PassingPreview {
         if !approved {
             return Err(Rejection::ConsentRequired);
         }
-        if self.old == self.new {
+        if self.old.displayed() == self.new.displayed() {
             return Err(Rejection::NoChange);
         }
         Ok(ConfirmedPassingEdit(self))
@@ -163,6 +169,9 @@ impl PassingTransaction {
             return Err(ApplyError::Rejected(Rejection::StaleValue));
         }
 
+        if edit.revision == u64::MAX {
+            return Err(ApplyError::Rejected(Rejection::StaleValue));
+        }
         let bytes_written = match memory.write_passing(before, edit.new) {
             WriteOutcome::Rejected(error) => return Err(ApplyError::Rejected(error)),
             WriteOutcome::ReportedBytes(bytes) => Some(bytes),
@@ -180,7 +189,9 @@ impl PassingTransaction {
         };
         match readback {
             Readback::Observed { revision, value }
-                if bytes_written == Some(1) && value == edit.new && revision > edit.revision =>
+                if bytes_written == Some(1)
+                    && value == edit.new
+                    && edit.revision.checked_add(1) == Some(revision) =>
             {
                 Ok(AppliedPassingEdit {
                     target: edit.target,
@@ -209,6 +220,8 @@ mod tests {
         ShortWrite,
         UnknownAfterWrite,
         WrongReadback,
+        RoundedReadback,
+        SkippedRevision,
         UnavailableReadback,
         SwitchCareerAfterWrite,
     }
@@ -254,7 +267,14 @@ mod tests {
                 Fault::WrongReadback => return WriteOutcome::ReportedBytes(1),
                 _ => {}
             }
-            self.state.passing = new;
+            self.state.passing = match self.fault {
+                Fault::RoundedReadback => Passing(new.0 + 1),
+                Fault::SkippedRevision => {
+                    self.state.revision += 1;
+                    new
+                }
+                _ => new,
+            };
             self.state.revision += 1;
             match self.fault {
                 Fault::UnknownAfterWrite => WriteOutcome::Unknown,
@@ -289,7 +309,7 @@ mod tests {
                     },
                     kind: CandidateKind::Player,
                     revision: 50,
-                    passing: Passing::new(16).unwrap(),
+                    passing: Passing(79),
                 },
                 unrelated_player: Passing::new(9).unwrap(),
                 reads: 0,
@@ -297,6 +317,66 @@ mod tests {
                 fault: Fault::None,
             },
         )
+    }
+
+    #[test]
+    fn rounded_collisions_do_not_authorize_apply_or_compensation() {
+        let (transaction, mut memory) = fixture();
+        let mut invisible = memory.preview();
+        invisible.new = Passing(80);
+        assert_eq!(invisible.confirm(true), Err(Rejection::NoChange));
+        let edit = memory.preview().confirm(true).unwrap();
+        memory.state.passing = Passing(80);
+        assert_eq!(
+            transaction.apply(&mut memory, edit),
+            Err(ApplyError::Rejected(Rejection::StaleValue))
+        );
+        assert_eq!(memory.writes, 0);
+        let edit = memory.preview().confirm(true).unwrap();
+        let receipt = transaction.apply(&mut memory, edit).unwrap();
+        assert_eq!(
+            receipt.compensation_preview().confirm(false),
+            Err(Rejection::ConsentRequired)
+        );
+        let undo = receipt.compensation_preview().confirm(true).unwrap();
+        memory.state.passing = Passing(86);
+        assert_eq!(
+            transaction.apply(&mut memory, undo),
+            Err(ApplyError::Rejected(Rejection::StaleValue))
+        );
+        assert_eq!(memory.writes, 1);
+    }
+
+    #[test]
+    fn compensation_rechecks_encoded_readback_without_retrying() {
+        let (transaction, mut memory) = fixture();
+        let edit = memory.preview().confirm(true).unwrap();
+        let receipt = transaction.apply(&mut memory, edit).unwrap();
+        let undo = receipt.compensation_preview().confirm(true).unwrap();
+        memory.fault = Fault::RoundedReadback;
+        assert_eq!(
+            transaction.apply(&mut memory, undo),
+            Err(ApplyError::Unverified {
+                bytes_written: Some(1),
+                readback: Readback::Observed {
+                    revision: 52,
+                    value: Passing(80)
+                }
+            })
+        );
+        assert_eq!((memory.reads, memory.writes), (4, 2));
+    }
+
+    #[test]
+    fn exhausted_revision_is_rejected_before_mutation() {
+        let (transaction, mut memory) = fixture();
+        memory.state.revision = u64::MAX;
+        let edit = memory.preview().confirm(true).unwrap();
+        assert_eq!(
+            transaction.apply(&mut memory, edit),
+            Err(ApplyError::Rejected(Rejection::StaleValue))
+        );
+        assert_eq!(memory.writes, 0);
     }
 
     #[test]
@@ -319,14 +399,14 @@ mod tests {
         let (transaction, mut fixture) = fixture();
         let confirmed = fixture.preview().confirm(true).unwrap();
         let applied = transaction.apply(&mut fixture, confirmed).unwrap();
-        assert_eq!(fixture.state.passing, Passing(17));
+        assert_eq!(fixture.state.passing, Passing(85));
         assert_eq!((fixture.reads, fixture.writes), (2, 1));
-        assert_eq!(fixture.unrelated_player, Passing(9));
+        assert_eq!(fixture.unrelated_player, Passing(45));
         let inverse = applied.compensation_preview().confirm(true).unwrap();
         transaction.apply(&mut fixture, inverse).unwrap();
-        assert_eq!(fixture.state.passing, Passing(16));
+        assert_eq!(fixture.state.passing, Passing(79));
         assert_eq!((fixture.reads, fixture.writes), (4, 2));
-        assert_eq!(fixture.unrelated_player, Passing(9));
+        assert_eq!(fixture.unrelated_player, Passing(45));
     }
 
     #[test]
@@ -405,7 +485,7 @@ mod tests {
             Err(ApplyError::Rejected(Rejection::StaleValue))
         );
         let confirmed = fixture.preview().confirm(true).unwrap();
-        fixture.state.passing = Passing(15);
+        fixture.state.passing = Passing(75);
         assert_eq!(
             transaction.apply(&mut fixture, confirmed),
             Err(ApplyError::Rejected(Rejection::StaleValue))
@@ -423,11 +503,27 @@ mod tests {
     fn ambiguous_writes_report_byte_count_and_independent_readback_once() {
         let cases = [
             (
+                Fault::RoundedReadback,
+                Some(1),
+                Readback::Observed {
+                    revision: 51,
+                    value: Passing(86),
+                },
+            ),
+            (
+                Fault::SkippedRevision,
+                Some(1),
+                Readback::Observed {
+                    revision: 52,
+                    value: Passing(85),
+                },
+            ),
+            (
                 Fault::ShortWrite,
                 Some(0),
                 Readback::Observed {
                     revision: 50,
-                    value: Passing(16),
+                    value: Passing(79),
                 },
             ),
             (
@@ -435,7 +531,7 @@ mod tests {
                 None,
                 Readback::Observed {
                     revision: 51,
-                    value: Passing(17),
+                    value: Passing(85),
                 },
             ),
             (
@@ -443,7 +539,7 @@ mod tests {
                 Some(1),
                 Readback::Observed {
                     revision: 50,
-                    value: Passing(16),
+                    value: Passing(79),
                 },
             ),
             (
@@ -469,7 +565,7 @@ mod tests {
                 })
             );
             assert_eq!((fixture.reads, fixture.writes), (2, 1));
-            assert_eq!(fixture.unrelated_player, Passing(9));
+            assert_eq!(fixture.unrelated_player, Passing(45));
         }
     }
 
@@ -484,7 +580,7 @@ mod tests {
             transaction.apply(&mut fixture, inverse),
             Err(ApplyError::Rejected(Rejection::StaleValue))
         );
-        assert_eq!(fixture.state.passing, Passing(17));
+        assert_eq!(fixture.state.passing, Passing(85));
         assert_eq!(fixture.writes, 1);
     }
 }
