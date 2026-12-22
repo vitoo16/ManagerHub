@@ -468,6 +468,9 @@ fn eligible_draft(
         && next != ca
         && report.observed_weight_coverage == 1.0
         && report.position_selection_basis == "natural-20"
+        && report
+            .selected_position
+            .is_some_and(|pos| !profile.position_fallback_notes.contains_key(pos))
         && report.natural_positions.len() == 1
         && report.accomplished_positions.is_empty()
         && profile.positions_supported.iter().all(|pos| {
@@ -780,6 +783,20 @@ mod admission_tests {
         };
         let result = evaluate(&player, None);
         assert!(eligible_draft(&player, profile, &result));
+        let mut sweeper = player.clone();
+        sweeper.positions.insert("ST".into(), 0.0);
+        sweeper.positions.insert("SW".into(), 20.0);
+        sweeper.attributes.extend(
+            model().archetypes["DefenderCentral"]
+                .attribute_weights
+                .keys()
+                .map(|k| (k.clone(), 12.0)),
+        );
+        let fallback = evaluate(&sweeper, None);
+        assert_eq!(fallback.selected_position, Some("SW"));
+        assert_eq!(fallback.observed_weight_coverage, 1.0);
+        assert!(fallback.advisory_rca.is_some_and(|ca| ca != 80));
+        assert!(!eligible_draft(&sweeper, profile, &fallback));
         assert!(!result.auto_match_decision.allowed);
         assert_eq!(result.auto_match_decision.next_ca, None);
         assert!(!eligible_draft(

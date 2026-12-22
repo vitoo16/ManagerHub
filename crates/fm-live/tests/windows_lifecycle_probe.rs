@@ -223,3 +223,88 @@ fn observe_bounded_lifecycle_during_local_qa() {
     drop(observation);
     println!("event=observation-released elapsed_us={}", elapsed());
 }
+
+/// Deliberately miss every transient loading state. The operator must complete
+/// the requested reload and return to the same date before the quiet gap ends.
+#[test]
+#[ignore = "operator-controlled settled reload of a disposable FM2013 career"]
+fn settled_reload_invalidates_previous_read_paths() {
+    check_settled_paths(true);
+}
+
+#[test]
+#[ignore = "keep the disposable FM2013 career unchanged during the quiet gap"]
+fn settled_unchanged_career_preserves_read_paths() {
+    check_settled_paths(false);
+}
+
+fn check_settled_paths(reload: bool) {
+    use managerhub_fm_live::refresh_observation;
+    assert_eq!(std::env::var("MANAGERHUB_QA_LIFECYCLE").as_deref(), Ok("1"));
+    let cancel = AtomicBool::new(false);
+    let observe = || {
+        let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+        else {
+            panic!("expected one loaded disposable career")
+        };
+        obs
+    };
+    let before = observe();
+    let uid = before.roster().players().first().unwrap().uid();
+    let prepare = || {
+        before
+            .prepare_players(&[uid], PlayerFields::RATINGS)
+            .unwrap()
+    };
+    let job = prepare();
+    assert!(prepare().read(&cancel).is_ok());
+    assert_eq!(
+        check_observation(before.ticket(), &cancel),
+        ObservationCheck::Matched
+    );
+    println!(
+        "event=quiet-gap-start seconds=60 date={} count={}",
+        before.candidate_game_date(),
+        before.roster().players().len()
+    );
+    thread::sleep(Duration::from_secs(60));
+    let after = observe();
+    assert_eq!(before.pid(), after.pid());
+    assert_eq!(before.candidate_game_date(), after.candidate_game_date());
+    assert_eq!(
+        before.roster().players().len(),
+        after.roster().players().len()
+    );
+    assert_eq!(
+        check_observation(after.ticket(), &cancel),
+        ObservationCheck::Matched
+    );
+    assert!(
+        after
+            .prepare_players(&[uid], PlayerFields::RATINGS)
+            .unwrap()
+            .read(&cancel)
+            .is_ok()
+    );
+    let heartbeat = check_observation(before.ticket(), &cancel);
+    let stale_job = job.read(&cancel).err();
+    let refresh = match refresh_observation(before.ticket(), &cancel) {
+        Admission::Rejected(error) => Some(error),
+        Admission::Observed(_) => None,
+        _ => panic!("refresh did not return a definitive admission result"),
+    };
+    println!("event=settled heartbeat={heartbeat:?} job={stale_job:?} refresh={refresh:?}");
+    assert!(!before.ticket().expired());
+    if !reload {
+        assert_eq!(heartbeat, ObservationCheck::Matched);
+        assert_eq!(stale_job, None);
+        assert_eq!(refresh, None);
+        return;
+    }
+    assert_eq!(
+        heartbeat,
+        ObservationCheck::Rejected(LiveError::CareerChanged)
+    );
+    assert_eq!(stale_job, Some(LiveError::CareerChanged));
+    assert_eq!(refresh, Some(LiveError::CareerChanged));
+}

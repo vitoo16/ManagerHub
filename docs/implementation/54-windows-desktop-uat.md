@@ -546,3 +546,10 @@ Follow-up test-only changes on this base, Windows FM2013 13.3.3f359652, Watford 
 - `cargo test --locked -p managerhub-fm-live --lib transaction::` passed 11 synthetic tests. They check original encoded values through compensation even when rounded values coincide, reject ambiguous revision changes, and exercise unverified readback without retry. The one-step revision and encoding are fixture assumptions. No real transfer or undo took place.
 - **NO-GO.** The observer's local generation and sampled save marker do not prove a game-owned load generation, object revision or safe edit state. L5 still needs those guarantees plus independently verified field encoding, same-game effect, compensation, unrelated-object checks and FM-owned persistence. The executable remains read-only. L7 and Auto Match CA remain blocked.
 - The opt-in Windows lifecycle probe completed five 512-player queries, acknowledged cancellation, and matched all nine heartbeats in a stable session. No reload was induced in this probe.
+
+Follow-up on Watford B with refresh continuity checks:
+
+- Refresh now checks the previous sampled players against the new roster and rechecks the old anchors after scanning. A legitimate sampled departure can require Load Game. A reload reusing all observed identities remains unproven.
+- With MANAGERHUB_QA_LIFECYCLE=1, run `cargo test --locked -p managerhub-fm-live --test windows_lifecycle_probe settled_unchanged_career_preserves_read_paths -- --ignored --nocapture`. The stable control passed on 5,087 players. After 60 seconds the heartbeat matched, the previously prepared read succeeded and refresh succeeded.
+- For `settled_reload_invalidates_previous_read_paths`, reload the same disposable copy during the announced gap and independently confirm completion. Windows denied foreground activation here. This reload case remains pending. No live write, readback or rollback was attempted.
+- Sweeper uses borrowed central defender weights. Both implementations restrict fallback mappings to advisory output even with full coverage. The profile remains uncertified.

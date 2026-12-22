@@ -255,6 +255,7 @@ export function evaluatePlayerRca(
       const value = rawPos[pos];
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 20;
     })
+    && !winner.candidate.isFallbackMapping
     && winner.coverage === 1 && actualCa !== null && pa !== null
     && actualCa <= pa && advisoryRca <= pa && actualCa !== advisoryRca;
 

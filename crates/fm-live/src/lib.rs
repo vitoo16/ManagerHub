@@ -1029,6 +1029,26 @@ pub(crate) fn verify_object_anchor(
 }
 
 #[cfg(any(windows, test))]
+fn require_refresh_continuity(
+    prior: &IncarnationSnapshot,
+    roots: &RootIncarnation,
+    locations: &[ObjectAnchor],
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+) -> Result<(), LiveError> {
+    // A retired object can remain readable. Require its exact identity in the
+    // freshly indexed roster as well as at the original live location.
+    for anchor in &prior.anchors {
+        let index = locations
+            .binary_search_by_key(&anchor.uid, |entry| entry.uid)
+            .map_err(|_| LiveError::CareerChanged)?;
+        if locations[index] != *anchor {
+            return Err(LiveError::CareerChanged);
+        }
+    }
+    require_same_incarnation(prior, roots, read)
+}
+
+#[cfg(any(windows, test))]
 pub(crate) fn require_same_incarnation(
     expected: &IncarnationSnapshot,
     actual_roots: &RootIncarnation,
@@ -1407,6 +1427,31 @@ mod tests {
         assert_eq!(
             require_same_incarnation(&snapshot, &roots, &mut read),
             Ok(())
+        );
+
+        // Inserting a UID shifts the new sample without replacing the old player.
+        let earlier = ObjectAnchor { uid: 999, ..anchor };
+        assert_eq!(
+            require_refresh_continuity(&snapshot, &roots, &[earlier, anchor], &mut read),
+            Ok(())
+        );
+        // Old bytes still match, but the fresh index lost or replaced this UID.
+        for locations in [
+            vec![earlier],
+            vec![ObjectAnchor {
+                person: anchor.person + 4,
+                ..anchor
+            }],
+        ] {
+            assert_eq!(
+                require_refresh_continuity(&snapshot, &roots, &locations, &mut read),
+                Err(LiveError::CareerChanged)
+            );
+        }
+        // The index was coherent during the scan but the final live read failed.
+        assert_eq!(
+            require_refresh_continuity(&snapshot, &roots, &[anchor], &mut |_, _| false),
+            Err(LiveError::CareerChanged)
         );
 
         // Simulate same-career reload where DATABASE* or COMP_MANAGER* changes.

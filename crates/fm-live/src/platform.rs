@@ -498,6 +498,11 @@ pub(super) fn observe_bound(
     if roots_before != roots_after {
         return Err(LiveError::CareerChanged);
     }
+    if let Some(ticket) = prior {
+        check_cancel(cancel)?;
+        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        require_refresh_continuity(&ticket.incarnation, &roots_after, &locations, &mut read)?;
+    }
     let incarnation = IncarnationSnapshot {
         roots: roots_after,
         anchors: select_object_anchors(&locations),
