@@ -3986,9 +3986,9 @@ impl AppView {
                             this.start(Request::ForgetLive, cx);
                         })))))
             .when(cfg!(all(debug_assertions,feature="watford-qa")), |panel| {
-                panel.child(div().text_sm().text_color(cx.theme().warning_foreground).child(self.t(
-                    "Watford QA only · Confirming the trial changes Passing and immediately restores it. Do not save.",
-                    "Chỉ dùng Watford QA · Khi xác nhận, ứng dụng sẽ đổi Chuyền bóng và hoàn tác ngay. Không lưu game.",
+                panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(cx.theme().foreground).child(self.t(
+                    "Watford QA only · Confirmation writes Passing 14 → 15 and immediately restores 14. Do not save.",
+                    "Chỉ dùng Watford QA · Xác nhận sẽ ghi Chuyền bóng 14 → 15 và khôi phục ngay về 14. Không lưu game.",
                 )))
             })
             .when(observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
