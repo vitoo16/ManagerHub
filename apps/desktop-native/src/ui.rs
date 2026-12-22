@@ -248,6 +248,22 @@ impl AppView {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Name / UID"));
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Value / Giá trị"));
         let live = live::LiveControls::new(window, cx);
+        // Attribute steppers do not hold focus. Observe only this window's unbound
+        // Ctrl+S while the live workspace is visible, even with no focused child.
+        let owner = window.window_handle().window_id();
+        let live_shortcut = cx.observe_keystrokes(move |this, event, window, cx| {
+            if event.action.is_none()
+                && window.window_handle().window_id() == owner
+                && is_live_check_shortcut(&event.keystroke)
+                && this.selection.is_none()
+                && this.historical_library.view.is_none()
+                && this.player_library.view.is_none()
+                && this.inspection_library.view.is_none()
+                && !this.appearance.open
+            {
+                this.check_live_apply(cx);
+            }
+        });
         let live_search_subscription = cx.subscribe(&live.search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.live.reset_player();
@@ -385,6 +401,7 @@ impl AppView {
                 subscription,
                 selection_subscription,
                 input_subscription,
+                live_shortcut,
                 live_search_subscription,
                 live_club_search_subscription,
                 live_staff_search_subscription,
@@ -2087,6 +2104,10 @@ impl AppView {
     }
 }
 
+fn is_live_check_shortcut(key: &gpui::Keystroke) -> bool {
+    key.modifiers == gpui::Modifiers::control() && key.key.eq_ignore_ascii_case("s")
+}
+
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = compact_workbench(window.viewport_size());
@@ -2099,15 +2120,6 @@ impl Render for AppView {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                let ks = &event.keystroke;
-                if (ks.modifiers.control || ks.modifiers.platform)
-                    && ks.key.eq_ignore_ascii_case("s")
-                    && this.live.total_draft_count() > 0
-                {
-                    this.check_live_apply(cx);
-                }
-            }))
             .child(self.toolbar(compact, cx))
             .when(self.appearance.open, |root| {
                 root.child(self.appearance_panel(cx))
@@ -2244,7 +2256,18 @@ pub(crate) fn run() {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::{compact_workbench, px, size};
+    use super::{compact_workbench, gpui, px, size};
+
+    #[test]
+    fn live_check_requires_plain_ctrl_s() {
+        let matches = |key: &'static str| {
+            super::is_live_check_shortcut(&gpui::Keystroke::parse(key).unwrap())
+        };
+        assert!(matches("ctrl-s"));
+        for other in ["s", "ctrl-shift-s", "ctrl-alt-s", "ctrl-o"] {
+            assert!(!matches(other));
+        }
+    }
 
     #[test]
     fn workbench_selects_one_pane_on_narrow_or_short_displays() {
