@@ -149,6 +149,11 @@ pub struct AttributeDefinition {
 }
 
 impl AttributeDefinition {
+    #[cfg(all(test, windows))]
+    pub(crate) fn qa_passing_offset(&self) -> Option<u32> {
+        (self.key == "passing" && self.offset == 54).then_some(self.offset)
+    }
+
     pub fn key(&self) -> &str {
         &self.key
     }

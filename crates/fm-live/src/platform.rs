@@ -1,5 +1,5 @@
-//! Isolated Win32 read-only boundary. No write, injection, suspension, elevation,
-//! or raw address API is exposed. See the separate FFI review in ADR evidence.
+//! The runtime Win32 boundary is read-only. No write, injection, suspension, elevation,
+//! or raw address API is exposed. The Watford QA trial exists only in Windows unit tests.
 
 use super::*;
 mod roster;
@@ -672,3 +672,6 @@ mod tests {
         assert_eq!(observe(candidate, &cancel), Err(LiveError::ProcessChanged));
     }
 }
+
+#[cfg(test)]
+mod watford_qa;
