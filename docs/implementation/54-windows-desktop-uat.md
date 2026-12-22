@@ -523,3 +523,13 @@ The installed EXE and manifest matched `720303d`. The owner reopened FM2013. Man
 | Cancel or replace immediately before projection publication | **PASS** in the deterministic GPUI state test. The exact active worker token can publish. Cancel, clear, a different request and an identical replacement invalidate the older worker. Both detail and analytical publication use the same check. Physical timing at that boundary remains unverified. |
 
 Formatting, strict workspace Clippy, `git diff --check` and the locked workspace suite passed with 292 Rust tests, zero failures and ten opt-in cases ignored. The controlled Windows field-fold probe passed separately. Raw action logs, screenshots and probe timings are retained outside the checkout. The five-second heartbeat and the 256-player batch ceiling are unchanged. The measured FM load brackets still preclude an adjacent-heartbeat rapid pair on this laptop. A direct 200% scale preset and isolated release validation remain open.
+
+### PR #195 Windows read-only checks — 2026-12-22 ICT
+
+On source `bd30ea5`, FM2013 13.3.3f359652 loaded disposable copies of two local UAT careers. Both passed the two opt-in `reads_` tests in `managerhub-fm-live` / `local_windows_observation`. The dates agreed with the game UI. These checks exercised the Windows reader independently of the installer.
+
+- Manchester United, 14 November 2012, 4,064 observed players. The available A exports were dated 17 July 2012. The date guard rejected them. No bulk parity claim for A.
+- Watford, 17 July 2012, 5,087 observed players. The first sorted export omitted 44 identities and failed the coverage guard. Running `compares_expanded_editor_preview_fields_against_fmrte_pxml_dir` over the full B reference directory admitted 15,130 files with 10,043 non-conflicting duplicates, 5,087 unique UIDs and 122,088/122,088 matching values across 24 fields, including CA and PA. No missing or extra identities.
+- The Windows GPUI suite exposed a test expecting unknown ST familiarity for a zero-filled position entry. The corrected regression distinguishes known zero from missing and retains the retraining warning. All 57 desktop binary tests passed locally after correction.
+
+The RCA empirical input reported `missing-corpus`. Matching observed CA/PA does not validate predicted ability. No native write, compensating write, save persistence or Auto Match CA was certified. L5 and L7 remain blocked.

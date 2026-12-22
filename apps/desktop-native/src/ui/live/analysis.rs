@@ -2706,7 +2706,16 @@ mod tests {
         dev.select_position("ST");
         assert_eq!(dev.position, "ST");
         let (retrain_res, retrain_warnings) = dev.evaluate(&input, BUILD).expect("ST eval");
-        assert_eq!(retrain_res.familiarity, None);
+        // The live fixture supplies a complete position array, including known zeroes.
+        assert_eq!(retrain_res.familiarity, Some(0));
+        let mut missing_st = input.clone();
+        assert_eq!(missing_st.positions.remove("ST"), Some(0.0));
+        let (unknown, warnings) = dev.evaluate(&missing_st, BUILD).expect("missing ST eval");
+        assert_eq!(unknown.familiarity, None);
+        assert!(warnings.iter().any(|w| matches!(
+            w,
+            FeasibilityWarning::PositionalRetraining { position, familiarity: None } if position == "ST"
+        )));
         assert!(retrain_warnings.iter().any(|w| matches!(
             w,
             FeasibilityWarning::PositionalRetraining { position, .. } if position == "ST"
