@@ -308,3 +308,49 @@ fn check_settled_paths(reload: bool) {
     assert_eq!(stale_job, Some(LiveError::CareerChanged));
     assert_eq!(refresh, Some(LiveError::CareerChanged));
 }
+
+#[test]
+#[ignore = "requires the unedited disposable Watford B fixture"]
+fn watford_passing_is_stable_across_fresh_reads() {
+    assert_eq!(std::env::var("MANAGERHUB_QA_LIFECYCLE").as_deref(), Ok("1"));
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected the loaded Watford B fixture")
+    };
+    assert_eq!(obs.candidate_game_date().to_string(), "2012-07-17");
+    assert_eq!(obs.roster().players().len(), 5087);
+    let read = || {
+        obs.prepare_players(&[66], PlayerFields::RATINGS)
+            .unwrap()
+            .read(&cancel)
+            .unwrap()
+    };
+    let first = read();
+    let second = read();
+    for projection in [&first, &second] {
+        let [row] = projection.rows() else {
+            panic!("expected one player")
+        };
+        assert_eq!(row.uid(), 66);
+        let passing = obs
+            .roster()
+            .ratings_for(row)
+            .unwrap()
+            .find(|(field, _)| field.key() == "passing")
+            .unwrap()
+            .1;
+        println!("uid=66 passing={passing}");
+        assert_eq!(passing, 14);
+    }
+    assert!(
+        first.rows()[0]
+            .editor_values()
+            .unwrap()
+            .same_rating_inputs(second.rows()[0].editor_values().unwrap())
+    );
+    assert_eq!(
+        check_observation(obs.ticket(), &cancel),
+        ObservationCheck::Matched
+    );
+}
