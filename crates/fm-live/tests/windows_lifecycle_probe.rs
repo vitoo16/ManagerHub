@@ -321,9 +321,9 @@ fn watford_passing_is_stable_across_fresh_reads() {
     assert_eq!(obs.candidate_game_date().to_string(), "2012-07-17");
     assert_eq!(obs.roster().players().len(), 5087);
     let read = || {
-        obs.prepare_players(&[66], PlayerFields::RATINGS)
+        obs.prepare_players(&[66], PlayerFields::RATINGS.with(PlayerFields::ABILITY))
             .unwrap()
-            .read(&cancel)
+            .read_for_review(&cancel)
             .unwrap()
     };
     let first = read();
@@ -352,5 +352,51 @@ fn watford_passing_is_stable_across_fresh_reads() {
     assert_eq!(
         check_observation(obs.ticket(), &cancel),
         ObservationCheck::Matched
+    );
+}
+
+#[test]
+#[ignore = "reload Watford B once during the announced observation window"]
+fn watford_review_rejects_reload() {
+    assert_eq!(std::env::var("MANAGERHUB_QA_LIFECYCLE").as_deref(), Ok("1"));
+    let cancel = AtomicBool::new(false);
+    let observe = || {
+        let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+        else {
+            panic!("expected Watford B");
+        };
+        assert_eq!(obs.candidate_game_date().to_string(), "2012-07-17");
+        assert_eq!(obs.roster().players().len(), 5087);
+        obs
+    };
+    let before = observe();
+    let fields = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
+    let prepare = || before.prepare_players(&[66], fields).unwrap();
+    let queued = prepare();
+    prepare().read_for_review(&cancel).unwrap();
+    println!("event=reload-now seconds=45");
+    let start = Instant::now();
+    let mut rejection = None;
+    while start.elapsed() < Duration::from_secs(45) {
+        thread::sleep(Duration::from_millis(500));
+        if let Err(error) = prepare().read_for_review(&cancel) {
+            println!("first rejection after {:?}: {error:?}", start.elapsed());
+            rejection = Some(error);
+            break;
+        }
+    }
+    assert!(rejection.is_some(), "no rejection during reload window");
+    thread::sleep(Duration::from_secs(12));
+    let after = observe();
+    assert_eq!(after.pid(), before.pid());
+    after
+        .prepare_players(&[66], fields)
+        .unwrap()
+        .read_for_review(&cancel)
+        .unwrap();
+    assert!(!before.ticket().expired());
+    assert_eq!(
+        queued.read_for_review(&cancel).unwrap_err(),
+        LiveError::CareerChanged
     );
 }

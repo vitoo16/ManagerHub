@@ -219,7 +219,7 @@ impl AppView {
             let result = cx
                 .background_spawn(async move {
                     let _guard = worker.lock().map_err(|_| LiveError::OsFailure)?;
-                    job.read(&stop)
+                    job.read_for_review(&stop)
                 })
                 .await;
             let _ = view.update(cx, |this, cx| {

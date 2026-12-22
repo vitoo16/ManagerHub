@@ -669,6 +669,42 @@ impl PlayerProjectionJob {
         self.read_cached(None, cancel)
     }
 
+    /// Two independently bound, uncached reads for one editor draft. Matching
+    /// content is a necessary check, not a game-owned revision or write permit.
+    pub fn read_for_review(self, cancel: &AtomicBool) -> Result<PlayerProjection, LiveError> {
+        check_cancel(cancel)?;
+        #[cfg(windows)]
+        {
+            if self.ticket.mode() != ObservationMode::EditorPreview
+                || self.fields != PlayerFields::RATINGS.with(PlayerFields::ABILITY)
+                || self.targets.len() != 1
+            {
+                return Err(LiveError::AccessDenied);
+            }
+            let first = platform::project_players(&self, false, cancel)?;
+            let second = self.read(cancel)?;
+            check_cancel(cancel)?;
+            let ([before], [after]) = (first.as_ref(), second.rows()) else {
+                return Err(LiveError::MemoryUnavailable);
+            };
+            if before.uid() != after.uid()
+                || before.kind() != CandidateKind::Player
+                || after.kind() != CandidateKind::Player
+            {
+                return Err(LiveError::CareerChanged);
+            }
+            let (Some(a), Some(b)) = (before.editor_values(), after.editor_values()) else {
+                return Err(LiveError::MemoryUnavailable);
+            };
+            if !a.same_review_inputs(b) {
+                return Err(LiveError::MemoryUnavailable);
+            }
+            Ok(second)
+        }
+        #[cfg(not(windows))]
+        Err(LiveError::UnsupportedPlatform)
+    }
+
     /// Cached rows can be reused only as a whole batch for a matching ticket.
     pub fn read_cached(
         self,

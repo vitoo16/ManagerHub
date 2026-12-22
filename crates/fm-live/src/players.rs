@@ -293,6 +293,11 @@ impl EditorValues {
         self.ratings_fingerprint.is_some() && self.ratings_fingerprint == other.ratings_fingerprint
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn same_review_inputs(&self, other: &Self) -> bool {
+        self.same_rating_inputs(other) && self.ability.is_some() && self.ability == other.ability
+    }
+
     pub fn ability(&self) -> Option<AbilitySummary> {
         self.ability
     }
@@ -2685,6 +2690,20 @@ mod decode {
                 let newer = newer.editor_values().unwrap();
                 assert_eq!(values.ratings, newer.ratings);
                 assert!(!values.same_rating_inputs(newer));
+                let mut base = values.clone();
+                base.ability = Some(AbilitySummary {
+                    current_ability: 100,
+                    potential_ability: 150,
+                });
+                assert!(base.same_review_inputs(&base));
+                let mut changed = base.clone();
+                changed.ability.as_mut().unwrap().current_ability += 1;
+                assert!(!base.same_review_inputs(&changed));
+                changed.ability = None;
+                assert!(!changed.same_review_inputs(&changed));
+                changed.ability = base.ability;
+                changed.ability.as_mut().unwrap().potential_ability += 1;
+                assert!(!base.same_review_inputs(&changed));
                 assert_eq!(values.positions[dc], 20);
                 assert_eq!(values.positions[0], 0);
                 assert_eq!(values.primary_nation().unwrap().uid(), 77);
