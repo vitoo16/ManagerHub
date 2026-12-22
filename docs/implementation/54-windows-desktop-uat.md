@@ -609,3 +609,17 @@ The separate Windows debug QA operation `MH195-QA-B/66/14-inspect15-14` needs sp
 The CA draft action uses the same evaluation as its preview. Subsequent edits invalidate a derived CA for that player while preserving manually entered CA. Undo restores the draft values and their provenance together. A reason is shown for an existing match, unsupported position approximation, multiple positions or incomplete inputs. RCA above PA is informational. No automatic CA or PA write is authorized.
 
 Targeted Windows checks passed for the idle-dashboard timing, draft CA eligibility and PA preservation, grouped undo and invalidation of a previous estimate. Strict Clippy passed for the QA feature. These checks cover code behavior only. The supervised result on `50b57a6` used immediate compensation and did not establish in-game presentation of 15.
+
+### Watford in-game Passing inspection on 6b9a616
+
+On 2026-12-23 ICT, FM2013 13.3.3f359652 loaded the disposable MH195-QA-B career. The search screen identified the save by name. Watford home showed John Smith and 17 July 2012 at 10:00. The Windows debug Editor observed 5,087 players. For the inspection operation above, read-only enrollment passed with `cargo test --locked -p managerhub-fm-live --lib --features watford-qa watford_enroll -- --ignored --nocapture`. The supervised write was triggered separately through the Editor.
+
+| Point | FM2013 display for Massimo Ambrosini, AC Milan, ID 66 | Editor evidence |
+| --- | --- | --- |
+| Before | Profile showed Passing 14. | CA 144, PA 168, estimated RCA 143. Ctrl+S reviewed one Passing change from 14 to 15 and reported matching inputs. |
+| After confirmation | Back initially returned to Profile showing 14. Selecting Overview → Attributes showed Passing **15** under Technical. | The worker reported one byte transferred from 70 to 75 and read back Passing 15 before the visual check. |
+| After returning to Watford home | Reopening Attributes showed Passing **14**. | One byte transferred from 75 to 70. Fresh readback and the Editor confirmed restoration to 14. Ctrl+Z cleared the remaining local draft. |
+
+Use the Attributes tab for the visual comparison. The initial Profile view alone did not reflect the change. This observation does not establish the cause of the discrepancy. Both checks reported unchanged neighboring bytes, ability and control player. The draft RCA moved to 144 and the multi-position notice required manual CA review. Auto Match remained off and neither CA nor PA was edited.
+
+The original and QA copy had matching unchanged SHA-256 values before and after the trial. No Save Game, Continue or reload occurred between application and recovery. This establishes in-session visibility for one player and field on this copy only. Saved persistence, another independent career, general engine-state detection, manual live undo and production certification remain open.
