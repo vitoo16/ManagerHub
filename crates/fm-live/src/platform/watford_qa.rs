@@ -284,13 +284,16 @@ impl Trial {
 
     // Bind operator confirmation to this observation and input epoch, without
     // printing any native addresses. Never use this as a production revision.
-    fn challenge(&self, version: &Version, editor: bool) -> String {
+    fn challenge(&self, version: &Version, editor: bool, inspect: bool) -> String {
         let mut hash = Sha256::new();
         let ticket = self.obs.ticket();
         // Editor confirmation requires switching windows. Bind the enrollment
         // to the observation and pin the input epoch anew at the FM handoff.
         if editor {
             hash.update(b"watford-editor-14-15-14");
+            if inspect {
+                hash.update(b"inspect-in-fm-before-restore");
+            }
         }
         hash.update(ticket.candidate.creation_ticks.unwrap().to_le_bytes());
         let roots = ticket.incarnation.roots;
@@ -333,11 +336,11 @@ fn watford_enroll() {
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
     println!(
         "watford-editor-session={}",
-        trial.challenge(&baseline, true)
+        trial.challenge(&baseline, true, editor::inspection_requested())
     );
     println!(
         "watford-session={} passing=14 raw=70 stable-control=true",
-        trial.challenge(&baseline, false)
+        trial.challenge(&baseline, false, false)
     );
 }
 
@@ -464,7 +467,7 @@ fn watford_passing_roundtrip() {
     let _image = verified_file(&trial.obs.ticket().image_path, profile().unwrap(), &STOP).unwrap();
     let baseline = trial.version(&process, 70);
     assert!(
-        trial.challenge(&baseline, false) == consent,
+        trial.challenge(&baseline, false, false) == consent,
         "not the enrolled session"
     );
     std::thread::sleep(Duration::from_millis(800));
@@ -502,6 +505,87 @@ mod editor {
         ticket: ObservationTicket,
         issued: Instant,
         before: EditorValues,
+        inspect: bool,
+    }
+
+    pub(super) fn inspection_requested() -> bool {
+        std::env::var("MANAGERHUB_QA_OPERATION").as_deref() == Ok("MH195-QA-B/66/14-inspect15-14")
+    }
+
+    // Only a return to the same idle dashboard can release compensation.
+    // A non-dashboard observation never provides transfer authority.
+    #[derive(Default)]
+    struct Inspection {
+        away: bool,
+        quiet: Option<(u32, Duration)>,
+    }
+
+    impl Inspection {
+        fn returning(
+            &mut self,
+            sample: Option<(Scene, u32)>,
+            elapsed: Duration,
+            stop: bool,
+        ) -> bool {
+            let epoch = match sample {
+                Some((Scene::Dashboard, epoch)) => epoch,
+                other => {
+                    self.away |= matches!(other, Some((Scene::Unknown, _)));
+                    self.quiet = None;
+                    return false;
+                }
+            };
+            let (prior, since) = *self.quiet.get_or_insert((epoch, elapsed));
+            if epoch != prior {
+                self.quiet = Some((epoch, elapsed));
+                return false;
+            }
+            (stop
+                || (self.away && elapsed >= Duration::from_secs(5))
+                || elapsed >= Duration::from_secs(50))
+                && elapsed.saturating_sub(since) >= Duration::from_millis(1600)
+        }
+    }
+
+    #[test]
+    fn inspection_requires_a_stable_dashboard_before_restoration() {
+        let mut s = Inspection::default();
+        let home = |epoch| Some((Scene::Dashboard, epoch));
+        let sec = Duration::from_secs;
+        assert!(!s.returning(home(1), sec(0), false));
+        assert!(!s.returning(home(1), sec(10), false));
+        assert!(!s.returning(Some((Scene::Unknown, 2)), sec(11), false));
+        assert!(!s.returning(Some((Scene::Modal, 3)), sec(12), true));
+        assert!(!s.returning(home(4), sec(13), false));
+        assert!(!s.returning(home(5), sec(15), false));
+        assert!(!s.returning(None, sec(17), true));
+        assert!(!s.returning(home(5), sec(18), false));
+        assert!(s.returning(home(5), sec(20), false));
+        let mut idle = Inspection::default();
+        assert!(!idle.returning(home(1), sec(0), false));
+        assert!(!idle.returning(home(1), sec(49), false));
+        assert!(idle.returning(home(1), sec(50), false));
+    }
+
+    fn wait_for_home(trial: &mut Trial, cancel: &AtomicBool) -> Result<(), LiveError> {
+        let start = Instant::now();
+        let mut inspection = Inspection::default();
+        println!("QA inspection ready. Return to Watford home within 45 seconds. Do not save.");
+        while start.elapsed() < Duration::from_secs(60) && !trial.obs.ticket().expired() {
+            let sample = scene(trial.obs.pid()).ok();
+            if matches!(sample, Some((Scene::Modal, _))) {
+                return Err(LiveError::OsFailure);
+            }
+            let epoch = sample.as_ref().map(|(_, e)| *e);
+            if inspection.returning(sample, start.elapsed(), cancel.load(Ordering::Acquire)) {
+                trial.input = epoch.ok_or(LiveError::OsFailure)?;
+                // transition() rechecks the entire expected post-image, original
+                // ticket, anchor and control before acquiring any transfer handle.
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(160));
+        }
+        Err(LiveError::OsFailure)
     }
 
     fn requested_trial(uid: u32, before: i32, next: i32) -> bool {
@@ -524,14 +608,19 @@ mod editor {
     }
 
     impl WatfordReview {
+        pub fn inspect_in_fm(&self) -> bool {
+            self.inspect
+        }
+
         pub fn prepare(obs: &Observation, uid: u32, before: i32, next: i32) -> Option<Self> {
             if !requested_trial(uid, before, next)
                 || obs.ticket().expired()
                 || obs.ticket().mode() != ObservationMode::EditorPreview
                 || obs.candidate_game_date() != NaiveDate::from_ymd_opt(2012, 7, 17)?
                 || obs.roster().players().len() != 5087
-                || std::env::var("MANAGERHUB_QA_OPERATION").as_deref()
-                    != Ok("MH195-QA-B/66/14-15-14")
+                || (!inspection_requested()
+                    && std::env::var("MANAGERHUB_QA_OPERATION").as_deref()
+                        != Ok("MH195-QA-B/66/14-15-14"))
                 || std::env::var("MANAGERHUB_QA_EDITOR_SESSION").ok()?.len() != 64
                 || std::env::var_os("MANAGERHUB_QA_GAMES").is_none()
             {
@@ -549,6 +638,7 @@ mod editor {
                 ticket: obs.ticket().clone(),
                 issued: Instant::now(),
                 before: values.clone(),
+                inspect: inspection_requested(),
             })
         }
 
@@ -556,6 +646,10 @@ mod editor {
             self.ticket == *obs.ticket()
                 && !self.ticket.expired()
                 && self.issued.elapsed() < Duration::from_secs(30)
+                && (!self.inspect
+                    || !self
+                        .ticket
+                        .expired_at(Instant::now() + Duration::from_secs(70)))
         }
 
         /// Caller has explicitly confirmed both transfers. Any ambiguous result
@@ -587,13 +681,13 @@ mod editor {
             // Never unwind through the UI or infer a successful rollback.
             std::panic::catch_unwind(move || {
                 let _lock = fixture_lock();
-                let trial = Trial::from_observation(obs);
+                let mut trial = Trial::from_observation(obs);
                 let process = open(trial.obs.pid(), true).unwrap();
                 let _image =
                     verified_file(&trial.obs.ticket().image_path, profile().unwrap(), cancel)
                         .unwrap();
                 let baseline = trial.version(&process, 70);
-                if trial.challenge(&baseline, true) != key {
+                if trial.challenge(&baseline, true, self.inspect) != key {
                     return Err(LiveError::CareerChanged);
                 }
                 let current = trial
@@ -616,6 +710,9 @@ mod editor {
                 let applied = trial.transition(&process, &baseline, Step::Apply, cancel);
                 // After a verified change the paired restoration is mandatory,
                 // independently rechecked even if the view has been dismissed.
+                if self.inspect {
+                    wait_for_home(&mut trial, cancel)?;
+                }
                 let restored = trial.transition(&process, &applied, Step::Restore, &STOP);
                 assert!(restored == baseline);
                 std::thread::sleep(Duration::from_millis(600));

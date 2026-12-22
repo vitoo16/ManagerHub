@@ -451,48 +451,83 @@ fn unavailable(
     (profile.edition != "FM2013").then_some("reference-only")
 }
 
-fn eligible_draft(
+/// Presentation of a local what-if. No variant grants permission to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftCa {
+    Unavailable,
+    Incomplete,
+    MultiplePositions,
+    Fallback,
+    OutsidePotential,
+    AlreadyMatched,
+    Estimate(u16),
+}
+
+fn draft_ca(
     player: &RcaPlayerInput,
     profile: &RcaProfile,
     report: &RcaDiagnosticReport,
-) -> bool {
+) -> DraftCa {
     let (Some(ca), Some(pa), Some(next)) = (
         valid_integer(player.actual_ca, 200),
         valid_integer(player.potential_ability, 200),
         report.advisory_rca,
     ) else {
-        return false;
+        return DraftCa::Incomplete;
     };
-    ca <= pa
-        && next <= pa
-        && next != ca
-        && report.observed_weight_coverage == 1.0
-        && report.position_selection_basis == "natural-20"
-        && report
-            .selected_position
-            .is_some_and(|pos| !profile.position_fallback_notes.contains_key(pos))
-        && report.natural_positions.len() == 1
-        && report.accomplished_positions.is_empty()
-        && profile.positions_supported.iter().all(|pos| {
+    if ca > pa || next > pa {
+        return DraftCa::OutsidePotential;
+    }
+    if report.observed_weight_coverage != 1.0
+        || !profile.positions_supported.iter().all(|pos| {
             player
                 .positions
                 .get(pos)
                 .is_some_and(|v| v.fract() == 0.0 && (0.0..=20.0).contains(v))
         })
+    {
+        return DraftCa::Incomplete;
+    }
+    if report.position_selection_basis != "natural-20"
+        || report
+            .selected_position
+            .is_none_or(|pos| profile.position_fallback_notes.contains_key(pos))
+    {
+        return DraftCa::Fallback;
+    }
+    if report.natural_positions.len() != 1 || !report.accomplished_positions.is_empty() {
+        return DraftCa::MultiplePositions;
+    }
+    if ca == next {
+        DraftCa::AlreadyMatched
+    } else {
+        DraftCa::Estimate(next)
+    }
 }
 
-/// Explicit local what-if only. A projection never changes CA, PA or the
-/// certified Auto Match decision. The caller must keep the estimate labeled.
-pub fn fm2013_ca_draft_estimate(player: &RcaPlayerInput, build: &str) -> Option<u16> {
-    if build != "13.3.3f359652" {
-        return None;
-    }
-    let profile = profile(Some("FM2013"))?;
+fn eligible_draft(
+    player: &RcaPlayerInput,
+    profile: &RcaProfile,
+    report: &RcaDiagnosticReport,
+) -> bool {
+    matches!(draft_ca(player, profile, report), DraftCa::Estimate(_))
+}
+
+/// Compute the live draft and its eligibility together from the same inputs.
+/// The certified Auto Match decision remains separate from an advisory estimate.
+pub fn inspect_fm2013_draft(player: &RcaPlayerInput, build: &str) -> (AbilitySnapshot, DraftCa) {
     let report = evaluate_player_rca(player, Some("FM2013"), Some(build), None);
-    if !eligible_draft(player, profile, &report) {
-        return None;
+    let choice = profile(Some("FM2013"))
+        .filter(|_| build == "13.3.3f359652")
+        .map_or(DraftCa::Unavailable, |p| draft_ca(player, p, &report));
+    (snapshot(player, report), choice)
+}
+
+pub fn fm2013_ca_draft_estimate(player: &RcaPlayerInput, build: &str) -> Option<u16> {
+    match inspect_fm2013_draft(player, build).1 {
+        DraftCa::Estimate(value) => Some(value),
+        _ => None,
     }
-    report.advisory_rca
 }
 
 /// Pure diagnostic with explicit version and coverage gates.
@@ -725,7 +760,10 @@ pub fn inspect_ability(
     edition: Option<&str>,
     build: Option<&str>,
 ) -> AbilitySnapshot {
-    let report = evaluate_player_rca(player, edition, build, None);
+    snapshot(player, evaluate_player_rca(player, edition, build, None))
+}
+
+fn snapshot(player: &RcaPlayerInput, report: RcaDiagnosticReport) -> AbilitySnapshot {
     AbilitySnapshot {
         ca: valid_integer(player.actual_ca, 200),
         pa: valid_integer(player.potential_ability, 200),
@@ -797,6 +835,28 @@ mod admission_tests {
         };
         let result = evaluate(&player, None);
         assert!(eligible_draft(&player, profile, &result));
+        let (ability, choice) = inspect_fm2013_draft(&player, "13.3.3f359652");
+        let estimate = result.advisory_rca.unwrap();
+        assert_eq!(choice, DraftCa::Estimate(estimate));
+        assert!(!ability.auto_match_available && ability.recommended_ca.is_none());
+        let mut what_if = player.clone();
+        what_if.actual_ca = Some(estimate.into());
+        assert_eq!(
+            inspect_fm2013_draft(&what_if, "13.3.3f359652").1,
+            DraftCa::AlreadyMatched
+        );
+        what_if.actual_ca = Some(1.0);
+        what_if.potential_ability = Some(2.0);
+        let (over, reason) = inspect_fm2013_draft(&what_if, "13.3.3f359652");
+        assert_eq!(reason, DraftCa::OutsidePotential);
+        assert_eq!(
+            (over.ca, over.pa, over.advisory_rca),
+            (Some(1), Some(2), Some(estimate))
+        );
+        assert_eq!(
+            inspect_fm2013_draft(&player, "other").1,
+            DraftCa::Unavailable
+        );
         assert_eq!(
             fm2013_ca_draft_estimate(&player, "13.3.3f359652"),
             result.advisory_rca
@@ -836,7 +896,16 @@ mod admission_tests {
             player.positions.insert("MC".into(), pos);
             assert!(!eligible_draft(&player, profile, &evaluate(&player, None)));
         }
+        player.positions.insert("MC".into(), 15.0);
+        assert_eq!(
+            inspect_fm2013_draft(&player, "13.3.3f359652").1,
+            DraftCa::MultiplePositions
+        );
         player.positions.remove("MC");
+        assert_eq!(
+            inspect_fm2013_draft(&player, "13.3.3f359652").1,
+            DraftCa::Incomplete
+        );
         assert!(!eligible_draft(&player, profile, &evaluate(&player, None)));
         player.positions.insert("MC".into(), 0.0);
         player.left_foot = None;

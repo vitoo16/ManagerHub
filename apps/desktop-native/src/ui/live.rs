@@ -676,10 +676,10 @@ impl LiveControls {
     }
 
     fn before_draft_change(&mut self, uid: u32) {
-        self.review.history.record(
+        self.review.history.begin_edit(
             uid,
-            &self.review.originals,
-            &self.draft_edits,
+            &mut self.review.originals,
+            &mut self.draft_edits,
             &self.draft_text_edits,
         );
         self.draft_changed();
@@ -3132,9 +3132,9 @@ impl AppView {
             .when(self.live.review.history.has(p_uid), |root| root.child(self.undo_draft_button(cx)))
             .when(draft_count > 0, |root| {
                 let root = if matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
-                    && let Some(preview) = self.live.preview_ability(observation, player)
+                    && let Some((preview,decision)) = self.live.preview_ability(observation, player)
                 {
-                    root.child(self.ability_preview_card(p_uid, &preview, cx))
+                    root.child(self.ability_preview_card(p_uid, &preview, decision, cx))
                 } else {
                     root
                 };
@@ -3987,8 +3987,8 @@ impl AppView {
                         })))))
             .when(cfg!(all(debug_assertions,feature="watford-qa")), |panel| {
                 panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(cx.theme().foreground).child(self.t(
-                    "Watford QA only · Confirmation writes Passing 14 → 15 and immediately restores 14. Do not save.",
-                    "Chỉ dùng Watford QA · Xác nhận sẽ ghi Chuyền bóng 14 → 15 và khôi phục ngay về 14. Không lưu game.",
+                    "Watford QA only · Only confirm on the disposable copy. Stay in FM until 14 is restored. Do not save.",
+                    "Chỉ dùng Watford QA · Chỉ xác nhận trên bản sao thử. Giữ FM ở phía trước đến khi khôi phục về 14. Không lưu game.",
                 )))
             })
             .when(observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
@@ -4181,10 +4181,13 @@ impl AppView {
                                         Button::new("qa-confirm-passing")
                                             .small()
                                             .primary()
-                                            .label(self.t(
-                                                "QA · Confirm Passing 14 → 15 → 14",
-                                                "QA · Xác nhận Chuyền bóng 14 → 15 → 14",
-                                            ))
+                                            .label(if self.inspecting_qa() {
+                                                self.t("QA · 14 → inspect 15 → return home to restore 14",
+                                                       "QA · 14 → xem 15 → về trang chủ để khôi phục 14")
+                                            } else {
+                                                self.t("QA · Confirm Passing 14 → 15 → 14",
+                                                       "QA · Xác nhận Chuyền bóng 14 → 15 → 14")
+                                            })
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.confirm_qa(cx)),
                                             ),

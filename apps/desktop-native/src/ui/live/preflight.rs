@@ -1,7 +1,7 @@
 //! Review never writes. Only a supervised Windows debug build can offer the paired QA trial.
 use super::*;
 use crate::live_review::{Check, check_passing, observed, project};
-use managerhub_domain::rca::{self, AbilitySnapshot};
+use managerhub_domain::rca::{self, AbilitySnapshot, DraftCa};
 use managerhub_fm_live::PlayerFields;
 
 #[derive(Default)]
@@ -41,23 +41,24 @@ impl LiveControls {
         &self,
         obs: &Observation,
         player: &CandidatePlayer,
-    ) -> Option<AbilitySnapshot> {
+    ) -> Option<(AbilitySnapshot, DraftCa)> {
         let input = analysis::build_rca_input(obs.roster(), player)?;
         let uid = player.uid();
         if self.draft_text_edits.keys().any(|(id, _)| *id == uid) {
             return None;
         }
         let draft = project(uid, &input, &self.review.originals, &self.draft_edits)?;
-        Some(rca::inspect_ability(
-            &draft,
-            Some("FM2013"),
-            Some(obs.build()),
-        ))
+        Some(rca::inspect_fm2013_draft(&draft, obs.build()))
     }
 }
 
 impl AppView {
-    fn ca_draft_choice(&self, uid: u32) -> Option<(u16, u16, bool)> {
+    fn ca_draft_choice(
+        &self,
+        uid: u32,
+        preview: &AbilitySnapshot,
+        decision: DraftCa,
+    ) -> Option<(u16, u16, bool)> {
         let Admission::Observed(obs) = self.live_admission.as_ref()? else {
             return None;
         };
@@ -78,21 +79,28 @@ impl AppView {
         if player.kind() != CandidateKind::Player {
             return None;
         }
-        let source = analysis::build_rca_input(obs.roster(), player)?;
-        let draft = project(uid, &source, &live.review.originals, &live.draft_edits)?;
-        let snapshot = rca::inspect_ability(&draft, Some("FM2013"), Some(obs.build()));
-        let next = if snapshot.auto_match_available {
-            snapshot.recommended_ca?
-        } else {
-            rca::fm2013_ca_draft_estimate(&draft, obs.build())?
+        let DraftCa::Estimate(next) = decision else {
+            return None;
         };
-        Some((snapshot.ca?, next, snapshot.auto_match_available))
+        if preview.auto_match_available && preview.recommended_ca != Some(next) {
+            return None;
+        }
+        Some((preview.ca?, next, preview.auto_match_available))
+    }
+
+    fn current_ca_choice(&self, uid: u32) -> Option<(u16, u16, bool)> {
+        let Admission::Observed(obs) = self.live_admission.as_ref()? else {
+            return None;
+        };
+        let (preview, decision) = self.live.preview_ability(obs, obs.roster().player(uid)?)?;
+        self.ca_draft_choice(uid, &preview, decision)
     }
 
     pub(super) fn ability_preview_card(
         &self,
         uid: u32,
         preview: &AbilitySnapshot,
+        decision: DraftCa,
         cx: &mut Context<Self>,
     ) -> Div {
         let number = |n: Option<u16>| n.map_or_else(|| "—".to_owned(), |v| v.to_string());
@@ -156,7 +164,9 @@ impl AppView {
         if let Some(gap) = preview.ca_minus_advisory_rca {
             card = card.child(div().text_xs().child(format!("CA − RCA {gap:+}")));
         }
-        if let Some(choice @ (before, next, certified)) = self.ca_draft_choice(uid) {
+        if let Some(choice @ (before, next, certified)) =
+            self.ca_draft_choice(uid, preview, decision)
+        {
             let label = if certified {
                 self.t("Auto Match CA · draft", "Auto Match CA · bản nháp")
             } else {
@@ -171,7 +181,7 @@ impl AppView {
                     .outline()
                     .label(format!("{label} {before} → {next}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.ca_draft_choice(uid) == Some(choice) {
+                        if this.current_ca_choice(uid) == Some(choice) {
                             this.live.set_draft_value(
                                 uid,
                                 "CA".into(),
@@ -180,12 +190,33 @@ impl AppView {
                                 1,
                                 200,
                             );
+                            this.live.review.history.mark_derived_ca(uid);
                             cx.notify();
                         }
                     })),
             );
         }
-        let note = if preview.auto_match_available {
+        let derived = self.live.review.history.ca_is_derived(uid);
+        if !derived
+            && preview.advisory_rca.is_some()
+            && !conflict
+            && !preview.exceeds_potential_ability
+        {
+            let reason = match decision {
+                DraftCa::AlreadyMatched => Some(self.t("CA already matches the estimate.", "CA đã khớp với ước tính.")),
+                DraftCa::MultiplePositions => Some(self.t("Multiple positions affect cost. Review CA manually.", "Nhiều vị trí ảnh hưởng đến chi phí. Hãy xem lại CA thủ công.")),
+                DraftCa::Fallback => Some(self.t("The position uses an approximation. Review CA manually.", "Vị trí đang dùng cách tính gần đúng. Hãy xem lại CA thủ công.")),
+                DraftCa::Incomplete => Some(self.t("CA matching requires complete ratings, positions, foot values and fixed CA/PA.", "Cần đủ chỉ số, vị trí, hai chân và CA/PA cố định để đối chiếu CA.")),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                card = card.child(div().text_xs().child(reason));
+            }
+        }
+        let note = if derived {
+            self.t("This draft uses the estimated CA. Another edit clears it. PA stays fixed.",
+                   "CA nháp đã lấy theo ước tính này. Sửa thêm chỉ số sẽ bỏ CA ước tính. PA giữ nguyên.")
+        } else if preview.auto_match_available {
             self.t(
                 "Only the draft CA changes. PA stays fixed.",
                 "Chỉ đổi CA trong bản nháp. Giữ nguyên PA.",
@@ -200,6 +231,15 @@ impl AppView {
                 .text_color(cx.theme().muted_foreground)
                 .child(note),
         )
+    }
+
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    pub(super) fn inspecting_qa(&self) -> bool {
+        self.live
+            .review
+            .qa_review
+            .as_ref()
+            .is_some_and(|review| review.inspect_in_fm())
     }
 
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
@@ -240,10 +280,15 @@ impl AppView {
         let worker = self.live.queries.worker.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.live.review.pending = Some(token.clone());
-        let prompt = self.t(
+        let prompt = if review.inspect_in_fm() {
+            self.t("QA · Switch to Watford home now. After verified 15, inspect the profile and return home within 45s to restore 14. Do not save.",
+                   "QA · Về trang chủ Watford ngay. Sau khi xác minh 15, xem hồ sơ và về trang chủ trong 45 giây để hoàn tác về 14. Không lưu.")
+        } else {
+            self.t(
             "QA · Return to the FM dashboard within 12 seconds. Keep it idle through verification and undo.",
             "QA · Về trang chủ FM trong 12 giây. Giữ nguyên đến khi xác minh và hoàn tác xong.",
-        );
+        )
+        };
         self.live.apply_notice = Some(prompt.into());
         cx.notify();
         cx.spawn(async move |view, cx| {

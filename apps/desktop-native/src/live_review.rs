@@ -90,11 +90,15 @@ type Edits = BTreeMap<(u32, String), i32>;
 type TextEdits = BTreeMap<(u32, String), String>;
 
 #[derive(Default)]
-pub(crate) struct DraftHistory(std::collections::VecDeque<Snapshot>);
+pub(crate) struct DraftHistory {
+    entries: std::collections::VecDeque<Snapshot>,
+    derived_ca: std::collections::BTreeSet<u32>,
+}
 
 #[derive(PartialEq)]
 struct Snapshot {
     uid: u32,
+    derived_ca: bool,
     originals: Edits,
     numbers: Edits,
     text: TextEdits,
@@ -108,6 +112,32 @@ fn for_uid<T: Clone>(map: &BTreeMap<(u32, String), T>, uid: u32) -> BTreeMap<(u3
 }
 
 impl DraftHistory {
+    pub(crate) fn mark_derived_ca(&mut self, uid: u32) {
+        self.derived_ca.insert(uid);
+    }
+
+    pub(crate) fn ca_is_derived(&self, uid: u32) -> bool {
+        self.derived_ca.contains(&uid)
+    }
+
+    /// Record both the inputs and their provenance in a single undo step.
+    /// Any subsequent edit invalidates the dependent estimate. An explicitly
+    /// entered CA has no such dependency and must survive other edits.
+    pub(crate) fn begin_edit(
+        &mut self,
+        uid: u32,
+        originals: &mut Edits,
+        numbers: &mut Edits,
+        text: &TextEdits,
+    ) {
+        self.record(uid, originals, numbers, text);
+        if self.derived_ca.remove(&uid) {
+            let key = (uid, "CA".to_owned());
+            originals.remove(&key);
+            numbers.remove(&key);
+        }
+    }
+
     pub(crate) fn record(
         &mut self,
         uid: u32,
@@ -117,21 +147,22 @@ impl DraftHistory {
     ) {
         let entry = Snapshot {
             uid,
+            derived_ca: self.ca_is_derived(uid),
             originals: for_uid(originals, uid),
             numbers: for_uid(numbers, uid),
             text: for_uid(text, uid),
         };
-        if self.0.back() == Some(&entry) {
+        if self.entries.back() == Some(&entry) {
             return;
         }
-        if self.0.len() >= 32 {
-            self.0.pop_front();
+        if self.entries.len() >= 32 {
+            self.entries.pop_front();
         }
-        self.0.push_back(entry);
+        self.entries.push_back(entry);
     }
 
     pub(crate) fn has(&self, uid: u32) -> bool {
-        self.0.iter().any(|s| s.uid == uid)
+        self.entries.iter().any(|s| s.uid == uid)
     }
 
     pub(crate) fn undo(
@@ -141,11 +172,12 @@ impl DraftHistory {
         numbers: &mut Edits,
         text: &mut TextEdits,
     ) -> bool {
-        while let Some(i) = self.0.iter().rposition(|s| s.uid == uid) {
-            let Some(previous) = self.0.remove(i) else {
+        while let Some(i) = self.entries.iter().rposition(|s| s.uid == uid) {
+            let Some(previous) = self.entries.remove(i) else {
                 return false;
             };
-            if previous.originals == for_uid(originals, uid)
+            if previous.derived_ca == self.ca_is_derived(uid)
+                && previous.originals == for_uid(originals, uid)
                 && previous.numbers == for_uid(numbers, uid)
                 && previous.text == for_uid(text, uid)
             {
@@ -154,6 +186,11 @@ impl DraftHistory {
             originals.retain(|k, _| k.0 != uid);
             numbers.retain(|k, _| k.0 != uid);
             text.retain(|k, _| k.0 != uid);
+            if previous.derived_ca {
+                self.mark_derived_ca(uid);
+            } else {
+                self.derived_ca.remove(&uid);
+            }
             originals.extend(previous.originals);
             numbers.extend(previous.numbers);
             text.extend(previous.text);
@@ -215,6 +252,42 @@ mod tests {
         assert!(o.is_empty() && t.is_empty() && !history.has(66));
         assert_eq!(n, Edits::from([((99, "CA".into()), 110)]));
         assert!(!history.undo(66, &mut o, &mut n, &mut t));
+    }
+
+    #[test]
+    fn stale_ca_estimate_is_removed_and_undo_restores_its_provenance() {
+        let mut h = DraftHistory::default();
+        let ca = (66, "CA".to_owned());
+        let other = (99, "CA".to_owned());
+        let passing = (66, "passing".to_owned());
+        let mut o = Edits::from([
+            (ca.clone(), 144),
+            (other.clone(), 99),
+            (passing.clone(), 14),
+        ]);
+        let mut n = Edits::from([
+            (ca.clone(), 146),
+            (other.clone(), 100),
+            (passing.clone(), 16),
+        ]);
+        let mut t = TextEdits::new();
+        h.mark_derived_ca(66);
+        h.begin_edit(99, &mut o, &mut n, &t);
+        assert_eq!(n[&other], 100);
+        assert!(h.ca_is_derived(66));
+        h.begin_edit(66, &mut o, &mut n, &t);
+        n.insert(passing.clone(), 17);
+        assert!(!n.contains_key(&ca) && !o.contains_key(&ca));
+        assert!(!h.ca_is_derived(66));
+        assert!(h.undo(66, &mut o, &mut n, &mut t));
+        assert_eq!((n[&passing], o[&ca], n[&ca]), (16, 144, 146));
+        assert!(h.ca_is_derived(66));
+        h.begin_edit(66, &mut o, &mut n, &t);
+        o.insert(ca.clone(), 144);
+        n.insert(ca.clone(), 149);
+        h.begin_edit(66, &mut o, &mut n, &t);
+        assert_eq!(n[&ca], 149);
+        assert!(!h.ca_is_derived(66));
     }
 
     #[test]
