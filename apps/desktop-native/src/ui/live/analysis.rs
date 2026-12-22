@@ -1921,10 +1921,7 @@ impl AppView {
                 let text = match warn {
                     FeasibilityWarning::ExceedsPotentialAbility { advisory_after, pa } => format!(
                         "{} ({advisory_after} > PA {pa})",
-                        self.t(
-                            "Warning: Projected Advisory RCA exceeds PA",
-                            "Cảnh báo: RCA tham khảo dự kiến vượt PA"
-                        )
+                        self.t("Projected RCA can exceed PA", "RCA dự kiến có thể vượt PA")
                     ),
                     FeasibilityWarning::PositionalRetraining {
                         position,
@@ -1957,7 +1954,13 @@ impl AppView {
                     div()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(cx.theme().warning_foreground)
+                        .text_color(
+                            if matches!(warn, FeasibilityWarning::ExceedsPotentialAbility { .. }) {
+                                cx.theme().muted_foreground
+                            } else {
+                                cx.theme().warning_foreground
+                            },
+                        )
                         .child(text),
                 );
             }

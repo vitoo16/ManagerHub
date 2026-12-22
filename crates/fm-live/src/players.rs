@@ -266,6 +266,8 @@ pub struct PlayerVitals {
 /// No raw bytes or native addresses are retained.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EditorValues {
+    #[cfg(test)]
+    pub(crate) qa_passing: Option<u8>,
     ratings_fingerprint: Option<[u8; 32]>,
     ratings: [u8; 49],
     positions: [u8; 15],
@@ -1454,6 +1456,8 @@ impl RosterObservation {
                         .try_into()
                         .expect("FM2013 live profile has exactly 15 positions");
                     Box::new(EditorValues {
+                        #[cfg(test)]
+                        qa_passing: None,
                         ratings_fingerprint: None,
                         ratings,
                         positions,
@@ -2456,6 +2460,17 @@ mod decode {
                 hash.finalize().into()
             });
             Some(Box::new(EditorValues {
+                #[cfg(test)]
+                qa_passing: fields
+                    .contains(PlayerFields::RATINGS)
+                    .then(|| {
+                        profile
+                            .attributes
+                            .iter()
+                            .find(|field| field.key() == "passing")
+                            .map(|field| first[(field.offset - 32) as usize])
+                    })
+                    .flatten(),
                 ratings_fingerprint,
                 ratings,
                 positions,
@@ -2934,6 +2949,8 @@ mod decode {
         #[test]
         fn staff_facet_is_dual_only_bounded_and_mode_gated() {
             let editor = EditorValues {
+                #[cfg(test)]
+                qa_passing: None,
                 ratings_fingerprint: None,
                 ratings: [9; 49],
                 positions: [10; 15],

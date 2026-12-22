@@ -78,16 +78,22 @@ impl AppView {
                 "CA or PA is unknown or dynamic.",
                 "CA hoặc PA chưa xác định hoặc có giá trị động.",
             ))
-        } else if preview.exceeds_potential_ability {
-            Some(self.t(
-                "Advisory RCA exceeds PA. PA stays unchanged.",
-                "RCA tham khảo vượt PA. Ứng dụng giữ nguyên PA.",
-            ))
         } else {
             None
         };
         if let Some(warning) = warning {
             card = card.child(div().text_sm().text_color(cx.theme().danger).child(warning));
+        }
+        if preview.exceeds_potential_ability {
+            card = card.child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Advisory RCA can exceed PA. This estimate does not change CA or PA.",
+                        "RCA ước tính có thể vượt PA. Ước tính này không thay đổi CA hay PA.",
+                    )),
+            );
         }
         if preview.advisory_rca.is_none() {
             card = card.child(div().text_xs().child(self.t(

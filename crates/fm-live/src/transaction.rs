@@ -394,6 +394,58 @@ mod tests {
         assert_eq!(fixture.writes, 0);
     }
 
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "read-only Watford B capture, followed by isolated fixture replay"]
+    fn watford_passing_capture_and_offline_replay() {
+        use crate::{Admission, ObservationMode, PlayerFields, discover_with_mode};
+        assert_eq!(std::env::var("MANAGERHUB_QA_LIFECYCLE").as_deref(), Ok("1"));
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+        else {
+            panic!("expected Watford B")
+        };
+        assert_eq!(obs.candidate_game_date().to_string(), "2012-07-17");
+        assert_eq!(obs.roster().players().len(), 5087);
+        let read = || {
+            obs.prepare_players(&[66], PlayerFields::RATINGS)
+                .unwrap()
+                .read(&cancel)
+                .unwrap()
+        };
+        let first = read();
+        let row = first.player(66).unwrap();
+        let values = row.editor_values().unwrap();
+        let original = Passing(values.qa_passing.unwrap());
+        println!(
+            "read only: class={:?} raw={} displayed={}",
+            row.kind(),
+            original.0,
+            original.displayed()
+        );
+        assert_eq!(row.kind(), CandidateKind::Player);
+        assert_eq!(original.displayed(), 14);
+        let (tx, mut offline) = fixture();
+        offline.state.passing = original;
+        let edit = PassingPreview {
+            new: Passing::new(15).unwrap(),
+            ..offline.preview()
+        };
+        let applied = tx.apply(&mut offline, edit.confirm(true).unwrap()).unwrap();
+        assert_eq!(offline.state.passing.displayed(), 15);
+        tx.apply(
+            &mut offline,
+            applied.compensation_preview().confirm(true).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(offline.state.passing, original);
+        let second = read();
+        let after = second.player(66).unwrap().editor_values().unwrap();
+        assert_eq!(after.qa_passing, Some(original.0));
+        assert!(values.same_rating_inputs(after));
+        obs.validate_current_source(&cancel).unwrap();
+    }
+
     #[test]
     fn apply_and_confirmed_compensation_verify_each_write() {
         let (transaction, mut fixture) = fixture();
