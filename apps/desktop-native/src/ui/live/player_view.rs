@@ -20,17 +20,17 @@ impl AppView {
             .justify_between()
             .gap_2()
             .px_2()
-            .py(px(6.))
+            .py(px(3.))
             .rounded_sm()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.6))
+            .border_color(cx.theme().border.opacity(0.55))
             .hover(|s| s.bg(cx.theme().accent.opacity(0.65)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_sm()
+                    .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(label),
             )
@@ -75,26 +75,26 @@ impl AppView {
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
+            .gap_1()
             .px_2()
-            .py(px(6.))
+            .py(px(3.))
             .rounded_sm()
             .border_b_1()
-            .border_color(cx.theme().border.opacity(0.6))
+            .border_color(cx.theme().border.opacity(0.55))
             .hover(|s| s.bg(cx.theme().accent.opacity(0.65)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_sm()
+                    .text_xs()
                     .text_color(if modified {
                         cx.theme().primary
                     } else {
                         cx.theme().muted_foreground
                     })
                     .font_weight(if modified {
-                        FontWeight::MEDIUM
+                        FontWeight::SEMIBOLD
                     } else {
                         FontWeight::NORMAL
                     })

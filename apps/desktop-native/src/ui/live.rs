@@ -174,6 +174,7 @@ pub(super) struct LiveControls {
     personal_manager_index: usize,
     personal_club_override: Option<u32>,
     personal_squad_offset: usize,
+    list_collapsed: bool,
     compact_detail: bool,
     club_offset: usize,
     club_selected: Option<u32>,
@@ -226,6 +227,7 @@ impl LiveControls {
             personal_manager_index: 0,
             personal_club_override: None,
             personal_squad_offset: 0,
+            list_collapsed: false,
             compact_detail: false,
             club_offset: 0,
             club_selected: None,
@@ -366,6 +368,7 @@ impl LiveControls {
         self.personal_manager_index = 0;
         self.personal_club_override = None;
         self.personal_squad_offset = 0;
+        self.list_collapsed = false;
         self.object = LiveObject::Player;
         self.compact_detail = false;
     }

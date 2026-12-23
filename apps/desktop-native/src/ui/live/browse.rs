@@ -228,59 +228,276 @@ impl AppView {
         };
         let content = match self.live.club_tab {
             _ if self.live.queries.projection_pending() => div().into_any_element(),
-            ClubTab::Overview => div().flex().flex_col().gap_1()
-                .child(property("UID".into(), uid.to_string(), cx))
-                .child(property(self.t("Observed player links", "Liên kết cầu thủ quan sát được").into(), club.observed_links().to_string(), cx))
-                .child(property(self.t("Direct team-pointer links", "Liên kết qua đội trực tiếp").into(), club.direct_team_links().to_string(), cx))
-                .child(property(self.t("First-contract team links", "Liên kết qua đội của hợp đồng đầu tiên").into(), club.first_contract_links().to_string(), cx))
-                .child(div().text_sm().child(self.t("These are links in the observed player cohort, not the club's full squad or employment roster.",
-                    "Đây là liên kết trong tập cầu thủ quan sát được, không phải toàn bộ đội hình hay danh sách lao động CLB.")))
-                .children([
-                    self.t("Nation / city", "Quốc gia / thành phố"),
-                    self.t("League / division", "Giải đấu / hạng đấu"),
-                    self.t("Manager", "HLV trưởng"),
-                    self.t("Stadium", "Sân vận động"),
-                ].into_iter().map(|label| property(label.into(), self.missing_live().into(), cx)))
-                .into_any_element(),
+            ClubTab::Overview => {
+                let managed_by = roster
+                    .human_managers()
+                    .iter()
+                    .find(|h| h.club().is_some_and(|c| c.club().uid() == uid))
+                    .map(|h| h.name().to_owned());
+                let sample_players = roster.club_players(uid, 0, 12);
+                let left = div()
+                    .flex_1()
+                    .min_w(px(260.))
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t("Club Information", "Thông tin Câu lạc bộ")),
+                    )
+                    .child(property(
+                        self.t("Club Name", "Tên CLB").into(),
+                        club.club().name().to_owned(),
+                        cx,
+                    ))
+                    .child(property("UID".into(), uid.to_string(), cx))
+                    .child(property(
+                        self.t("Active Manager", "HLV trưởng (Người chơi)").into(),
+                        managed_by.unwrap_or_else(|| self.missing_live().into()),
+                        cx,
+                    ))
+                    .child(property(
+                        self.t("Squad Size (Observed)", "Số cầu thủ (Quan sát được)")
+                            .into(),
+                        club.observed_links().to_string(),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .pt_2()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                Button::new("club-ov-squad")
+                                    .xsmall()
+                                    .primary()
+                                    .label(self.t("Best XI & Squad →", "Đội hình & Best XI →"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.club_tab = ClubTab::Squad;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("club-ov-finance")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Finance →", "Tài chính →"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.club_tab = ClubTab::Finance;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("club-ov-contracts")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Contracts →", "Hợp đồng →"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.club_tab = ClubTab::Contracts;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("club-ov-season")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Season Stats →", "Thống kê mùa →"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.club_tab = ClubTab::Season;
+                                        this.ensure_live_layouts(cx);
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+                let mut right = div()
+                    .flex_1()
+                    .min_w(px(280.))
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .pb_1()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
+                                self.t("Squad Quick Access", "Cầu thủ CLB (Truy cập nhanh)"),
+                            ))
+                            .child(
+                                Button::new("club-ov-all-players")
+                                    .xsmall()
+                                    .ghost()
+                                    .label(self.t("View All →", "Xem tất cả →"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.club_tab = ClubTab::LinkedPlayers;
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+                if let Some(page) = sample_players {
+                    for p in page.rows {
+                        let p_uid = p.uid();
+                        right = right.child(
+                            div()
+                                .id(("club-ov-player", p_uid as usize))
+                                .px_2()
+                                .py(px(3.))
+                                .rounded_sm()
+                                .border_b_1()
+                                .border_color(cx.theme().border.opacity(0.6))
+                                .hover(|s| s.bg(cx.theme().accent))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.open_player(p_uid);
+                                    cx.notify();
+                                }))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(p.name().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!("#{p_uid}")),
+                                ),
+                        );
+                    }
+                }
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_3()
+                    .child(left)
+                    .child(right)
+                    .into_any_element()
+            }
             ClubTab::LinkedPlayers => {
-                let mut panel = div().flex().flex_col().gap_2()
-                    .child(div().text_sm().child(self.t("Observed links only; team and loan roles are unverified.", "Chỉ có liên kết quan sát được; chưa xác minh đội và vai trò cho mượn.")));
-                if let Some(page) = roster.club_players(uid, self.live.club_players_offset, LIVE_PAGE_SIZE) {
+                let mut panel =
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_sm().child(self.t(
+                            "Observed links only; team and loan roles are unverified.",
+                            "Chỉ có liên kết quan sát được; chưa xác minh đội và vai trò cho mượn.",
+                        )));
+                if let Some(page) =
+                    roster.club_players(uid, self.live.club_players_offset, LIVE_PAGE_SIZE)
+                {
                     let total = page.total;
                     let offset = page.offset;
-                    panel = panel.child(div().text_sm().child(format!("{}–{} / {total}", if total == 0 { 0 } else { offset + 1 }, (offset + LIVE_PAGE_SIZE).min(total))))
+                    panel = panel
+                        .child(div().text_sm().child(format!(
+                            "{}–{} / {total}",
+                            if total == 0 { 0 } else { offset + 1 },
+                            (offset + LIVE_PAGE_SIZE).min(total)
+                        )))
                         .children(page.rows.into_iter().map(|player| {
                             let player_uid = player.uid();
-                            div().flex().justify_between().items_center().gap_2().border_b_1().border_color(cx.theme().border)
-                                .child(Button::new(("club-linked-player", player_uid as usize)).small().ghost()
-                                    .label(format!("{} · {}", player.name(), player_uid))
-                                    .on_click(cx.listener(move |this, _, _, cx| { this.live.open_player(player_uid); cx.notify(); })))
-                                .when(roster.staff(player_uid).is_some(), |row| row.child(
-                                    Button::new(("club-linked-dual-staff", player_uid as usize)).small().ghost()
+                            div()
+                                .flex()
+                                .justify_between()
+                                .items_center()
+                                .gap_2()
+                                .border_b_1()
+                                .border_color(cx.theme().border)
+                                .child(
+                                    Button::new(("club-linked-player", player_uid as usize))
+                                        .small()
+                                        .ghost()
+                                        .label(format!("{} · {}", player.name(), player_uid))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.open_player(player_uid);
+                                            cx.notify();
+                                        })),
+                                )
+                                .when(roster.staff(player_uid).is_some(), |row| {
+                                    row.child(
+                                        Button::new((
+                                            "club-linked-dual-staff",
+                                            player_uid as usize,
+                                        ))
+                                        .small()
+                                        .ghost()
                                         .label(self.t("Staff facet", "Hồ sơ nhân sự"))
                                         .disabled(self.busy)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.open_staff(player_uid); cx.notify();
-                                        }))))
-                                .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                                    player.club().map_or(self.missing_live(), |link| match link.relation() {
-                                        ClubRelation::PlayerTeam => self.t("Direct team", "Đội trực tiếp"),
-                                        ClubRelation::FirstContractTeam => self.t("Contract team", "Đội qua hợp đồng"),
-                                    })))
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.live.open_staff(player_uid);
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(player.club().map_or(self.missing_live(), |link| {
+                                            match link.relation() {
+                                                ClubRelation::PlayerTeam => {
+                                                    self.t("Direct team", "Đội trực tiếp")
+                                                }
+                                                ClubRelation::FirstContractTeam => {
+                                                    self.t("Contract team", "Đội qua hợp đồng")
+                                                }
+                                            }
+                                        })),
+                                )
                         }))
-                        .child(div().flex().gap_2()
-                            .child(Button::new("club-members-prev").small().label(self.t("Previous", "Trước"))
-                                .disabled(offset == 0).on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.club_players_offset = offset.saturating_sub(LIVE_PAGE_SIZE); cx.notify();
-                                })))
-                            .child(Button::new("club-members-next").small().label(self.t("Next", "Sau"))
-                                .disabled(offset + LIVE_PAGE_SIZE >= total).on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.club_players_offset = offset + LIVE_PAGE_SIZE; cx.notify();
-                                }))));
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("club-members-prev")
+                                        .small()
+                                        .label(self.t("Previous", "Trước"))
+                                        .disabled(offset == 0)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.club_players_offset =
+                                                offset.saturating_sub(LIVE_PAGE_SIZE);
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    Button::new("club-members-next")
+                                        .small()
+                                        .label(self.t("Next", "Sau"))
+                                        .disabled(offset + LIVE_PAGE_SIZE >= total)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.club_players_offset = offset + LIVE_PAGE_SIZE;
+                                            cx.notify();
+                                        })),
+                                ),
+                        );
                 }
                 panel.into_any_element()
             }
-            ClubTab::Squad => self.live_club_squad_tab(observation, club, cx).into_any_element(),
+            ClubTab::Squad => self
+                .live_club_squad_tab(observation, club, cx)
+                .into_any_element(),
             ClubTab::Season => div()
                 .flex()
                 .flex_col()
@@ -293,29 +510,39 @@ impl AppView {
                 .flex_col()
                 .gap_3()
                 .child(self.live_club_contracts_and_finance(observation, club, false, cx))
-                .child(unavailable(&[
-                    self.t("Transfers / loans", "Chuyển nhượng / cho mượn"),
-                    self.t("Clauses / bonuses", "Điều khoản / thưởng"),
-                ], cx))
+                .child(unavailable(
+                    &[
+                        self.t("Transfers / loans", "Chuyển nhượng / cho mượn"),
+                        self.t("Clauses / bonuses", "Điều khoản / thưởng"),
+                    ],
+                    cx,
+                ))
                 .into_any_element(),
             ClubTab::Finance => div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .child(self.live_club_contracts_and_finance(observation, club, true, cx))
-                .child(unavailable(&[
-                    self.t("Balance", "Số dư"),
-                    self.t("Transfer budget", "Ngân sách chuyển nhượng"),
-                    self.t("Wage budget", "Ngân sách lương"),
-                    self.t("Income / expenditure", "Thu / chi"),
-                    self.t("Debt / sponsorship", "Nợ / tài trợ"),
-                ], cx))
+                .child(unavailable(
+                    &[
+                        self.t("Balance", "Số dư"),
+                        self.t("Transfer budget", "Ngân sách chuyển nhượng"),
+                        self.t("Wage budget", "Ngân sách lương"),
+                        self.t("Income / expenditure", "Thu / chi"),
+                        self.t("Debt / sponsorship", "Nợ / tài trợ"),
+                    ],
+                    cx,
+                ))
                 .into_any_element(),
-            ClubTab::Facilities => unavailable(&[
-                self.t("Stadium / capacity", "Sân vận động / sức chứa"),
-                self.t("Training facilities", "Cơ sở tập luyện"), self.t("Youth facilities", "Cơ sở đào tạo trẻ"),
-                self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
-            ], cx),
+            ClubTab::Facilities => unavailable(
+                &[
+                    self.t("Stadium / capacity", "Sân vận động / sức chứa"),
+                    self.t("Training facilities", "Cơ sở tập luyện"),
+                    self.t("Youth facilities", "Cơ sở đào tạo trẻ"),
+                    self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
+                ],
+                cx,
+            ),
         };
         let header = div()
             .min_w_0()
@@ -681,7 +908,10 @@ impl AppView {
     ) -> Div {
         let container = div().flex_1().min_h_0().min_w_0().flex().gap_3();
         if !compact {
-            return container.child(list.w(px(380.)).flex_none()).child(detail);
+            if self.live.list_collapsed {
+                return container.child(detail);
+            }
+            return container.child(list.w(px(295.)).flex_none()).child(detail);
         }
         if self.live.compact_detail {
             container
@@ -962,6 +1192,33 @@ impl AppView {
                                 .flex_wrap()
                                 .items_center()
                                 .gap_1()
+                                .when(
+                                    !compact
+                                        && !matches!(
+                                            self.live.object,
+                                            LiveObject::Personal
+                                                | LiveObject::Recruitment
+                                                | LiveObject::Dashboard
+                                        ),
+                                    |bar| {
+                                        let collapsed = self.live.list_collapsed;
+                                        bar.child(
+                                            Button::new("live-toggle-list-sidebar")
+                                                .xsmall()
+                                                .ghost()
+                                                .label(if collapsed {
+                                                    self.t("▶ Show list", "▶ Hiện danh sách")
+                                                } else {
+                                                    self.t("◀ Focus view", "◀ Mở rộng toàn khung")
+                                                })
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.live.list_collapsed =
+                                                        !this.live.list_collapsed;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    },
+                                )
                                 .child(
                                     Button::new("live-switch-mode")
                                         .xsmall()

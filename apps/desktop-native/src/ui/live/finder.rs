@@ -117,13 +117,16 @@ impl AppView {
     ) -> Stateful<Div> {
         let uid = player.uid();
         let drafts = self.live.player_draft_count(uid);
-        let mut meta = format!("UID {uid}");
+        let mut meta = match player.club() {
+            Some(link) => format!("{} · #{uid}", link.club().name()),
+            None => format!("#{uid}"),
+        };
         if drafts > 0 {
             meta.push_str(&format!(" · *{drafts}"));
         }
         let mut name = player.name().to_owned();
         if player.kind() == CandidateKind::PlayerStaff {
-            name.push_str(self.t(" · Staff", " · Nhân sự"));
+            name.push_str(self.t(" · Staff", " · NS"));
         }
         Self::entity_list_row(
             ("live-player", uid as usize),

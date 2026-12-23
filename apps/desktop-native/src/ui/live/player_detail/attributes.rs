@@ -1,4 +1,5 @@
-//! Live Player Attributes tab (Technical, Mental, Physical, Goalkeeping 1–20 interactive draft editor).
+//! Live Player Attributes tab — FMRTE-inspired dense 3-column attribute matrix with a live
+//! top Ability/RCA strip so CA & RCA feedback is always visible while editing ratings.
 use super::*;
 
 impl AppView {
@@ -11,12 +12,162 @@ impl AppView {
         let roster = observation.roster();
         let editor = player.editor_values();
         let p_uid = player.uid();
-        let mut panel = div().flex().flex_col().gap_3();
+        let mut panel = div().flex().flex_col().gap_2();
+
+        // Compact Live Ability & RCA Strip right above the Attributes matrix (FMRTE-style!)
+        if let Some(values) = editor
+            && let Some(ability) = values.ability()
+        {
+            let base_ca = i32::from(ability.current_ability);
+            let base_pa = i32::from(ability.potential_ability);
+            let cur_ca = self.live.draft_value(p_uid, "CA", base_ca);
+            let cur_pa = self.live.draft_value(p_uid, "PA", base_pa);
+            let live_rca = self
+                .live
+                .preview_ability(observation, player)
+                .map(|(snap, _)| snap)
+                .or_else(|| analysis::inspect_live_ability(roster, player, observation.build()));
+            let rca_text = live_rca
+                .as_ref()
+                .and_then(|s| s.advisory_rca)
+                .map_or_else(|| "—".to_owned(), |r| r.to_string());
+            let rca_pos = live_rca
+                .as_ref()
+                .and_then(|s| s.rca_diagnostics.selected_position)
+                .unwrap_or("—");
+
+            let mini_step = |id: &'static str,
+                             label: &'static str,
+                             field: &'static str,
+                             base: i32,
+                             next: i32,
+                             cx: &mut Context<Self>| {
+                div()
+                    .id(id)
+                    .px_1()
+                    .py(px(1.))
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .bg(cx.theme().muted)
+                    .hover(|s| s.bg(cx.theme().accent))
+                    .text_xs()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.live
+                            .set_draft_value(p_uid, field.into(), base, next, 1, 200);
+                        cx.notify();
+                    }))
+                    .child(label)
+            };
+
+            panel = panel.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .text_xs()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div().text_color(cx.theme().muted_foreground).child("CA"),
+                                    )
+                                    .child(mini_step(
+                                        "attr-ca-m",
+                                        "−",
+                                        "CA",
+                                        base_ca,
+                                        cur_ca - 1,
+                                        cx,
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_w(px(28.))
+                                            .text_center()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(cur_ca.to_string()),
+                                    )
+                                    .child(mini_step(
+                                        "attr-ca-p",
+                                        "+",
+                                        "CA",
+                                        base_ca,
+                                        cur_ca + 1,
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div().text_color(cx.theme().muted_foreground).child("PA"),
+                                    )
+                                    .child(mini_step(
+                                        "attr-pa-m",
+                                        "−",
+                                        "PA",
+                                        base_pa,
+                                        cur_pa - 1,
+                                        cx,
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_w(px(28.))
+                                            .text_center()
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(cur_pa.to_string()),
+                                    )
+                                    .child(mini_step(
+                                        "attr-pa-p",
+                                        "+",
+                                        "PA",
+                                        base_pa,
+                                        cur_pa + 1,
+                                        cx,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div().text_color(cx.theme().muted_foreground).child("RCA"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(format!("{rca_text} ({rca_pos})")),
+                                    ),
+                            ),
+                    )
+                    .child(div().text_color(cx.theme().muted_foreground).child(self.t(
+                        "Click − / + to edit · Press Ctrl+S to verify & apply to FM2013",
+                        "Bấm − / + để chỉnh · Nhấn Ctrl+S để kiểm tra & ghi vào FM2013",
+                    ))),
+            );
+        }
+
         if let Some(ratings) = roster.ratings(p_uid) {
             let ratings: Vec<_> = ratings.collect();
-            panel = panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                self.t("Interactive 1–20 attribute editor (draft overlay). Click − / + to adjust any rating.",
-                    "Trình chỉnh chỉ số 1–20 tương tác (bản nháp). Bấm − / + để thay đổi trực tiếp bất kỳ chỉ số nào.")));
             let category_card = |category: AttributeCategory, cx: &mut Context<Self>| {
                 let items: Vec<_> = ratings
                     .iter()
@@ -31,20 +182,24 @@ impl AppView {
                     .collect();
                 let mut card = div()
                     .flex_1()
-                    .min_w_0()
-                    .p_3()
+                    .min_w(px(210.))
+                    .p_2()
                     .rounded(cx.theme().radius)
                     .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border)
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(1.))
                     .child(
                         div()
+                            .px_2()
                             .pb_1()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
                             .child(self.live_category_label(category)),
                     );
                 for (key, label, value) in items {
@@ -53,20 +208,26 @@ impl AppView {
                 }
                 card
             };
+
             let tech = category_card(AttributeCategory::Technical, cx);
             let mental = category_card(AttributeCategory::Mental, cx);
             let physical = category_card(AttributeCategory::Physical, cx);
             let gk = category_card(AttributeCategory::Goalkeeping, cx);
+
+            // Row 1: Technical | Mental | Physical (exact FM/FMRTE 3-column layout)
             panel = panel.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_start()
-                    .gap_3()
+                    .gap_2()
                     .child(tech)
                     .child(mental)
                     .child(physical),
             );
-            let mut secondary_row = div().flex().items_start().gap_3().child(gk);
+
+            // Row 2: Goalkeeping | Hidden (5) | Personality (8)
+            let mut secondary_row = div().flex().flex_wrap().items_start().gap_2().child(gk);
             if let Some(hidden) = editor.and_then(|values| values.hidden()) {
                 let rows = [
                     (
@@ -97,20 +258,24 @@ impl AppView {
                 ];
                 let mut card = div()
                     .flex_1()
-                    .min_w_0()
-                    .p_3()
+                    .min_w(px(210.))
+                    .p_2()
                     .rounded(cx.theme().radius)
                     .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border)
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(1.))
                     .child(
                         div()
+                            .px_2()
                             .pb_1()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
                             .child(self.t("Hidden Attributes", "Chỉ số ẩn")),
                     );
                 for (key, label, value) in rows {
@@ -170,20 +335,24 @@ impl AppView {
                 ];
                 let mut card = div()
                     .flex_1()
-                    .min_w_0()
-                    .p_3()
+                    .min_w(px(210.))
+                    .p_2()
                     .rounded(cx.theme().radius)
                     .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border)
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap(px(1.))
                     .child(
                         div()
+                            .px_2()
                             .pb_1()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
                             .child(self.t("Personality", "Tính cách")),
                     );
                 for (key, label, value) in rows {

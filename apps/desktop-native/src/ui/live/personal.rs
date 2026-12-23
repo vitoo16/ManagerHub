@@ -511,92 +511,107 @@ impl AppView {
             );
 
         if let Some(page) = page {
-            let mut rows = div().flex().flex_col().gap_1();
-            for player in page.rows {
+            let mut left_col = div().flex_1().min_w(px(280.)).flex().flex_col().gap_1();
+            let mut right_col = div().flex_1().min_w(px(280.)).flex().flex_col().gap_1();
+            let mid = page.rows.len().div_ceil(2);
+            for (idx, player) in page.rows.into_iter().enumerate() {
                 let p_uid = player.uid();
                 let drafts = self.live.player_draft_count(p_uid);
                 let is_dual = player.kind() == CandidateKind::PlayerStaff;
-                rows = rows.child(
-                    div()
-                        .id(("personal-squad-row", p_uid as usize))
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .hover(|s| s.bg(cx.theme().accent))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.open_player(p_uid);
-                            this.live.tab = LiveTab::Overview;
-                            cx.notify();
-                        }))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .min_w_0()
-                                .child(
+                let row = div()
+                    .id(("personal-squad-row", p_uid as usize))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .hover(|s| s.bg(cx.theme().accent))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.live.open_player(p_uid);
+                        this.live.tab = LiveTab::Overview;
+                        cx.notify();
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .truncate()
+                                    .child(player.name().to_owned()),
+                            )
+                            .when(is_dual, |r| {
+                                r.child(
                                     div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(player.name().to_owned()),
-                                )
-                                .when(is_dual, |r| {
-                                    r.child(
-                                        div()
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(cx.theme().muted)
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(self.t("Player/Staff", "CT/NS")),
-                                    )
-                                })
-                                .when(drafts > 0, |r| {
-                                    r.child(
-                                        div()
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(cx.theme().primary.opacity(0.18))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(cx.theme().primary)
-                                            .child(format!("{drafts} {}", self.t("edits", "nháp"))),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(cx.theme().muted)
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
-                                        .child(format!("UID #{p_uid}")),
+                                        .child(self.t("Staff", "NS")),
                                 )
-                                .child(
-                                    Button::new(("personal-edit-attr", p_uid as usize))
-                                        .xsmall()
-                                        .outline()
-                                        .label(self.t("Attributes →", "Chỉnh chỉ số →"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.open_player(p_uid);
-                                            this.live.tab = LiveTab::Attributes;
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                );
+                            })
+                            .when(drafts > 0, |r| {
+                                r.child(
+                                    div()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(cx.theme().primary.opacity(0.18))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(format!("*{drafts}")),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("#{p_uid}")),
+                            )
+                            .child(
+                                Button::new(("personal-edit-attr", p_uid as usize))
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Edit →", "Chỉnh →"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.open_player(p_uid);
+                                        this.live.tab = LiveTab::Attributes;
+                                        cx.notify();
+                                    })),
+                            ),
+                    );
+                if idx < mid {
+                    left_col = left_col.child(row);
+                } else {
+                    right_col = right_col.child(row);
+                }
             }
-            panel = panel.child(rows);
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_2()
+                    .child(left_col)
+                    .child(right_col),
+            );
         }
         panel
     }
