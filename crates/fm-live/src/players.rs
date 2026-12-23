@@ -31,9 +31,10 @@ pub use roster::{
 
 #[cfg(any(windows, test))]
 pub(crate) use decode::{
-    BiographyLayout, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, NATION_DECORATED_NAME,
-    NATION_MARKER_RVA, NativeKinds, PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA,
-    STAFF_DECORATED_NAME, STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, ScanLimits, TEAM_DECORATED_NAME,
-    TEAM_MARKER_RVA, candidate_profiled, candidate_with_anchor, competition_record, nation_record,
+    BiographyLayout, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, HUMAN_DECORATED_NAME,
+    HUMAN_MARKER_RVA, HUMAN_PERSON_OFFSET, NATION_DECORATED_NAME, NATION_MARKER_RVA, NativeKinds,
+    PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA, STAFF_DECORATED_NAME,
+    STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, ScanLimits, TEAM_DECORATED_NAME, TEAM_MARKER_RVA,
+    candidate_profiled, candidate_with_anchor, competition_record, human_manager, nation_record,
     pointer, stadium, standalone_staff, team_record, valid_layout, word,
 };

@@ -1,10 +1,10 @@
 //! Bounded candidate scan of the selected FM process. Never opens another handle.
 use super::*;
 use crate::players::{
-    self, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, NATION_DECORATED_NAME,
-    NATION_MARKER_RVA, PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA,
-    STAFF_DECORATED_NAME, STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, TEAM_DECORATED_NAME,
-    TEAM_MARKER_RVA,
+    self, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, HUMAN_DECORATED_NAME,
+    HUMAN_MARKER_RVA, HUMAN_PERSON_OFFSET, NATION_DECORATED_NAME, NATION_MARKER_RVA,
+    PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA, STAFF_DECORATED_NAME,
+    STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, TEAM_DECORATED_NAME, TEAM_MARKER_RVA,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,6 +15,7 @@ use windows_sys::Win32::System::Memory::MEM_PRIVATE;
 const CHUNK: usize = 64 * 1024;
 const END: u64 = 1u64 << 32;
 const REGION_CACHE_SIZE: usize = 8;
+const MAX_HUMAN_RECORDS: usize = 64;
 const MAX_STAFF_RECORDS: usize = 16_384;
 const MAX_STADIUM_RECORDS: usize = 32_768;
 const MAX_NATION_RECORDS: usize = 1_024;
@@ -181,6 +182,16 @@ pub(super) fn scan(
         .ok_or(LiveError::MemoryUnavailable)?;
     }
     check_cancel(cancel)?;
+    let human_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        HUMAN_MARKER_RVA,
+        HUMAN_PERSON_OFFSET,
+        4,
+        HUMAN_DECORATED_NAME,
+    );
+    check_cancel(cancel)?;
     let staff_marker = verified_marker(
         process,
         base,
@@ -241,6 +252,7 @@ pub(super) fn scan(
     let mut result = RosterObservation {
         players: std::sync::Arc::default(),
         projection: None,
+        human_managers: Vec::new(),
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
         nations: Vec::new(),
@@ -273,6 +285,8 @@ pub(super) fn scan(
     result.diagnostics.team.marker_unavailable = team_marker.is_none();
     let mut records = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
+    let mut human_records = BTreeMap::new();
+    let mut human_duplicates = BTreeSet::new();
     let mut staff_records = BTreeMap::new();
     let mut staff_duplicates = BTreeSet::new();
     let mut stadium_records = BTreeMap::new();
@@ -292,6 +306,7 @@ pub(super) fn scan(
     let known_markers: Vec<_> = [
         Some(markers[0]),
         Some(markers[1]),
+        human_marker,
         staff_marker,
         stadium_marker,
         nation_marker,
@@ -392,6 +407,40 @@ pub(super) fn scan(
             );
             timing.marker_search += search_started.elapsed();
             for &(index, value) in &pending {
+                if human_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
+                    if human_records.len() >= MAX_HUMAN_RECORDS {
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let person = (cursor + index as u64 * 4) as u32;
+                    if let Some(human) = players::human_manager(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
+                            }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        person,
+                        value,
+                        profile,
+                        mode,
+                    ) {
+                        let uid = human.uid();
+                        if !human_duplicates.contains(&uid) {
+                            if human_records.remove(&uid).is_some() {
+                                human_duplicates.insert(uid);
+                            } else {
+                                human_records.insert(uid, human);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if staff_marker == Some(value) {
                     let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.standalone_staff.encountered += 1;
@@ -678,6 +727,7 @@ pub(super) fn scan(
         all_anchors.push(anchor);
     }
     result.players = identities.into();
+    result.human_managers = human_records.into_values().collect();
     result.standalone_staff = staff_records.into_values().collect();
     result.stadiums = stadium_records.into_values().collect();
     result.nations = nation_records.into_values().collect();

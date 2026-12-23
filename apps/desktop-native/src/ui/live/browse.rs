@@ -746,34 +746,96 @@ impl AppView {
             _ => &[],
         };
         let compact_observation = observed.is_some() && !expired;
-        let mut panel = div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_3().p_4()
+        let mut panel = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
             .when(compact, |panel| panel.gap_2().p_2())
-            .when(!compact_observation, |panel| panel.child(
-                div().text_xl().font_weight(FontWeight::SEMIBOLD).child("FM2013 · Live Editor")
-            ))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(status))
-            .child(div().flex().flex_wrap().gap_2()
-                .child(Button::new("load-game").primary().label(self.t("Load Game", "Kết nối game"))
-                    .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
-                        this.start(Request::DiscoverLive(ObservationMode::Public), cx);
-                    })))
-                .child(Button::new("load-editor-preview").outline().label(self.t("Editor preview", "Xem trước Editor"))
-                    .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
-                        this.start(Request::DiscoverLive(ObservationMode::EditorPreview), cx);
-                    })))
-                .when_some(refresh_ticket.cloned(), |bar, ticket| bar.child(
-                    Button::new("refresh-live").outline().label(self.t("Refresh FM", "Làm mới FM"))
-                        .disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| {
-                            this.start(Request::RefreshLive(ticket.clone()), cx);
-                        }))))
-                .when(self.live_admission.is_some() || self.live.stale.is_some(), |bar| bar.child(
-                    Button::new("clear-live-observation").outline().label(self.t("Disconnect", "Ngắt kết nối"))
-                        .disabled(self.busy).on_click(cx.listener(|this, _, _, cx| {
-                            this.start(Request::ForgetLive, cx);
-                        })))))
-            .when(observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                "Editor preview includes exact ratings, CA/PA, biography, contracts, and reviewed Ctrl+S live apply. FM2013 persists changes via Save Game.",
-                "Xem trước Editor bao gồm chỉ số chính xác, CA/PA, tiểu sử, hợp đồng và xác nhận ghi trực tiếp Ctrl+S. FM2013 tự lưu thay đổi qua Save Game."))))
+            .when(!compact_observation, |panel| {
+                panel
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("FM2013 · Live Editor"),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(status.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                Button::new("load-game")
+                                    .primary()
+                                    .label(self.t("Load Game", "Kết nối game"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start(
+                                            Request::DiscoverLive(ObservationMode::Public),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("load-editor-preview")
+                                    .outline()
+                                    .label(self.t("Editor preview", "Xem trước Editor"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start(
+                                            Request::DiscoverLive(ObservationMode::EditorPreview),
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .when_some(refresh_ticket.cloned(), |bar, ticket| {
+                                bar.child(
+                                    Button::new("refresh-live")
+                                        .outline()
+                                        .label(self.t("Refresh FM", "Làm mới FM"))
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.start(Request::RefreshLive(ticket.clone()), cx);
+                                        })),
+                                )
+                            })
+                            .when(
+                                self.live_admission.is_some() || self.live.stale.is_some(),
+                                |bar| {
+                                    bar.child(
+                                        Button::new("clear-live-observation")
+                                            .outline()
+                                            .label(self.t("Disconnect", "Ngắt kết nối"))
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.start(Request::ForgetLive, cx);
+                                            })),
+                                    )
+                                },
+                            ),
+                    )
+            })
+            .when(observed.is_none(), |panel| {
+                panel.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Editor preview includes exact ratings, CA/PA, biography, contracts, and reviewed Ctrl+S live apply. FM2013 persists changes via Save Game.",
+                            "Xem trước Editor bao gồm chỉ số chính xác, CA/PA, tiểu sử, hợp đồng và xác nhận ghi trực tiếp Ctrl+S. FM2013 tự lưu thay đổi qua Save Game.",
+                        )),
+                )
+            })
             .child(div().flex().flex_wrap().gap_2().children(candidates.iter().copied().map(|candidate| {
                 let mode = if candidate.mode() == ObservationMode::EditorPreview {
                     self.t("Editor preview", "Xem trước Editor")
@@ -809,95 +871,200 @@ impl AppView {
                 .any(|family| {
                     roster.family_coverage(family) != FamilyCoverage::SelectedMappingsExhausted
                 });
+            let is_editor = roster.mode() == ObservationMode::EditorPreview;
+            let active_human = roster.human_managers().get(
+                self.live
+                    .personal_manager_index
+                    .min(roster.human_managers().len().saturating_sub(1)),
+            );
+            let manager_badge = active_human.map(|h| {
+                if let Some(c) = h.club() {
+                    format!("{} · {}", h.name(), c.club().name())
+                } else {
+                    h.name().to_owned()
+                }
+            });
             panel = panel
                 .child(
                     div()
+                        .px_3()
+                        .py_2()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
                         .flex()
                         .flex_wrap()
-                        .gap_3()
-                        .text_sm()
-                        .child(format!(
-                            "PID {} · {} · {}",
-                            observation.pid(),
-                            observation.build(),
-                            observation.candidate_game_date()
-                        ))
-                        .child(if roster.mode() == ObservationMode::EditorPreview {
-                            self.t("Editor preview", "Xem trước Editor")
-                        } else {
-                            self.t("Public inspection", "Quan sát công khai")
-                        })
-                        .child(format!(
-                            "{} {}",
-                            players + dual,
-                            self.t("observed players", "cầu thủ quan sát được")
-                        ))
-                        .when(partial_players, |summary| {
-                            summary.child(
-                                self.t("Partial player index", "Chỉ mục cầu thủ chưa đầy đủ"),
-                            )
-                        }),
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_sm()
+                                        .bg(cx.theme().primary.opacity(if self.dark {
+                                            0.22
+                                        } else {
+                                            0.14
+                                        }))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(if is_editor {
+                                            self.t("● LIVE EDITOR", "● LIVE EDITOR")
+                                        } else {
+                                            self.t("● LIVE REALISM", "● LIVE CÔNG KHAI")
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(observation.candidate_game_date().to_string()),
+                                )
+                                .when_some(manager_badge, |row, badge| {
+                                    row.child(
+                                        Button::new("header-manager-badge")
+                                            .xsmall()
+                                            .ghost()
+                                            .label(badge)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.live.object = LiveObject::Personal;
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .child(div().text_color(cx.theme().muted_foreground).child(
+                                    format!(
+                                        "PID {} · {} {}",
+                                        observation.pid(),
+                                        players + dual,
+                                        self.t("players", "cầu thủ")
+                                    ),
+                                ))
+                                .when(partial_players, |summary| {
+                                    summary.child(
+                                        div()
+                                            .text_color(cx.theme().danger)
+                                            .child(self.t("Partial index", "Chỉ mục thiếu")),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("live-switch-mode")
+                                        .xsmall()
+                                        .outline()
+                                        .label(if is_editor {
+                                            self.t("Realism", "Công khai")
+                                        } else {
+                                            self.t("Editor", "Chế độ Editor")
+                                        })
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let next = if is_editor {
+                                                ObservationMode::Public
+                                            } else {
+                                                ObservationMode::EditorPreview
+                                            };
+                                            this.start(Request::DiscoverLive(next), cx);
+                                        })),
+                                )
+                                .when_some(refresh_ticket.cloned(), |bar, ticket| {
+                                    bar.child(
+                                        Button::new("refresh-live")
+                                            .xsmall()
+                                            .outline()
+                                            .label(self.t("Refresh", "Làm mới"))
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.start(
+                                                    Request::RefreshLive(ticket.clone()),
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("clear-live-observation")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(self.t("Disconnect", "Ngắt"))
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.start(Request::ForgetLive, cx);
+                                        })),
+                                ),
+                        ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .when(compact, |tabs| tabs.gap_1())
-                        .children(
-                            [
-                                LiveObject::Player,
-                                LiveObject::Staff,
-                                LiveObject::Club,
-                                LiveObject::Team,
-                                LiveObject::Stadium,
-                                LiveObject::Nation,
-                                LiveObject::Competition,
-                                LiveObject::Recruitment,
-                                LiveObject::Dashboard,
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(i, object)| {
-                                let label = match object {
-                                    LiveObject::Player => self.t("Players", "Cầu thủ"),
-                                    LiveObject::Staff => self.t("Staff", "Nhân sự"),
-                                    LiveObject::Club => self.t("Linked Clubs", "CLB liên kết"),
-                                    LiveObject::Team => self.t("Teams", "Đội bóng"),
-                                    LiveObject::Stadium => self.t("Stadiums", "Sân vận động"),
-                                    LiveObject::Nation => self.t("Nations", "Quốc gia"),
-                                    LiveObject::Competition => self.t("Competitions", "Giải đấu"),
-                                    LiveObject::Recruitment => self.t("Recruitment", "Tuyển trạch"),
-                                    LiveObject::Dashboard => self.t("Dashboard", "Tổng quan"),
-                                };
-                                let button = Button::new(("live-object", i))
-                                    .small()
-                                    .label(label)
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.stats.cancel();
-                                        this.live.queries.cancel_pending_open();
-                                        this.live.object = object;
-                                        this.live.compact_detail = false;
-                                        this.live.recruitment.request = None;
-                                        if (object == LiveObject::Player
-                                            && this.live.tab == LiveTab::Season)
-                                            || (object == LiveObject::Club
-                                                && this.live.club_tab == ClubTab::Season)
-                                            || (object == LiveObject::Staff
-                                                && this.live.staff_tab == StaffTab::Season)
-                                        {
-                                            this.ensure_live_layouts(cx);
-                                        }
-                                        cx.notify();
-                                    }));
-                                if self.live.object == object {
-                                    button.primary()
-                                } else {
-                                    button.ghost()
-                                }
-                            }),
-                        ),
+                    div().flex().flex_wrap().gap_1().children(
+                        [
+                            LiveObject::Personal,
+                            LiveObject::Player,
+                            LiveObject::Staff,
+                            LiveObject::Club,
+                            LiveObject::Team,
+                            LiveObject::Stadium,
+                            LiveObject::Nation,
+                            LiveObject::Competition,
+                            LiveObject::Recruitment,
+                            LiveObject::Dashboard,
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, object)| {
+                            let label = match object {
+                                LiveObject::Personal => self.t("Personal", "Cá nhân"),
+                                LiveObject::Player => self.t("Players", "Cầu thủ"),
+                                LiveObject::Staff => self.t("Staff", "Nhân sự"),
+                                LiveObject::Club => self.t("Clubs", "CLB"),
+                                LiveObject::Team => self.t("Teams", "Đội bóng"),
+                                LiveObject::Stadium => self.t("Stadiums", "Sân vận động"),
+                                LiveObject::Nation => self.t("Nations", "Quốc gia"),
+                                LiveObject::Competition => self.t("Competitions", "Giải đấu"),
+                                LiveObject::Recruitment => self.t("Recruitment", "Tuyển trạch"),
+                                LiveObject::Dashboard => self.t("Dashboard", "Tổng quan"),
+                            };
+                            let button = Button::new(("live-object", i))
+                                .small()
+                                .label(label)
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.stats.cancel();
+                                    this.live.queries.cancel_pending_open();
+                                    this.live.object = object;
+                                    this.live.compact_detail = false;
+                                    this.live.recruitment.request = None;
+                                    if (object == LiveObject::Player
+                                        && this.live.tab == LiveTab::Season)
+                                        || (object == LiveObject::Club
+                                            && this.live.club_tab == ClubTab::Season)
+                                        || (object == LiveObject::Staff
+                                            && this.live.staff_tab == StaffTab::Season)
+                                    {
+                                        this.ensure_live_layouts(cx);
+                                    }
+                                    cx.notify();
+                                }));
+                            if self.live.object == object {
+                                button.primary()
+                            } else {
+                                button.ghost()
+                            }
+                        }),
+                    ),
                 )
                 .when_some(self.live_projection_status(), |panel, status| {
                     panel.child(div().text_sm().child(status))
@@ -993,6 +1160,9 @@ impl AppView {
                     )
                 })
                 .child(match self.live.object {
+                    LiveObject::Personal => self
+                        .live_personal_tab(observation, compact, cx)
+                        .into_any_element(),
                     LiveObject::Player => self
                         .live_roster(observation, compact, cx)
                         .into_any_element(),

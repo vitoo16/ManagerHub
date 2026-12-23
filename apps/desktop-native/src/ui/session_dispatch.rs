@@ -517,14 +517,18 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::LiveAdmission(admission)) => {
-                let ticket = match &admission {
-                    managerhub_fm_live::Admission::Observed(observation) => {
-                        Some(observation.ticket().clone())
-                    }
-                    _ => None,
+                let (ticket, has_human) = match &admission {
+                    managerhub_fm_live::Admission::Observed(observation) => (
+                        Some(observation.ticket().clone()),
+                        !observation.roster().human_managers().is_empty(),
+                    ),
+                    _ => (None, false),
                 };
                 self.live_admission = Some(admission);
                 if let Some(ticket) = ticket {
+                    if has_human {
+                        self.live.open_personal_on_connect();
+                    }
                     self.watch_live(ticket, cx);
                 }
             }

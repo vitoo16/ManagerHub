@@ -563,3 +563,33 @@ fn compares_expanded_editor_preview_fields_against_fmrte_pxml_dir() {
     assert_eq!(total_mismatched, 0, "field parity mismatches");
     assert_eq!(total_matched, total_expected);
 }
+
+#[test]
+#[ignore = "requires a running supported FM2013 career on Windows (read-only)"]
+fn reads_human_manager_profile() {
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected a loaded FM2013 career");
+    };
+    let humans = obs.roster().human_managers();
+    println!("human_managers count={}", humans.len());
+    for h in humans {
+        let facet = obs.roster().staff(h.uid());
+        let club = h
+            .club()
+            .map(|c| format!("{} (UID {})", c.club().name(), c.club().uid()));
+        let dob = facet.as_ref().and_then(|f| f.birth_date());
+        let nation = facet
+            .as_ref()
+            .and_then(|f| f.primary_nation())
+            .map(|n| format!("{} (UID {})", n.name(), n.uid()));
+        let pers = facet.as_ref().and_then(|f| f.personality());
+        println!(
+            "  Human UID={} name='{}' club={club:?} dob={dob:?} nation={nation:?} personality={pers:?}",
+            h.uid(),
+            h.name()
+        );
+    }
+    assert!(!humans.is_empty(), "expected at least one human manager");
+}

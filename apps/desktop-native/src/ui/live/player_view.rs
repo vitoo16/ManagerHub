@@ -198,25 +198,6 @@ impl AppView {
         )
     }
 
-    pub(super) fn live_link_description(&self, player: &CandidatePlayer) -> String {
-        player.club().map_or_else(
-            || self.missing_live().into(),
-            |link| {
-                match link.relation() {
-                    ClubRelation::PlayerTeam => self.t(
-                        "Observed team → club link",
-                        "Liên kết đội → CLB quan sát được",
-                    ),
-                    ClubRelation::FirstContractTeam => self.t(
-                        "First contract's team → club (role not verified)",
-                        "Đội từ hợp đồng đầu tiên → CLB (chưa xác minh vai trò)",
-                    ),
-                }
-                .into()
-            },
-        )
-    }
-
     pub(super) fn live_contract_slots(
         &self,
         contracts: Option<&ContractObservation>,

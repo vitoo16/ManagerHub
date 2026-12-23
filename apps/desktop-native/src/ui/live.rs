@@ -13,6 +13,7 @@ mod browse;
 mod club_modules;
 mod finder;
 mod graph;
+mod personal;
 mod player_detail;
 mod player_view;
 mod preflight;
@@ -102,6 +103,7 @@ enum LiveTab {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum LiveObject {
+    Personal,
     #[default]
     Player,
     Staff,
@@ -168,6 +170,10 @@ pub(super) struct LiveControls {
     team_selected: Option<u32>,
     pub(super) stats: super::live_stats::StatsControls,
     object: LiveObject,
+    personal_tab: personal::PersonalTab,
+    personal_manager_index: usize,
+    personal_club_override: Option<u32>,
+    personal_squad_offset: usize,
     compact_detail: bool,
     club_offset: usize,
     club_selected: Option<u32>,
@@ -216,6 +222,10 @@ impl LiveControls {
             team_selected: None,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
+            personal_tab: personal::PersonalTab::MySquad,
+            personal_manager_index: 0,
+            personal_club_override: None,
+            personal_squad_offset: 0,
             compact_detail: false,
             club_offset: 0,
             club_selected: None,
@@ -321,6 +331,20 @@ impl LiveControls {
         self.nation_selected = Some(uid);
     }
 
+    pub(super) fn open_personal_on_connect(&mut self) {
+        if self.selected.is_none()
+            && self.club_selected.is_none()
+            && self.staff_selected.is_none()
+            && self.stadium_selected.is_none()
+        {
+            self.object = LiveObject::Personal;
+            self.personal_tab = personal::PersonalTab::MySquad;
+            self.personal_manager_index = 0;
+            self.personal_club_override = None;
+            self.personal_squad_offset = 0;
+        }
+    }
+
     fn reset(&mut self) {
         self.reset_player();
         self.open_tabs.clear();
@@ -338,6 +362,10 @@ impl LiveControls {
         self.reset_nation();
         self.reset_comp();
         self.reset_team();
+        self.personal_tab = personal::PersonalTab::MySquad;
+        self.personal_manager_index = 0;
+        self.personal_club_override = None;
+        self.personal_squad_offset = 0;
         self.object = LiveObject::Player;
         self.compact_detail = false;
     }

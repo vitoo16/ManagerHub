@@ -89,57 +89,229 @@ impl AppView {
                     .is_some_and(|club| club.club() == link.club())
             })
             .map(|link| link.club().uid());
-        let age_nation = editor.and_then(|v| {
+
+        // Top natural/accomplished positions (>= 15) for instant visual identity.
+        let mut best_positions: Vec<(String, u8)> = roster
+            .familiarity(p_uid)
+            .map(|iter| {
+                iter.filter(|(_, val)| *val >= 15)
+                    .map(|(def, val)| (def.native_code().to_owned(), val))
+                    .collect()
+            })
+            .unwrap_or_default();
+        best_positions.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        best_positions.truncate(3);
+
+        // Preferred foot summary from leftFoot / rightFoot ratings.
+        let preferred_foot_text: Option<String> = roster.ratings(p_uid).and_then(|iter| {
+            let mut left = None;
+            let mut right = None;
+            for (def, val) in iter {
+                match def.key() {
+                    "leftFoot" => {
+                        left = Some(self.live.draft_value(p_uid, "leftFoot", i32::from(val)))
+                    }
+                    "rightFoot" => {
+                        right = Some(self.live.draft_value(p_uid, "rightFoot", i32::from(val)))
+                    }
+                    _ => {}
+                }
+            }
+            match (left, right) {
+                (Some(l), Some(r)) if l >= 18 && r >= 18 => {
+                    Some(format!("{} ({l}/{r})", self.t("Both", "Hai chân")))
+                }
+                (Some(l), Some(r)) if l > r => {
+                    Some(format!("{} ({l}/{r})", self.t("Left", "Trái")))
+                }
+                (Some(l), Some(r)) => Some(format!("{} ({r}/{l})", self.t("Right", "Phải"))),
+                _ => None,
+            }
+        });
+
+        let age_dob_text = editor.and_then(|v| {
             let age = v.calendar_age(observation.candidate_game_date());
-            let nat = v.primary_nation().map(|n| n.name().to_owned());
-            match (age, nat) {
-                (Some(a), Some(n)) => Some(format!("{a} {} · {n}", self.t("yo", "tuổi"))),
+            let dob = v.birth_date();
+            match (age, dob) {
+                (Some(a), Some(d)) => Some(format!("{a} {} · {d}", self.t("yo", "tuổi"))),
                 (Some(a), None) => Some(format!("{a} {}", self.t("yo", "tuổi"))),
-                (None, Some(n)) => Some(n),
+                (None, Some(d)) => Some(d.to_string()),
                 (None, None) => None,
             }
         });
+        let nation_name = editor
+            .and_then(|v| v.primary_nation())
+            .map(|n| n.name().to_owned());
+        let body_text = editor.and_then(|v| v.vitals()).map(|v| {
+            let h = self
+                .live
+                .draft_value(p_uid, "height_cm", i32::from(v.height_cm));
+            let w = self
+                .live
+                .draft_value(p_uid, "weight_kg", i32::from(v.weight_kg));
+            format!("{h} cm · {w} kg")
+        });
+        let intl_text = editor.and_then(|v| v.vitals()).map(|v| {
+            let caps = self
+                .live
+                .draft_value(p_uid, "int_caps", i32::from(v.int_caps));
+            let goals = self
+                .live
+                .draft_value(p_uid, "int_goals", i32::from(v.int_goals));
+            format!(
+                "{caps} {} · {goals} {}",
+                self.t("caps", "trận"),
+                self.t("goals", "bàn")
+            )
+        });
+        let contract_brief: Option<String> = editor.and_then(|v| {
+            let ContractObservation::Observed(rows) = v.contracts() else {
+                return None;
+            };
+            let first = rows.first()?;
+            let wage = first
+                .weekly_wage_gbp()
+                .map(|w| format!("£{w}/{}", self.t("wk", "tuần")));
+            let expiry = first
+                .expiry_date()
+                .filter(|d| !contract_date_is_unset(*d))
+                .map(|d| format!("{} {d}", self.t("Exp", "Hết")));
+            match (wage, expiry) {
+                (Some(w), Some(e)) => Some(format!("{w} · {e}")),
+                (Some(w), None) => Some(w),
+                (None, Some(e)) => Some(e),
+                (None, None) => None,
+            }
+        });
+
+        let bio_chip = |label: &'static str, value: String, cx: &App| {
+            div()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(cx.theme().muted)
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().foreground)
+                        .child(value),
+                )
+        };
+
+        let mut bio_strip = div().flex().flex_wrap().gap_2();
+        let has_bio_chips = age_dob_text.is_some()
+            || body_text.is_some()
+            || preferred_foot_text.is_some()
+            || contract_brief.is_some()
+            || intl_text.is_some();
+        if let Some(val) = age_dob_text {
+            bio_strip = bio_strip.child(bio_chip(
+                self.t("Age · Birth Date", "Tuổi · Ngày sinh"),
+                val,
+                cx,
+            ));
+        }
+        if let Some(val) = body_text {
+            bio_strip = bio_strip.child(bio_chip(
+                self.t("Height · Weight", "Chiều cao · Cân nặng"),
+                val,
+                cx,
+            ));
+        }
+        if let Some(val) = preferred_foot_text {
+            bio_strip = bio_strip.child(bio_chip(self.t("Preferred Foot", "Chân thuận"), val, cx));
+        }
+        if let Some(val) = contract_brief {
+            bio_strip = bio_strip.child(bio_chip(self.t("Contract", "Hợp đồng"), val, cx));
+        }
+        if let Some(val) = intl_text {
+            bio_strip = bio_strip.child(bio_chip(self.t("International", "ĐTQG"), val, cx));
+        }
+
         let identity_card = profiles::identity_surface(cx)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
+                    .justify_between()
                     .gap_2()
                     .child(
                         div()
-                            .text_xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(player.name().to_owned()),
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(player.name().to_owned()),
+                            )
+                            .children(best_positions.into_iter().map(|(code, val)| {
+                                div()
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .bg(cx.theme().primary.opacity(if val == 20 {
+                                        0.24
+                                    } else {
+                                        0.14
+                                    }))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(code)
+                            }))
+                            .when_some(club_name.clone(), |row, cname| {
+                                if let Some(c_uid) = club_uid_link {
+                                    row.child(
+                                        Button::new("live-hero-club-pill")
+                                            .xsmall()
+                                            .outline()
+                                            .label(format!("{cname} ↗"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.live.open_club(c_uid);
+                                                cx.notify();
+                                            })),
+                                    )
+                                } else {
+                                    row.child(
+                                        div()
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded_sm()
+                                            .bg(cx.theme().muted)
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(cname),
+                                    )
+                                }
+                            })
+                            .when_some(nation_name, |row, nat| {
+                                row.child(
+                                    div()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_sm()
+                                        .bg(cx.theme().muted)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(nat),
+                                )
+                            }),
                     )
-                    .when_some(club_name, |row, cname| {
-                        row.child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .bg(cx
-                                    .theme()
-                                    .primary
-                                    .opacity(if self.dark { 0.18 } else { 0.12 }))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().primary)
-                                .child(cname),
-                        )
-                    })
-                    .when_some(age_nation, |row, meta| {
-                        row.child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .bg(cx.theme().muted)
-                                .text_xs()
-                                .text_color(cx.theme().foreground)
-                                .child(meta),
-                        )
-                    })
                     .child(
                         div()
                             .text_xs()
@@ -147,13 +319,14 @@ impl AppView {
                             .child(format!(
                                 "UID #{p_uid} · {}",
                                 if player.kind() == CandidateKind::PlayerStaff {
-                                    self.t("Player & staff", "Cầu thủ kiêm nhân sự")
+                                    self.t("Player & Staff", "Cầu thủ kiêm nhân sự")
                                 } else {
                                     self.t("Player", "Cầu thủ")
                                 }
                             )),
                     ),
             )
+            .when(has_bio_chips, |card| card.child(bio_strip))
             .child(
                 div()
                     .flex()
@@ -168,7 +341,7 @@ impl AppView {
                                         v.personality().is_none() && v.hidden().is_none()
                                     }),
                             )
-                            .small()
+                            .xsmall()
                             .outline()
                             .label(self.t("Model Professional", "Hình mẫu chuyên nghiệp"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -211,7 +384,7 @@ impl AppView {
                                             || a.current_ability >= a.potential_ability
                                     }),
                             )
-                            .small()
+                            .xsmall()
                             .outline()
                             .label(self.t("Peak CA = PA", "Đạt đỉnh CA = PA"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -245,7 +418,7 @@ impl AppView {
                                 roster.mode() != ObservationMode::EditorPreview
                                     || roster.ratings(p_uid).is_none(),
                             )
-                            .small()
+                            .xsmall()
                             .outline()
                             .label(self.t("Two-Footed 20/20", "Thuận 2 chân 20/20"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -273,36 +446,12 @@ impl AppView {
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        Button::new("player-preset-renew-header")
-                            .disabled(roster.mode() != ObservationMode::EditorPreview)
-                            .small()
-                            .outline()
-                            .label(self.t("Review renewal", "Xem gia hạn"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.tab = LiveTab::Contract;
-                                this.sync_live_queries(cx);
-                                cx.notify();
-                            })),
-                    )
-                    .when_some(club_uid_link, |bar, c_uid| {
-                        bar.child(
-                            Button::new("live-open-linked-club")
-                                .small()
-                                .outline()
-                                .label(self.t("Open Club", "Mở CLB"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_club(c_uid);
-                                    cx.notify();
-                                })),
-                        )
-                    })
                     .when(roster.staff(p_uid).is_some(), |bar| {
                         bar.child(
                             Button::new("live-open-staff-facet")
-                                .small()
+                                .xsmall()
                                 .outline()
-                                .label(self.t("Staff Profile", "Hồ sơ nhân sự"))
+                                .label(self.t("Staff Profile ↗", "Hồ sơ nhân sự ↗"))
                                 .disabled(self.busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.live.open_staff(p_uid);

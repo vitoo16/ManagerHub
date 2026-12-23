@@ -10,6 +10,9 @@ pub(crate) const DUAL_MARKER_RVA: u32 = 34_449_828;
 pub(crate) const STAFF_MARKER_RVA: u32 = 34_078_900;
 pub(crate) const STAFF_PERSON_OFFSET: u32 = 100;
 pub(crate) const STAFF_DECORATED_NAME: &str = ".?AVACTUAL_NON_PLAYER@@";
+pub(crate) const HUMAN_MARKER_RVA: u32 = 34_009_644;
+pub(crate) const HUMAN_PERSON_OFFSET: u32 = 1644;
+pub(crate) const HUMAN_DECORATED_NAME: &str = ".?AVHUMAN_NON_PLAYER@@";
 pub(crate) const STADIUM_MARKER_RVA: u32 = 34_368_020;
 pub(crate) const STADIUM_DECORATED_NAME: &str = ".?AVSTADIUM@@";
 pub(crate) const NATION_MARKER_RVA: u32 = 34_123_580;
@@ -407,15 +410,16 @@ pub(super) fn observed_contracts(
     observed_contracts_at(read, base.checked_add(offset)?, person)
 }
 
-pub(crate) fn standalone_staff(
+fn non_player_person(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     person: u32,
     marker: u32,
+    person_offset: u32,
     profile: &crate::Profile,
     mode: ObservationMode,
 ) -> Option<ObservedStaff> {
     let person = pointer(person)?;
-    let _base = pointer(person.checked_sub(STAFF_PERSON_OFFSET)?)?;
+    let _base = pointer(person.checked_sub(person_offset)?)?;
     if word(read, person)? != marker {
         return None;
     }
@@ -454,6 +458,26 @@ pub(crate) fn standalone_staff(
         club,
         editor,
     })
+}
+
+pub(crate) fn standalone_staff(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    person: u32,
+    marker: u32,
+    profile: &crate::Profile,
+    mode: ObservationMode,
+) -> Option<ObservedStaff> {
+    non_player_person(read, person, marker, STAFF_PERSON_OFFSET, profile, mode)
+}
+
+pub(crate) fn human_manager(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    person: u32,
+    marker: u32,
+    profile: &crate::Profile,
+    mode: ObservationMode,
+) -> Option<ObservedStaff> {
+    non_player_person(read, person, marker, HUMAN_PERSON_OFFSET, profile, mode)
 }
 
 pub(crate) fn stadium(

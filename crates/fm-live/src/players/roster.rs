@@ -120,6 +120,7 @@ pub(super) fn contains_ci(haystack: &str, needle_lower: &str, ascii_needle: bool
 pub struct RosterObservation {
     pub(crate) players: Arc<[CandidatePlayer]>,
     pub(crate) projection: Option<crate::PlayerProjection>,
+    pub(crate) human_managers: Vec<ObservedStaff>,
     pub(crate) standalone_staff: Vec<ObservedStaff>,
     pub(crate) stadiums: Vec<ObservedStadium>,
     pub(crate) nations: Vec<ObservedNation>,
@@ -470,11 +471,24 @@ impl RosterObservation {
             .page(self, offset, limit)
     }
 
+    pub fn human_managers(&self) -> &[ObservedStaff] {
+        &self.human_managers
+    }
+
     pub fn staff(&self, uid: u32) -> Option<StaffFacet<'_>> {
         if let Some(player) = self.player(uid)
             && let Some(facet) = StaffFacet::from_player(player, self.mode)
         {
             return Some(facet);
+        }
+        if let Ok(i) = self
+            .human_managers
+            .binary_search_by_key(&uid, ObservedStaff::uid)
+        {
+            return Some(StaffFacet::from_standalone(
+                &self.human_managers[i],
+                self.mode,
+            ));
         }
         self.standalone_staff
             .binary_search_by_key(&uid, ObservedStaff::uid)
@@ -989,6 +1003,7 @@ impl RosterObservation {
         Self {
             players: players.into(),
             projection: None,
+            human_managers: Vec::new(),
             standalone_staff: Vec::new(),
             stadiums: Vec::new(),
             nations: Vec::new(),

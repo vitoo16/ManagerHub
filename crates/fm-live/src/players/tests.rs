@@ -232,6 +232,7 @@ fn roster_search_is_bounded_and_does_not_publish_editor_values_in_public_mode() 
             .collect(),
         clubs: ClubIndex::default(),
         diagnostics: GraphDiagnostics::default(),
+        human_managers: Vec::new(),
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
         nations: Vec::new(),
@@ -398,6 +399,7 @@ fn club_index_excludes_conflicts_and_pages_linked_cohort() {
         players: roster_players.into(),
         clubs: index,
         diagnostics: GraphDiagnostics::default(),
+        human_managers: Vec::new(),
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
         nations: Vec::new(),
@@ -453,6 +455,7 @@ fn staff_facet_is_dual_only_bounded_and_mode_gated() {
             .collect(),
         clubs: ClubIndex::default(),
         diagnostics: GraphDiagnostics::default(),
+        human_managers: Vec::new(),
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
         nations: Vec::new(),
@@ -889,6 +892,7 @@ fn unicode_search_and_pagination_match_reference_semantics() {
             },
         ]
         .into(),
+        human_managers: Vec::new(),
         standalone_staff: vec![ObservedStaff {
             uid: 3,
             name: "Đặng Văn Lâm".into(),
