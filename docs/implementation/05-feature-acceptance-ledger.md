@@ -1,5 +1,7 @@
 # ManagerHub — 27-module implementation and acceptance ledger
 
+**2026-12-23 — MH-03, supervised QA only.** [Watford QA launcher and draft Auto Match CA](54-windows-desktop-uat.md#watford-qa-launcher-and-draft-auto-match-ca) allow explicit per-player tracking of an estimated CA in a debug draft. The separate shortcut can enroll the existing single-use Watford inspection operation. It does not grant permission to change CA in FM or to persist a save. The normal installer and model certification are unchanged.
+
 **2026-12-23 — MH-03, L5 review.** [Per-field Editor review on 2e239a4](54-windows-desktop-uat.md#per-field-editor-review-on-2e239a4) scopes Ctrl+S to the selected player, shows original, draft and fresh FM values, and suspends draft CA estimates after a failed comparison. Other players’ drafts stay local. The supervised debug operation still requires exactly one edit across the session. No new write authorization or certification.
 
 **2026-12-23 — MH-03, L5 QA.** [Watford visual inspection on 6b9a616](54-windows-desktop-uat.md#watford-in-game-passing-inspection-on-6b9a616) confirmed Passing 14 → 15 → 14 in FM2013 without reloading. Profile initially retained 14 after application. Attributes displayed 15 and then 14 after compensation. Both save hashes stayed unchanged. This is a supervised debug result for one field and one career. Production and automatic CA writing remain disabled.

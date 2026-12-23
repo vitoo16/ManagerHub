@@ -167,14 +167,24 @@ impl AppView {
                                     *id == uid && rows.get(index) == Some(&field)
                                 })
                             {
-                                live.set_draft_value(
-                                    uid,
-                                    field.key.clone(),
-                                    original,
-                                    original,
-                                    0,
-                                    200,
-                                );
+                                if matches!(field.key.as_str(), "CA" | "PA") {
+                                    live.set_draft_value(
+                                        uid,
+                                        field.key.clone(),
+                                        original,
+                                        original,
+                                        1,
+                                        200,
+                                    );
+                                } else {
+                                    this.edit_player_rating(
+                                        uid,
+                                        field.key.clone(),
+                                        original,
+                                        original,
+                                        0,
+                                    );
+                                }
                                 cx.notify();
                             }
                         })),
@@ -225,8 +235,11 @@ impl AppView {
         if player.kind() != CandidateKind::Player {
             return None;
         }
-        let DraftCa::Estimate(next) = decision else {
-            return None;
+        let next = match decision {
+            DraftCa::Estimate(next) => next,
+            #[cfg(all(debug_assertions, feature = "watford-qa"))]
+            DraftCa::AlreadyMatched => preview.ca?,
+            _ => return None,
         };
         if preview.auto_match_available && preview.recommended_ca != Some(next) {
             return None;
@@ -240,6 +253,89 @@ impl AppView {
         };
         let (preview, decision) = self.live.preview_ability(obs, obs.roster().player(uid)?)?;
         self.ca_draft_choice(uid, &preview, decision)
+    }
+
+    pub(super) fn edit_player_rating(
+        &mut self,
+        uid: u32,
+        key: String,
+        base: i32,
+        next: i32,
+        min: i32,
+    ) {
+        if self.live.draft_value(uid, &key, base) == next.clamp(min, 20) {
+            return;
+        }
+        #[cfg(all(debug_assertions, feature = "watford-qa"))]
+        let follow = self.live.review.history.follows_estimate(uid);
+        self.live.set_draft_value(uid, key, base, next, min, 20);
+        #[cfg(all(debug_assertions, feature = "watford-qa"))]
+        if follow && let Some((before, next, _)) = self.current_ca_choice(uid) {
+            self.attach_qa_estimate(uid, before, next);
+        }
+    }
+
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    fn attach_qa_estimate(&mut self, uid: u32, before: u16, next: u16) {
+        let live = &mut self.live;
+        live.review.history.follow_draft_ca(
+            uid,
+            before,
+            next,
+            &mut live.review.originals,
+            &mut live.draft_edits,
+        );
+    }
+
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    fn qa_ca_toggle(
+        &self,
+        uid: u32,
+        preview: &AbilitySnapshot,
+        decision: DraftCa,
+        cx: &mut Context<Self>,
+    ) -> Option<Button> {
+        let on = self.live.review.history.follows_estimate(uid);
+        let choice = self.ca_draft_choice(uid, preview, decision);
+        let label = if on {
+            self.t(
+                "Stop Auto Match CA · remove draft estimate",
+                "Tắt Auto Match CA · bỏ CA ước tính",
+            )
+            .to_owned()
+        } else {
+            let (before, next, _) = choice?;
+            format!(
+                "{} {before} → {next}",
+                self.t(
+                    "Enable Auto Match CA · estimated draft",
+                    "Bật Auto Match CA · nháp ước tính"
+                )
+            )
+        };
+        Some(
+            Button::new("qa-follow-ca")
+                .small()
+                .outline()
+                .label(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.live.selected != Some(uid)
+                        || this.live.object != LiveObject::Player
+                        || this.live.review.history.follows_estimate(uid) != on
+                    {
+                        return;
+                    }
+                    if on {
+                        this.live.before_draft_change(uid);
+                    } else if let Some((before, next, _)) = choice
+                        && this.current_ca_choice(uid) == choice
+                    {
+                        this.live.before_draft_change(uid);
+                        this.attach_qa_estimate(uid, before, next);
+                    }
+                    cx.notify();
+                })),
+        )
     }
 
     pub(super) fn ability_preview_card(
@@ -310,8 +406,13 @@ impl AppView {
         if let Some(gap) = preview.ca_minus_advisory_rca {
             card = card.child(div().text_xs().child(format!("CA − RCA {gap:+}")));
         }
+        #[cfg(all(debug_assertions, feature = "watford-qa"))]
+        if let Some(toggle) = self.qa_ca_toggle(uid, preview, decision, cx) {
+            card = card.child(toggle);
+        }
         if let Some(choice @ (before, next, certified)) =
             self.ca_draft_choice(uid, preview, decision)
+            && before != next
         {
             let label = if certified {
                 self.t("Auto Match CA · draft", "Auto Match CA · bản nháp")
@@ -359,7 +460,10 @@ impl AppView {
                 card = card.child(div().text_xs().child(reason));
             }
         }
-        let note = if derived {
+        let note = if self.live.review.history.follows_estimate(uid) {
+            self.t("QA · Auto Match CA is on for this draft. Eligible rating edits update estimated CA. PA and FM stay unchanged.",
+                   "QA · Auto Match CA đang bật cho bản nháp này. Sửa chỉ số hợp lệ sẽ tính lại CA ước tính. PA và FM giữ nguyên.")
+        } else if derived {
             self.t("This draft uses the estimated CA. Another edit clears it. PA stays fixed.",
                    "CA nháp đã lấy theo ước tính này. Sửa thêm chỉ số sẽ bỏ CA ước tính. PA giữ nguyên.")
         } else if preview.auto_match_available {

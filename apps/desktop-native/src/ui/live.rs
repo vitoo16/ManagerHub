@@ -1171,13 +1171,12 @@ impl AppView {
                             .text_xs()
                             .text_color(cx.theme().foreground)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.set_draft_value(
+                                this.edit_player_rating(
                                     uid,
                                     dec_key.clone(),
                                     i32::from(base_value),
                                     current - 1,
                                     min,
-                                    20,
                                 );
                                 cx.notify();
                             }))
@@ -1218,13 +1217,12 @@ impl AppView {
                             .text_xs()
                             .text_color(cx.theme().foreground)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.set_draft_value(
+                                this.edit_player_rating(
                                     uid,
                                     inc_key.clone(),
                                     i32::from(base_value),
                                     current + 1,
                                     min,
-                                    20,
                                 );
                                 cx.notify();
                             }))
@@ -2539,13 +2537,12 @@ impl AppView {
                             .outline()
                             .label(label)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.set_draft_value(
+                                this.edit_player_rating(
                                     p_uid,
                                     key.clone(),
                                     i32::from(base),
                                     target_val,
                                     0,
-                                    20,
                                 );
                                 cx.notify();
                             }))
@@ -4135,6 +4132,20 @@ impl AppView {
                                 cx.notify();
                             })),
                     )
+                })
+                .map(|root| {
+                    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+                    if roster.mode() == ObservationMode::EditorPreview {
+                        let message = if std::env::var_os("MANAGERHUB_QA_EDITOR_SESSION").is_some() {
+                            self.t("QA · Native Writer requires a fresh check. MH195-QA-B only · UID 66 · Passing 14 → 15 → 14 · Do not save.",
+                                   "QA · Native Writer cần kiểm tra lại. Chỉ MH195-QA-B · UID 66 · Chuyền bóng 14 → 15 → 14 · Không lưu.")
+                        } else {
+                            self.t("QA · Drafts only. Use the QA shortcut from Watford home to prepare Native Writer.",
+                                   "QA · Chỉ chỉnh bản nháp. Mở lối tắt QA từ trang chủ Watford để chuẩn bị Native Writer.")
+                        };
+                        return root.child(div().text_sm().text_color(cx.theme().primary).child(message));
+                    }
+                    root
                 })
                 .when(!self.live.open_tabs.is_empty(), |root| {
                     root.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {

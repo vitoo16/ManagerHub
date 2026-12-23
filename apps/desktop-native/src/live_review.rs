@@ -93,12 +93,14 @@ type TextEdits = BTreeMap<(u32, String), String>;
 pub(crate) struct DraftHistory {
     entries: std::collections::VecDeque<Snapshot>,
     derived_ca: std::collections::BTreeSet<u32>,
+    follow_estimate: std::collections::BTreeSet<u32>,
 }
 
 #[derive(PartialEq)]
 struct Snapshot {
     uid: u32,
     derived_ca: bool,
+    follow_estimate: bool,
     originals: Edits,
     numbers: Edits,
     text: TextEdits,
@@ -147,6 +149,38 @@ pub(crate) fn compare_fields(
 }
 
 impl DraftHistory {
+    pub(crate) fn follows_estimate(&self, uid: u32) -> bool {
+        self.follow_estimate.contains(&uid)
+    }
+
+    /// Attach a QA-only estimate to the input edit just recorded. No second
+    /// undo entry, no manual ability overrides, and no mutation of PA.
+    #[cfg(any(test, all(debug_assertions, feature = "watford-qa")))]
+    pub(crate) fn follow_draft_ca(
+        &mut self,
+        uid: u32,
+        before: u16,
+        next: u16,
+        originals: &mut Edits,
+        numbers: &mut Edits,
+    ) {
+        let key = (uid, "CA".to_owned());
+        if !(1..=200).contains(&before)
+            || !(1..=200).contains(&next)
+            || numbers.contains_key(&key)
+            || numbers.contains_key(&(uid, "PA".into()))
+            || !numbers.keys().any(|(id, _)| *id == uid)
+        {
+            return;
+        }
+        self.follow_estimate.insert(uid);
+        if next != before {
+            originals.insert(key.clone(), before.into());
+            numbers.insert(key, next.into());
+            self.mark_derived_ca(uid);
+        }
+    }
+
     pub(crate) fn mark_derived_ca(&mut self, uid: u32) {
         self.derived_ca.insert(uid);
     }
@@ -166,6 +200,7 @@ impl DraftHistory {
         text: &TextEdits,
     ) {
         self.record(uid, originals, numbers, text);
+        self.follow_estimate.remove(&uid);
         if self.derived_ca.remove(&uid) {
             let key = (uid, "CA".to_owned());
             originals.remove(&key);
@@ -183,6 +218,7 @@ impl DraftHistory {
         let entry = Snapshot {
             uid,
             derived_ca: self.ca_is_derived(uid),
+            follow_estimate: self.follows_estimate(uid),
             originals: for_uid(originals, uid),
             numbers: for_uid(numbers, uid),
             text: for_uid(text, uid),
@@ -212,6 +248,7 @@ impl DraftHistory {
                 return false;
             };
             if previous.derived_ca == self.ca_is_derived(uid)
+                && previous.follow_estimate == self.follows_estimate(uid)
                 && previous.originals == for_uid(originals, uid)
                 && previous.numbers == for_uid(numbers, uid)
                 && previous.text == for_uid(text, uid)
@@ -221,6 +258,11 @@ impl DraftHistory {
             originals.retain(|k, _| k.0 != uid);
             numbers.retain(|k, _| k.0 != uid);
             text.retain(|k, _| k.0 != uid);
+            if previous.follow_estimate {
+                self.follow_estimate.insert(uid);
+            } else {
+                self.follow_estimate.remove(&uid);
+            }
             if previous.derived_ca {
                 self.mark_derived_ca(uid);
             } else {
@@ -325,6 +367,39 @@ mod tests {
         assert!(o.is_empty() && t.is_empty() && !history.has(66));
         assert_eq!(n, Edits::from([((99, "CA".into()), 110)]));
         assert!(!history.undo(66, &mut o, &mut n, &mut t));
+    }
+
+    #[test]
+    fn qa_follow_groups_ca_with_each_edit_and_stops_on_manual_ability() {
+        let mut h = DraftHistory::default();
+        let ca = (42, "CA".to_owned());
+        let foot = (42, "leftFoot".to_owned());
+        let mut o = Edits::from([(foot.clone(), 5)]);
+        let mut n = Edits::from([(foot.clone(), 6)]);
+        let mut text = TextEdits::new();
+        h.begin_edit(42, &mut o, &mut n, &text);
+        h.follow_draft_ca(42, 136, 143, &mut o, &mut n);
+        assert!(h.follows_estimate(42) && !h.follows_estimate(43));
+        h.begin_edit(42, &mut o, &mut n, &text);
+        n.insert(foot.clone(), 7);
+        h.follow_draft_ca(42, 136, 144, &mut o, &mut n);
+        assert_eq!((o[&ca], n[&ca]), (136, 144));
+        assert!(h.undo(42, &mut o, &mut n, &mut text));
+        assert_eq!((n[&foot], n[&ca]), (6, 143));
+        assert!(h.follows_estimate(42));
+        assert!(h.undo(42, &mut o, &mut n, &mut text));
+        assert!(!n.contains_key(&ca) && !h.follows_estimate(42));
+        h.follow_draft_ca(42, 136, 136, &mut o, &mut n);
+        assert!(h.follows_estimate(42) && !n.contains_key(&ca));
+        h.begin_edit(42, &mut o, &mut n, &text);
+        n.insert(ca.clone(), 155);
+        h.follow_draft_ca(42, 136, 143, &mut o, &mut n);
+        assert_eq!(n[&ca], 155);
+        assert!(!h.follows_estimate(42));
+        n.remove(&ca);
+        n.insert((42, "PA".into()), 160);
+        h.follow_draft_ca(42, 136, 143, &mut o, &mut n);
+        assert!(!h.follows_estimate(42) && !n.contains_key(&ca));
     }
 
     #[test]
