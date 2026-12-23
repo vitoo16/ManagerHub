@@ -203,76 +203,105 @@ impl AppView {
         contracts: Option<&ContractObservation>,
         cx: &App,
     ) -> Div {
-        let mut panel = div().flex().flex_col().gap_3()
-            .child(div().text_sm().child(self.t(
-                "A native contract slot is not proof of employment, loan status or expiry status. Wage units and roles remain unverified.",
-                "Vị trí bản ghi hợp đồng không chứng minh quan hệ lao động, cho mượn hay tình trạng hết hạn. Chưa xác minh đơn vị lương và vai trò.")));
+        let mut panel = div().flex().flex_col().gap_2();
         match contracts {
             None => {
-                panel = panel.child(self.t(
-                    "No editor contract observation in this view.",
-                    "Không có quan sát hợp đồng Editor trong chế độ này.",
-                ));
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Switch to Editor mode to view contract details.",
+                            "Chuyển sang Chế độ Editor để xem chi tiết hợp đồng.",
+                        )),
+                );
             }
             Some(ContractObservation::Unavailable) => {
-                panel = panel.child(self.t("Contract vector unreadable, invalid or changed. No contract conclusion.", "Vector hợp đồng không đọc được, không hợp lệ hoặc thay đổi. Không kết luận tình trạng hợp đồng."));
+                panel = panel.child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Contract details are currently unavailable. Click Refresh to retry.",
+                            "Chưa đọc được thông tin hợp đồng. Bấm Làm mới để thử lại.",
+                        )),
+                );
             }
             Some(ContractObservation::EmptyVector) => {
-                panel = panel.child(self.t(
-                    "Observed empty vector; not proof of employment status.",
-                    "Quan sát thấy vector rỗng; không chứng minh tình trạng lao động.",
-                ));
+                panel = panel.child(
+                    div()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Free Agent / No active contract.",
+                            "Cầu thủ tự do / Chưa có hợp đồng đang hiệu lực.",
+                        )),
+                );
             }
             Some(ContractObservation::Observed(records)) => {
-                panel = panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
-                    format!(
-                        "{}: {}",
-                        self.t("Observed native slots", "Số vị trí quan sát được"),
-                        records.len()
-                    ),
-                ));
                 for (i, contract) in records.iter().enumerate() {
+                    let heading = if records.len() == 1 {
+                        self.t("Active Contract", "Hợp đồng hiện tại").to_owned()
+                    } else {
+                        format!("{} #{}", self.t("Contract", "Hợp đồng"), i + 1)
+                    };
                     panel = panel.child(
                         div()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
-                                "{} {}",
-                                self.t("Contract slot", "Bản ghi hợp đồng"),
-                                i + 1
-                            )))
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(heading),
+                            )
                             .child(property(
-                                self.t("Team → club link", "Liên kết đội → CLB").into(),
+                                self.t("Club", "Câu lạc bộ").into(),
                                 contract
                                     .club()
-                                    .map(|club| format!("{} · UID {}", club.name(), club.uid()))
+                                    .map(|club| club.name().to_owned())
                                     .unwrap_or_else(|| self.missing_live().into()),
                                 cx,
                             ))
                             .child(property(
-                                self.t(
-                                    "Weekly wage field (native GBP, provisional)",
-                                    "Trường lương tuần (GBP gốc, tạm thời)",
-                                )
-                                .into(),
+                                self.t("Weekly Wage", "Lương tuần").into(),
                                 self.live_contract_wage_text(contract.weekly_wage_gbp()),
                                 cx,
                             ))
                             .child(property(
-                                self.t("Start date (candidate)", "Ngày bắt đầu (tạm thời)")
-                                    .into(),
+                                self.t("Start Date", "Ngày bắt đầu").into(),
                                 contract_date_text(contract.start_date(), self.missing_live()),
                                 cx,
                             ))
                             .child(property(
-                                self.t("Expiry date (candidate)", "Ngày hết hạn (tạm thời)")
-                                    .into(),
+                                self.t("Expiry Date", "Ngày hết hạn").into(),
                                 contract_date_text(contract.expiry_date(), self.missing_live()),
                                 cx,
                             )),
                     );
                 }
+                panel = panel.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Read live from FM2013 (weekly wage in GBP). Bonus/clause details are not yet supported in Live mode.",
+                            "Đọc trực tiếp từ FM2013 (lương tính theo GBP/tuần). Chi tiết điều khoản & tiền thưởng chưa hỗ trợ trong chế độ Live.",
+                        )),
+                );
             }
         }
         panel
@@ -280,13 +309,7 @@ impl AppView {
 
     pub(super) fn live_contract_wage_text(&self, wage: Option<i32>) -> String {
         match wage {
-            Some(wage) if wage > 0 => format!("£{wage} / wk"),
-            Some(0) => self
-                .t(
-                    "0 recorded · wage applicability unverified",
-                    "Ghi nhận 0 · chưa rõ trường lương có áp dụng",
-                )
-                .into(),
+            Some(wage) if wage >= 0 => format!("£{wage} / {}", self.t("wk", "tuần")),
             _ => self.missing_live().into(),
         }
     }
@@ -330,23 +353,19 @@ impl AppView {
     }
 
     pub(super) fn live_player_season_stats(&self, player: &CandidatePlayer, cx: &App) -> Div {
-        let mut panel =
+        let mut panel = div().flex().flex_col().gap_2().child(
             div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(self.t(
-                    "Observed Current-Season Statistics (Public)",
-                    "Thống kê mùa giải hiện tại quan sát được (Công khai)",
-                )));
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(self.t("Current-Season Statistics", "Thống kê mùa giải hiện tại")),
+        );
         let Some(stats) = player.season_stats() else {
             return panel.child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Current-season stats container unavailable in this snapshot.",
-                        "Không đọc được bảng thống kê mùa giải hiện tại trong bản chụp này.",
+                        "No current-season statistics available yet.",
+                        "Chưa có dữ liệu thống kê mùa giải hiện tại.",
                     )),
             );
         };
@@ -480,27 +499,21 @@ impl AppView {
                     ),
             )
             .child(property(
-                self.t("Observed club link", "Liên kết CLB quan sát được")
-                    .into(),
+                self.t("Current Club", "Câu lạc bộ hiện tại").into(),
                 self.live_club_text(player),
                 cx,
             ))
             .child(
                 self.live_contract_slots(player.editor_values().map(|value| value.contracts()), cx),
             )
-            .children(
-                [
-                    self.t("Employer / parent club", "Đơn vị ký / CLB chủ quản"),
-                    self.t("Contract / loan type", "Loại hợp đồng / cho mượn"),
-                    self.t("Role / status", "Vai trò / trạng thái"),
-                    self.t("Verified pay terms", "Điều khoản trả lương đã xác minh"),
-                    self.t(
-                        "Bonuses / clauses / options",
-                        "Thưởng / điều khoản / tùy chọn",
-                    ),
-                ]
-                .into_iter()
-                .map(|label| property(label.into(), self.missing_live().into(), cx)),
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(self.t(
+                        "Detailed contract bonuses, release clauses, and squad status are not yet decoded in Live mode.",
+                        "Các điều khoản thưởng, phí phá vỡ hợp đồng và vai trò đội hình hiện chưa đọc ở chế độ Live.",
+                    )),
             )
     }
 }

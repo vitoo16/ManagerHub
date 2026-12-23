@@ -4,7 +4,7 @@ use chrono::{Datelike, NaiveDate};
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
     ContractObservation, FamilyCoverage, LiveError, ObjectFamily, Observation, ObservationCheck,
-    ObservationMode, ObservationTicket, ObservedClub, ScanStop, SeasonStatLine,
+    ObservationMode, ObservationTicket, ObservedClub, SeasonStatLine,
 };
 use managerhub_save_session::live_stats::StatKind;
 

@@ -184,43 +184,43 @@ impl AppView {
                 "Không hỗ trợ executable hoặc kiến trúc này. Bộ đọc nhắm FM2013 13.3.3f359652 x86.",
             ),
             LiveError::ImageUnavailable => self.t(
-                "The local FM executable or module could not be verified.",
-                "Không thể xác minh executable hoặc module FM cục bộ.",
+                "Could not verify the running FM2013 executable.",
+                "Không thể xác minh tệp chạy FM2013 đang mở.",
             ),
             LiveError::MemoryUnavailable => self.t(
-                "FM's date or player layout could not be read safely. Wait for the game to finish loading.",
-                "Không thể đọc an toàn ngày hoặc cấu trúc cầu thủ trong FM. Hãy chờ game tải xong.",
+                "FM2013 is still loading. Wait a moment and try again.",
+                "FM2013 đang tải dữ liệu. Hãy đợi vài giây rồi thử lại.",
             ),
             LiveError::NoStableCareer => self.t(
-                "No stable save marker. Load a career in FM2013 or wait for loading to finish.",
-                "Chưa có dấu hiệu nhận diện save ổn định. Hãy tải career trong FM2013 hoặc đợi game tải xong.",
+                "No loaded career found. Load your save in FM2013 first.",
+                "Chưa thấy file save đang mở. Hãy tải sự nghiệp trong FM2013 trước.",
             ),
             LiveError::CareerChanged => self.t(
-                "The save marker changed. Use Load Game to inspect the current career.",
-                "Dấu hiệu nhận diện save đã thay đổi. Bấm Kết nối game để kiểm tra career hiện tại.",
+                "FM2013 switched to another save. Click Load Game to reconnect.",
+                "FM2013 đã chuyển sang save khác. Bấm Kết nối game để đồng bộ lại.",
             ),
             LiveError::ChangingDate => self.t(
-                "The observed date changed during reading. Pause game progress and retry.",
-                "Ngày quan sát thay đổi khi đọc. Hãy ngừng tiến thời gian trong game rồi thử lại.",
+                "Game date is advancing. Pause FM2013 for a moment and retry.",
+                "Ngày trong game đang chạy. Hãy tạm dừng FM2013 rồi thử lại.",
             ),
             LiveError::InvalidDate => self.t(
-                "No valid game date observed. Load your career in FM and retry.",
-                "Chưa quan sát được ngày hợp lệ. Hãy tải career trong FM rồi thử lại.",
+                "No loaded career date found. Open your save in FM2013 and retry.",
+                "Chưa đọc được ngày trong game. Hãy mở file save trong FM2013 rồi thử lại.",
             ),
             LiveError::OsFailure => self.t(
-                "Windows could not complete the process check. Retry.",
-                "Windows không thể hoàn tất kiểm tra tiến trình. Hãy thử lại.",
+                "Windows could not complete the connection check. Please retry.",
+                "Windows không thể hoàn tất kiểm tra kết nối. Hãy thử lại.",
             ),
         }
     }
 
     pub(super) fn live_tab_label(&self, tab: LiveTab) -> &'static str {
         match tab {
-            LiveTab::Overview => self.t("Overview", "Tổng quan"),
-            LiveTab::Attributes => self.t("Attributes", "Thuộc tính"),
-            LiveTab::Tactics => self.t("Tactics & Roles", "Chiến thuật & Vai trò"),
+            LiveTab::Overview => self.t("Information", "Thông tin"),
+            LiveTab::Attributes => self.t("Attributes", "Chỉ số"),
+            LiveTab::Tactics => self.t("Positions & Roles", "Vị trí & Vai trò"),
             LiveTab::Compare => self.t("Compare", "So sánh"),
-            LiveTab::Season => self.t("Season & History", "Thống kê mùa & Lịch sử"),
+            LiveTab::Season => self.t("Season Stats", "Thống kê mùa"),
             LiveTab::Contract => self.t("Contract", "Hợp đồng"),
         }
     }
@@ -257,6 +257,6 @@ impl AppView {
     }
 
     pub(super) fn missing_live(&self) -> &'static str {
-        self.t("Not decoded", "Chưa giải mã")
+        "—"
     }
 }

@@ -660,10 +660,7 @@ impl AppView {
                     .pb_1()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t(
-                        "Manager Personality (Observed Live)",
-                        "Tính cách HLV (Đọc trực tiếp từ game)",
-                    )),
+                    .child(self.t("Manager Personality", "Tính cách Huấn luyện viên")),
             );
         if let Some(p) = facet.and_then(|f| f.personality()) {
             let rows = [

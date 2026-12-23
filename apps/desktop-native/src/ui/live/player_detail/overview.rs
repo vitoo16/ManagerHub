@@ -647,10 +647,7 @@ impl AppView {
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(self.t(
-                        "No active contract observed.",
-                        "Chưa có hợp đồng hiện hành.",
-                    )),
+                    .child(self.t("No active contract.", "Chưa có hợp đồng hiện hành.")),
             );
         }
         contract_card = contract_card.child(

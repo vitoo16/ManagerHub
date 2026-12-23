@@ -171,8 +171,8 @@ impl AppView {
                         .flex_1()
                         .min_w_0()
                         .child(self.t(
-                            "Select an observed player to inspect.",
-                            "Chọn một cầu thủ quan sát được để xem hồ sơ.",
+                            "Select a player from the list to inspect.",
+                            "Chọn một cầu thủ từ danh sách để xem hồ sơ.",
                         ))
                         .into_any_element()
                 },
@@ -186,11 +186,11 @@ impl AppView {
 
     fn live_club_tab_label(&self, tab: ClubTab) -> &'static str {
         match tab {
-            ClubTab::Overview => self.t("Overview", "Tổng quan"),
-            ClubTab::LinkedPlayers => self.t("Linked Players", "Cầu thủ liên kết"),
-            ClubTab::Squad => self.t("Squad & Set Pieces", "Đội hình & Cố định"),
+            ClubTab::Overview => self.t("Information", "Thông tin"),
+            ClubTab::LinkedPlayers => self.t("Players", "Cầu thủ"),
+            ClubTab::Squad => self.t("Best XI & Set Pieces", "Đội hình & Cố định"),
             ClubTab::Season => self.t("Season Stats", "Thống kê mùa"),
-            ClubTab::Contracts => self.t("Transfers & contracts", "Chuyển nhượng & HĐ"),
+            ClubTab::Contracts => self.t("Contracts", "Hợp đồng"),
             ClubTab::Finance => self.t("Finance", "Tài chính"),
             ClubTab::Facilities => self.t("Facilities", "Cơ sở vật chất"),
         }
@@ -207,16 +207,22 @@ impl AppView {
         let roster = observation.roster();
         let unavailable = |labels: &[&'static str], cx: &App| {
             div()
+                .p_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(
                     div()
-                        .text_sm()
+                        .pb_1()
+                        .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(self.t(
-                            "Not decoded from the game. No inferred values.",
-                            "Chưa giải mã từ game. Không suy diễn giá trị.",
+                            "Not yet supported in Live mode (open an offline .fm save to view & edit club budgets and facilities).",
+                            "Chưa hỗ trợ đọc trực tiếp ở chế độ Live (hãy mở tệp .fm ngoại tuyến để xem & chỉnh ngân sách và cơ sở vật chất CLB).",
                         )),
                 )
                 .children(
@@ -264,8 +270,7 @@ impl AppView {
                         cx,
                     ))
                     .child(property(
-                        self.t("Squad Size (Observed)", "Số cầu thủ (Quan sát được)")
-                            .into(),
+                        self.t("Squad Size", "Quân số đội bóng").into(),
                         club.observed_links().to_string(),
                         cx,
                     ))
@@ -393,15 +398,15 @@ impl AppView {
                     .into_any_element()
             }
             ClubTab::LinkedPlayers => {
-                let mut panel =
+                let mut panel = div().flex().flex_col().gap_2().child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(div().text_sm().child(self.t(
-                            "Observed links only; team and loan roles are unverified.",
-                            "Chỉ có liên kết quan sát được; chưa xác minh đội và vai trò cho mượn.",
-                        )));
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Players currently linked to this club in the running FM2013 career.",
+                            "Danh sách cầu thủ đang thuộc câu lạc bộ trong save FM2013 hiện hành.",
+                        )),
+                );
                 if let Some(page) =
                     roster.club_players(uid, self.live.club_players_offset, LIVE_PAGE_SIZE)
                 {
@@ -457,10 +462,10 @@ impl AppView {
                                         .child(player.club().map_or(self.missing_live(), |link| {
                                             match link.relation() {
                                                 ClubRelation::PlayerTeam => {
-                                                    self.t("Direct team", "Đội trực tiếp")
+                                                    self.t("Squad", "Đội hình")
                                                 }
                                                 ClubRelation::FirstContractTeam => {
-                                                    self.t("Contract team", "Đội qua hợp đồng")
+                                                    self.t("Contracted", "Hợp đồng")
                                                 }
                                             }
                                         })),
@@ -562,8 +567,9 @@ impl AppView {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(format!(
-                                "UID #{uid} · {}",
-                                self.t("Linked club · Provisional", "CLB liên kết · Tạm thời",)
+                                "UID #{uid} · {} {}",
+                                club.observed_links(),
+                                self.t("players", "cầu thủ")
                             )),
                     ),
             )
@@ -628,19 +634,7 @@ impl AppView {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Linked clubs", "CLB liên kết")),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "{}: {} · {}: {}",
-                        self.t("Unknown player links", "Liên kết cầu thủ chưa rõ"),
-                        index.unknown_player_links(),
-                        self.t("Conflicting player links", "Liên kết mâu thuẫn"),
-                        index.conflicted_player_links(),
-                    )),
+                    .child(self.t("Clubs", "Câu lạc bộ")),
             )
             .child(Input::new(&self.live.club_search).disabled(self.busy));
         if let Some(page) = index.browse(&search, self.live.club_offset, LIVE_PAGE_SIZE) {
@@ -716,7 +710,10 @@ impl AppView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(self.t("Select a linked club.", "Chọn CLB liên kết."))
+                        .child(self.t(
+                            "Select a club to view its squad and details.",
+                            "Chọn một câu lạc bộ để xem đội hình và chi tiết.",
+                        ))
                         .into_any_element()
                 },
                 |club| {
@@ -748,16 +745,7 @@ impl AppView {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Observed stadiums", "Sân vận động quan sát được")),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t(
-                        "Observed stadium identity (UID and name). Capacity, seating, pitch and facilities are not yet decoded.",
-                        "Danh tính sân vận động (UID và tên). Chưa giải mã sức chứa, ghế ngồi, mặt sân và cơ sở vật chất.",
-                    )),
+                    .child(self.t("Stadiums", "Sân vận động")),
             )
             .child(Input::new(&self.live.stadium_search).disabled(self.busy));
         if let Some(page) =
@@ -837,8 +825,8 @@ impl AppView {
                         .flex_1()
                         .min_w_0()
                         .child(self.t(
-                            "Select an observed stadium to inspect.",
-                            "Chọn một sân vận động quan sát được để xem hồ sơ.",
+                            "Select a stadium to view details.",
+                            "Chọn một sân vận động để xem thông tin.",
                         ))
                         .into_any_element()
                 },
@@ -867,31 +855,48 @@ impl AppView {
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(format!(
-                                                    "UID #{} · {}",
-                                                    stadium.uid(),
-                                                    self.t(
-                                                        "Provisional · Read-only",
-                                                        "Tạm thời · Chỉ đọc"
-                                                    )
-                                                )),
+                                                .child(format!("UID #{}", stadium.uid())),
                                         ),
                                 )
-                                .child(property(
-                                    self.t("Capacity / Seating", "Sức chứa / Ghế ngồi").into(),
-                                    self.missing_live().into(),
-                                    cx,
-                                ))
-                                .child(property(
-                                    self.t("Pitch / Condition", "Mặt sân / Tình trạng").into(),
-                                    self.missing_live().into(),
-                                    cx,
-                                ))
-                                .child(property(
-                                    self.t("Owner / City", "Chủ sở hữu / Thành phố").into(),
-                                    self.missing_live().into(),
-                                    cx,
-                                )),
+                                .child(
+                                    div()
+                                        .p_3()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().sidebar)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .pb_1()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(self.t(
+                                                    "Capacity and facility fields are not yet supported in Live mode (open an offline .fm save to edit stadium capacity).",
+                                                    "Sức chứa và cơ sở vật chất sân chưa hỗ trợ đọc trực tiếp ở chế độ Live (hãy mở tệp .fm ngoại tuyến để xem & chỉnh sức chứa).",
+                                                )),
+                                        )
+                                        .child(property(
+                                            self.t("Capacity / Seating", "Sức chứa / Ghế ngồi")
+                                                .into(),
+                                            self.missing_live().into(),
+                                            cx,
+                                        ))
+                                        .child(property(
+                                            self.t("Pitch / Condition", "Mặt sân / Tình trạng")
+                                                .into(),
+                                            self.missing_live().into(),
+                                            cx,
+                                        ))
+                                        .child(property(
+                                            self.t("Owner / City", "Chủ sở hữu / Thành phố")
+                                                .into(),
+                                            self.missing_live().into(),
+                                            cx,
+                                        )),
+                                ),
                         )
                         .into_any_element()
                 },

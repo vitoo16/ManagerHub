@@ -533,8 +533,8 @@ impl AppView {
             panel = panel.child(self.replacement_panel(observation, brief, cx));
         } else {
             panel = panel.child(div().text_sm().child(self.t(
-                "Role fit across the observed index. The shortlist covers eligible players with available ratings. Fees and availability require separate verification.",
-                "Độ hợp vai trò trên chỉ mục đã quan sát. Danh sách gồm cầu thủ đủ vị trí và có chỉ số khả dụng. Phí và tình trạng chuyển nhượng cần xác minh riêng.",
+                "Scout players across the game database by tactical role suitability.",
+                "Tìm kiếm và xếp hạng cầu thủ trong cơ sở dữ liệu game theo độ phù hợp vai trò chiến thuật.",
             )))
             .child(div().flex().flex_wrap().gap_1().children(
                 squad::slots(Formation::FourThreeThree).iter().enumerate().map(|(idx, slot)| {
@@ -549,8 +549,8 @@ impl AppView {
             ));
         }
         panel = panel.child(div().flex().flex_wrap().gap_1().children([
-                Some((ClubFilter::Any, self.t("All observed", "Tất cả đã quan sát").to_owned())),
-                Some((ClubFilter::Known, self.t("Verified club link", "CLB đã xác minh").to_owned())),
+                Some((ClubFilter::Any, self.t("All Players", "Tất cả cầu thủ").to_owned())),
+                Some((ClubFilter::Known, self.t("At a Club", "Đang có CLB").to_owned())),
                 excluded_club.and_then(|uid| roster.clubs().club(uid).map(|club| (
                     ClubFilter::Outside(uid),
                     format!("{} {}", self.t("Outside", "Ngoài"), club.club().name()),
