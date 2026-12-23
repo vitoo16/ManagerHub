@@ -1,8 +1,8 @@
-//! The runtime Win32 boundary is read-only. No write, injection, suspension, elevation,
-//! or raw address API is exposed. The Watford trial is restricted to tests and explicit debug QA builds.
+//! Windows process discovery, exact-build admission, bounded reads, and certified writes.
 
 use super::*;
 mod roster;
+pub(crate) mod write;
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
@@ -79,6 +79,11 @@ fn snapshot(flags: u32, pid: u32) -> Result<OwnedHandle, LiveError> {
 }
 
 #[allow(unsafe_code)]
+pub(super) fn open_with_rights(pid: u32, rights: u32) -> Result<OwnedHandle, LiveError> {
+    // SAFETY: scalar arguments, non-inheritable handle; callers pass exact minimum access rights.
+    owned(unsafe { OpenProcess(rights, 0, pid) })
+}
+
 fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
     let rights = SYNCHRONIZE
         | if read {
@@ -86,8 +91,7 @@ fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
         } else {
             PROCESS_QUERY_LIMITED_INFORMATION
         };
-    // SAFETY: scalar arguments, non-inheritable handle; no write or debug privileges.
-    owned(unsafe { OpenProcess(rights, 0, pid) })
+    open_with_rights(pid, rights)
 }
 
 #[allow(unsafe_code)]
@@ -672,6 +676,3 @@ mod tests {
         assert_eq!(observe(candidate, &cancel), Err(LiveError::ProcessChanged));
     }
 }
-
-#[cfg(any(test, all(feature = "watford-qa", debug_assertions)))]
-pub(crate) mod watford_qa;

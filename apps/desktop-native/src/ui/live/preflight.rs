@@ -1,17 +1,19 @@
-//! Review never writes. Only a supervised Windows debug build can offer the paired QA trial.
+//! Live Editor draft preflight review, explicit confirmed live apply, and compensating undo.
 use super::*;
 use crate::live_review::{Check, FieldReview, check_passing, compare_fields, observed, project};
 use managerhub_domain::rca::{self, AbilitySnapshot, DraftCa};
-use managerhub_fm_live::PlayerFields;
+use managerhub_fm_live::{
+    PlayerFields,
+    writer::{CompensationReceipt, DraftPatchSet, FieldPatch, LiveField, ReviewedPatchSet},
+};
+use std::num::NonZeroU32;
 
 #[derive(Default)]
 pub(super) struct Review {
     pub(super) originals: std::collections::BTreeMap<(u32, String), i32>,
     pub(super) history: crate::live_review::DraftHistory,
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    qa_review: Option<managerhub_fm_live::WatfordReview>,
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    qa_consumed: bool,
+    reviewed: Option<ReviewedPatchSet>,
+    last_applied: Option<CompensationReceipt>,
     pending: Option<Arc<AtomicBool>>,
     checked: Option<(u32, Vec<FieldReview>)>,
     unverified: std::collections::BTreeSet<u32>,
@@ -38,12 +40,9 @@ impl Review {
     }
 
     pub(super) fn cancel(&mut self) {
-        // Dismissing or editing a draft cannot make a failed read trustworthy.
+        // Dismissing or editing a draft invalidates any pending review/apply handle.
         self.checked = None;
-        #[cfg(all(debug_assertions, feature = "watford-qa"))]
-        {
-            self.qa_review = None;
-        }
+        self.reviewed = None;
         if let Some(token) = self.pending.take() {
             token.store(true, Ordering::Release);
         }
@@ -232,12 +231,14 @@ impl AppView {
             return None;
         }
         let player = obs.roster().player(uid)?;
-        if player.kind() != CandidateKind::Player {
+        if !matches!(
+            player.kind(),
+            CandidateKind::Player | CandidateKind::PlayerStaff
+        ) {
             return None;
         }
         let next = match decision {
             DraftCa::Estimate(next) => next,
-            #[cfg(all(debug_assertions, feature = "watford-qa"))]
             DraftCa::AlreadyMatched => preview.ca?,
             _ => return None,
         };
@@ -266,17 +267,14 @@ impl AppView {
         if self.live.draft_value(uid, &key, base) == next.clamp(min, 20) {
             return;
         }
-        #[cfg(all(debug_assertions, feature = "watford-qa"))]
         let follow = self.live.review.history.follows_estimate(uid);
         self.live.set_draft_value(uid, key, base, next, min, 20);
-        #[cfg(all(debug_assertions, feature = "watford-qa"))]
         if follow && let Some((before, next, _)) = self.current_ca_choice(uid) {
-            self.attach_qa_estimate(uid, before, next);
+            self.attach_estimated_ca(uid, before, next);
         }
     }
 
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    fn attach_qa_estimate(&mut self, uid: u32, before: u16, next: u16) {
+    fn attach_estimated_ca(&mut self, uid: u32, before: u16, next: u16) {
         let live = &mut self.live;
         live.review.history.follow_draft_ca(
             uid,
@@ -287,8 +285,7 @@ impl AppView {
         );
     }
 
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    fn qa_ca_toggle(
+    fn auto_match_ca_toggle(
         &self,
         uid: u32,
         preview: &AbilitySnapshot,
@@ -314,7 +311,7 @@ impl AppView {
             )
         };
         Some(
-            Button::new("qa-follow-ca")
+            Button::new("follow-estimated-ca")
                 .small()
                 .outline()
                 .label(label)
@@ -331,7 +328,7 @@ impl AppView {
                         && this.current_ca_choice(uid) == choice
                     {
                         this.live.before_draft_change(uid);
-                        this.attach_qa_estimate(uid, before, next);
+                        this.attach_estimated_ca(uid, before, next);
                     }
                     cx.notify();
                 })),
@@ -406,8 +403,7 @@ impl AppView {
         if let Some(gap) = preview.ca_minus_advisory_rca {
             card = card.child(div().text_xs().child(format!("CA − RCA {gap:+}")));
         }
-        #[cfg(all(debug_assertions, feature = "watford-qa"))]
-        if let Some(toggle) = self.qa_ca_toggle(uid, preview, decision, cx) {
+        if let Some(toggle) = self.auto_match_ca_toggle(uid, preview, decision, cx) {
             card = card.child(toggle);
         }
         if let Some(choice @ (before, next, certified)) =
@@ -461,8 +457,8 @@ impl AppView {
             }
         }
         let note = if self.live.review.history.follows_estimate(uid) {
-            self.t("QA · Auto Match CA is on for this draft. Eligible rating edits update estimated CA. PA and FM stay unchanged.",
-                   "QA · Auto Match CA đang bật cho bản nháp này. Sửa chỉ số hợp lệ sẽ tính lại CA ước tính. PA và FM giữ nguyên.")
+            self.t("Auto Match CA is active for this draft. Eligible rating edits recalculate estimated CA. PA stays fixed until you explicitly edit it.",
+                   "Auto Match CA đang bật cho bản nháp này. Sửa chỉ số hợp lệ sẽ tính lại CA ước tính. PA giữ nguyên trừ khi bạn tự chỉnh.")
         } else if derived {
             self.t("This draft uses the estimated CA. Another edit clears it. PA stays fixed.",
                    "CA nháp đã lấy theo ước tính này. Sửa thêm chỉ số sẽ bỏ CA ước tính. PA giữ nguyên.")
@@ -483,115 +479,224 @@ impl AppView {
         )
     }
 
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    pub(super) fn qa_confirmation_label(&self) -> String {
-        let Some(review) = self.live.review.qa_review.as_ref() else {
-            return String::new();
-        };
-        let (key, before, next) = review.edit();
-        let field = self.draft_field_label(key);
-        if review.inspect_in_fm() {
-            self.t(
-                "QA · 14 → inspect 15 → return home to restore 14",
-                "QA · 14 → xem 15 → về trang chủ để khôi phục 14",
-            )
-            .into()
-        } else {
-            format!(
-                "{} {field} {before} → {next} → {before}",
-                self.t("QA · Confirm", "QA · Xác nhận")
-            )
-        }
-    }
-
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    pub(super) fn can_confirm_qa(&self) -> bool {
+    pub(super) fn can_confirm_live_apply(&self) -> bool {
         let Some(Admission::Observed(obs)) = &self.live_admission else {
             return false;
         };
+        let Some(reviewed) = self.live.review.reviewed.as_ref() else {
+            return false;
+        };
         !self.busy
+            && !self.live.review.pending()
+            && !obs.ticket().expired()
             && self.live.object == LiveObject::Player
-            && self.live.selected == Some(66)
-            && self.live.total_draft_count() == 1
-            && self.live.review.qa_review.as_ref().is_some_and(|review| {
-                let (key, before, next) = review.edit();
-                let k = (66, key.to_owned());
-                review.current(obs)
-                    && self.live.draft_edits.get(&k) == Some(&next)
-                    && self.live.review.originals.get(&k) == Some(&before)
-            })
+            && self.live.selected == Some(reviewed.uid().get())
+            && reviewed.generation() == obs.ticket().generation()
     }
 
-    #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    pub(super) fn confirm_qa(&mut self, cx: &mut Context<Self>) {
-        if !self.can_confirm_qa() {
+    pub(super) fn live_apply_confirm_label(&self) -> String {
+        let count = self
+            .live
+            .review
+            .reviewed
+            .as_ref()
+            .map_or(0, |r| r.patches().len());
+        format!(
+            "{} ({count})",
+            self.t("Confirm Apply to FM2013", "Xác nhận ghi vào FM2013")
+        )
+    }
+
+    pub(super) fn can_undo_live_apply(&self) -> bool {
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return false;
+        };
+        let Some(receipt) = self.live.review.last_applied.as_ref() else {
+            return false;
+        };
+        !self.busy
+            && !self.live.review.pending()
+            && !obs.ticket().expired()
+            && receipt.generation() == obs.ticket().generation()
+    }
+
+    pub(super) fn confirm_live_apply(&mut self, cx: &mut Context<Self>) {
+        if !self.can_confirm_live_apply() {
             self.live.draft_changed();
             cx.notify();
             return;
         }
-        let Some(review) = self.live.review.qa_review.take() else {
+        let Some(reviewed) = self.live.review.reviewed.take() else {
+            return;
+        };
+        let Ok(confirmed) = reviewed.confirm(true) else {
             return;
         };
         let Some(Admission::Observed(obs)) = &self.live_admission else {
             return;
         };
+        let uid = confirmed.uid().get();
+        let captured = obs.clone();
+        let ticket = obs.ticket().clone();
+        let worker = self.live.queries.worker.clone();
+        let token = Arc::new(AtomicBool::new(false));
         self.live.review.checked = None;
-        self.live.review.qa_consumed = true;
+        self.live.review.pending = Some(token.clone());
+        self.live.apply_notice = Some(
+            self.t(
+                "Applying verified changes to running FM2013…",
+                "Đang ghi các thay đổi đã xác minh vào FM2013…",
+            )
+            .into(),
+        );
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let stop = token.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let _guard = worker.lock().map_err(|_| {
+                        managerhub_fm_live::writer::WriteError::SessionInvalid(LiveError::OsFailure)
+                    })?;
+                    captured.apply_patches(&confirmed, &stop)
+                })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                if this
+                    .live
+                    .review
+                    .pending
+                    .as_ref()
+                    .is_some_and(|t| Arc::ptr_eq(t, &token))
+                {
+                    this.live.review.pending = None;
+                }
+                if !matches!(&this.live_admission, Some(Admission::Observed(obs)) if obs.ticket() == &ticket)
+                {
+                    return;
+                }
+                match result {
+                    Ok(report) => {
+                        let applied_count = report.applied().len();
+                        this.live.review.last_applied = report.compensation_receipt();
+                        if report.is_complete() {
+                            this.live.clear_player_drafts(uid);
+                            this.live.queries.clear();
+                            this.sync_live_queries(cx);
+                            this.live.apply_notice = Some(format!(
+                                "UID {uid} · {} {applied_count} {} · {}",
+                                this.t("Applied", "Đã ghi"),
+                                this.t("fields to FM2013 memory", "trường vào bộ nhớ FM2013"),
+                                this.t(
+                                    "Use FM2013 Save Game to persist.",
+                                    "Hãy lưu game trong FM2013 để giữ vĩnh viễn.",
+                                ),
+                            ));
+                        } else {
+                            this.live.review.unverified.insert(uid);
+                            this.live.queries.clear();
+                            this.sync_live_queries(cx);
+                            let reason = report
+                                .failure()
+                                .map_or_else(String::new, ToString::to_string);
+                            this.live.apply_notice = Some(format!(
+                                "UID {uid} · {} ({applied_count}): {reason}",
+                                this.t("Partial live write stopped", "Ghi trực tiếp dừng giữa chừng"),
+                            ));
+                        }
+                    }
+                    Err(err) => {
+                        this.live.review.unverified.insert(uid);
+                        this.live.apply_notice = Some(format!(
+                            "UID {uid} · {}: {err}",
+                            this.t("Live write blocked before mutation", "Đã chặn trước khi ghi"),
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn undo_live_apply(&mut self, cx: &mut Context<Self>) {
+        if !self.can_undo_live_apply() {
+            return;
+        }
+        let Some(receipt) = self.live.review.last_applied.take() else {
+            return;
+        };
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        let uid = receipt.uid().get();
         let captured = obs.clone();
         let ticket = obs.ticket().clone();
         let worker = self.live.queries.worker.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.live.review.pending = Some(token.clone());
-        let (key, before, next) = review.edit();
-        let field = self.draft_field_label(key);
-        let prompt = if review.inspect_in_fm() {
-            self.t("QA · Switch to Watford home now. After verified 15, inspect the profile and return home within 45s to restore 14. Do not save.",
-                   "QA · Về trang chủ Watford ngay. Sau khi xác minh 15, xem hồ sơ và về trang chủ trong 45 giây để hoàn tác về 14. Không lưu.")
-        } else {
+        self.live.apply_notice = Some(
             self.t(
-            "QA · Return to the FM dashboard within 12 seconds. Keep it idle through verification and undo.",
-            "QA · Về trang chủ FM trong 12 giây. Giữ nguyên đến khi xác minh và hoàn tác xong.",
-        )
-        };
-        self.live.apply_notice = Some(prompt.into());
+                "Restoring previous FM2013 memory values…",
+                "Đang hoàn tác các giá trị bộ nhớ FM2013 trước đó…",
+            )
+            .into(),
+        );
         cx.notify();
         cx.spawn(async move |view, cx| {
             let stop = token.clone();
-            let result = cx.background_spawn(async move {
-                let _guard = worker.lock().map_err(|_| LiveError::OsFailure)?;
-                review.confirm_and_restore(captured, &stop)
-            }).await;
+            let result = cx
+                .background_spawn(async move {
+                    let _guard = worker.lock().map_err(|_| {
+                        managerhub_fm_live::writer::WriteError::SessionInvalid(LiveError::OsFailure)
+                    })?;
+                    captured.compensate_patches(&receipt, &stop)
+                })
+                .await;
             let _ = view.update(cx, |this, cx| {
-                if !matches!(&this.live_admission, Some(Admission::Observed(obs)) if obs.ticket()==&ticket) {
-                    return;
-                }
-                if this.live.review.pending.as_ref().is_some_and(|t| Arc::ptr_eq(t,&token)) {
+                if this
+                    .live
+                    .review
+                    .pending
+                    .as_ref()
+                    .is_some_and(|t| Arc::ptr_eq(t, &token))
+                {
                     this.live.review.pending = None;
                 }
-                if result.is_err() && token.load(Ordering::Acquire) && result != Err(LiveError::OsFailure) {
+                if !matches!(&this.live_admission, Some(Admission::Observed(obs)) if obs.ticket() == &ticket)
+                {
                     return;
                 }
-                if result.is_err() {
-                    this.live.review.unverified.insert(66);
-                }
-                let message = match result {
-                    Ok(()) => format!("QA · {field} {next} {} {before}.",
-                         this.t("verified. Restored and verified", "đã xác minh. Đã hoàn tác và xác minh")),
-
-                    Err(LiveError::OsFailure) => this.t(
-                        "QA result uncertain. Do not save or retry. Reload the disposable copy.",
-                        "Chưa xác minh được kết quả QA. Không lưu hay thử lại. Nạp lại bản sao QA.",
-                    ).to_owned(),
-                    Err(_) => this.t(
-                        "QA blocked before writing. Review the session and dashboard.",
-                        "QA đã chặn trước khi ghi. Kiểm tra lại phiên và trang chủ FM.",
-                    ).to_owned(),
-                };
                 this.live.queries.clear();
-                this.live.apply_notice = Some(message);
+                this.sync_live_queries(cx);
+                match result {
+                    Ok(report) if report.is_complete() => {
+                        this.live.apply_notice = Some(format!(
+                            "UID {uid} · {} {} {}",
+                            this.t("Restored", "Đã hoàn tác"),
+                            report.applied().len(),
+                            this.t("fields in FM2013 memory.", "trường trong bộ nhớ FM2013."),
+                        ));
+                    }
+                    Ok(report) => {
+                        let reason = report
+                            .failure()
+                            .map_or_else(String::new, ToString::to_string);
+                        this.live.apply_notice = Some(format!(
+                            "UID {uid} · {}: {reason}",
+                            this.t("Partial undo stopped", "Hoàn tác dừng giữa chừng"),
+                        ));
+                    }
+                    Err(err) => {
+                        this.live.apply_notice = Some(format!(
+                            "UID {uid} · {}: {err}",
+                            this.t("Undo blocked", "Đã chặn hoàn tác"),
+                        ));
+                    }
+                }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 
     pub(in crate::ui) fn check_live_apply(&mut self, cx: &mut Context<Self>) {
@@ -618,10 +723,9 @@ impl AppView {
             || obs.ticket().expired()
             || obs.build() != "13.3.3f359652"
             || obs.roster().mode() != ObservationMode::EditorPreview
-            || !obs
-                .roster()
-                .player(uid)
-                .is_some_and(|p| p.kind() == CandidateKind::Player)
+            || !obs.roster().player(uid).is_some_and(|p| {
+                matches!(p.kind(), CandidateKind::Player | CandidateKind::PlayerStaff)
+            })
         {
             self.live.apply_notice = Some(self.t(
                 "Open the original player in a valid FM2013 Editor Preview session. No write performed.",
@@ -739,7 +843,12 @@ impl AppView {
                     let [row] = projection.rows() else {
                         return None;
                     };
-                    if row.uid() != uid || row.kind() != CandidateKind::Player {
+                    if row.uid() != uid
+                        || !matches!(
+                            row.kind(),
+                            CandidateKind::Player | CandidateKind::PlayerStaff
+                        )
+                    {
                         return None;
                     }
                     let matches = baseline.same_rating_inputs(row.editor_values()?)
@@ -790,20 +899,29 @@ impl AppView {
                 } else {
                     this.t("Observed inputs still match.", "Dữ liệu gốc vẫn khớp.")
                 };
-                #[cfg(all(debug_assertions, feature = "watford-qa"))]
                 if unchanged
                     && valid_ability
-                    && this.live.total_draft_count() == 1
-                    && !this.live.review.qa_consumed
                     && let Some((id, rows)) = &this.live.review.checked
                     && *id == uid
-                    && let [row] = rows.as_slice()
-                    && let Some(old) = row.original
+                    && let Some(nz_uid) = NonZeroU32::new(uid)
                 {
-                    this.live.review.qa_review = managerhub_fm_live::WatfordReview::prepare(
-                        current, uid, &row.key, old, row.draft,
-                    );
+                    let patches: Result<Vec<FieldPatch>, _> = rows
+                        .iter()
+                        .map(|row| {
+                            let old = row.original.ok_or(
+                                managerhub_fm_live::writer::WriteError::UnsupportedField(
+                                    row.key.clone(),
+                                ),
+                            )?;
+                            FieldPatch::new(LiveField::from_draft_key(&row.key)?, old, row.draft)
+                        })
+                        .collect();
+                    this.live.review.reviewed = patches
+                        .and_then(|list| DraftPatchSet::new(nz_uid, list))
+                        .and_then(|draft| draft.review_against(current))
+                        .ok();
                 }
+                let ready = this.live.review.reviewed.is_some();
                 let scope = if let Some((before, next)) = passing {
                     let latest = observed(&fresh, "passing").and_then(|v| u8::try_from(v).ok());
                     match check_passing(before, next, latest) {
@@ -821,10 +939,15 @@ impl AppView {
                 } else {
                     format!("{count} {}", this.t("edits", "thay đổi"))
                 };
-                this.live.apply_notice = Some(format!(
-                    "UID {uid} · {scope} · {status} {}",
-                    this.t("No write performed.", "Chưa ghi vào game."),
-                ));
+                let tail = if ready {
+                    this.t(
+                        "Ready to confirm live apply.",
+                        "Sẵn sàng xác nhận ghi vào FM2013.",
+                    )
+                } else {
+                    this.t("No write performed.", "Chưa ghi vào game.")
+                };
+                this.live.apply_notice = Some(format!("UID {uid} · {scope} · {status} {tail}"));
             });
         })
         .detach();

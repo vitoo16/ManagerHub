@@ -1,5 +1,10 @@
 //! The open player's tactical plan is the comparison target for both profiles.
+use super::super::*;
 use super::*;
+use managerhub_domain::{
+    rca::RcaPlayerInput,
+    roles::{self, RoleTarget},
+};
 
 fn observed(value: Option<&f64>) -> Option<u8> {
     value

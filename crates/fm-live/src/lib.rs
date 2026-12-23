@@ -20,11 +20,8 @@ use std::{
 mod clubs;
 #[cfg(windows)]
 mod platform;
-#[cfg(all(windows, debug_assertions, feature = "watford-qa"))]
-pub use platform::watford_qa::WatfordReview;
 mod players;
-#[cfg(test)]
-mod transaction;
+pub mod writer;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 #[cfg(feature = "test-fixtures")]
 pub use players::SyntheticPlayerFixture;
@@ -873,6 +870,51 @@ impl Observation {
         }
         self.roster.projection = projection;
         true
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn player_anchor(&self, uid: u32) -> Option<ObjectAnchor> {
+        let index = self
+            .locations
+            .binary_search_by_key(&uid, |anchor| anchor.uid)
+            .ok()?;
+        Some(self.locations[index])
+    }
+
+    /// Applies an explicitly reviewed and user-confirmed patch set to the live FM2013 process.
+    ///
+    /// Never modifies `.fm` files on disk; FM2013 persists via its own Save Game flow.
+    pub fn apply_patches(
+        &self,
+        confirmed: &writer::ConfirmedPatchSet,
+        cancel: &AtomicBool,
+    ) -> Result<writer::ApplyReport, writer::WriteError> {
+        #[cfg(windows)]
+        {
+            platform::write::apply_patches(self, confirmed, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (confirmed, cancel);
+            Err(writer::WriteError::UnsupportedPlatform)
+        }
+    }
+
+    /// Executes a fresh, conflict-checked compensating undo restoring exact pre-write bytes.
+    pub fn compensate_patches(
+        &self,
+        receipt: &writer::CompensationReceipt,
+        cancel: &AtomicBool,
+    ) -> Result<writer::ApplyReport, writer::WriteError> {
+        #[cfg(windows)]
+        {
+            platform::write::compensate_patches(self, receipt, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (receipt, cancel);
+            Err(writer::WriteError::UnsupportedPlatform)
+        }
     }
 }
 

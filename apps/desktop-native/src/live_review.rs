@@ -153,9 +153,8 @@ impl DraftHistory {
         self.follow_estimate.contains(&uid)
     }
 
-    /// Attach a QA-only estimate to the input edit just recorded. No second
-    /// undo entry, no manual ability overrides, and no mutation of PA.
-    #[cfg(any(test, all(debug_assertions, feature = "watford-qa")))]
+    /// Attach an advisory RCA-derived CA estimate to the input edit just recorded.
+    /// Single undo entry, never overrides manual CA/PA edits, and never mutates PA.
     pub(crate) fn follow_draft_ca(
         &mut self,
         uid: u32,
