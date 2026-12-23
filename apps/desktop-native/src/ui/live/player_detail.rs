@@ -210,11 +210,19 @@ impl AppView {
         };
 
         let mut bio_strip = div().flex().flex_wrap().gap_2();
+        let dyn_info = editor.and_then(|v| v.dynamic());
+        let squad_num = editor.and_then(|v| {
+            let ContractObservation::Observed(rows) = v.contracts() else {
+                return None;
+            };
+            rows.first().and_then(|r| r.squad_number())
+        });
         let has_bio_chips = age_dob_text.is_some()
             || body_text.is_some()
             || preferred_foot_text.is_some()
             || contract_brief.is_some()
-            || intl_text.is_some();
+            || intl_text.is_some()
+            || dyn_info.is_some();
         if let Some(val) = age_dob_text {
             bio_strip = bio_strip.child(bio_chip(
                 self.t("Age · Birth Date", "Tuổi · Ngày sinh"),
@@ -229,10 +237,66 @@ impl AppView {
                 cx,
             ));
         }
+        if let Some(d) = dyn_info {
+            let fmt_gbp = |amount: i32| -> String {
+                let s = amount.unsigned_abs().to_string();
+                let mut out = String::new();
+                for (idx, ch) in s.chars().rev().enumerate() {
+                    if idx > 0 && idx % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                let formatted: String = out.chars().rev().collect();
+                if amount < 0 {
+                    format!("-£{formatted}")
+                } else {
+                    format!("£{formatted}")
+                }
+            };
+            bio_strip = bio_strip
+                .child(bio_chip(
+                    self.t("Market Value", "Giá trị thị trường"),
+                    fmt_gbp(d.market_value_gbp),
+                    cx,
+                ))
+                .child(bio_chip(
+                    self.t("Condition · Sharpness", "Thể lực · Cảm giác bóng"),
+                    format!(
+                        "{:.0}% · {:.0}%",
+                        d.condition_percent(),
+                        d.sharpness_percent()
+                    ),
+                    cx,
+                ))
+                .child(bio_chip(
+                    self.t("Morale · Fitness", "Tinh thần · Mệt mỏi"),
+                    if d.injury_count > 0 {
+                        format!(
+                            "{}/20 · {} ({})",
+                            d.morale,
+                            self.t("Injured", "Chấn thương"),
+                            d.injury_count
+                        )
+                    } else {
+                        format!(
+                            "{}/20 · {} {}",
+                            d.morale,
+                            self.t("Jade", "Mệt"),
+                            d.jadedness
+                        )
+                    },
+                    cx,
+                ));
+        }
         if let Some(val) = preferred_foot_text {
             bio_strip = bio_strip.child(bio_chip(self.t("Preferred Foot", "Chân thuận"), val, cx));
         }
         if let Some(val) = contract_brief {
+            let val = match squad_num {
+                Some(n) => format!("#{n} · {val}"),
+                None => val,
+            };
             bio_strip = bio_strip.child(bio_chip(self.t("Contract", "Hợp đồng"), val, cx));
         }
         if let Some(val) = intl_text {

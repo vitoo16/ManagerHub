@@ -610,6 +610,95 @@ impl AppView {
             );
         }
 
+        // Dynamic Status Card (Condition %, Match Sharpness %, Morale, Jadedness, Market Value, Injuries)
+        if let Some(d) = values.dynamic() {
+            let fmt_gbp = |amount: i32| -> String {
+                let s = amount.unsigned_abs().to_string();
+                let mut out = String::new();
+                for (idx, ch) in s.chars().rev().enumerate() {
+                    if idx > 0 && idx % 3 == 0 {
+                        out.push(',');
+                    }
+                    out.push(ch);
+                }
+                let formatted: String = out.chars().rev().collect();
+                if amount < 0 {
+                    format!("-£{formatted}")
+                } else {
+                    format!("£{formatted}")
+                }
+            };
+            let morale_label = match d.morale {
+                18..=20 => self.t("Superb", "Tuyệt vời"),
+                15..=17 => self.t("Very Good", "Rất tốt"),
+                12..=14 => self.t("Good", "Tốt"),
+                9..=11 => self.t("Okay", "Bình thường"),
+                6..=8 => self.t("Fairly Poor", "Hơi thấp"),
+                3..=5 => self.t("Poor", "Kém"),
+                _ => self.t("Abysmal", "Rất tệ"),
+            };
+            let status_text = match (d.injury_count, d.ban_count) {
+                (0, 0) => self.t("Fit & Available", "Khỏe mạnh & Sẵn sàng").to_owned(),
+                (i, 0) => format!("{} ({i})", self.t("Injured", "Đang chấn thương")),
+                (0, b) => format!("{} ({b})", self.t("Suspended", "Bị treo giò")),
+                (i, b) => format!(
+                    "{} ({i}) · {} ({b})",
+                    self.t("Injured", "Chấn thương"),
+                    self.t("Suspended", "Treo giò")
+                ),
+            };
+            col2 = col2.child(
+                card_shell(
+                    self.t("CONDITION, MORALE & VALUE", "THỂ LỰC, TINH THẦN & GIÁ TRỊ"),
+                    cx,
+                )
+                .child(kv_row(
+                    self.t("Match Condition", "Thể lực thi đấu"),
+                    format!("{:.1}%", d.condition_percent()),
+                    true,
+                    cx,
+                ))
+                .child(kv_row(
+                    self.t("Match Sharpness", "Cảm giác bóng"),
+                    format!("{:.1}%", d.sharpness_percent()),
+                    false,
+                    cx,
+                ))
+                .child(kv_row(
+                    self.t("Morale", "Tinh thần"),
+                    format!("{}/20 ({morale_label})", d.morale),
+                    true,
+                    cx,
+                ))
+                .child(kv_row(
+                    self.t("Jadedness", "Độ mệt mỏi"),
+                    d.jadedness.to_string(),
+                    false,
+                    cx,
+                ))
+                .child(kv_row(
+                    self.t("Market Value", "Giá trị thị trường"),
+                    fmt_gbp(d.market_value_gbp),
+                    true,
+                    cx,
+                ))
+                .when_some(d.asking_price_gbp, |card, ask| {
+                    card.child(kv_row(
+                        self.t("Asking Price", "Giá bán yêu cầu"),
+                        fmt_gbp(ask),
+                        false,
+                        cx,
+                    ))
+                })
+                .child(kv_row(
+                    self.t("Availability", "Tình trạng"),
+                    status_text,
+                    d.injury_count > 0 || d.ban_count > 0,
+                    cx,
+                )),
+            );
+        }
+
         // =========================================================================
         // COLUMN 3 — CONTRACT, INTERNATIONAL & KEY ATTRIBUTES (FMRTE Right Column)
         // =========================================================================
@@ -621,6 +710,14 @@ impl AppView {
             && let Some(first) = rows.first()
         {
             contract_card = contract_card
+                .when_some(first.squad_number(), |card, num| {
+                    card.child(kv_row(
+                        self.t("Squad Number", "Số áo"),
+                        format!("#{num}"),
+                        true,
+                        cx,
+                    ))
+                })
                 .child(kv_row(
                     self.t("Weekly Wage", "Lương tuần"),
                     first

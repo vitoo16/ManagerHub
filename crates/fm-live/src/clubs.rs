@@ -1,9 +1,9 @@
 //! Club index built once from retained player-to-club observations.
 //! It is neither a complete club database nor a team/squad membership claim.
 
-use crate::LinkedObject;
 #[cfg(any(windows, test, feature = "test-fixtures"))]
 use crate::{CandidatePlayer, ClubRelation};
+use crate::{ClubDetails, LinkedObject};
 #[cfg(any(windows, test, feature = "test-fixtures"))]
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,11 +13,16 @@ pub struct ObservedClub {
     player_uids: Vec<u32>,
     direct_team_links: usize,
     first_contract_links: usize,
+    details: Option<ClubDetails>,
 }
 
 impl ObservedClub {
     pub fn club(&self) -> &LinkedObject {
         &self.club
+    }
+
+    pub fn details(&self) -> Option<&ClubDetails> {
+        self.details.as_ref()
     }
 
     pub fn observed_links(&self) -> usize {
@@ -47,6 +52,7 @@ impl ObservedClub {
             player_uids,
             direct_team_links: len,
             first_contract_links: 0,
+            details: None,
         }
     }
 }
@@ -66,8 +72,16 @@ pub struct ClubPage<'a> {
 }
 
 impl ClubIndex {
-    #[cfg(any(windows, test, feature = "test-fixtures"))]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn build(players: &[CandidatePlayer]) -> Self {
+        Self::build_with_details(players, BTreeMap::new())
+    }
+
+    #[cfg(any(windows, test, feature = "test-fixtures"))]
+    pub(crate) fn build_with_details(
+        players: &[CandidatePlayer],
+        mut club_details: BTreeMap<u32, ClubDetails>,
+    ) -> Self {
         let mut index = Self::default();
         let mut rows = BTreeMap::<u32, ObservedClub>::new();
         let mut conflicts = BTreeSet::new();
@@ -93,6 +107,7 @@ impl ClubIndex {
                 player_uids: Vec::new(),
                 direct_team_links: 0,
                 first_contract_links: 0,
+                details: club_details.remove(&uid),
             });
             row.player_uids.push(player.uid());
             match link.relation() {

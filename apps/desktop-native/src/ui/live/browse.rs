@@ -241,7 +241,31 @@ impl AppView {
                     .find(|h| h.club().is_some_and(|c| c.club().uid() == uid))
                     .map(|h| h.name().to_owned());
                 let sample_players = roster.club_players(uid, 0, 12);
-                let left = div()
+                let details = club.details();
+                let fmt_gbp = |amount: i32| -> String {
+                    let s = amount.unsigned_abs().to_string();
+                    let mut out = String::new();
+                    for (idx, ch) in s.chars().rev().enumerate() {
+                        if idx > 0 && idx % 3 == 0 {
+                            out.push(',');
+                        }
+                        out.push(ch);
+                    }
+                    let formatted: String = out.chars().rev().collect();
+                    if amount < 0 {
+                        format!("-£{formatted}")
+                    } else {
+                        format!("£{formatted}")
+                    }
+                };
+                let nation_name = details
+                    .and_then(|d| d.nation_uid)
+                    .and_then(|n_uid| roster.nation(n_uid))
+                    .map(|n| n.name().to_owned());
+                let stadium_info = details
+                    .and_then(|d| d.stadium_uid)
+                    .and_then(|s_uid| roster.stadium(s_uid));
+                let mut left = div()
                     .flex_1()
                     .min_w(px(260.))
                     .p_3()
@@ -263,7 +287,31 @@ impl AppView {
                         club.club().name().to_owned(),
                         cx,
                     ))
+                    .when_some(details.and_then(|d| d.short_name.clone()), |card, short| {
+                        card.child(property(
+                            self.t("Short Name", "Tên viết tắt").into(),
+                            short,
+                            cx,
+                        ))
+                    })
                     .child(property("UID".into(), uid.to_string(), cx))
+                    .when_some(nation_name, |card, nat| {
+                        card.child(property(self.t("Nation", "Quốc gia").into(), nat, cx))
+                    })
+                    .when_some(details.and_then(|d| d.year_founded), |card, year| {
+                        card.child(property(
+                            self.t("Year Founded", "Năm thành lập").into(),
+                            year.to_string(),
+                            cx,
+                        ))
+                    })
+                    .when_some(details.and_then(|d| d.reputation), |card, rep| {
+                        card.child(property(
+                            self.t("Reputation", "Danh tiếng").into(),
+                            format!("{rep} / 10,000"),
+                            cx,
+                        ))
+                    })
                     .child(property(
                         self.t("Active Manager", "HLV trưởng (Người chơi)").into(),
                         managed_by.unwrap_or_else(|| self.missing_live().into()),
@@ -273,55 +321,121 @@ impl AppView {
                         self.t("Squad Size", "Quân số đội bóng").into(),
                         club.observed_links().to_string(),
                         cx,
-                    ))
-                    .child(
+                    ));
+                if let Some(st) = stadium_info {
+                    let st_uid = st.uid();
+                    let cap = st
+                        .details()
+                        .map(|d| format!(" ({})", d.capacity))
+                        .unwrap_or_default();
+                    left = left.child(
                         div()
-                            .pt_2()
                             .flex()
-                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
                             .gap_2()
                             .child(
-                                Button::new("club-ov-squad")
-                                    .xsmall()
-                                    .primary()
-                                    .label(self.t("Best XI & Squad →", "Đội hình & Best XI →"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live.club_tab = ClubTab::Squad;
-                                        cx.notify();
-                                    })),
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t("Home Stadium", "Sân nhà")),
                             )
                             .child(
-                                Button::new("club-ov-finance")
+                                Button::new(("club-ov-stadium", st_uid as usize))
                                     .xsmall()
-                                    .outline()
-                                    .label(self.t("Finance →", "Tài chính →"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live.club_tab = ClubTab::Finance;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("club-ov-contracts")
-                                    .xsmall()
-                                    .outline()
-                                    .label(self.t("Contracts →", "Hợp đồng →"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live.club_tab = ClubTab::Contracts;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                Button::new("club-ov-season")
-                                    .xsmall()
-                                    .outline()
-                                    .label(self.t("Season Stats →", "Thống kê mùa →"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live.club_tab = ClubTab::Season;
-                                        this.ensure_live_layouts(cx);
+                                    .ghost()
+                                    .label(format!("{}{cap} ↗", st.name()))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.open_stadium(st_uid);
                                         cx.notify();
                                     })),
                             ),
                     );
+                }
+                if let Some(fin) = details.and_then(|d| d.finance) {
+                    left = left
+                        .child(property(
+                            self.t("Cash Balance", "Số dư quỹ").into(),
+                            fmt_gbp(fin.balance_gbp),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Transfer Budget", "Ngân sách chuyển nhượng").into(),
+                            fmt_gbp(fin.remaining_transfer_budget_gbp),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Weekly Wage Budget", "Ngân sách lương tuần").into(),
+                            format!(
+                                "{} ({} {})",
+                                fmt_gbp(fin.weekly_wage_budget_gbp),
+                                self.t("used", "đang dùng"),
+                                fmt_gbp(fin.weekly_wage_used_gbp)
+                            ),
+                            cx,
+                        ));
+                }
+                if let Some(fac) = details.and_then(|d| d.facilities) {
+                    left = left.child(property(
+                        self.t("Training / Youth", "Tập luyện / Đào tạo trẻ").into(),
+                        format!(
+                            "{}/20 · {}/20 ({} {}/20)",
+                            fac.training_facilities,
+                            fac.youth_facilities,
+                            self.t("Recruit", "Tuyển trẻ"),
+                            fac.youth_recruitment
+                        ),
+                        cx,
+                    ));
+                }
+                left = left.child(
+                    div()
+                        .pt_2()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            Button::new("club-ov-squad")
+                                .xsmall()
+                                .primary()
+                                .label(self.t("Best XI & Squad →", "Đội hình & Best XI →"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.club_tab = ClubTab::Squad;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("club-ov-finance")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Finance →", "Tài chính →"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.club_tab = ClubTab::Finance;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("club-ov-contracts")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Contracts →", "Hợp đồng →"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.club_tab = ClubTab::Contracts;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("club-ov-season")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Season Stats →", "Thống kê mùa →"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.club_tab = ClubTab::Season;
+                                    this.ensure_live_layouts(cx);
+                                    cx.notify();
+                                })),
+                        ),
+                );
                 let mut right = div()
                     .flex_1()
                     .min_w(px(280.))
@@ -523,31 +637,279 @@ impl AppView {
                     cx,
                 ))
                 .into_any_element(),
-            ClubTab::Finance => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.live_club_contracts_and_finance(observation, club, true, cx))
-                .child(unavailable(
-                    &[
-                        self.t("Balance", "Số dư"),
-                        self.t("Transfer budget", "Ngân sách chuyển nhượng"),
-                        self.t("Wage budget", "Ngân sách lương"),
-                        self.t("Income / expenditure", "Thu / chi"),
-                        self.t("Debt / sponsorship", "Nợ / tài trợ"),
-                    ],
-                    cx,
-                ))
-                .into_any_element(),
-            ClubTab::Facilities => unavailable(
-                &[
-                    self.t("Stadium / capacity", "Sân vận động / sức chứa"),
-                    self.t("Training facilities", "Cơ sở tập luyện"),
-                    self.t("Youth facilities", "Cơ sở đào tạo trẻ"),
-                    self.t("Junior coaching / recruitment", "Huấn luyện / tuyển trẻ"),
-                ],
-                cx,
-            ),
+            ClubTab::Finance => {
+                let fmt_gbp = |amount: i32| -> String {
+                    let s = amount.unsigned_abs().to_string();
+                    let mut out = String::new();
+                    for (idx, ch) in s.chars().rev().enumerate() {
+                        if idx > 0 && idx % 3 == 0 {
+                            out.push(',');
+                        }
+                        out.push(ch);
+                    }
+                    let formatted: String = out.chars().rev().collect();
+                    if amount < 0 {
+                        format!("-£{formatted}")
+                    } else {
+                        format!("£{formatted}")
+                    }
+                };
+                let mut panel = div().flex().flex_col().gap_3();
+                if let Some(fin) = club.details().and_then(|d| d.finance) {
+                    panel = panel.child(
+                        div()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .border_b_1()
+                                    .border_color(cx.theme().border)
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(self.t("CLUB FINANCES (LIVE)", "TÀI CHÍNH CLB (LIVE)")),
+                            )
+                            .child(property(
+                                self.t("Cash Balance", "Số dư quỹ (Balance)").into(),
+                                fmt_gbp(fin.balance_gbp),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Remaining Transfer Budget",
+                                    "Ngân sách chuyển nhượng còn lại",
+                                )
+                                .into(),
+                                fmt_gbp(fin.remaining_transfer_budget_gbp),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Season Transfer Budget", "Ngân sách chuyển nhượng cả mùa")
+                                    .into(),
+                                fmt_gbp(fin.season_transfer_budget_gbp),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Transfer Revenue Retained",
+                                    "Tỷ lệ giữ lại tiền bán cầu thủ",
+                                )
+                                .into(),
+                                format!("{}%", fin.transfer_revenue_pct),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Weekly Wage Budget", "Ngân sách lương tuần").into(),
+                                fmt_gbp(fin.weekly_wage_budget_gbp),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Current Weekly Wage Bill", "Quỹ lương tuần đang chi")
+                                    .into(),
+                                fmt_gbp(fin.weekly_wage_used_gbp),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Max Player Wage / wk", "Mức lương tối đa / tuần")
+                                    .into(),
+                                fmt_gbp(fin.max_wage_gbp),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Corporate Facilities", "Cơ sở thương mại").into(),
+                                format!("{}/20", fin.corporate_facilities),
+                                cx,
+                            )),
+                    );
+                } else {
+                    panel = panel.child(
+                        div()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "Full financial ledger is available for clubs in active playable leagues.",
+                                "Sổ tài chính đầy đủ khả dụng cho các câu lạc bộ thuộc giải đấu đang kích hoạt.",
+                            )),
+                    );
+                }
+                panel
+                    .child(self.live_club_contracts_and_finance(observation, club, true, cx))
+                    .into_any_element()
+            }
+            ClubTab::Facilities => {
+                let details = club.details();
+                let mut panel = div().flex().flex_wrap().items_start().gap_3();
+                let mut fac_card = div()
+                    .flex_1()
+                    .min_w(px(260.))
+                    .p_3()
+                    .rounded(cx.theme().radius)
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .pb_1()
+                            .border_b_1()
+                            .border_color(cx.theme().border)
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
+                            .child(self.t("FACILITIES (1 – 20)", "CƠ SỞ VẬT CHẤT (1 – 20)")),
+                    );
+                if let Some(fac) = details.and_then(|d| d.facilities) {
+                    fac_card = fac_card
+                        .child(self.live_rating(
+                            self.t("Training Facilities", "Cơ sở tập luyện").into(),
+                            fac.training_facilities,
+                            false,
+                            cx,
+                        ))
+                        .child(self.live_rating(
+                            self.t("Youth Facilities", "Cơ sở đào tạo trẻ").into(),
+                            fac.youth_facilities,
+                            false,
+                            cx,
+                        ))
+                        .child(self.live_rating(
+                            self.t("Junior Coaching", "Huấn luyện tuyến trẻ").into(),
+                            fac.junior_coaching,
+                            false,
+                            cx,
+                        ))
+                        .child(self.live_rating(
+                            self.t("Youth Recruitment", "Mạng lưới tuyển trẻ").into(),
+                            fac.youth_recruitment,
+                            false,
+                            cx,
+                        ));
+                    if let Some(fin) = details.and_then(|d| d.finance) {
+                        fac_card = fac_card.child(self.live_rating(
+                            self.t("Corporate Facilities", "Cơ sở thương mại").into(),
+                            fin.corporate_facilities,
+                            false,
+                            cx,
+                        ));
+                    }
+                    fac_card = fac_card
+                        .child(property(
+                            self.t("Average Attendance", "Khán giả trung bình").into(),
+                            fac.average_attendance.to_string(),
+                            cx,
+                        ))
+                        .child(property(
+                            self.t("Min / Max Attendance", "Khán giả thấp / cao nhất")
+                                .into(),
+                            format!("{} / {}", fac.min_attendance, fac.max_attendance),
+                            cx,
+                        ));
+                } else {
+                    fac_card = fac_card.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "Facility ratings unavailable for this club.",
+                                "Không có dữ liệu cơ sở vật chất cho CLB này.",
+                            )),
+                    );
+                }
+                panel = panel.child(fac_card);
+
+                if let Some(st) = details
+                    .and_then(|d| d.stadium_uid)
+                    .and_then(|s_uid| roster.stadium(s_uid))
+                {
+                    let st_uid = st.uid();
+                    let mut st_card = div()
+                        .flex_1()
+                        .min_w(px(260.))
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().sidebar)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .pb_1()
+                                .border_b_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(self.t("HOME STADIUM", "SÂN VẬN ĐỘNG NHÀ")),
+                                )
+                                .child(
+                                    Button::new(("club-fac-stadium", st_uid as usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .label(self.t("Open Stadium ↗", "Mở trang Sân ↗"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.open_stadium(st_uid);
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(property(
+                            self.t("Stadium Name", "Tên sân").into(),
+                            st.name().to_owned(),
+                            cx,
+                        ));
+                    if let Some(sd) = st.details() {
+                        st_card = st_card
+                            .child(property(
+                                self.t("Capacity", "Sức chứa").into(),
+                                sd.capacity.to_string(),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Seating Capacity", "Sức chứa ghế ngồi").into(),
+                                sd.seating_capacity.to_string(),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Expansion Capacity", "Sức chứa mở rộng tối đa")
+                                    .into(),
+                                if sd.expansion_capacity > 0 {
+                                    sd.expansion_capacity.to_string()
+                                } else {
+                                    self.missing_live().into()
+                                },
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("Pitch Condition", "Tình trạng mặt cỏ").into(),
+                                format!("{:.0}%", f32::from(sd.pitch_condition) / 2.0),
+                                cx,
+                            ));
+                    }
+                    panel = panel.child(st_card);
+                }
+                panel.into_any_element()
+            }
         };
         let header = div()
             .min_w_0()
@@ -771,10 +1133,17 @@ impl AppView {
                         .gap_1()
                         .children(page.rows.into_iter().map(|stadium| {
                             let uid = stadium.uid();
+                            let cap_sub = stadium
+                                .details()
+                                .filter(|d| d.capacity > 0)
+                                .map(|d| {
+                                    format!("{} {} · #{uid}", d.capacity, self.t("cap", "chỗ"))
+                                })
+                                .unwrap_or_else(|| format!("#{uid}"));
                             Self::entity_list_row(
                                 ("live-stadium", uid as usize),
                                 stadium.name().to_owned(),
-                                uid.to_string(),
+                                cap_sub,
                                 self.live.stadium_selected == Some(uid),
                                 cx,
                             )
@@ -858,8 +1227,11 @@ impl AppView {
                                                 .child(format!("UID #{}", stadium.uid())),
                                         ),
                                 )
-                                .child(
-                                    div()
+                                .child({
+                                    let mut grid = div().flex().flex_wrap().items_start().gap_3();
+                                    let mut cap_card = div()
+                                        .flex_1()
+                                        .min_w(px(260.))
                                         .p_3()
                                         .rounded(cx.theme().radius)
                                         .bg(cx.theme().sidebar)
@@ -871,32 +1243,178 @@ impl AppView {
                                         .child(
                                             div()
                                                 .pb_1()
+                                                .border_b_1()
+                                                .border_color(cx.theme().border)
                                                 .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(cx.theme().primary)
+                                                .child(self.t("CAPACITY", "SỨC CHỨA")),
+                                        );
+                                    let mut info_card = div()
+                                        .flex_1()
+                                        .min_w(px(260.))
+                                        .p_3()
+                                        .rounded(cx.theme().radius)
+                                        .bg(cx.theme().sidebar)
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .pb_1()
+                                                .border_b_1()
+                                                .border_color(cx.theme().border)
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(cx.theme().primary)
                                                 .child(self.t(
-                                                    "Capacity and facility fields are not yet supported in Live mode (open an offline .fm save to edit stadium capacity).",
-                                                    "Sức chứa và cơ sở vật chất sân chưa hỗ trợ đọc trực tiếp ở chế độ Live (hãy mở tệp .fm ngoại tuyến để xem & chỉnh sức chứa).",
+                                                    "PITCH & INFRASTRUCTURE",
+                                                    "MẶT SÂN & HẠ TẦNG",
                                                 )),
-                                        )
-                                        .child(property(
-                                            self.t("Capacity / Seating", "Sức chứa / Ghế ngồi")
+                                        );
+                                    if let Some(sd) = stadium.details() {
+                                        cap_card = cap_card
+                                            .child(property(
+                                                self.t("Total Capacity", "Tổng sức chứa").into(),
+                                                sd.capacity.to_string(),
+                                                cx,
+                                            ))
+                                            .child(property(
+                                                self.t("Seating Capacity", "Ghế ngồi").into(),
+                                                sd.seating_capacity.to_string(),
+                                                cx,
+                                            ))
+                                            .child(property(
+                                                self.t("Used Capacity", "Sức chứa sử dụng").into(),
+                                                sd.used_capacity.to_string(),
+                                                cx,
+                                            ))
+                                            .child(property(
+                                                self.t(
+                                                    "All-Seater Comp Capacity",
+                                                    "Giải đấu toàn ghế",
+                                                )
                                                 .into(),
+                                                if sd.all_seater_capacity > 0 {
+                                                    sd.all_seater_capacity.to_string()
+                                                } else {
+                                                    self.missing_live().into()
+                                                },
+                                                cx,
+                                            ))
+                                            .child(property(
+                                                self.t("Expansion Capacity", "Mở rộng tối đa")
+                                                    .into(),
+                                                if sd.expansion_capacity > 0 {
+                                                    sd.expansion_capacity.to_string()
+                                                } else {
+                                                    self.missing_live().into()
+                                                },
+                                                cx,
+                                            ));
+
+                                        let owner_club = sd
+                                            .owner_club_uid
+                                            .and_then(|c_uid| roster.clubs().club(c_uid));
+                                        if let Some(owner) = owner_club {
+                                            let c_uid = owner.club().uid();
+                                            info_card = info_card.child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(
+                                                                self.t(
+                                                                    "Owner Club",
+                                                                    "CLB chủ quản",
+                                                                ),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        Button::new((
+                                                            "stadium-owner-club",
+                                                            c_uid as usize,
+                                                        ))
+                                                        .xsmall()
+                                                        .ghost()
+                                                        .label(format!("{} ↗", owner.club().name()))
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.live.open_club(c_uid);
+                                                                cx.notify();
+                                                            },
+                                                        )),
+                                                    ),
+                                            );
+                                        } else {
+                                            info_card = info_card.child(property(
+                                                self.t("Owner Club", "CLB chủ quản").into(),
+                                                self.missing_live().into(),
+                                                cx,
+                                            ));
+                                        }
+                                        let features: Vec<&str> = [
+                                            sd.has_undersoil_heating().then_some(
+                                                self.t("Undersoil Heating", "Sưởi mặt cỏ"),
+                                            ),
+                                            sd.has_retractable_roof().then_some(
+                                                self.t("Retractable Roof", "Mái vòm di động"),
+                                            ),
+                                            sd.is_covered()
+                                                .then_some(self.t("Covered", "Có mái che")),
+                                        ]
+                                        .into_iter()
+                                        .flatten()
+                                        .collect();
+                                        info_card = info_card
+                                            .child(property(
+                                                self.t("Pitch Condition", "Tình trạng mặt cỏ")
+                                                    .into(),
+                                                format!(
+                                                    "{:.0}%",
+                                                    f32::from(sd.pitch_condition) / 2.0
+                                                ),
+                                                cx,
+                                            ))
+                                            .child(property(
+                                                self.t("Built Date", "Năm xây dựng").into(),
+                                                sd.build_date
+                                                    .filter(|d| !contract_date_is_unset(*d))
+                                                    .map(|d| d.to_string())
+                                                    .unwrap_or_else(|| self.missing_live().into()),
+                                                cx,
+                                            ))
+                                            .child(property(
+                                                self.t("Facilities", "Tiện nghi").into(),
+                                                if features.is_empty() {
+                                                    self.t("Standard", "Tiêu chuẩn").into()
+                                                } else {
+                                                    features.join(" · ")
+                                                },
+                                                cx,
+                                            ));
+                                    } else {
+                                        cap_card = cap_card.child(property(
+                                            self.t("Capacity", "Sức chứa").into(),
                                             self.missing_live().into(),
                                             cx,
-                                        ))
-                                        .child(property(
-                                            self.t("Pitch / Condition", "Mặt sân / Tình trạng")
-                                                .into(),
+                                        ));
+                                        info_card = info_card.child(property(
+                                            self.t("Pitch Condition", "Tình trạng mặt cỏ").into(),
                                             self.missing_live().into(),
                                             cx,
-                                        ))
-                                        .child(property(
-                                            self.t("Owner / City", "Chủ sở hữu / Thành phố")
-                                                .into(),
-                                            self.missing_live().into(),
-                                            cx,
-                                        )),
-                                ),
+                                        ));
+                                    }
+                                    grid = grid.child(cap_card).child(info_card);
+                                    grid
+                                }),
                         )
                         .into_any_element()
                 },

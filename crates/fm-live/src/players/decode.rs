@@ -127,7 +127,7 @@ fn name(read: &mut impl FnMut(u32, &mut [u8]) -> bool, slot: u32) -> Option<Stri
     Some(value)
 }
 
-fn header_name(
+pub(crate) fn header_name(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     header: u32,
     maximum: u8,
@@ -336,6 +336,10 @@ struct ContractFields {
     weekly_wage_gbp: Option<i32>,
     start: Option<[u8; 4]>,
     expiry: Option<[u8; 4]>,
+    squad_number: Option<u8>,
+    job_type: Option<u8>,
+    team_status: Option<u8>,
+    happiness: Option<i8>,
 }
 
 fn contract_fields(
@@ -346,16 +350,38 @@ fn contract_fields(
     let team = word(read, address.checked_add(8)?)?;
     let raw_wage = word(read, address.checked_add(16)?).map(|w| w as i32);
     let weekly_wage_gbp = raw_wage.filter(|w| (0..=5_000_000).contains(w));
-    let mut date = |offset| {
+    let mut read_date = |offset| {
         let mut bytes = [0; 4];
         read(address.checked_add(offset)?, &mut bytes).then_some(bytes)
     };
+    let start = read_date(32);
+    let expiry = read_date(40);
+    let mut job_byte = [0u8; 1];
+    let job_type = address
+        .checked_add(12)
+        .and_then(|a| read(a, &mut job_byte).then_some(job_byte[0]));
+    let mut extra = [0u8; 5]; // +57..+62 (team_status=57, happiness=60, squad_number=61)
+    let (team_status, happiness, squad_number) = address
+        .checked_add(57)
+        .and_then(|a| read(a, &mut extra).then_some(extra))
+        .map_or((None, None, None), |b| {
+            let num = b[4] as i8;
+            (
+                Some(b[0]),
+                Some(b[3] as i8),
+                (1..=99).contains(&num).then_some(num as u8),
+            )
+        });
     Some(ContractFields {
         person,
         team,
         weekly_wage_gbp,
-        start: date(32),
-        expiry: date(40),
+        start,
+        expiry,
+        squad_number,
+        job_type,
+        team_status,
+        happiness,
     })
 }
 
@@ -385,6 +411,10 @@ fn observed_contracts_at(
                 .expiry
                 .and_then(|bytes| crate::decode_date(bytes).ok()),
             weekly_wage_gbp: before.weekly_wage_gbp,
+            squad_number: before.squad_number,
+            job_type: before.job_type,
+            team_status: before.team_status,
+            happiness: before.happiness,
         });
     }
     if vector != contract_vector_at(read, slot)? {
@@ -419,7 +449,7 @@ fn non_player_person(
     mode: ObservationMode,
 ) -> Option<ObservedStaff> {
     let person = pointer(person)?;
-    let _base = pointer(person.checked_sub(person_offset)?)?;
+    let base = pointer(person.checked_sub(person_offset)?)?;
     if word(read, person)? != marker {
         return None;
     }
@@ -445,6 +475,7 @@ fn non_player_person(
             contracts: observed_contracts_at(read, contract_slot, person)
                 .unwrap_or(ContractObservation::Unavailable),
             personality: personality(read, person),
+            staff_data: crate::entities::decode_staff_ability_and_ratings(read, base),
         })
     } else {
         None
@@ -497,6 +528,7 @@ pub(crate) fn stadium(
     let name_slot = object.checked_add(32)?;
     let header = pointer(word(read, name_slot)?)?;
     let name = header_name(read, header, 128)?;
+    let details = crate::entities::decode_stadium_details(read, object);
     if word(read, object)? != marker
         || word(read, object.checked_add(20)?)? != uid
         || word(read, object.checked_add(28)?)? != uid
@@ -505,7 +537,7 @@ pub(crate) fn stadium(
     {
         return None;
     }
-    Some(ObservedStadium { uid, name })
+    Some(ObservedStadium { uid, name, details })
 }
 
 pub(crate) fn nation_record(
@@ -579,11 +611,11 @@ pub(crate) fn competition_record(
     })
 }
 
-pub(crate) fn team_record(
+pub(crate) fn team_record_with_club_ptr(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     object: u32,
     marker: u32,
-) -> Option<ObservedTeam> {
+) -> Option<(ObservedTeam, u32)> {
     let object = pointer(object)?;
     let mut header = [0u8; 36];
     if !read(object, &mut header) {
@@ -604,7 +636,7 @@ pub(crate) fn team_record(
     {
         return None;
     }
-    Some(ObservedTeam { uid, club_uid })
+    Some((ObservedTeam { uid, club_uid }, club_ptr))
 }
 
 pub(crate) const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
@@ -969,6 +1001,20 @@ pub(crate) fn candidate_profiled(
         } else {
             (None, None)
         };
+        let dynamic = if fields.contains(PlayerFields::ABILITY) {
+            crate::entities::decode_player_dynamic(read, base)
+        } else {
+            None
+        };
+        let staff_data = if kind == CandidateKind::PlayerStaff
+            && (fields.contains(PlayerFields::ABILITY)
+                || fields.contains(PlayerFields::PERSONALITY))
+        {
+            base.checked_add(352)
+                .and_then(|sb| crate::entities::decode_staff_ability_and_ratings(read, sb))
+        } else {
+            None
+        };
         let biography = fields.contains(PlayerFields::BIOGRAPHY);
         let personality_requested = fields.contains(PlayerFields::PERSONALITY);
         let ratings_fingerprint = fields.contains(PlayerFields::RATINGS).then(|| {
@@ -992,6 +1038,8 @@ pub(crate) fn candidate_profiled(
                 .then(|| personality(read, person))
                 .flatten(),
             vitals,
+            dynamic,
+            staff_data,
             birth_date: biography
                 .then(|| birth_date(read, person, &profile.biography))
                 .flatten(),

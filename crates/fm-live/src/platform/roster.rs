@@ -297,6 +297,8 @@ pub(super) fn scan(
     let mut comp_duplicates = BTreeSet::new();
     let mut team_records = BTreeMap::new();
     let mut team_duplicates = BTreeSet::new();
+    let mut club_details = BTreeMap::new();
+    let mut club_ptrs_seen = BTreeSet::new();
     let mut region_cache = RegionCache::new();
     let mut buffer = vec![0; CHUNK];
     let mut cursor = 0x10000u64;
@@ -605,7 +607,7 @@ pub(super) fn scan(
                         break 'regions;
                     }
                     let object = (cursor + index as u64 * 4) as u32;
-                    if let Some(team) = players::team_record(
+                    if let Some((team, club_ptr)) = players::team_record_with_club_ptr(
                         &mut |address, bytes| {
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
@@ -615,6 +617,24 @@ pub(super) fn scan(
                         object,
                         value,
                     ) {
+                        let c_uid = team.club_uid();
+                        if club_ptrs_seen.insert(c_uid)
+                            && let Some(details) = crate::entities::decode_club_details(
+                                &mut |address, bytes| {
+                                    if cancel.load(Ordering::Acquire)
+                                        || started.elapsed() >= duration
+                                    {
+                                        return false;
+                                    }
+                                    region_cache.read(process, address as usize, bytes)
+                                },
+                                club_ptr,
+                                c_uid,
+                                mode,
+                            )
+                        {
+                            club_details.insert(c_uid, details);
+                        }
                         let uid = team.uid();
                         if team_duplicates.contains(&uid) {
                             result.diagnostics.team.duplicates += 1;
@@ -748,7 +768,7 @@ pub(super) fn scan(
         .iter()
         .filter(|c| c.nation_uid().is_none())
         .count();
-    result.clubs = ClubIndex::build(&result.players);
+    result.clubs = ClubIndex::build_with_details(&result.players, club_details);
     result.diagnostics.clubs_indexed = result.clubs.rows().len();
     result.diagnostics.clubs_conflicted = result.clubs.conflicted_club_uids();
     result.diagnostics.player_links_unknown = result.clubs.unknown_player_links();

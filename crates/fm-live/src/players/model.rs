@@ -206,6 +206,10 @@ pub struct ObservedContract {
     pub(super) start_date: Option<NaiveDate>,
     pub(super) expiry_date: Option<NaiveDate>,
     pub(super) weekly_wage_gbp: Option<i32>,
+    pub(super) squad_number: Option<u8>,
+    pub(super) job_type: Option<u8>,
+    pub(super) team_status: Option<u8>,
+    pub(super) happiness: Option<i8>,
 }
 
 impl ObservedContract {
@@ -221,6 +225,18 @@ impl ObservedContract {
     /// Native integer weekly wage in FM2013's internal GBP/week unit (`K+16`).
     pub fn weekly_wage_gbp(&self) -> Option<i32> {
         self.weekly_wage_gbp
+    }
+    pub fn squad_number(&self) -> Option<u8> {
+        self.squad_number
+    }
+    pub fn job_type(&self) -> Option<u8> {
+        self.job_type
+    }
+    pub fn team_status(&self) -> Option<u8> {
+        self.team_status
+    }
+    pub fn happiness(&self) -> Option<i8> {
+        self.happiness
     }
 }
 
@@ -286,6 +302,8 @@ pub struct EditorValues {
     pub(super) hidden: Option<HiddenAttributes>,
     pub(super) personality: Option<PersonalityAttributes>,
     pub(super) vitals: Option<PlayerVitals>,
+    pub(super) dynamic: Option<crate::PlayerDynamic>,
+    pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
     pub(super) birth_date: Option<NaiveDate>,
     pub(super) primary_nation: Option<LinkedObject>,
     pub(super) contracts: ContractObservation,
@@ -325,6 +343,12 @@ impl EditorValues {
     }
     pub fn vitals(&self) -> Option<PlayerVitals> {
         self.vitals
+    }
+    pub fn dynamic(&self) -> Option<crate::PlayerDynamic> {
+        self.dynamic
+    }
+    pub fn staff_data(&self) -> Option<crate::StaffAbilityAndRatings> {
+        self.staff_data
     }
     pub fn birth_date(&self) -> Option<NaiveDate> {
         self.birth_date
@@ -425,6 +449,7 @@ pub struct StaffEditorValues {
     pub(super) primary_nation: Option<LinkedObject>,
     pub(super) contracts: ContractObservation,
     pub(super) personality: Option<PersonalityAttributes>,
+    pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
 }
 
 impl std::fmt::Debug for StaffEditorValues {
@@ -457,6 +482,7 @@ impl ObservedStaff {
 pub struct ObservedStadium {
     pub(super) uid: u32,
     pub(super) name: String,
+    pub(super) details: Option<crate::StadiumDetails>,
 }
 
 impl ObservedStadium {
@@ -465,6 +491,9 @@ impl ObservedStadium {
     }
     pub fn name(&self) -> &str {
         &self.name
+    }
+    pub fn details(&self) -> Option<crate::StadiumDetails> {
+        self.details
     }
 }
 

@@ -429,6 +429,8 @@ fn staff_facet_is_dual_only_bounded_and_mode_gated() {
         hidden: None,
         personality: None,
         vitals: None,
+        dynamic: None,
+        staff_data: None,
         birth_date: NaiveDate::from_ymd_opt(1980, 1, 1),
         primary_nation: Some(LinkedObject {
             uid: 123,
@@ -903,10 +905,12 @@ fn unicode_search_and_pagination_match_reference_semantics() {
             ObservedStadium {
                 uid: 10,
                 name: "Allianz Arena München".into(),
+                details: None,
             },
             ObservedStadium {
                 uid: 20,
                 name: "Estádio do Morumbi São Paulo".into(),
+                details: None,
             },
         ],
         nations: vec![ObservedNation {

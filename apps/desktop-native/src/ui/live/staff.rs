@@ -120,6 +120,27 @@ impl AppView {
                                 .unwrap_or_else(|| self.missing_live().into()),
                             cx,
                         ));
+                    if let Some(sa) = staff.ability_and_ratings() {
+                        left = left
+                            .child(property(
+                                self.t("Staff CA / PA", "Năng lực / Tiềm năng (CA / PA)")
+                                    .into(),
+                                format!("{} / {}", sa.current_ability, sa.potential_ability),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t(
+                                    "Reputation (Home / Cur / World)",
+                                    "Danh tiếng (Nội / Hiện / TG)",
+                                )
+                                .into(),
+                                format!(
+                                    "{} / {} / {}",
+                                    sa.home_reputation, sa.current_reputation, sa.world_reputation
+                                ),
+                                cx,
+                            ));
+                    }
                 } else {
                     left = left.child(
                         div()
@@ -238,45 +259,144 @@ impl AppView {
                     .child(left)
                     .child(right)
             }
-            StaffTab::Coaching => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(
+            StaffTab::Coaching => {
+                if let Some(sa) = staff.ability_and_ratings() {
+                    let group_card =
+                        |title: &'static str, rows: Vec<(&'static str, u8)>, cx: &App| {
+                            div()
+                                .flex_1()
+                                .min_w(px(230.))
+                                .p_3()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .pb_1()
+                                        .border_b_1()
+                                        .border_color(cx.theme().border)
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(title),
+                                )
+                                .children(rows.into_iter().map(|(label, val)| {
+                                    self.live_rating(label.into(), val, false, cx)
+                                }))
+                        };
+                    let coaching = vec![
+                        (self.t("Attacking", "Tấn công"), sa.attacking),
+                        (self.t("Defending", "Phòng ngự"), sa.defending),
+                        (self.t("Fitness", "Thể lực"), sa.fitness),
+                        (self.t("Goalkeepers", "Thủ môn"), sa.goalkeepers),
+                        (self.t("Mental", "Tinh thần"), sa.mental),
+                        (self.t("Tactical", "Chiến thuật"), sa.tactical),
+                        (self.t("Technical", "Kỹ thuật"), sa.technical),
+                        (
+                            self.t("Man Management", "Quản lý nhân sự"),
+                            sa.man_management,
+                        ),
+                        (
+                            self.t("Working with Youngsters", "Đào tạo trẻ"),
+                            sa.working_with_youngsters,
+                        ),
+                        (
+                            self.t("Player Coaching", "Huấn luyện cầu thủ"),
+                            sa.player_coaching,
+                        ),
+                    ];
+                    let mental = vec![
+                        (self.t("Adaptability", "Thích nghi"), sa.adaptability),
+                        (self.t("Determination", "Quyết tâm"), sa.determination),
+                        (
+                            self.t("Level of Discipline", "Kỷ luật"),
+                            sa.level_of_discipline,
+                        ),
+                        (self.t("Motivating", "Động viên"), sa.motivating),
+                        (
+                            self.t("Tactical Knowledge", "Kiến thức chiến thuật"),
+                            sa.tactical_knowledge,
+                        ),
+                    ];
+                    let scouting_med = vec![
+                        (
+                            self.t("Judging Player Ability", "Đánh giá năng lực (JPA)"),
+                            sa.judging_player_ability,
+                        ),
+                        (
+                            self.t("Judging Player Potential", "Đánh giá tiềm năng (JPP)"),
+                            sa.judging_player_potential,
+                        ),
+                        (self.t("Physiotherapy", "Vật lý trị liệu"), sa.physiotherapy),
+                    ];
                     div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("Coaching", "Huấn luyện")),
-                )
-                .child(self.staff_unknown(
-                    &[
-                        self.t("Attacking", "Tấn công"),
-                        self.t("Defending", "Phòng ngự"),
-                        self.t("Fitness", "Thể lực"),
-                        self.t("Goalkeepers", "Thủ môn"),
-                        self.t("Tactical", "Chiến thuật"),
-                        self.t("Technical", "Kỹ thuật"),
-                        self.t("Mental", "Tinh thần"),
-                        self.t("Working with youngsters", "Đào tạo trẻ"),
-                    ],
-                    cx,
-                ))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(self.t("Management & Scouting", "Quản lý & Tuyển trạch")),
-                )
-                .child(self.staff_unknown(
-                    &[
-                        self.t("Judging player ability", "Đánh giá năng lực"),
-                        self.t("Judging player potential", "Đánh giá tiềm năng"),
-                        self.t("People management", "Quản lý nhân sự"),
-                        self.t("Discipline", "Kỷ luật"),
-                        self.t("Motivation", "Động viên"),
-                        self.t("Tactical knowledge", "Kiến thức chiến thuật"),
-                        self.t("Physiotherapy", "Vật lý trị liệu"),
-                    ],
-                    cx,
-                )),
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .p_2()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_4()
+                                .text_xs()
+                                .child(format!("CA: {}", sa.current_ability))
+                                .child(format!("PA: {}", sa.potential_ability))
+                                .child(format!(
+                                    "{}: {} / {} / {}",
+                                    self.t("Rep (Home/Cur/World)", "Danh tiếng (Nội/Hiện/TG)"),
+                                    sa.home_reputation,
+                                    sa.current_reputation,
+                                    sa.world_reputation
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_start()
+                                .gap_3()
+                                .child(group_card(
+                                    self.t("COACHING (10)", "HUẤN LUYỆN (10)"),
+                                    coaching,
+                                    cx,
+                                ))
+                                .child(group_card(
+                                    self.t("MENTAL & TACTICAL (5)", "TINH THẦN & CHIẾN THUẬT (5)"),
+                                    mental,
+                                    cx,
+                                ))
+                                .child(group_card(
+                                    self.t("SCOUTING & MEDICAL (3)", "TUYỂN TRẠCH & Y TẾ (3)"),
+                                    scouting_med,
+                                    cx,
+                                )),
+                        )
+                } else {
+                    div().p_3().text_sm().text_color(cx.theme().muted_foreground).child(
+                        if editor {
+                            self.t(
+                                "Staff coaching attributes unavailable for this record.",
+                                "Không có dữ liệu chỉ số huấn luyện cho nhân sự này.",
+                            )
+                        } else {
+                            self.t(
+                                "Switch to Editor mode to view Staff CA/PA and 18 coaching/scouting attributes.",
+                                "Chuyển sang Chế độ Editor để xem CA/PA và 18 chỉ số huấn luyện/tuyển trạch.",
+                            )
+                        },
+                    )
+                }
+            }
             StaffTab::Contract => div()
                 .flex()
                 .flex_col()

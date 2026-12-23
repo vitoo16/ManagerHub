@@ -643,7 +643,7 @@ impl AppView {
         };
         let uid = h.uid();
 
-        // Personality Card (8 verified live attributes!)
+        // Personality & Manager Ability Card
         let mut pers_card = div()
             .flex_1()
             .min_w_0()
@@ -655,6 +655,28 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_1()
+            .when_some(facet.and_then(|f| f.ability_and_ratings()), |card, sa| {
+                card.child(
+                    div()
+                        .pb_2()
+                        .mb_1()
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .flex()
+                        .flex_wrap()
+                        .gap_3()
+                        .text_xs()
+                        .child(format!("CA: {}", sa.current_ability))
+                        .child(format!("PA: {}", sa.potential_ability))
+                        .child(format!(
+                            "{}: {} / {} / {}",
+                            self.t("Rep (Home/Cur/World)", "Danh tiếng (Nội/Hiện/TG)"),
+                            sa.home_reputation,
+                            sa.current_reputation,
+                            sa.world_reputation
+                        )),
+                )
+            })
             .child(
                 div()
                     .pb_1()

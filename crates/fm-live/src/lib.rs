@@ -18,6 +18,7 @@ use std::{
 };
 
 mod clubs;
+mod entities;
 #[cfg(any(windows, test))]
 mod incarnation;
 #[cfg(windows)]
@@ -26,6 +27,9 @@ mod players;
 mod projection;
 pub mod writer;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
+pub use entities::{
+    ClubDetails, ClubFacilities, ClubFinance, PlayerDynamic, StadiumDetails, StaffAbilityAndRatings,
+};
 #[cfg(any(windows, test))]
 pub(crate) use incarnation::*;
 #[cfg(feature = "test-fixtures")]

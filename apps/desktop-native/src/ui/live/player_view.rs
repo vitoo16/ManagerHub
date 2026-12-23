@@ -276,6 +276,13 @@ impl AppView {
                                     .unwrap_or_else(|| self.missing_live().into()),
                                 cx,
                             ))
+                            .when_some(contract.squad_number(), |card, num| {
+                                card.child(property(
+                                    self.t("Squad Number", "Số áo").into(),
+                                    format!("#{num}"),
+                                    cx,
+                                ))
+                            })
                             .child(property(
                                 self.t("Weekly Wage", "Lương tuần").into(),
                                 self.live_contract_wage_text(contract.weekly_wage_gbp()),

@@ -218,8 +218,21 @@ impl AppView {
                                         )
                                         .into(),
                                         self.t(
-                                            "Ready (88 fields + Undo)",
-                                            "Sẵn sàng (88 trường + Hoàn tác)",
+                                            "Ready (88 fields + Condition/Morale/Value)",
+                                            "Sẵn sàng (88 trường + Thể lực/Tinh thần/Giá trị)",
+                                        )
+                                        .into(),
+                                        cx,
+                                    ))
+                                    .child(property(
+                                        self.t(
+                                            "Staff, Club Finance & Stadiums",
+                                            "Nhân sự, Tài chính CLB & Sân vận động",
+                                        )
+                                        .into(),
+                                        self.t(
+                                            "Live Read Ready (18 staff attrs · Finance · Capacity)",
+                                            "Đọc Live đầy đủ (18 chỉ số HLV · Tài chính · Sức chứa)",
                                         )
                                         .into(),
                                         cx,
@@ -233,19 +246,6 @@ impl AppView {
                                         self.t(
                                             "Ready (Full analysis)",
                                             "Sẵn sàng (Phân tích đầy đủ)",
-                                        )
-                                        .into(),
-                                        cx,
-                                    ))
-                                    .child(property(
-                                        self.t(
-                                            "Staff / Club Budget / Stadium Edit",
-                                            "Chỉnh Nhân sự / Ngân sách / Sân",
-                                        )
-                                        .into(),
-                                        self.t(
-                                            "Use Offline .fm mode (Live planned)",
-                                            "Dùng mở tệp .fm (Live đang mở rộng)",
                                         )
                                         .into(),
                                         cx,

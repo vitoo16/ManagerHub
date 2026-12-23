@@ -374,6 +374,16 @@ impl<'a> StaffFacet<'a> {
             StaffSource::Standalone(s) => s.editor.as_ref()?.personality,
         }
     }
+
+    pub fn ability_and_ratings(self) -> Option<crate::StaffAbilityAndRatings> {
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values()?.staff_data(),
+            StaffSource::Standalone(s) => s.editor.as_ref()?.staff_data,
+        }
+    }
 }
 
 pub struct StaffPage<'a> {
@@ -906,6 +916,10 @@ impl ObservedContract {
             start_date,
             expiry_date,
             weekly_wage_gbp,
+            squad_number: None,
+            job_type: None,
+            team_status: None,
+            happiness: None,
         }
     }
 }
@@ -965,6 +979,8 @@ impl RosterObservation {
                         hidden: None,
                         personality: None,
                         vitals: None,
+                        dynamic: None,
+                        staff_data: None,
                         birth_date: f.birth_date,
                         primary_nation: None,
                         contracts: f.contracts,

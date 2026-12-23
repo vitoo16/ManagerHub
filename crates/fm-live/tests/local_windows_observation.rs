@@ -593,3 +593,213 @@ fn reads_human_manager_profile() {
     }
     assert!(!humans.is_empty(), "expected at least one human manager");
 }
+
+#[test]
+#[ignore = "requires a running supported FM2013 career on Windows (read-only)"]
+fn verifies_all_four_extended_entity_groups_live() {
+    let cancel = AtomicBool::new(false);
+    let obs = match discover_with_mode(ObservationMode::EditorPreview, &cancel) {
+        Admission::Observed(obs) => obs,
+        Admission::Choose(candidates) => candidates
+            .into_iter()
+            .find_map(|c| {
+                println!("trying candidate pid={}", c.pid());
+                match managerhub_fm_live::observe(c, &cancel) {
+                    Admission::Observed(obs) => Some(obs),
+                    other => {
+                        println!("  candidate pid={} -> {:?}", c.pid(), other);
+                        None
+                    }
+                }
+            })
+            .expect("expected one supported FM2013 candidate"),
+        other => panic!("expected a loaded FM2013 career, got {other:?}"),
+    };
+    let roster = obs.roster();
+
+    // 1. Clubs: Finance, Facilities, Reputation, Stadium link
+    let clubs = roster.clubs().rows();
+    let clubs_with_details = clubs.iter().filter(|c| c.details().is_some()).count();
+    let clubs_with_fin = clubs
+        .iter()
+        .filter(|c| c.details().and_then(|d| d.finance).is_some())
+        .count();
+    let clubs_with_fac = clubs
+        .iter()
+        .filter(|c| c.details().and_then(|d| d.facilities).is_some())
+        .count();
+    let clubs_with_rep = clubs
+        .iter()
+        .filter(|c| c.details().and_then(|d| d.reputation).is_some())
+        .count();
+    println!(
+        "CLUBS total={} details={} finance={} facilities={} rep={}",
+        clubs.len(),
+        clubs_with_details,
+        clubs_with_fin,
+        clubs_with_fac,
+        clubs_with_rep
+    );
+    for uid in [732u32, 680, 602, 630] {
+        if let Some(c) = roster.clubs().club(uid) {
+            println!("  Club {} ({}): {:?}", c.club().name(), uid, c.details());
+        }
+    }
+
+    // 2. Stadiums: Capacity, Seating, Expansion, Pitch
+    let stadiums = roster.stadiums();
+    let stadiums_with_details = stadiums.iter().filter(|s| s.details().is_some()).count();
+    println!(
+        "STADIUMS total={} details={}",
+        stadiums.len(),
+        stadiums_with_details
+    );
+    for s in stadiums
+        .iter()
+        .filter(|s| s.details().is_some_and(|d| d.capacity > 15_000))
+        .take(5)
+    {
+        println!("  Stadium {} ({}): {:?}", s.name(), s.uid(), s.details());
+    }
+
+    // 3. Staff (Standalone + Human + Dual PlayerStaff): 18 Coaching/Mental/Medical + CA/PA
+    let staff_page = roster.browse_staff("", 0, 100).unwrap();
+    let standalone_with_data = staff_page
+        .rows
+        .iter()
+        .filter(|f| f.ability_and_ratings().is_some())
+        .count();
+    println!(
+        "STAFF total={} sampled_page={} with_ability_and_18_attrs={}",
+        staff_page.total,
+        staff_page.rows.len(),
+        standalone_with_data
+    );
+    for f in staff_page.rows.iter().take(4) {
+        if let Some(d) = f.ability_and_ratings() {
+            println!(
+                "  Staff {} ({}, {:?}): CA={} PA={} Rep={}/{}/{} Att={} Def={} Fit={} GK={} Tac={} Tec={} Man={} Mot={} Det={} JPA={} JPP={} Phys={} Disc={} Young={}",
+                f.name(),
+                f.uid(),
+                f.kind(),
+                d.current_ability,
+                d.potential_ability,
+                d.home_reputation,
+                d.current_reputation,
+                d.world_reputation,
+                d.attacking,
+                d.defending,
+                d.fitness,
+                d.goalkeepers,
+                d.tactical,
+                d.technical,
+                d.man_management,
+                d.motivating,
+                d.determination,
+                d.judging_player_ability,
+                d.judging_player_potential,
+                d.physiotherapy,
+                d.level_of_discipline,
+                d.working_with_youngsters
+            );
+        }
+    }
+    for h in roster.human_managers() {
+        let d = roster.staff(h.uid()).and_then(|f| f.ability_and_ratings());
+        println!("  Human {} ({}): staff_data={d:?}", h.name(), h.uid());
+    }
+
+    // 4. Players: Dynamic Condition %, Sharpness %, Jadedness, Morale, Value, Injuries + Dual Staff + Contract Squad#
+    let sample_uids: Vec<u32> = roster
+        .players()
+        .iter()
+        .filter(|p| p.club().is_some_and(|c| c.club().uid() == 732))
+        .take(25)
+        .map(|p| p.uid())
+        .collect();
+    let proj = obs
+        .prepare_players(&sample_uids, PlayerFields::ALL)
+        .unwrap()
+        .read(&cancel)
+        .unwrap();
+    let mut dyn_ok = 0usize;
+    let mut injured_seen = 0usize;
+    let mut squad_num_seen = 0usize;
+    for uid in &sample_uids {
+        if let Some(p) = proj.player(*uid)
+            && let Some(ev) = p.editor_values()
+        {
+            if let Some(d) = ev.dynamic() {
+                dyn_ok += 1;
+                if d.injury_count > 0 {
+                    injured_seen += 1;
+                }
+                if dyn_ok <= 6 {
+                    let num = match ev.contracts() {
+                        managerhub_fm_live::ContractObservation::Observed(rows) => {
+                            rows.first().and_then(|r| r.squad_number())
+                        }
+                        _ => None,
+                    };
+                    println!(
+                        "  Player {} ({}): Cond={:.1}% Sharp={:.1}% Jade={} Morale={} Val=£{} Ask={:?} Inj={} Ban={} #={:?}",
+                        p.name(),
+                        p.uid(),
+                        d.condition_percent(),
+                        d.sharpness_percent(),
+                        d.jadedness,
+                        d.morale,
+                        d.market_value_gbp,
+                        d.asking_price_gbp,
+                        d.injury_count,
+                        d.ban_count,
+                        num
+                    );
+                }
+            }
+            if let managerhub_fm_live::ContractObservation::Observed(rows) = ev.contracts()
+                && rows.iter().any(|r| r.squad_number().is_some())
+            {
+                squad_num_seen += 1;
+            }
+        }
+    }
+    println!(
+        "WATFORD PLAYERS sampled={} dynamic_decoded={} injured_seen={} squad_num_seen={}",
+        sample_uids.len(),
+        dyn_ok,
+        injured_seen,
+        squad_num_seen
+    );
+    // Also check a dual PlayerStaff
+    if let Some(dual) = roster
+        .players()
+        .iter()
+        .find(|p| p.kind() == managerhub_fm_live::CandidateKind::PlayerStaff)
+    {
+        let dual_proj = obs
+            .prepare_players(&[dual.uid()], PlayerFields::ALL)
+            .unwrap()
+            .read(&cancel)
+            .unwrap();
+        let dp = dual_proj.player(dual.uid()).unwrap();
+        println!(
+            "  Dual PlayerStaff {} ({}): staff_data={:?}",
+            dp.name(),
+            dp.uid(),
+            dp.editor_values().and_then(|e| e.staff_data())
+        );
+    }
+
+    assert!(clubs_with_fin > 0, "expected decoded live club finances");
+    assert!(clubs_with_fac > 0, "expected decoded live club facilities");
+    assert!(
+        stadiums_with_details > 0,
+        "expected decoded live stadium details"
+    );
+    assert!(
+        standalone_with_data > 0,
+        "expected decoded live staff attributes"
+    );
+    assert!(dyn_ok > 0, "expected decoded live player dynamic state");
+}
