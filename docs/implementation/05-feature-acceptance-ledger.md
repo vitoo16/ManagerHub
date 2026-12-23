@@ -1,6 +1,8 @@
 # ManagerHub — 27-module implementation and acceptance ledger
 
-**2026-12-23 — MH-03, restricted Windows QA.** [Single-field Watford checks](54-windows-desktop-uat.md#single-field-watford-checks) cover 49 rating and 15 position plans, the Corners confirmation without applying, and an actual Passing 14 → 15 → 14 transaction via the updated Editor. Only Passing has a verified live round trip. Draft CA tracked an additional edit on UID 1145. Live ability changes, bulk edits and production remain blocked.
+**2026-12-23 - MH-03, L5 QA.** [Remaining 63 round trips](54-windows-desktop-uat.md#watford-remaining-63-round-trips) bring the total to 64 individually verified changes and restorations on Watford B UID 66. No persistence or ability writes. The [RCA comparison](../research/fmrte/RCA-VALIDATION-REPORT.md#local-windows-comparison-and-draft-impact) confirms reference weights only. Production Apply and Auto Match CA remain blocked.
+
+**2026-12-23 — MH-03, restricted Windows QA.** [Single-field Watford checks](54-windows-desktop-uat.md#single-field-watford-checks) cover 49 rating and 15 position plans, the Corners confirmation without applying, and an actual Passing 14 → 15 → 14 transaction via the updated Editor. At this stage only Passing had a verified live round trip. Draft CA tracked an additional edit on UID 1145. Live ability changes, bulk edits and production remain blocked.
 
 **2026-12-23 — MH-03, supervised QA only.** [Watford QA launcher and draft Auto Match CA](54-windows-desktop-uat.md#watford-qa-launcher-and-draft-auto-match-ca) allow explicit per-player tracking of an estimated CA in a debug draft. The separate shortcut can enroll the existing single-use Watford inspection operation. It does not grant permission to change CA in FM or to persist a save. The normal installer and model certification are unchanged.
 

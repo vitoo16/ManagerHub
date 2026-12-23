@@ -2439,19 +2439,40 @@ mod tests {
         let mut ids: Vec<_> = roster.players().iter().map(|p| p.uid()).collect();
         ids.sort_unstable();
         let fields = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
-        let (mut errors, above_pa) = obs
+        // A difference from stored CA measures the impact of replacing it,
+        // not error against an independent recommended-ability label.
+        #[derive(Default)]
+        struct Impact {
+            same: usize,
+            increased: usize,
+            decreased: usize,
+            gaps: Vec<u16>,
+        }
+        let (mut errors, above_pa, mut impact) = obs
             .fold_player_projections(
                 &ids,
                 fields,
-                (Vec::new(), 0usize),
+                (Vec::new(), 0usize, Impact::default()),
                 &cancel,
-                |(errors, above), batch| {
+                |(errors, above, impact), batch| {
                     for player in batch.rows() {
                         let Some(mut input) = build_rca_input(roster, player) else {
                             continue;
                         };
-                        let result =
-                            super::rca::inspect_ability(&input, Some("FM2013"), Some(BUILD));
+                        let (result, choice) = super::rca::inspect_fm2013_draft(&input, BUILD);
+                        match choice {
+                            super::rca::DraftCa::AlreadyMatched => impact.same += 1,
+                            super::rca::DraftCa::Estimate(next) => {
+                                let ca = result.ca.expect("fixed CA required for estimate");
+                                assert!(result.pa.is_some_and(|pa| next <= pa));
+                                assert_eq!(Some(next), result.advisory_rca);
+                                assert_ne!(next, ca);
+                                impact.increased += usize::from(next > ca);
+                                impact.decreased += usize::from(next < ca);
+                                impact.gaps.push(ca.abs_diff(next));
+                            }
+                            _ => {}
+                        }
                         assert!(!result.auto_match_available && result.recommended_ca.is_none());
                         input.actual_ca = None;
                         input.potential_ability = None;
@@ -2479,6 +2500,20 @@ mod tests {
             ids.len(),
             errors[(95 * n).div_ceil(100) - 1],
             errors[n - 1]
+        );
+        impact.gaps.sort_unstable();
+        let changed = impact.gaps.len();
+        assert_eq!(changed, impact.increased + impact.decreased);
+        assert!(impact.same + changed <= n);
+        println!(
+            "estimated draft impact eligible={} unchanged={} increases={} decreases={} gap_ge_5={} gap_ge_10={} largest_gap={:?}",
+            impact.same + changed,
+            impact.same,
+            impact.increased,
+            impact.decreased,
+            changed - impact.gaps.partition_point(|v| *v < 5),
+            changed - impact.gaps.partition_point(|v| *v < 10),
+            impact.gaps.last()
         );
     }
 

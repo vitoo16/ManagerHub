@@ -384,6 +384,14 @@ fn watford_enroll() {
         "watford-editor-session={}",
         trial.challenge(&baseline, true, editor::inspection_requested())
     );
+    if std::env::var("MANAGERHUB_QA_OPERATION").as_deref() == Ok(REMAINING_OPERATION) {
+        let plans = remaining_plans(&baseline);
+        println!(
+            "watford-remaining-session={}",
+            remaining_challenge(&trial, &baseline, &plans)
+        );
+        return;
+    }
     println!(
         "watford-session={} passing=14 raw=70 stable-control=true",
         trial.challenge(&baseline, false, false)
@@ -614,6 +622,100 @@ fn watford_passing_roundtrip() {
     assert!(restored == baseline);
     std::thread::sleep(Duration::from_millis(600));
     assert!(trial.version(&process, 70) == baseline);
+}
+
+// The owner authorized this exact set on the disposable Watford copy.
+// This is a supervised test, never a production bulk-edit endpoint.
+#[cfg(test)]
+const REMAINING_OPERATION: &str = "MH195-QA-B/66/remaining63-restore";
+
+#[cfg(test)]
+fn remaining_plans(baseline: &Version) -> Vec<(String, Change)> {
+    let layout = profile().unwrap();
+    let mut plans = Vec::new();
+    let mut slots = std::collections::BTreeSet::new();
+    let mut add = |key: String, old: u8| {
+        let next = if old == 20 {
+            19
+        } else {
+            old.checked_add(1).unwrap()
+        };
+        let change = Change::plan(&baseline.inputs, &key, old.into(), next.into()).unwrap();
+        assert_ne!(change.slot, Change::passing().slot);
+        assert!(slots.insert(change.slot));
+        plans.push((key, change));
+    };
+    for field in &layout.attributes {
+        if field.key() == "passing" {
+            continue;
+        }
+        let raw = baseline.inputs[field.qa_slot().unwrap()];
+        add(field.key().into(), ((raw + 2) / 5).max(1));
+    }
+    for field in &layout.positions {
+        add(
+            format!("pos:{}", field.native_code()),
+            baseline.inputs[field.qa_slot().unwrap()],
+        );
+    }
+    assert_eq!(plans.len(), 63);
+    plans
+}
+
+#[cfg(test)]
+fn remaining_challenge(trial: &Trial, baseline: &Version, plans: &[(String, Change)]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(REMAINING_OPERATION);
+    hash.update(trial.challenge(baseline, false, false));
+    for (key, change) in plans {
+        hash.update(key.as_bytes());
+        hash.update([
+            0,
+            u8::try_from(change.slot).unwrap(),
+            change.original,
+            change.proposed,
+        ]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+#[test]
+#[ignore = "operator-authorized remaining 63 fields on MH195-QA-B only, restore after each"]
+fn watford_remaining_roundtrips() {
+    assert_eq!(
+        std::env::var("MANAGERHUB_QA_OPERATION").as_deref(),
+        Ok(REMAINING_OPERATION)
+    );
+    let consent = std::env::var("MANAGERHUB_QA_REMAINING_SESSION").unwrap();
+    let _lock = fixture_lock();
+    let trial = Trial::bind();
+    let process = open(trial.obs.pid(), true).unwrap();
+    let _image = verified_file(&trial.obs.ticket().image_path, profile().unwrap(), &STOP).unwrap();
+    let baseline = trial.version(&process, 70);
+    let plans = remaining_plans(&baseline);
+    assert!(
+        remaining_challenge(&trial, &baseline, &plans) == consent,
+        "enrollment changed"
+    );
+    std::thread::sleep(Duration::from_millis(800));
+    for (i, (key, change)) in plans.iter().enumerate() {
+        assert!(
+            !trial
+                .obs
+                .ticket()
+                .expired_at(Instant::now() + Duration::from_secs(12))
+        );
+        assert!(trial.version(&process, 70) == baseline);
+        println!("START {} {key}", i + 1);
+        let applied = trial.transition(&process, &baseline, *change, Step::Apply, &STOP);
+        let restored = trial.transition(&process, &applied, *change, Step::Restore, &STOP);
+        assert!(restored == baseline);
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(trial.version(&process, 70) == baseline);
+        println!("RESTORED {} {key}", i + 1);
+    }
+    assert!(trial.version(&process, 70) == baseline);
+    println!("COMPLETE restored=63 passing=14 controls=unchanged");
 }
 
 #[test]
