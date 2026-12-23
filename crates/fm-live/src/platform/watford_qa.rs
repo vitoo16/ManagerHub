@@ -144,8 +144,8 @@ fn watford_scene_check() {
     }
 }
 
-// This fixture has two and only two transitions. No arbitrary address, player,
-// process, value or file is accepted from the caller.
+// A single named field on one fixed player in the disposable QA career.
+// No address, layout or process identifier is supplied by the caller.
 const UID: u32 = 66;
 static STOP: AtomicBool = AtomicBool::new(false);
 const EXPECTED_EXE: &str = "df45cde67cb7361867e7afc9808dacab8bf53bd972f48145f6f881ff55d08871";
@@ -254,15 +254,16 @@ impl Trial {
         let values = player.editor_values().unwrap();
         assert_eq!(values.qa_passing, Some(raw));
         assert_eq!(inputs[(self.offset() - 32) as usize], raw);
-        let passing = self
-            .obs
-            .roster()
-            .ratings_for(player)
-            .unwrap()
-            .find(|(key, _)| key.key() == "passing")
-            .unwrap()
-            .1;
-        assert_eq!(passing, raw / 5);
+        // Read the entire private block independently, then compare every
+        // typed rating and position with the result from the normal reader.
+        for (field, value) in self.obs.roster().ratings_for(player).unwrap() {
+            let stored = inputs[field.qa_slot().unwrap()];
+            assert!(stored <= 100);
+            assert_eq!(value, ((stored + 2) / 5).max(1));
+        }
+        for (field, value) in self.obs.roster().familiarity_for(player).unwrap() {
+            assert_eq!(value, inputs[field.qa_slot().unwrap()]);
+        }
         let ability = values.ability().unwrap();
         let control = self
             .obs
@@ -290,6 +291,10 @@ impl Trial {
         // Editor confirmation requires switching windows. Bind the enrollment
         // to the observation and pin the input epoch anew at the FM handoff.
         if editor {
+            #[cfg(all(debug_assertions, feature = "watford-qa"))]
+            if editor::ratings_requested() {
+                hash.update(b"single-rating-restore");
+            }
             hash.update(b"watford-editor-14-15-14");
             if inspect {
                 hash.update(b"inspect-in-fm-before-restore");
@@ -328,11 +333,52 @@ impl Trial {
 #[test]
 #[ignore = "read-only enrollment after operator loads the verified MH195-QA-B copy"]
 fn watford_enroll() {
-    let trial = Trial::bind();
+    let obs = observe_fixture();
+    // Wait only for the read-only handoff. Never retry a transfer. A modal
+    // or an unrecognized foreground scene fails the entire enrollment.
+    let start = Instant::now();
+    loop {
+        match scene(obs.pid()) {
+            Ok((Scene::Dashboard, _)) => break,
+            Err("foreground, focus or input check failed")
+                if start.elapsed() < Duration::from_secs(15) =>
+            {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            other => panic!("Watford handoff unavailable: {other:?}"),
+        }
+    }
+    let trial = Trial::from_observation(obs);
     let process = open(trial.obs.pid(), true).unwrap();
     let baseline = trial.version(&process, 70);
     std::thread::sleep(Duration::from_millis(800));
     assert!(baseline == trial.version(&process, 70));
+    #[cfg(all(debug_assertions, feature = "watford-qa"))]
+    if editor::ratings_requested() {
+        let layout = profile().unwrap();
+        let fields = layout
+            .attributes
+            .iter()
+            .map(|f| {
+                let raw = baseline.inputs[f.qa_slot().unwrap()];
+                (f.key().to_owned(), ((raw + 2) / 5).max(1))
+            })
+            .chain(layout.positions.iter().map(|f| {
+                (
+                    format!("pos:{}", f.native_code()),
+                    baseline.inputs[f.qa_slot().unwrap()],
+                )
+            }));
+        let mut ready = 0;
+        for (key, old) in fields {
+            let next = if old < 20 { old + 1 } else { 19 };
+            if let Some(plan) = Change::plan(&baseline.inputs, &key, old.into(), next.into()) {
+                assert_eq!(plan.transition(Step::Restore).1, baseline.inputs[plan.slot]);
+                ready += 1;
+            }
+        }
+        println!("Read-only field plans eligible={ready} of 64. No writes.");
+    }
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
     println!(
         "watford-editor-session={}",
@@ -349,13 +395,102 @@ enum Step {
     Apply,
     Restore,
 }
-impl Step {
-    fn transition(self) -> (u8, u8) {
-        match self {
-            Self::Apply => (70, 75),
-            Self::Restore => (75, 70),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Change {
+    slot: usize,
+    original: u8,
+    proposed: u8,
+}
+
+impl Change {
+    #[cfg(test)]
+    fn passing() -> Self {
+        Self {
+            slot: 22,
+            original: 70,
+            proposed: 75,
         }
     }
+
+    #[cfg(any(test, all(debug_assertions, feature = "watford-qa")))]
+    fn plan(inputs: &[u8; 69], key: &str, before: i32, next: i32) -> Option<Self> {
+        if before == next {
+            return None;
+        }
+        let layout = profile().ok()?;
+        let (slot, scale, min) = if let Some(code) = key.strip_prefix("pos:") {
+            let field = layout.positions.iter().find(|d| d.native_code() == code)?;
+            (field.qa_slot()?, 1, 0)
+        } else {
+            let field = layout.attributes.iter().find(|d| d.key() == key)?;
+            (field.qa_slot()?, 5, 1)
+        };
+        if !(min..=20).contains(&before) || !(min..=20).contains(&next) {
+            return None;
+        }
+        let original = *inputs.get(slot)?;
+        // Preserve unrounded values on undo. A zero rating is not evidence
+        // for a known value of one. Never normalize an unknown field.
+        let displayed = if scale == 5 {
+            if !(1..=100).contains(&original) {
+                return None;
+            }
+            ((original + 2) / 5).max(1)
+        } else {
+            original
+        };
+        if i32::from(displayed) != before {
+            return None;
+        }
+        Some(Self {
+            slot,
+            original,
+            proposed: u8::try_from(next * scale).ok()?,
+        })
+    }
+
+    fn transition(self, step: Step) -> (u8, u8) {
+        match step {
+            Step::Apply => (self.original, self.proposed),
+            Step::Restore => (self.proposed, self.original),
+        }
+    }
+}
+
+#[test]
+fn watford_plans_only_named_fields_and_restores_unrounded_input() {
+    let layout = profile().unwrap();
+    let mut inputs = [69; 69];
+    inputs[..15].fill(0);
+    let mut slots = std::collections::BTreeSet::new();
+    for field in &layout.attributes {
+        let change = Change::plan(&inputs, field.key(), 14, 15).unwrap();
+        assert!(slots.insert(change.slot));
+        assert_eq!(change.transition(Step::Apply), (69, 75));
+        assert_eq!(change.transition(Step::Restore), (75, 69));
+    }
+    for field in &layout.positions {
+        let change = Change::plan(&inputs, &format!("pos:{}", field.native_code()), 0, 1).unwrap();
+        assert!(slots.insert(change.slot));
+        assert_eq!(change.transition(Step::Restore), (1, 0));
+    }
+    assert_eq!(slots.len(), 64);
+    for key in [
+        "CA",
+        "PA",
+        "pos:unknown",
+        "hidden",
+        "pos:",
+        "22",
+        "passing ",
+    ] {
+        assert!(Change::plan(&inputs, key, 14, 15).is_none());
+    }
+    for (before, next) in [(14, 21), (14, 0), (14, 14), (13, 15)] {
+        assert!(Change::plan(&inputs, "passing", before, next).is_none());
+    }
+    inputs[22] = 0;
+    assert!(Change::plan(&inputs, "passing", 1, 2).is_none());
 }
 
 fn fixture_lock() -> File {
@@ -382,6 +517,7 @@ impl Trial {
         &self,
         process: &OwnedHandle,
         prior: &Version,
+        change: Change,
         step: Step,
         cancel: &AtomicBool,
     ) -> Version {
@@ -390,9 +526,14 @@ impl Trial {
             Memory::MEM_PRIVATE,
             Threading::{PROCESS_VM_OPERATION, PROCESS_VM_WRITE},
         };
-        let (old, new) = step.transition();
-        assert!(self.version(process, old) == *prior, "stale contents, stop");
-        let offset = self.offset();
+        let (old, new) = change.transition(step);
+        assert_eq!(prior.inputs[change.slot], old);
+        let passing_slot = (self.offset() - 32) as usize;
+        assert!(
+            self.version(process, prior.inputs[passing_slot]) == *prior,
+            "stale contents, stop"
+        );
+        let offset = 32 + u32::try_from(change.slot).unwrap();
         let address = self.anchor.attr.checked_add(offset).unwrap();
         let mut expected = prior.clone();
         expected.inputs[(offset - 32) as usize] = new;
@@ -440,15 +581,12 @@ impl Trial {
             "raw {old} -> {new}, OS success={} transferred={transferred}",
             ok != 0
         );
-        let observed = self.version(process, new);
+        let observed = self.version(process, expected.inputs[passing_slot]);
         assert!(
             ok != 0 && transferred == 1 && observed == expected,
             "uncertain transfer or unexpected changes, stop"
         );
-        println!(
-            "confirmed raw={new} passing={} other bytes, ability and control unchanged",
-            new / 5
-        );
+        println!("Verified one field. Other bytes, ability and control unchanged.");
         observed
     }
 }
@@ -471,8 +609,8 @@ fn watford_passing_roundtrip() {
         "not the enrolled session"
     );
     std::thread::sleep(Duration::from_millis(800));
-    let applied = trial.transition(&process, &baseline, Step::Apply, &STOP);
-    let restored = trial.transition(&process, &applied, Step::Restore, &STOP);
+    let applied = trial.transition(&process, &baseline, Change::passing(), Step::Apply, &STOP);
+    let restored = trial.transition(&process, &applied, Change::passing(), Step::Restore, &STOP);
     assert!(restored == baseline);
     std::thread::sleep(Duration::from_millis(600));
     assert!(trial.version(&process, 70) == baseline);
@@ -500,12 +638,23 @@ fn ambiguous_surfaces_never_match_the_fixture_dashboard() {
 mod editor {
     use super::*;
 
+    // A refresh creates a new Review in GPUI but cannot renew consent.
+    static USED: AtomicBool = AtomicBool::new(false);
+
     /// A single-use QA review, neither a generic edit nor a production capability.
     pub struct WatfordReview {
         ticket: ObservationTicket,
         issued: Instant,
         before: EditorValues,
         inspect: bool,
+        key: String,
+        old: i32,
+        next: i32,
+    }
+
+    pub(super) fn ratings_requested() -> bool {
+        std::env::var("MANAGERHUB_QA_OPERATION").as_deref()
+            == Ok("MH195-QA-B/66/single-rating-restore")
     }
 
     pub(super) fn inspection_requested() -> bool {
@@ -612,13 +761,28 @@ mod editor {
             self.inspect
         }
 
-        pub fn prepare(obs: &Observation, uid: u32, before: i32, next: i32) -> Option<Self> {
-            if !requested_trial(uid, before, next)
+        pub fn edit(&self) -> (&str, i32, i32) {
+            (&self.key, self.old, self.next)
+        }
+
+        pub fn prepare(
+            obs: &Observation,
+            uid: u32,
+            key: &str,
+            before: i32,
+            next: i32,
+        ) -> Option<Self> {
+            let rating_mode = ratings_requested();
+            if USED.load(Ordering::Acquire)
+                || uid != UID
+                || before == next
+                || (!rating_mode && (key != "passing" || !requested_trial(uid, before, next)))
                 || obs.ticket().expired()
                 || obs.ticket().mode() != ObservationMode::EditorPreview
                 || obs.candidate_game_date() != NaiveDate::from_ymd_opt(2012, 7, 17)?
                 || obs.roster().players().len() != 5087
-                || (!inspection_requested()
+                || (!rating_mode
+                    && !inspection_requested()
                     && std::env::var("MANAGERHUB_QA_OPERATION").as_deref()
                         != Ok("MH195-QA-B/66/14-15-14"))
                 || std::env::var("MANAGERHUB_QA_EDITOR_SESSION").ok()?.len() != 64
@@ -628,7 +792,26 @@ mod editor {
             }
             let player = obs.roster().player(uid)?;
             let values = player.editor_values()?;
-            if player.kind() != CandidateKind::Player
+            let displayed = if let Some(code) = key.strip_prefix("pos:") {
+                obs.roster()
+                    .familiarity_for(player)?
+                    .find(|(f, _)| f.native_code() == code)?
+                    .1
+            } else {
+                obs.roster()
+                    .ratings_for(player)?
+                    .find(|(f, _)| f.key() == key)?
+                    .1
+            };
+            let range = if key.starts_with("pos:") {
+                0..=20
+            } else {
+                1..=20
+            };
+            if !range.contains(&next)
+                || !range.contains(&before)
+                || before != i32::from(displayed)
+                || player.kind() != CandidateKind::Player
                 || values.qa_passing != Some(70)
                 || values.ability().is_none()
             {
@@ -639,6 +822,9 @@ mod editor {
                 issued: Instant::now(),
                 before: values.clone(),
                 inspect: inspection_requested(),
+                key: key.into(),
+                old: before,
+                next,
             })
         }
 
@@ -646,10 +832,10 @@ mod editor {
             self.ticket == *obs.ticket()
                 && !self.ticket.expired()
                 && self.issued.elapsed() < Duration::from_secs(30)
-                && (!self.inspect
-                    || !self
-                        .ticket
-                        .expired_at(Instant::now() + Duration::from_secs(70)))
+                && !USED.load(Ordering::Acquire)
+                && !self.ticket.expired_at(
+                    Instant::now() + Duration::from_secs(if self.inspect { 70 } else { 10 }),
+                )
         }
 
         /// Caller has explicitly confirmed both transfers. Any ambiguous result
@@ -690,6 +876,8 @@ mod editor {
                 if trial.challenge(&baseline, true, self.inspect) != key {
                     return Err(LiveError::CareerChanged);
                 }
+                let change = Change::plan(&baseline.inputs, &self.key, self.old, self.next)
+                    .ok_or(LiveError::CareerChanged)?;
                 let current = trial
                     .obs
                     .prepare_players(&[UID], PlayerFields::RATINGS.with(PlayerFields::ABILITY))
@@ -707,13 +895,16 @@ mod editor {
                 if !self.current(&trial.obs) {
                     return Err(LiveError::CareerChanged);
                 }
-                let applied = trial.transition(&process, &baseline, Step::Apply, cancel);
+                if USED.swap(true, Ordering::AcqRel) {
+                    return Err(LiveError::AccessDenied);
+                }
+                let applied = trial.transition(&process, &baseline, change, Step::Apply, cancel);
                 // After a verified change the paired restoration is mandatory,
                 // independently rechecked even if the view has been dismissed.
                 if self.inspect {
                     wait_for_home(&mut trial, cancel)?;
                 }
-                let restored = trial.transition(&process, &applied, Step::Restore, &STOP);
+                let restored = trial.transition(&process, &applied, change, Step::Restore, &STOP);
                 assert!(restored == baseline);
                 std::thread::sleep(Duration::from_millis(600));
                 assert!(trial.version(&process, 70) == baseline);

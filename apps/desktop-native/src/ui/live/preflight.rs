@@ -484,12 +484,24 @@ impl AppView {
     }
 
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
-    pub(super) fn inspecting_qa(&self) -> bool {
-        self.live
-            .review
-            .qa_review
-            .as_ref()
-            .is_some_and(|review| review.inspect_in_fm())
+    pub(super) fn qa_confirmation_label(&self) -> String {
+        let Some(review) = self.live.review.qa_review.as_ref() else {
+            return String::new();
+        };
+        let (key, before, next) = review.edit();
+        let field = self.draft_field_label(key);
+        if review.inspect_in_fm() {
+            self.t(
+                "QA · 14 → inspect 15 → return home to restore 14",
+                "QA · 14 → xem 15 → về trang chủ để khôi phục 14",
+            )
+            .into()
+        } else {
+            format!(
+                "{} {field} {before} → {next} → {before}",
+                self.t("QA · Confirm", "QA · Xác nhận")
+            )
+        }
     }
 
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
@@ -501,14 +513,13 @@ impl AppView {
             && self.live.object == LiveObject::Player
             && self.live.selected == Some(66)
             && self.live.total_draft_count() == 1
-            && self.live.draft_edits.get(&(66, "passing".into())) == Some(&15)
-            && self.live.review.originals.get(&(66, "passing".into())) == Some(&14)
-            && self
-                .live
-                .review
-                .qa_review
-                .as_ref()
-                .is_some_and(|q| q.current(obs))
+            && self.live.review.qa_review.as_ref().is_some_and(|review| {
+                let (key, before, next) = review.edit();
+                let k = (66, key.to_owned());
+                review.current(obs)
+                    && self.live.draft_edits.get(&k) == Some(&next)
+                    && self.live.review.originals.get(&k) == Some(&before)
+            })
     }
 
     #[cfg(all(debug_assertions, feature = "watford-qa"))]
@@ -531,6 +542,8 @@ impl AppView {
         let worker = self.live.queries.worker.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.live.review.pending = Some(token.clone());
+        let (key, before, next) = review.edit();
+        let field = self.draft_field_label(key);
         let prompt = if review.inspect_in_fm() {
             self.t("QA · Switch to Watford home now. After verified 15, inspect the profile and return home within 45s to restore 14. Do not save.",
                    "QA · Về trang chủ Watford ngay. Sau khi xác minh 15, xem hồ sơ và về trang chủ trong 45 giây để hoàn tác về 14. Không lưu.")
@@ -562,21 +575,20 @@ impl AppView {
                     this.live.review.unverified.insert(66);
                 }
                 let message = match result {
-                    Ok(()) => this.t(
-                        "QA · Passing 15 verified. Restored and verified 14.",
-                        "QA · Đã xác minh Chuyền bóng 15, hoàn tác và đọc lại 14.",
-                    ),
+                    Ok(()) => format!("QA · {field} {next} {} {before}.",
+                         this.t("verified. Restored and verified", "đã xác minh. Đã hoàn tác và xác minh")),
+
                     Err(LiveError::OsFailure) => this.t(
                         "QA result uncertain. Do not save or retry. Reload the disposable copy.",
                         "Chưa xác minh được kết quả QA. Không lưu hay thử lại. Nạp lại bản sao QA.",
-                    ),
+                    ).to_owned(),
                     Err(_) => this.t(
                         "QA blocked before writing. Review the session and dashboard.",
                         "QA đã chặn trước khi ghi. Kiểm tra lại phiên và trang chủ FM.",
-                    ),
+                    ).to_owned(),
                 };
                 this.live.queries.clear();
-                this.live.apply_notice = Some(message.into());
+                this.live.apply_notice = Some(message);
                 cx.notify();
             });
         }).detach();
@@ -778,6 +790,20 @@ impl AppView {
                 } else {
                     this.t("Observed inputs still match.", "Dữ liệu gốc vẫn khớp.")
                 };
+                #[cfg(all(debug_assertions, feature = "watford-qa"))]
+                if unchanged
+                    && valid_ability
+                    && this.live.total_draft_count() == 1
+                    && !this.live.review.qa_consumed
+                    && let Some((id, rows)) = &this.live.review.checked
+                    && *id == uid
+                    && let [row] = rows.as_slice()
+                    && let Some(old) = row.original
+                {
+                    this.live.review.qa_review = managerhub_fm_live::WatfordReview::prepare(
+                        current, uid, &row.key, old, row.draft,
+                    );
+                }
                 let scope = if let Some((before, next)) = passing {
                     let latest = observed(&fresh, "passing").and_then(|v| u8::try_from(v).ok());
                     match check_passing(before, next, latest) {
@@ -786,17 +812,6 @@ impl AppView {
                             this.t("Passing", "Chuyền bóng")
                         ),
                         Check::Matched => {
-                            #[cfg(all(debug_assertions, feature = "watford-qa"))]
-                            if unchanged
-                                && valid_ability
-                                && this.live.total_draft_count() == 1
-                                && !this.live.review.qa_consumed
-                            {
-                                this.live.review.qa_review =
-                                    managerhub_fm_live::WatfordReview::prepare(
-                                        current, uid, before, next,
-                                    );
-                            }
                             format!("{} {before} → {next}", this.t("Passing", "Chuyền bóng"))
                         }
                         Check::Invalid => this

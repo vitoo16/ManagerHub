@@ -3967,8 +3967,8 @@ impl AppView {
                         })))))
             .when(cfg!(all(debug_assertions,feature="watford-qa")), |panel| {
                 panel.child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(cx.theme().foreground).child(self.t(
-                    "Watford QA only · Only confirm on the disposable copy. Stay in FM until 14 is restored. Do not save.",
-                    "Chỉ dùng Watford QA · Chỉ xác nhận trên bản sao thử. Giữ FM ở phía trước đến khi khôi phục về 14. Không lưu game.",
+                    "Watford QA only · Only confirm on the disposable copy. Stay in FM until restoration is verified. Do not save.",
+                    "Chỉ dùng Watford QA · Chỉ xác nhận trên bản sao thử. Giữ FM ở phía trước đến khi xác minh hoàn tác. Không lưu game.",
                 )))
             })
             .when(observed.is_none(), |panel| panel.child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
@@ -4136,7 +4136,11 @@ impl AppView {
                 .map(|root| {
                     #[cfg(all(debug_assertions, feature = "watford-qa"))]
                     if roster.mode() == ObservationMode::EditorPreview {
-                        let message = if std::env::var_os("MANAGERHUB_QA_EDITOR_SESSION").is_some() {
+                        let message = if std::env::var_os("MANAGERHUB_QA_EDITOR_SESSION").is_some()
+                            && std::env::var("MANAGERHUB_QA_OPERATION").as_deref()==Ok("MH195-QA-B/66/single-rating-restore") {
+                            self.t("QA · MH195-QA-B · UID 66 only · One rating or position per trial · Automatic restore · Do not save.",
+                                   "QA · MH195-QA-B · Chỉ UID 66 · Thử một chỉ số hoặc vị trí rồi tự hoàn tác · Không lưu.")
+                        } else if std::env::var_os("MANAGERHUB_QA_EDITOR_SESSION").is_some() {
                             self.t("QA · Native Writer requires a fresh check. MH195-QA-B only · UID 66 · Passing 14 → 15 → 14 · Do not save.",
                                    "QA · Native Writer cần kiểm tra lại. Chỉ MH195-QA-B · UID 66 · Chuyền bóng 14 → 15 → 14 · Không lưu.")
                         } else {
@@ -4175,13 +4179,7 @@ impl AppView {
                                         Button::new("qa-confirm-passing")
                                             .small()
                                             .primary()
-                                            .label(if self.inspecting_qa() {
-                                                self.t("QA · 14 → inspect 15 → return home to restore 14",
-                                                       "QA · 14 → xem 15 → về trang chủ để khôi phục 14")
-                                            } else {
-                                                self.t("QA · Confirm Passing 14 → 15 → 14",
-                                                       "QA · Xác nhận Chuyền bóng 14 → 15 → 14")
-                                            })
+                                            .label(self.qa_confirmation_label())
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.confirm_qa(cx)),
                                             ),

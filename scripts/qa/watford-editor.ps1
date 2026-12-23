@@ -1,6 +1,6 @@
 # Windows QA companion only. The ordinary installed Editor never uses this file.
 [CmdletBinding()]
-param([switch]$CheckOnly)
+param([switch]$CheckOnly, [switch]$InspectPassing)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -10,7 +10,7 @@ $reader = Join-Path $PSScriptRoot 'watford-check.exe'
 $games = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Sports Interactive\Football Manager 2013\games'
 $fixture = Join-Path $games 'MH195-QA-B.fm'
 $enrollment = 'platform::watford_qa::watford_enroll'
-$operation = 'MH195-QA-B/66/14-inspect15-14'
+$operation = if ($InspectPassing) { 'MH195-QA-B/66/14-inspect15-14' } else { 'MH195-QA-B/66/single-rating-restore' }
 $mutex = [Threading.Mutex]::new($false, 'Local\ManagerHubWatfordEditor')
 $owned = $false
 if (-not $CheckOnly) { Add-Type -AssemblyName System.Windows.Forms }
@@ -38,10 +38,15 @@ try {
     foreach ($key in 'EDITOR_SESSION','SESSION','LIFECYCLE','GAMES','OPERATION') {
         [Environment]::SetEnvironmentVariable("MANAGERHUB_QA_$key", $null, 'Process')
     }
+    $scope = if ($InspectPassing) {
+        'Chỉ thử Chuyền bóng 14 → 15 → 14 của UID 66. Sau khi xem hồ sơ, trở về trang chủ ngay.'
+    } else {
+        'Chỉ thử một chỉ số hoặc vị trí của UID 66. Xác nhận trong Editor, chuyển về trang chủ FM trong 12 giây và giữ yên để tự hoàn tác. Không ghi CA/PA.'
+    }
     $choice = [Windows.Forms.MessageBox]::Show(@"
-Chọn Yes nếu bạn đã nạp đúng MH195-QA-B và đang ở trang chủ Watford, 17/07/2012. Chuyển về FM trong 8 giây và giữ yên tới khi Editor mở.
+Chọn Yes nếu bạn đã nạp đúng MH195-QA-B và đang ở trang chủ Watford, 17/07/2012. Chuyển về FM, bấm vào vùng trống của trang chủ trong 8 giây rồi giữ yên tới khi Editor mở.
 
-Native Writer chỉ thử Chuyền bóng 14 → 15 → 14 của UID 66 sau khi bạn xác nhận trong Editor. Không lưu hoặc bấm Continue.
+$scope Không lưu hoặc bấm Continue.
 
 Chọn No để dùng Auto Match CA ước tính trong bản nháp mà không mở quyền ghi. Cancel để thoát.
 "@, $caption, 'YesNoCancel', 'Information', 'Button2')

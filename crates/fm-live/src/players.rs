@@ -150,6 +150,12 @@ pub struct AttributeDefinition {
 
 impl AttributeDefinition {
     #[cfg(all(windows, any(test, all(debug_assertions, feature = "watford-qa"))))]
+    pub(crate) fn qa_slot(&self) -> Option<usize> {
+        let index = usize::try_from(self.offset.checked_sub(32)?).ok()?;
+        (15..69).contains(&index).then_some(index)
+    }
+
+    #[cfg(all(windows, any(test, all(debug_assertions, feature = "watford-qa"))))]
     pub(crate) fn qa_passing_offset(&self) -> Option<u32> {
         (self.key == "passing" && self.offset == 54).then_some(self.offset)
     }
@@ -175,6 +181,12 @@ pub struct PositionDefinition {
 }
 
 impl PositionDefinition {
+    #[cfg(all(windows, any(test, all(debug_assertions, feature = "watford-qa"))))]
+    pub(crate) fn qa_slot(&self) -> Option<usize> {
+        let index = usize::try_from(self.offset.checked_sub(32)?).ok()?;
+        (index < 15).then_some(index)
+    }
+
     pub fn key(&self) -> &str {
         &self.key
     }
