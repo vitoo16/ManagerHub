@@ -14,7 +14,6 @@ impl Oracle {
         assert!(
             Command::new("node")
                 .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-                .arg("--experimental-transform-types")
                 .arg("tests/native/generate-writer-transaction-fixtures.mjs")
                 .arg(directory.path())
                 .status()
