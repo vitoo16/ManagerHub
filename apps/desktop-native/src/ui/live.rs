@@ -512,15 +512,30 @@ impl LiveControls {
         self.apply_notice = None;
     }
 
-    pub(super) fn apply_player_fitness_preset(&mut self, uid: u32) {
+    /// Applies a verified live-writable player preset as one atomic undo step while preserving
+    /// each field's true original observation for `Ctrl+S` preflight and `LiveWriter` CAS guards.
+    pub(super) fn apply_player_quick_preset(
+        &mut self,
+        uid: u32,
+        edits: &[(String, i32, i32)],
+    ) -> usize {
+        if edits.is_empty() {
+            return 0;
+        }
         self.before_draft_change(uid);
-        self.draft_edits
-            .insert((uid, "fitness:condition".into()), 100);
-        self.draft_edits
-            .insert((uid, "fitness:sharpness".into()), 100);
-        self.draft_edits.insert((uid, "fitness:morale".into()), 20);
-        self.draft_edits
-            .insert((uid, "fitness:jadedness".into()), 0);
+        let mut applied = 0;
+        for (key, base, target) in edits {
+            let k = (uid, key.clone());
+            let original = *self.review.originals.entry(k.clone()).or_insert(*base);
+            if *target == original {
+                self.review.originals.remove(&k);
+                self.draft_edits.remove(&k);
+            } else {
+                self.draft_edits.insert(k, *target);
+                applied += 1;
+            }
+        }
+        applied
     }
 
     pub(super) fn apply_staff_role_preset(&mut self, uid: u32, role: StaffPresetRole) {

@@ -236,3 +236,70 @@ impl StaffPresetRole {
         }
     }
 }
+
+/// Verified, live-writable quick presets for FM2013 players (all target fields map 1-to-1 to
+/// `managerhub_fm_live::writer::LiveField` and flow through `Ctrl+S` → Confirm Apply → Undo).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PlayerQuickPreset {
+    ModelProfessional,
+    PeakCaToPa,
+    TwoFooted,
+}
+
+impl PlayerQuickPreset {
+    /// Computes `(field_key, original_value, proposed_value)` pairs for the target player.
+    /// Skips fields already at target or unavailable in the current observation.
+    pub(super) fn build_edits(
+        self,
+        roster: &managerhub_fm_live::RosterObservation,
+        player: &managerhub_fm_live::CandidatePlayer,
+    ) -> Vec<(String, i32, i32)> {
+        let mut edits = Vec::new();
+        let Some(editor) = player.editor_values() else {
+            return edits;
+        };
+        let mut push_if_changed = |key: &str, original: i32, target: i32| {
+            if original != target {
+                edits.push((key.to_owned(), original, target));
+            }
+        };
+        match self {
+            Self::ModelProfessional => {
+                if let Some(p) = editor.personality() {
+                    push_if_changed("professionalism", i32::from(p.professionalism), 20);
+                    push_if_changed("pressure", i32::from(p.pressure), 20);
+                    push_if_changed("ambition", i32::from(p.ambition), 18);
+                    push_if_changed("loyalty", i32::from(p.loyalty), 18);
+                    push_if_changed("sportsmanship", i32::from(p.sportsmanship), 18);
+                    push_if_changed("temperament", i32::from(p.temperament), 18);
+                    push_if_changed("controversy", i32::from(p.controversy), 1);
+                }
+                if let Some(h) = editor.hidden() {
+                    push_if_changed("consistency", i32::from(h.consistency), 20);
+                    push_if_changed("important_matches", i32::from(h.important_matches), 20);
+                    push_if_changed("injury_proneness", i32::from(h.injury_proneness), 1);
+                    push_if_changed("dirtiness", i32::from(h.dirtiness), 1);
+                }
+            }
+            Self::PeakCaToPa => {
+                if let Some(ability) = editor.ability() {
+                    let ca = i32::from(ability.current_ability);
+                    let pa = i32::from(ability.potential_ability);
+                    if (1..=200).contains(&ca) && (1..=200).contains(&pa) && ca < pa {
+                        push_if_changed("CA", ca, pa);
+                    }
+                }
+            }
+            Self::TwoFooted => {
+                if let Some(ratings) = roster.ratings_for(player) {
+                    for (def, value) in ratings {
+                        if matches!(def.key(), "leftFoot" | "rightFoot") {
+                            push_if_changed(def.key(), i32::from(value), 20);
+                        }
+                    }
+                }
+            }
+        }
+        edits
+    }
+}

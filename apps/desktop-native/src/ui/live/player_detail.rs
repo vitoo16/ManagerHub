@@ -79,10 +79,6 @@ impl AppView {
         };
         let p_uid = player.uid();
         let draft_count = self.live.player_draft_count(p_uid);
-        let has_fitness_preset = self
-            .live
-            .draft_edits
-            .contains_key(&(p_uid, "fitness:condition".into()));
         let club_name = player.club().map(|c| c.club().name().to_owned());
         let club_uid_link = player
             .club()
@@ -165,13 +161,115 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("player-preset-max-fitness")
-                            .disabled(roster.mode() != ObservationMode::EditorPreview)
+                        Button::new("player-preset-model-pro")
+                            .disabled(
+                                roster.mode() != ObservationMode::EditorPreview
+                                    || editor.is_none_or(|v| {
+                                        v.personality().is_none() && v.hidden().is_none()
+                                    }),
+                            )
                             .small()
                             .outline()
-                            .label(self.t("Max Fitness & Sharpness", "Max Thể lực & Phong độ"))
+                            .label(self.t("Model Professional", "Hình mẫu chuyên nghiệp"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.apply_player_fitness_preset(p_uid);
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(p) = obs.roster().player(p_uid)
+                                {
+                                    let edits = presets::PlayerQuickPreset::ModelProfessional
+                                        .build_edits(obs.roster(), p);
+                                    let changed =
+                                        this.live.apply_player_quick_preset(p_uid, &edits);
+                                    this.live.apply_notice = Some(if changed > 0 {
+                                        format!(
+                                            "UID {p_uid} · {} ({changed}) · {}",
+                                            this.t(
+                                                "Model Professional draft ready",
+                                                "Đã nạp nháp Hình mẫu chuyên nghiệp"
+                                            ),
+                                            this.t(
+                                                "Press Ctrl+S to verify & apply.",
+                                                "Nhấn Ctrl+S để kiểm tra & ghi vào FM."
+                                            ),
+                                        )
+                                    } else {
+                                        this.t(
+                                            "Player already matches Model Professional targets.",
+                                            "Cầu thủ đã đạt đủ chỉ số Hình mẫu chuyên nghiệp.",
+                                        )
+                                        .into()
+                                    });
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("player-preset-peak-ca")
+                            .disabled(
+                                roster.mode() != ObservationMode::EditorPreview
+                                    || editor.and_then(|v| v.ability()).is_none_or(|a| {
+                                        a.potential_ability <= 0
+                                            || a.current_ability >= a.potential_ability
+                                    }),
+                            )
+                            .small()
+                            .outline()
+                            .label(self.t("Peak CA = PA", "Đạt đỉnh CA = PA"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(p) = obs.roster().player(p_uid)
+                                {
+                                    let edits = presets::PlayerQuickPreset::PeakCaToPa
+                                        .build_edits(obs.roster(), p);
+                                    let changed =
+                                        this.live.apply_player_quick_preset(p_uid, &edits);
+                                    if changed > 0 {
+                                        this.live.apply_notice = Some(format!(
+                                            "UID {p_uid} · {} · {}",
+                                            this.t(
+                                                "CA matched to PA in draft",
+                                                "Đã nâng CA = PA trong bản nháp"
+                                            ),
+                                            this.t(
+                                                "Press Ctrl+S to verify & apply.",
+                                                "Nhấn Ctrl+S để kiểm tra & ghi vào FM."
+                                            ),
+                                        ));
+                                    }
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("player-preset-two-footed")
+                            .disabled(
+                                roster.mode() != ObservationMode::EditorPreview
+                                    || roster.ratings(p_uid).is_none(),
+                            )
+                            .small()
+                            .outline()
+                            .label(self.t("Two-Footed 20/20", "Thuận 2 chân 20/20"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(p) = obs.roster().player(p_uid)
+                                {
+                                    let edits = presets::PlayerQuickPreset::TwoFooted
+                                        .build_edits(obs.roster(), p);
+                                    let changed =
+                                        this.live.apply_player_quick_preset(p_uid, &edits);
+                                    if changed > 0 {
+                                        this.live.apply_notice = Some(format!(
+                                            "UID {p_uid} · {} ({changed}) · {}",
+                                            this.t(
+                                                "Both feet set to 20 in draft",
+                                                "Đã đặt 2 chân = 20 trong bản nháp"
+                                            ),
+                                            this.t(
+                                                "Press Ctrl+S to verify & apply.",
+                                                "Nhấn Ctrl+S để kiểm tra & ghi vào FM."
+                                            ),
+                                        ));
+                                    }
+                                }
                                 cx.notify();
                             })),
                     )
@@ -215,43 +313,14 @@ impl AppView {
             );
         let header = div().min_w_0().flex().flex_col().gap_2()
             .child(identity_card)
-            .when(has_fitness_preset, |root| {
-                let cond = self.live.draft_value(p_uid, "fitness:condition", 100);
-                let sharp = self.live.draft_value(p_uid, "fitness:sharpness", 100);
-                let morale = self.live.draft_value(p_uid, "fitness:morale", 20);
-                let jade = self.live.draft_value(p_uid, "fitness:jadedness", 0);
-                root.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .rounded(cx.theme().radius)
-                        .bg(cx.theme().sidebar)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_4()
-                        .text_xs()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().primary)
-                                .child(self.t(
-                                    "Condition & Sharpness Preset:",
-                                    "Preset Thể lực & Phong độ:",
-                                )),
-                        )
-                        .child(format!("{}: {cond}%", self.t("Condition", "Thể lực")))
-                        .child(format!("{}: {sharp}%", self.t("Match Sharpness", "Phong độ trận")))
-                        .child(format!("{}: {morale}/20", self.t("Morale", "Tinh thần")))
-                        .child(format!("{}: {jade}", self.t("Jadedness", "Mệt mỏi"))),
-                )
-            })
             .when(self.live.review.history.has(p_uid), |root| root.child(self.undo_draft_button(cx)))
             .when(draft_count > 0, |root| {
                 let can_review = roster.mode() == ObservationMode::EditorPreview
-                    && player.kind() == CandidateKind::Player && !observation.ticket().expired();
+                    && matches!(
+                        player.kind(),
+                        CandidateKind::Player | CandidateKind::PlayerStaff
+                    )
+                    && !observation.ticket().expired();
                 let root = if can_review && self.live.review.unverified(p_uid) {
                     root.child(div().text_sm().text_color(cx.theme().danger).child(self.t(
                         "CA estimate paused. FM inputs could not be verified, including unrounded values and other fields. Draft kept. Check again with Ctrl+S.",
