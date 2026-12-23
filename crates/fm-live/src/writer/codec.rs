@@ -1,12 +1,15 @@
 //! Field memory-address resolution and raw byte encoding/decoding for the FM2013 Live Writer.
 
 #[cfg(any(windows, test))]
-use super::{LiveField, LiveMemoryPort, WriteError};
+use super::{LiveField, LiveMemoryPort, ReputationField, WriteError};
 #[cfg(any(windows, test))]
 use crate::ObjectAnchor;
 #[cfg(any(windows, test))]
 use crate::players::decode::{
-    CA_OFFSET, PA_OFFSET, decode_ca_mode3, decode_pa_mode3, encode_ca_mode3, encode_pa_mode3,
+    CA_OFFSET, CAPS_OFFSET, HEIGHT_OFFSET, HIDDEN_OFFSETS, PA_OFFSET, PERSONALITY_BLOCK_OFFSET,
+    PERSONALITY_PTR_OFFSET, REPUTATION_CURRENT_OFFSET, REPUTATION_HOME_OFFSET,
+    REPUTATION_WORLD_OFFSET, WEIGHT_OFFSET, decode_ca_mode3, decode_pa_mode3, encode_ca_mode3,
+    encode_pa_mode3, pointer,
 };
 #[cfg(any(windows, test))]
 use crate::players::{AttributeDefinition, PositionDefinition};
@@ -29,41 +32,89 @@ impl RawFieldBytes {
 }
 
 #[cfg(any(windows, test))]
+fn read_u32_word(port: &mut impl LiveMemoryPort, address: u32) -> Option<u32> {
+    let mut bytes = [0u8; 4];
+    port.read_bytes(address, &mut bytes)
+        .then(|| u32::from_le_bytes(bytes))
+}
+
+/// Resolves and double-verifies the indirect personality block pointer (`*(person + 112) + 32`).
+/// Fails closed if the pointer is null, unaligned, changes between reads, or if any of the
+/// 8 personality bytes fall outside the legal FM2013 `1..=20` domain.
+#[cfg(any(windows, test))]
+fn resolve_personality_block(port: &mut impl LiveMemoryPort, anchor: &ObjectAnchor) -> Option<u32> {
+    let slot = anchor.person.checked_add(PERSONALITY_PTR_OFFSET)?;
+    let ptr = pointer(read_u32_word(port, slot)?)?;
+    let start = ptr.checked_add(PERSONALITY_BLOCK_OFFSET)?;
+    let mut before = [0u8; 8];
+    let mut after = [0u8; 8];
+    if !port.read_bytes(start, &mut before)
+        || !port.read_bytes(start, &mut after)
+        || before != after
+        || read_u32_word(port, slot)? != ptr
+        || !before.iter().all(|&v| (1..=20).contains(&v))
+    {
+        return None;
+    }
+    Some(start)
+}
+
+#[cfg(any(windows, test))]
 pub(super) fn resolve_field_address(
+    port: &mut impl LiveMemoryPort,
     field: &LiveField,
     anchor: &ObjectAnchor,
     attributes: &[AttributeDefinition],
     positions: &[PositionDefinition],
 ) -> Result<u32, WriteError> {
+    let invalid = || WriteError::MemoryRegionInvalid(field.clone());
     match field {
         LiveField::Attribute(key) => {
             let def = attributes
                 .iter()
                 .find(|a| a.key() == key)
                 .ok_or_else(|| WriteError::UnsupportedField(key.clone()))?;
-            anchor
-                .attr
-                .checked_add(def.offset())
-                .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone()))
+            anchor.attr.checked_add(def.offset()).ok_or_else(invalid)
         }
         LiveField::Position(code) => {
             let def = positions
                 .iter()
                 .find(|p| p.native_code() == code)
                 .ok_or_else(|| WriteError::UnsupportedField(format!("pos:{code}")))?;
-            anchor
-                .attr
-                .checked_add(def.offset())
-                .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone()))
+            anchor.attr.checked_add(def.offset()).ok_or_else(invalid)
         }
-        LiveField::CurrentAbility => anchor
-            .base
-            .checked_add(CA_OFFSET)
-            .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone())),
-        LiveField::PotentialAbility => anchor
-            .base
-            .checked_add(PA_OFFSET)
-            .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone())),
+        LiveField::CurrentAbility => anchor.base.checked_add(CA_OFFSET).ok_or_else(invalid),
+        LiveField::PotentialAbility => anchor.base.checked_add(PA_OFFSET).ok_or_else(invalid),
+        LiveField::Hidden(hidden) => anchor
+            .attr
+            .checked_add(HIDDEN_OFFSETS[hidden.offset_index()])
+            .ok_or_else(invalid),
+        LiveField::Personality(personality) => resolve_personality_block(port, anchor)
+            .and_then(|block| block.checked_add(personality.block_index()))
+            .ok_or_else(invalid),
+        LiveField::Reputation(rep) => {
+            let offset = match rep {
+                ReputationField::Home => REPUTATION_HOME_OFFSET,
+                ReputationField::Current => REPUTATION_CURRENT_OFFSET,
+                ReputationField::World => REPUTATION_WORLD_OFFSET,
+            };
+            anchor.base.checked_add(offset).ok_or_else(invalid)
+        }
+        LiveField::WeightKg => anchor.base.checked_add(WEIGHT_OFFSET).ok_or_else(invalid),
+        LiveField::HeightCm => anchor.base.checked_add(HEIGHT_OFFSET).ok_or_else(invalid),
+        LiveField::IntCaps => anchor.person.checked_add(CAPS_OFFSET).ok_or_else(invalid),
+        LiveField::U21Caps => anchor
+            .person
+            .checked_add(CAPS_OFFSET + 1)
+            .ok_or_else(invalid),
+        LiveField::IntGoals => anchor
+            .person
+            .checked_add(CAPS_OFFSET + 2)
+            .ok_or_else(invalid),
+        LiveField::U21Goals => anchor
+            .person
+            .checked_add(CAPS_OFFSET + 3)
+            .ok_or_else(invalid),
     }
 }
 
@@ -74,14 +125,19 @@ pub(super) fn read_decoded_field(
     address: u32,
 ) -> Option<(i32, RawFieldBytes)> {
     match field {
-        LiveField::Attribute(_) => {
+        LiveField::Attribute(_) | LiveField::Hidden(_) => {
             let mut raw = [0u8; 1];
             port.read_bytes(address, &mut raw).then(|| {
                 let display = i32::from(((raw[0].saturating_add(2)) / 5).max(1));
                 (display, RawFieldBytes::U8(raw[0]))
             })
         }
-        LiveField::Position(_) => {
+        LiveField::Position(_)
+        | LiveField::Personality(_)
+        | LiveField::IntCaps
+        | LiveField::U21Caps
+        | LiveField::IntGoals
+        | LiveField::U21Goals => {
             let mut raw = [0u8; 1];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(raw[0]), RawFieldBytes::U8(raw[0])))
@@ -100,6 +156,11 @@ pub(super) fn read_decoded_field(
                 (i32::from(decoded), RawFieldBytes::U16(raw))
             })
         }
+        LiveField::Reputation(_) | LiveField::WeightKg | LiveField::HeightCm => {
+            let mut raw = [0u8; 2];
+            port.read_bytes(address, &mut raw)
+                .then(|| (i32::from(i16::from_le_bytes(raw)), RawFieldBytes::U16(raw)))
+        }
     }
 }
 
@@ -116,15 +177,23 @@ pub(super) fn encode_field_value(
         });
     }
     Ok(match field {
-        LiveField::Attribute(_) => {
+        LiveField::Attribute(_) | LiveField::Hidden(_) => {
             RawFieldBytes::U8(((value as u8).saturating_mul(5)).clamp(1, 100))
         }
-        LiveField::Position(_) => RawFieldBytes::U8(value as u8),
+        LiveField::Position(_)
+        | LiveField::Personality(_)
+        | LiveField::IntCaps
+        | LiveField::U21Caps
+        | LiveField::IntGoals
+        | LiveField::U21Goals => RawFieldBytes::U8(value as u8),
         LiveField::CurrentAbility => {
             RawFieldBytes::U16(encode_ca_mode3(value as i16, address).to_le_bytes())
         }
         LiveField::PotentialAbility => {
             RawFieldBytes::U16(encode_pa_mode3(value as i16, address).to_le_bytes())
+        }
+        LiveField::Reputation(_) | LiveField::WeightKg | LiveField::HeightCm => {
+            RawFieldBytes::U16((value as i16).to_le_bytes())
         }
     })
 }

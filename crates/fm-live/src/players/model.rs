@@ -306,7 +306,12 @@ impl EditorValues {
 
     #[cfg(any(windows, test))]
     pub(crate) fn same_review_inputs(&self, other: &Self) -> bool {
-        self.same_rating_inputs(other) && self.ability.is_some() && self.ability == other.ability
+        self.same_rating_inputs(other)
+            && self.ability.is_some()
+            && self.ability == other.ability
+            && self.hidden == other.hidden
+            && self.personality == other.personality
+            && self.vitals == other.vitals
     }
 
     pub fn ability(&self) -> Option<AbilitySummary> {

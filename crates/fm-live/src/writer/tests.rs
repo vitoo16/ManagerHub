@@ -1,5 +1,9 @@
 use super::*;
-use crate::players::decode::{CA_OFFSET, PA_OFFSET, encode_ca_mode3, encode_pa_mode3};
+use crate::players::decode::{
+    CA_OFFSET, CAPS_OFFSET, HEIGHT_OFFSET, HIDDEN_OFFSETS, PA_OFFSET, PERSONALITY_BLOCK_OFFSET,
+    PERSONALITY_PTR_OFFSET, REPUTATION_CURRENT_OFFSET, REPUTATION_HOME_OFFSET,
+    REPUTATION_WORLD_OFFSET, WEIGHT_OFFSET, encode_ca_mode3, encode_pa_mode3,
+};
 use std::collections::BTreeMap;
 
 struct FakeMemoryPort {
@@ -368,5 +372,162 @@ fn compensation_refuses_if_game_mutated_field_since_apply() {
             expected: 150,
             observed: 151,
         }
+    );
+}
+
+#[test]
+fn hidden_personality_reputation_vitals_and_caps_roundtrip_and_compensate() {
+    let profile = crate::profile().unwrap();
+    let anchor = test_anchor();
+    let mut port = FakeMemoryPort::new();
+    seed_player_memory(&mut port, &anchor);
+
+    // Seed 5 hidden attributes with non-multiple-of-5 raw bytes (rounding residue).
+    let hidden_raw = [59u8, 68, 72, 39, 64]; // displays: 12, 14, 14, 8, 13
+    for (idx, &offset) in HIDDEN_OFFSETS.iter().enumerate() {
+        port.put(anchor.attr + offset, &[hidden_raw[idx]]);
+    }
+
+    // Seed indirect personality pointer + 8 bytes (1..=20).
+    let personality_obj = 0x2000_4000u32;
+    port.put(
+        anchor.person + PERSONALITY_PTR_OFFSET,
+        &personality_obj.to_le_bytes(),
+    );
+    let personality_raw = [11u8, 14, 13, 12, 15, 16, 10, 8];
+    port.put(personality_obj + PERSONALITY_BLOCK_OFFSET, &personality_raw);
+
+    // Seed reputations, weight, height, and international caps/goals.
+    port.put(anchor.base + REPUTATION_HOME_OFFSET, &4500i16.to_le_bytes());
+    port.put(
+        anchor.base + REPUTATION_CURRENT_OFFSET,
+        &4200i16.to_le_bytes(),
+    );
+    port.put(
+        anchor.base + REPUTATION_WORLD_OFFSET,
+        &3100i16.to_le_bytes(),
+    );
+    port.put(anchor.base + WEIGHT_OFFSET, &76i16.to_le_bytes());
+    port.put(anchor.base + HEIGHT_OFFSET, &182i16.to_le_bytes());
+    port.put(anchor.person + CAPS_OFFSET, &[12u8, 8, 3, 2]);
+
+    let mut patches = Vec::new();
+    for (idx, field) in HiddenField::ALL.into_iter().enumerate() {
+        let before = i32::from(((hidden_raw[idx] + 2) / 5).max(1));
+        patches.push(FieldPatch::new(LiveField::Hidden(field), before, before + 1).unwrap());
+    }
+    for (idx, field) in PersonalityField::ALL.into_iter().enumerate() {
+        let before = i32::from(personality_raw[idx]);
+        patches.push(FieldPatch::new(LiveField::Personality(field), before, before + 1).unwrap());
+    }
+    patches
+        .push(FieldPatch::new(LiveField::Reputation(ReputationField::Home), 4500, 5000).unwrap());
+    patches.push(
+        FieldPatch::new(LiveField::Reputation(ReputationField::Current), 4200, 4800).unwrap(),
+    );
+    patches
+        .push(FieldPatch::new(LiveField::Reputation(ReputationField::World), 3100, 3900).unwrap());
+    patches.push(FieldPatch::new(LiveField::WeightKg, 76, 78).unwrap());
+    patches.push(FieldPatch::new(LiveField::HeightCm, 182, 185).unwrap());
+    patches.push(FieldPatch::new(LiveField::IntCaps, 12, 15).unwrap());
+    patches.push(FieldPatch::new(LiveField::U21Caps, 8, 10).unwrap());
+    patches.push(FieldPatch::new(LiveField::IntGoals, 3, 5).unwrap());
+    patches.push(FieldPatch::new(LiveField::U21Goals, 2, 4).unwrap());
+    assert_eq!(patches.len(), 22);
+
+    // Verify every new field round-trips through from_draft_key <-> to_draft_key.
+    for patch in &patches {
+        let key = patch.field().to_draft_key();
+        assert_eq!(LiveField::from_draft_key(&key).unwrap(), *patch.field());
+    }
+
+    let before_bytes = port.bytes.clone();
+    let confirmed = ConfirmedPatchSet {
+        generation: 1,
+        uid: NonZeroU32::new(66).unwrap(),
+        patches,
+    };
+    let report = execute_confirmed_batch(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &confirmed,
+    )
+    .unwrap();
+    assert!(report.is_complete());
+    assert_eq!(report.applied().len(), 22);
+
+    // Compensate and assert bit-exact restore (including hidden rounding residue!).
+    let receipt = report.compensation_receipt().unwrap();
+    let undo = execute_compensation(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &receipt,
+    )
+    .unwrap();
+    assert!(undo.is_complete());
+    assert_eq!(undo.applied().len(), 22);
+    assert_eq!(port.bytes, before_bytes);
+}
+
+#[test]
+fn personality_write_fails_closed_on_null_or_corrupt_block() {
+    let profile = crate::profile().unwrap();
+    let anchor = test_anchor();
+    let mut port = FakeMemoryPort::new();
+    seed_player_memory(&mut port, &anchor);
+
+    let confirmed = ConfirmedPatchSet {
+        generation: 1,
+        uid: NonZeroU32::new(66).unwrap(),
+        patches: vec![
+            FieldPatch::new(
+                LiveField::Personality(PersonalityField::Professionalism),
+                15,
+                16,
+            )
+            .unwrap(),
+        ],
+    };
+
+    // Case 1: null personality pointer.
+    port.put(anchor.person + PERSONALITY_PTR_OFFSET, &0u32.to_le_bytes());
+    let err = execute_confirmed_batch(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &confirmed,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        WriteError::MemoryRegionInvalid(LiveField::Personality(PersonalityField::Professionalism))
+    );
+
+    // Case 2: valid pointer, but sibling byte outside legal 1..=20 domain (corrupt block).
+    let personality_obj = 0x2000_4000u32;
+    port.put(
+        anchor.person + PERSONALITY_PTR_OFFSET,
+        &personality_obj.to_le_bytes(),
+    );
+    port.put(
+        personality_obj + PERSONALITY_BLOCK_OFFSET,
+        &[11u8, 14, 13, 12, 15, 16, 10, 25],
+    );
+    let err = execute_confirmed_batch(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &confirmed,
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        WriteError::MemoryRegionInvalid(LiveField::Personality(PersonalityField::Professionalism))
     );
 }

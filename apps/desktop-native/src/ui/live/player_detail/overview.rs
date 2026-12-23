@@ -377,49 +377,183 @@ impl AppView {
                             "Vitals, Reputation & Analysis",
                             "Thể chất, Danh tiếng & Phân tích",
                         )),
-                )
-                .child(property(
-                    self.t("Height / Weight", "Chiều cao / Cân nặng").into(),
-                    values
-                        .vitals()
-                        .map(|v| format!("{} cm / {} kg", v.height_cm, v.weight_kg))
-                        .unwrap_or_else(|| self.missing_live().into()),
-                    cx,
-                ))
-                .child(property(
-                    self.t(
-                        "Reputation (Cur / Home / World)",
-                        "Danh tiếng (HT / QN / TG)",
-                    )
-                    .into(),
-                    values
-                        .vitals()
-                        .map(|v| {
-                            format!(
-                                "{} / {} / {}",
-                                v.current_reputation, v.home_reputation, v.world_reputation
-                            )
-                        })
-                        .unwrap_or_else(|| self.missing_live().into()),
-                    cx,
-                ))
-                .child(property(
-                    self.t(
-                        "Int Caps / Goals (Senior · U21)",
-                        "Trận / Bàn ĐTQG (ĐTQG · U21)",
-                    )
-                    .into(),
-                    values
-                        .vitals()
-                        .map(|v| {
-                            format!(
-                                "{} / {} · U21 {} / {}",
-                                v.int_caps, v.int_goals, v.u21_caps, v.u21_goals
-                            )
-                        })
-                        .unwrap_or_else(|| self.missing_live().into()),
+                );
+            if let Some(v) = values.vitals() {
+                let stepper = |id: &'static str,
+                               key: &'static str,
+                               label: &'static str,
+                               base: i32,
+                               step: i32,
+                               min: i32,
+                               max: i32,
+                               suffix: &'static str,
+                               cx: &mut Context<Self>| {
+                    let cur = self.live.draft_value(p_uid, key, base);
+                    let modified = cur != base;
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .py(px(1.))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new((id, 0usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .label("−")
+                                        .disabled(cur <= min)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let next = (cur - step).clamp(min, max);
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                key.into(),
+                                                base,
+                                                next,
+                                                min,
+                                                max,
+                                            );
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .min_w(px(64.))
+                                        .text_center()
+                                        .text_xs()
+                                        .font_weight(if modified {
+                                            FontWeight::BOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(if modified {
+                                            cx.theme().primary
+                                        } else {
+                                            cx.theme().foreground
+                                        })
+                                        .child(if suffix.is_empty() {
+                                            format!("{cur}")
+                                        } else {
+                                            format!("{cur}{suffix}")
+                                        }),
+                                )
+                                .child(
+                                    Button::new((id, 1usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .label("+")
+                                        .disabled(cur >= max)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let next = (cur + step).clamp(min, max);
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                key.into(),
+                                                base,
+                                                next,
+                                                min,
+                                                max,
+                                            );
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                };
+                right_card = right_card
+                    .child(stepper(
+                        "live-rep-cur",
+                        "current_reputation",
+                        self.t("Current Reputation", "Danh tiếng hiện tại"),
+                        i32::from(v.current_reputation),
+                        100,
+                        0,
+                        10_000,
+                        "",
+                        cx,
+                    ))
+                    .child(stepper(
+                        "live-rep-home",
+                        "home_reputation",
+                        self.t("Home Reputation", "Danh tiếng quốc nội"),
+                        i32::from(v.home_reputation),
+                        100,
+                        0,
+                        10_000,
+                        "",
+                        cx,
+                    ))
+                    .child(stepper(
+                        "live-rep-world",
+                        "world_reputation",
+                        self.t("World Reputation", "Danh tiếng thế giới"),
+                        i32::from(v.world_reputation),
+                        100,
+                        0,
+                        10_000,
+                        "",
+                        cx,
+                    ))
+                    .child(stepper(
+                        "live-height",
+                        "height_cm",
+                        self.t("Height", "Chiều cao"),
+                        i32::from(v.height_cm),
+                        1,
+                        0,
+                        250,
+                        " cm",
+                        cx,
+                    ))
+                    .child(stepper(
+                        "live-weight",
+                        "weight_kg",
+                        self.t("Weight", "Cân nặng"),
+                        i32::from(v.weight_kg),
+                        1,
+                        0,
+                        200,
+                        " kg",
+                        cx,
+                    ))
+                    .child(stepper(
+                        "live-int-caps",
+                        "int_caps",
+                        self.t("Senior Caps", "Trận ĐTQG"),
+                        i32::from(v.int_caps),
+                        1,
+                        0,
+                        255,
+                        "",
+                        cx,
+                    ))
+                    .child(stepper(
+                        "live-int-goals",
+                        "int_goals",
+                        self.t("Senior Goals", "Bàn ĐTQG"),
+                        i32::from(v.int_goals),
+                        1,
+                        0,
+                        255,
+                        "",
+                        cx,
+                    ));
+            } else {
+                right_card = right_card.child(property(
+                    self.t("Vitals & Reputation", "Thể chất & Danh tiếng")
+                        .into(),
+                    self.missing_live().into(),
                     cx,
                 ));
+            }
             if let Some((strengths, weaknesses)) = sw {
                 let fmt_list = |items: Vec<(&str, &str, u8)>| {
                     items

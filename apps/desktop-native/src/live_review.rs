@@ -1,5 +1,7 @@
 //! Shared rules for live draft previews and fresh checks. No mutation capability.
 use managerhub_domain::rca::RcaPlayerInput;
+use managerhub_fm_live::EditorValues;
+use managerhub_fm_live::writer::{HiddenField, LiveField, PersonalityField, ReputationField};
 use std::collections::BTreeMap;
 pub(crate) const ALL_POSITIONS: &[&str] = &[
     "GK", "SW", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
@@ -53,6 +55,69 @@ pub(crate) fn observed(input: &RcaPlayerInput, key: &str) -> Option<i32> {
     };
     let min = if key.starts_with("pos:") { 0.0 } else { 1.0 };
     (value.fract() == 0.0 && (min..=max).contains(&value)).then_some(value as i32)
+}
+
+pub(crate) fn observed_extended(
+    input: &RcaPlayerInput,
+    editor: Option<&EditorValues>,
+    key: &str,
+) -> Option<i32> {
+    if let Some(val) = observed(input, key) {
+        return Some(val);
+    }
+    let editor = editor?;
+    match LiveField::from_draft_key(key).ok()? {
+        LiveField::Hidden(field) => {
+            let h = editor.hidden()?;
+            let v = match field {
+                HiddenField::Dirtiness => h.dirtiness,
+                HiddenField::Consistency => h.consistency,
+                HiddenField::ImportantMatches => h.important_matches,
+                HiddenField::InjuryProneness => h.injury_proneness,
+                HiddenField::Versatility => h.versatility,
+            };
+            (1..=20).contains(&v).then_some(i32::from(v))
+        }
+        LiveField::Personality(field) => {
+            let p = editor.personality()?;
+            let v = match field {
+                PersonalityField::Adaptability => p.adaptability,
+                PersonalityField::Ambition => p.ambition,
+                PersonalityField::Loyalty => p.loyalty,
+                PersonalityField::Pressure => p.pressure,
+                PersonalityField::Professionalism => p.professionalism,
+                PersonalityField::Sportsmanship => p.sportsmanship,
+                PersonalityField::Temperament => p.temperament,
+                PersonalityField::Controversy => p.controversy,
+            };
+            (1..=20).contains(&v).then_some(i32::from(v))
+        }
+        LiveField::Reputation(field) => {
+            let v = editor.vitals()?;
+            let rep = match field {
+                ReputationField::Home => v.home_reputation,
+                ReputationField::Current => v.current_reputation,
+                ReputationField::World => v.world_reputation,
+            };
+            (0..=10_000).contains(&rep).then_some(i32::from(rep))
+        }
+        LiveField::WeightKg => {
+            let w = editor.vitals()?.weight_kg;
+            (0..=200).contains(&w).then_some(i32::from(w))
+        }
+        LiveField::HeightCm => {
+            let h = editor.vitals()?.height_cm;
+            (0..=250).contains(&h).then_some(i32::from(h))
+        }
+        LiveField::IntCaps => Some(i32::from(editor.vitals()?.int_caps)),
+        LiveField::U21Caps => Some(i32::from(editor.vitals()?.u21_caps)),
+        LiveField::IntGoals => Some(i32::from(editor.vitals()?.int_goals)),
+        LiveField::U21Goals => Some(i32::from(editor.vitals()?.u21_goals)),
+        LiveField::Attribute(_)
+        | LiveField::Position(_)
+        | LiveField::CurrentAbility
+        | LiveField::PotentialAbility => None,
+    }
 }
 
 fn overlay(input: &mut RcaPlayerInput, key: &str, value: i32) -> bool {
@@ -129,17 +194,28 @@ impl FieldReview {
 
 /// Compare displayed values only. Raw ratings and unedited inputs still require
 /// the independent whole-player comparison before any action can be offered.
+#[cfg(test)]
 pub(crate) fn compare_fields(
     uid: u32,
     originals: &Edits,
     drafts: &Edits,
     fresh: &RcaPlayerInput,
 ) -> Vec<FieldReview> {
+    compare_fields_extended(uid, originals, drafts, fresh, None)
+}
+
+pub(crate) fn compare_fields_extended(
+    uid: u32,
+    originals: &Edits,
+    drafts: &Edits,
+    fresh: &RcaPlayerInput,
+    fresh_editor: Option<&EditorValues>,
+) -> Vec<FieldReview> {
     let mut rows: Vec<_> = for_uid(drafts, uid)
         .into_iter()
         .map(|(k, draft)| FieldReview {
             original: originals.get(&k).copied(),
-            current: observed(fresh, &k.1),
+            current: observed_extended(fresh, fresh_editor, &k.1),
             key: k.1,
             draft,
         })
@@ -277,9 +353,20 @@ impl DraftHistory {
 }
 
 /// Every proposed value must match its first observation. Never show a partial projection.
+#[cfg(test)]
 pub(crate) fn project(
     uid: u32,
     original: &RcaPlayerInput,
+    originals: &Edits,
+    drafts: &Edits,
+) -> Option<RcaPlayerInput> {
+    project_extended(uid, original, None, originals, drafts)
+}
+
+pub(crate) fn project_extended(
+    uid: u32,
+    original: &RcaPlayerInput,
+    editor: Option<&EditorValues>,
     originals: &Edits,
     drafts: &Edits,
 ) -> Option<RcaPlayerInput> {
@@ -290,12 +377,23 @@ pub(crate) fn project(
             continue;
         }
         let old = originals.get(key)?;
-        if old == next
-            || observed(original, &key.1) != Some(*old)
-            || observed(&projected, &key.1) != Some(*old)
-            || !overlay(&mut projected, &key.1, *next)
-        {
+        if old == next {
             return None;
+        }
+        if observed(original, &key.1).is_some() {
+            if observed(original, &key.1) != Some(*old)
+                || observed(&projected, &key.1) != Some(*old)
+                || !overlay(&mut projected, &key.1, *next)
+            {
+                return None;
+            }
+        } else {
+            let field = LiveField::from_draft_key(&key.1).ok()?;
+            if observed_extended(original, editor, &key.1) != Some(*old)
+                || !field.valid_range().contains(next)
+            {
+                return None;
+            }
         }
         changed = true;
     }

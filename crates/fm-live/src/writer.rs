@@ -7,8 +7,12 @@
 //! Supported fields on exact verified FM2013 `13.3.3f359652` in [`ObservationMode::EditorPreview`]:
 //! - All 49 ordinary player attributes (`u8` scaled `display * 5`, display `1..=20`)
 //! - All 15 position familiarity ratings (`u8`, `0..=20`)
-//! - Current Ability (`i16` mode-3 encoded `u16`, `1..=200`)
-//! - Potential Ability (`i16` mode-3 encoded `u16`, `1..=200`)
+//! - Current Ability & Potential Ability (`i16` mode-3 encoded `u16`, `1..=200`)
+//! - All 5 hidden attributes (`u8` scaled `display * 5`, display `1..=20`)
+//! - All 8 personality attributes (`u8` via verified indirect block, `1..=20`)
+//! - Home / Current / World Reputations (`i16`, `0..=10_000`)
+//! - Physical Vitals (`weight_kg` `0..=200`, `height_cm` `0..=250`)
+//! - International Caps & Goals (`int_caps`, `u21_caps`, `int_goals`, `u21_goals`, `u8` `0..=255`)
 
 #[cfg(any(windows, test))]
 use crate::ObjectAnchor;
@@ -25,7 +29,155 @@ use codec::{encode_field_value, read_decoded_field, resolve_field_address};
 /// Exact FM2013 build string admitted by the live writer.
 pub const SUPPORTED_LIVE_WRITE_BUILD: &str = "13.3.3f359652";
 
-/// Strongly-typed player field supported by the live writer.
+/// Verified FM2013 hidden playing attributes (`anchor.attr + HIDDEN_OFFSETS[i]`, scaled `×5`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HiddenField {
+    Dirtiness,
+    Consistency,
+    ImportantMatches,
+    InjuryProneness,
+    Versatility,
+}
+
+impl HiddenField {
+    pub const ALL: [Self; 5] = [
+        Self::Dirtiness,
+        Self::Consistency,
+        Self::ImportantMatches,
+        Self::InjuryProneness,
+        Self::Versatility,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Dirtiness => "dirtiness",
+            Self::Consistency => "consistency",
+            Self::ImportantMatches => "important_matches",
+            Self::InjuryProneness => "injury_proneness",
+            Self::Versatility => "versatility",
+        }
+    }
+
+    pub const fn offset_index(self) -> usize {
+        match self {
+            Self::Dirtiness => 0,
+            Self::Consistency => 1,
+            Self::ImportantMatches => 2,
+            Self::InjuryProneness => 3,
+            Self::Versatility => 4,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        let bare = key.strip_prefix("hidden:").unwrap_or(key);
+        match bare {
+            "dirtiness" => Some(Self::Dirtiness),
+            "consistency" => Some(Self::Consistency),
+            "important_matches" | "importantMatches" => Some(Self::ImportantMatches),
+            "injury_proneness" | "injuryProneness" => Some(Self::InjuryProneness),
+            "versatility" => Some(Self::Versatility),
+            _ => None,
+        }
+    }
+}
+
+/// Verified FM2013 personality attributes (`*(anchor.person + 112) + 32 + index`, raw `1..=20`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PersonalityField {
+    Adaptability,
+    Ambition,
+    Loyalty,
+    Pressure,
+    Professionalism,
+    Sportsmanship,
+    Temperament,
+    Controversy,
+}
+
+impl PersonalityField {
+    pub const ALL: [Self; 8] = [
+        Self::Adaptability,
+        Self::Ambition,
+        Self::Loyalty,
+        Self::Pressure,
+        Self::Professionalism,
+        Self::Sportsmanship,
+        Self::Temperament,
+        Self::Controversy,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Adaptability => "adaptability",
+            Self::Ambition => "ambition",
+            Self::Loyalty => "loyalty",
+            Self::Pressure => "pressure",
+            Self::Professionalism => "professionalism",
+            Self::Sportsmanship => "sportsmanship",
+            Self::Temperament => "temperament",
+            Self::Controversy => "controversy",
+        }
+    }
+
+    pub const fn block_index(self) -> u32 {
+        match self {
+            Self::Adaptability => 0,
+            Self::Ambition => 1,
+            Self::Loyalty => 2,
+            Self::Pressure => 3,
+            Self::Professionalism => 4,
+            Self::Sportsmanship => 5,
+            Self::Temperament => 6,
+            Self::Controversy => 7,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        let bare = key.strip_prefix("personality:").unwrap_or(key);
+        match bare {
+            "adaptability" => Some(Self::Adaptability),
+            "ambition" => Some(Self::Ambition),
+            "loyalty" => Some(Self::Loyalty),
+            "pressure" => Some(Self::Pressure),
+            "professionalism" => Some(Self::Professionalism),
+            "sportsmanship" => Some(Self::Sportsmanship),
+            "temperament" => Some(Self::Temperament),
+            "controversy" => Some(Self::Controversy),
+            _ => None,
+        }
+    }
+}
+
+/// Verified FM2013 player reputation fields (`anchor.base + 330/332/334`, `i16` `0..=10_000`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReputationField {
+    Home,
+    Current,
+    World,
+}
+
+impl ReputationField {
+    pub const ALL: [Self; 3] = [Self::Home, Self::Current, Self::World];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Home => "home_reputation",
+            Self::Current => "current_reputation",
+            Self::World => "world_reputation",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "home_reputation" | "homeReputation" => Some(Self::Home),
+            "current_reputation" | "currentReputation" => Some(Self::Current),
+            "world_reputation" | "worldReputation" => Some(Self::World),
+            _ => None,
+        }
+    }
+}
+
+/// Strongly-typed player field supported by the live writer (88 verified FM2013 live fields).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LiveField {
     /// One of the 49 ordinary FM2013 attribute keys (e.g. `"passing"`, `"finishing"`).
@@ -36,15 +188,48 @@ pub enum LiveField {
     CurrentAbility,
     /// Player Potential Ability (`1..=200`, mode-3 encoded in live memory).
     PotentialAbility,
+    /// One of the 5 hidden playing attributes (`1..=20`, scaled `×5`).
+    Hidden(HiddenField),
+    /// One of the 8 personality attributes (`1..=20`, indirect block).
+    Personality(PersonalityField),
+    /// Home / Current / World reputation (`0..=10_000`, `i16` LE).
+    Reputation(ReputationField),
+    /// Weight in kg (`0..=200`, `i16` LE).
+    WeightKg,
+    /// Height in cm (`0..=250`, `i16` LE).
+    HeightCm,
+    /// Senior international caps (`0..=255`, `u8`).
+    IntCaps,
+    /// U21 international caps (`0..=255`, `u8`).
+    U21Caps,
+    /// Senior international goals (`0..=255`, `u8`).
+    IntGoals,
+    /// U21 international goals (`0..=255`, `u8`).
+    U21Goals,
 }
 
 impl LiveField {
-    /// Parses a draft editor key (`"CA"`, `"PA"`, `"pos:ST"`, or an attribute key).
+    /// Parses a draft editor key into a strongly-typed [`LiveField`].
     pub fn from_draft_key(key: &str) -> Result<Self, WriteError> {
         match key {
             "CA" => Ok(Self::CurrentAbility),
             "PA" => Ok(Self::PotentialAbility),
+            "weight_kg" | "weightKg" => Ok(Self::WeightKg),
+            "height_cm" | "heightCm" => Ok(Self::HeightCm),
+            "int_caps" | "intCaps" => Ok(Self::IntCaps),
+            "u21_caps" | "u21Caps" => Ok(Self::U21Caps),
+            "int_goals" | "intGoals" => Ok(Self::IntGoals),
+            "u21_goals" | "u21Goals" => Ok(Self::U21Goals),
             other => {
+                if let Some(hidden) = HiddenField::from_key(other) {
+                    return Ok(Self::Hidden(hidden));
+                }
+                if let Some(personality) = PersonalityField::from_key(other) {
+                    return Ok(Self::Personality(personality));
+                }
+                if let Some(reputation) = ReputationField::from_key(other) {
+                    return Ok(Self::Reputation(reputation));
+                }
                 if let Some(code) = other.strip_prefix("pos:") {
                     if code.is_empty() || code.len() > 4 {
                         return Err(WriteError::UnsupportedField(key.to_owned()));
@@ -66,14 +251,27 @@ impl LiveField {
             Self::Position(code) => format!("pos:{code}"),
             Self::CurrentAbility => "CA".to_owned(),
             Self::PotentialAbility => "PA".to_owned(),
+            Self::Hidden(field) => field.key().to_owned(),
+            Self::Personality(field) => field.key().to_owned(),
+            Self::Reputation(field) => field.key().to_owned(),
+            Self::WeightKg => "weight_kg".to_owned(),
+            Self::HeightCm => "height_cm".to_owned(),
+            Self::IntCaps => "int_caps".to_owned(),
+            Self::U21Caps => "u21_caps".to_owned(),
+            Self::IntGoals => "int_goals".to_owned(),
+            Self::U21Goals => "u21_goals".to_owned(),
         }
     }
 
-    fn valid_range(&self) -> std::ops::RangeInclusive<i32> {
+    pub fn valid_range(&self) -> std::ops::RangeInclusive<i32> {
         match self {
-            Self::Attribute(_) => 1..=20,
+            Self::Attribute(_) | Self::Hidden(_) | Self::Personality(_) => 1..=20,
             Self::Position(_) => 0..=20,
             Self::CurrentAbility | Self::PotentialAbility => 1..=200,
+            Self::Reputation(_) => 0..=10_000,
+            Self::WeightKg => 0..=200,
+            Self::HeightCm => 0..=250,
+            Self::IntCaps | Self::U21Caps | Self::IntGoals | Self::U21Goals => 0..=255,
         }
     }
 }
@@ -85,6 +283,15 @@ impl fmt::Display for LiveField {
             Self::Position(code) => write!(f, "pos:{code}"),
             Self::CurrentAbility => f.write_str("CA"),
             Self::PotentialAbility => f.write_str("PA"),
+            Self::Hidden(field) => f.write_str(field.key()),
+            Self::Personality(field) => f.write_str(field.key()),
+            Self::Reputation(field) => f.write_str(field.key()),
+            Self::WeightKg => f.write_str("weight_kg"),
+            Self::HeightCm => f.write_str("height_cm"),
+            Self::IntCaps => f.write_str("int_caps"),
+            Self::U21Caps => f.write_str("u21_caps"),
+            Self::IntGoals => f.write_str("int_goals"),
+            Self::U21Goals => f.write_str("u21_goals"),
         }
     }
 }
@@ -266,7 +473,7 @@ impl DraftPatchSet {
             match patch.field() {
                 LiveField::CurrentAbility => proposed_ca = Some(patch.proposed_new()),
                 LiveField::PotentialAbility => proposed_pa = Some(patch.proposed_new()),
-                LiveField::Attribute(_) | LiveField::Position(_) => {}
+                _ => {}
             }
         }
         if let (Some(ca), Some(pa)) = (proposed_ca, proposed_pa)
@@ -328,7 +535,17 @@ impl DraftPatchSet {
                         return Err(WriteError::UnsupportedField(format!("pos:{code}")));
                     }
                 }
-                LiveField::CurrentAbility | LiveField::PotentialAbility => {}
+                LiveField::CurrentAbility
+                | LiveField::PotentialAbility
+                | LiveField::Hidden(_)
+                | LiveField::Personality(_)
+                | LiveField::Reputation(_)
+                | LiveField::WeightKg
+                | LiveField::HeightCm
+                | LiveField::IntCaps
+                | LiveField::U21Caps
+                | LiveField::IntGoals
+                | LiveField::U21Goals => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {
@@ -561,7 +778,7 @@ pub(crate) fn execute_confirmed_batch(
     // Phase 1: pre-resolve every address and verify CAS expected_old BEFORE writing a single byte.
     let mut plan = Vec::with_capacity(confirmed.patches.len());
     for patch in &confirmed.patches {
-        let address = resolve_field_address(patch.field(), anchor, attributes, positions)?;
+        let address = resolve_field_address(port, patch.field(), anchor, attributes, positions)?;
         let (observed, before_raw) = read_decoded_field(port, patch.field(), address)
             .ok_or_else(|| WriteError::MemoryRegionInvalid(patch.field().clone()))?;
         if observed != patch.expected_old() {
@@ -645,7 +862,7 @@ pub(crate) fn execute_compensation(
     // Verify every field still holds the exact post-write raw bytes before reverting any field.
     let mut plan = Vec::with_capacity(receipt.fields.len());
     for entry in receipt.fields.iter().rev() {
-        let address = resolve_field_address(&entry.field, anchor, attributes, positions)?;
+        let address = resolve_field_address(port, &entry.field, anchor, attributes, positions)?;
         let (observed, current_raw) = read_decoded_field(port, &entry.field, address)
             .ok_or_else(|| WriteError::MemoryRegionInvalid(entry.field.clone()))?;
         if current_raw != entry.after_raw {

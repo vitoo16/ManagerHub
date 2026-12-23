@@ -1,6 +1,8 @@
 //! Live Editor draft preflight review, explicit confirmed live apply, and compensating undo.
 use super::*;
-use crate::live_review::{Check, FieldReview, check_passing, compare_fields, observed, project};
+use crate::live_review::{
+    Check, FieldReview, check_passing, compare_fields_extended, observed, project_extended,
+};
 use managerhub_domain::rca::{self, AbilitySnapshot, DraftCa};
 use managerhub_fm_live::{
     PlayerFields,
@@ -69,7 +71,13 @@ impl LiveControls {
         {
             return None;
         }
-        let draft = project(uid, &input, &self.review.originals, &self.draft_edits)?;
+        let draft = project_extended(
+            uid,
+            &input,
+            player.editor_values(),
+            &self.review.originals,
+            &self.draft_edits,
+        )?;
         Some(rca::inspect_fm2013_draft(&draft, obs.build()))
     }
 }
@@ -108,6 +116,28 @@ impl AppView {
     fn draft_field_label(&self, key: &str) -> String {
         match key {
             "CA" | "PA" => key.into(),
+            "consistency" => self.t("Consistency", "Ổn định").into(),
+            "dirtiness" => self.t("Dirtiness", "Chơi tiểu xảo").into(),
+            "important_matches" => self.t("Important Matches", "Trận đấu lớn").into(),
+            "injury_proneness" => self.t("Injury Proneness", "Dễ chấn thương").into(),
+            "versatility" => self.t("Versatility", "Đa năng").into(),
+            "adaptability" => self.t("Adaptability", "Thích nghi").into(),
+            "ambition" => self.t("Ambition", "Tham vọng").into(),
+            "loyalty" => self.t("Loyalty", "Trung thành").into(),
+            "pressure" => self.t("Pressure", "Chịu áp lực").into(),
+            "professionalism" => self.t("Professionalism", "Chuyên nghiệp").into(),
+            "sportsmanship" => self.t("Sportsmanship", "Tinh thần thể thao").into(),
+            "temperament" => self.t("Temperament", "Kiềm chế").into(),
+            "controversy" => self.t("Controversy", "Gây tranh cãi").into(),
+            "home_reputation" => self.t("Home Rep", "Danh tiếng QN").into(),
+            "current_reputation" => self.t("Current Rep", "Danh tiếng HT").into(),
+            "world_reputation" => self.t("World Rep", "Danh tiếng TG").into(),
+            "weight_kg" => self.t("Weight (kg)", "Cân nặng (kg)").into(),
+            "height_cm" => self.t("Height (cm)", "Chiều cao (cm)").into(),
+            "int_caps" => self.t("Int Caps", "Trận ĐTQG").into(),
+            "u21_caps" => self.t("U21 Caps", "Trận U21").into(),
+            "int_goals" => self.t("Int Goals", "Bàn ĐTQG").into(),
+            "u21_goals" => self.t("U21 Goals", "Bàn U21").into(),
             k if k.starts_with("pos:") => k[4..].to_owned(),
             k => self.live_attribute_label(k, k),
         }
@@ -763,16 +793,17 @@ impl AppView {
             cx.notify();
             return;
         };
-        let Some(projected) = project(
+        let Some(projected) = project_extended(
             uid,
             &original,
+            Some(&baseline),
             &self.live.review.originals,
             &self.live.draft_edits,
         )
         .filter(|_| !self.live.draft_text_edits.keys().any(|(id, _)| *id == uid)) else {
             self.live.apply_notice = Some(self.t(
-                "Review the selected player's ratings, positions or CA/PA with matching originals. Other drafts are kept locally.",
-                "Chỉ kiểm tra chỉ số, vị trí hoặc CA/PA của cầu thủ đang mở khi dữ liệu gốc khớp. Các bản nháp khác vẫn được giữ.",
+                "Review the selected player's verified fields with matching originals. Other drafts are kept locally.",
+                "Chỉ kiểm tra các trường đã xác minh của cầu thủ đang mở khi dữ liệu gốc khớp. Các bản nháp khác vẫn được giữ.",
             ).into());
             cx.notify();
             return;
@@ -785,7 +816,9 @@ impl AppView {
                     .copied(),
             )
             .filter(|_| count == 1);
-        let fields = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
+        let fields = PlayerFields::RATINGS
+            .with(PlayerFields::ABILITY)
+            .with(PlayerFields::PERSONALITY);
         let Some(job) = obs.prepare_players(&[uid], fields) else {
             self.live.review.complete(uid, Vec::new(), false);
             self.live.apply_notice = Some(
@@ -851,15 +884,25 @@ impl AppView {
                     {
                         return None;
                     }
-                    let matches = baseline.same_rating_inputs(row.editor_values()?)
-                        && current
-                            .roster()
-                            .player(uid)?
-                            .editor_values()?
-                            .same_rating_inputs(&baseline);
-                    Some((analysis::build_rca_input(current.roster(), row)?, matches))
+                    let fresh_ev = row.editor_values()?;
+                    let current_ev = current.roster().player(uid)?.editor_values()?;
+                    let same_extended =
+                        |a: &managerhub_fm_live::EditorValues,
+                         b: &managerhub_fm_live::EditorValues| {
+                            a.same_rating_inputs(b)
+                                && a.hidden() == b.hidden()
+                                && a.personality() == b.personality()
+                                && a.vitals() == b.vitals()
+                        };
+                    let matches =
+                        same_extended(&baseline, fresh_ev) && same_extended(current_ev, &baseline);
+                    Some((
+                        analysis::build_rca_input(current.roster(), row)?,
+                        fresh_ev.clone(),
+                        matches,
+                    ))
                 });
-                let Some((fresh, same_inputs)) = fresh else {
+                let Some((fresh, fresh_ev, same_inputs)) = fresh else {
                     this.live.review.complete(uid, Vec::new(), false);
                     this.live.apply_notice = Some(
                         this.t(
@@ -870,11 +913,12 @@ impl AppView {
                     );
                     return;
                 };
-                let rows = compare_fields(
+                let rows = compare_fields_extended(
                     uid,
                     &this.live.review.originals,
                     &this.live.draft_edits,
                     &fresh,
+                    Some(&fresh_ev),
                 );
                 let unchanged =
                     this.live

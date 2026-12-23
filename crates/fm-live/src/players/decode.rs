@@ -583,10 +583,18 @@ pub(crate) fn team_record(
     Some(ObservedTeam { uid, club_uid })
 }
 
-const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
+pub(crate) const HIDDEN_OFFSETS: [u32; 5] = [88, 91, 94, 95, 96];
 
+pub(crate) const REPUTATION_HOME_OFFSET: u32 = 330;
+pub(crate) const REPUTATION_CURRENT_OFFSET: u32 = 332;
+pub(crate) const REPUTATION_WORLD_OFFSET: u32 = 334;
 pub(crate) const CA_OFFSET: u32 = 336;
 pub(crate) const PA_OFFSET: u32 = 338;
+pub(crate) const WEIGHT_OFFSET: u32 = 340;
+pub(crate) const HEIGHT_OFFSET: u32 = 342;
+pub(crate) const CAPS_OFFSET: u32 = 328;
+pub(crate) const PERSONALITY_PTR_OFFSET: u32 = 112;
+pub(crate) const PERSONALITY_BLOCK_OFFSET: u32 = 32;
 
 pub(crate) fn decode_ca_mode3(raw: u16, eff_addr: u32) -> i16 {
     let shift = eff_addr & 15;

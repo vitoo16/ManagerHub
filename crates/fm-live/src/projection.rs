@@ -151,8 +151,10 @@ impl PlayerProjectionJob {
         check_cancel(cancel)?;
         #[cfg(windows)]
         {
+            let basic = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
+            let extended = basic.with(PlayerFields::PERSONALITY);
             if self.ticket.mode() != ObservationMode::EditorPreview
-                || self.fields != PlayerFields::RATINGS.with(PlayerFields::ABILITY)
+                || (self.fields != basic && self.fields != extended)
                 || self.targets.len() != 1
             {
                 return Err(LiveError::AccessDenied);
@@ -164,8 +166,11 @@ impl PlayerProjectionJob {
                 return Err(LiveError::MemoryUnavailable);
             };
             if before.uid() != after.uid()
-                || before.kind() != CandidateKind::Player
-                || after.kind() != CandidateKind::Player
+                || before.kind() != after.kind()
+                || !matches!(
+                    before.kind(),
+                    CandidateKind::Player | CandidateKind::PlayerStaff
+                )
             {
                 return Err(LiveError::CareerChanged);
             }
