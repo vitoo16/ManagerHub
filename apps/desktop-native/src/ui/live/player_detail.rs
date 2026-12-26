@@ -398,6 +398,46 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .child(
+                        Button::new("player-preset-heal-inspire")
+                            .disabled(
+                                roster.mode() != ObservationMode::EditorPreview
+                                    || editor.and_then(|v| v.dynamic()).is_none(),
+                            )
+                            .xsmall()
+                            .primary()
+                            .label(self.t("Heal & Inspire 100%", "Hồi thể lực & Tinh thần 100%"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(p) = obs.roster().player(p_uid)
+                                {
+                                    let edits = presets::PlayerQuickPreset::HealAndInspire
+                                        .build_edits(obs.roster(), p);
+                                    let changed =
+                                        this.live.apply_player_quick_preset(p_uid, &edits);
+                                    this.live.apply_notice = Some(if changed > 0 {
+                                        format!(
+                                            "UID {p_uid} · {} ({changed}) · {}",
+                                            this.t(
+                                                "Condition 100%, Sharpness 100%, Morale 20 staged",
+                                                "Đã nạp nháp Thể lực 100%, Cảm giác 100%, Tinh thần 20"
+                                            ),
+                                            this.t(
+                                                "Press Ctrl+S to verify & apply.",
+                                                "Nhấn Ctrl+S để kiểm tra & ghi vào FM."
+                                            ),
+                                        )
+                                    } else {
+                                        this.t(
+                                            "Player is already at 100% condition, sharpness & peak morale.",
+                                            "Cầu thủ đã đạt tối đa thể lực 100% và tinh thần 20/20.",
+                                        )
+                                        .into()
+                                    });
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         Button::new("player-preset-model-pro")
                             .disabled(
                                 roster.mode() != ObservationMode::EditorPreview

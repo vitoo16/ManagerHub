@@ -218,21 +218,21 @@ impl AppView {
                                         )
                                         .into(),
                                         self.t(
-                                            "Ready (88 fields + Condition/Morale/Value)",
-                                            "Sẵn sàng (88 trường + Thể lực/Tinh thần/Giá trị)",
+                                            "Ready (94 fields + Heal & Inspire + Undo)",
+                                            "Sẵn sàng (94 trường + Hồi thể lực + Hoàn tác)",
                                         )
                                         .into(),
                                         cx,
                                     ))
                                     .child(property(
                                         self.t(
-                                            "Staff, Club Finance & Stadiums",
-                                            "Nhân sự, Tài chính CLB & Sân vận động",
+                                            "Club, Staff & Stadium Editing",
+                                            "Chỉnh sửa CLB, Nhân sự & Sân vận động",
                                         )
                                         .into(),
                                         self.t(
-                                            "Live Read Ready (18 staff attrs · Finance · Capacity)",
-                                            "Đọc Live đầy đủ (18 chỉ số HLV · Tài chính · Sức chứa)",
+                                            "Live Read & Write (46 fields + CAS Undo)",
+                                            "Đọc & Ghi Live đầy đủ (46 trường + Hoàn tác CAS)",
                                         )
                                         .into(),
                                         cx,

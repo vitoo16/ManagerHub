@@ -138,6 +138,12 @@ impl AppView {
             "u21_caps" => self.t("U21 Caps", "Trận U21").into(),
             "int_goals" => self.t("Int Goals", "Bàn ĐTQG").into(),
             "u21_goals" => self.t("U21 Goals", "Bàn U21").into(),
+            "condition" => self.t("Match Condition", "Thể lực thi đấu").into(),
+            "match_sharpness" => self.t("Match Sharpness", "Cảm giác bóng").into(),
+            "jadedness" => self.t("Jadedness", "Độ mệt mỏi").into(),
+            "morale" => self.t("Morale", "Tinh thần").into(),
+            "market_value" => self.t("Market Value", "Giá trị thị trường").into(),
+            "asking_price" => self.t("Asking Price", "Giá bán yêu cầu").into(),
             k if k.starts_with("pos:") => k[4..].to_owned(),
             k => self.live_attribute_label(k, k),
         }

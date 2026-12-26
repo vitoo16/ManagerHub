@@ -330,6 +330,7 @@ impl EditorValues {
             && self.hidden == other.hidden
             && self.personality == other.personality
             && self.vitals == other.vitals
+            && self.dynamic == other.dynamic
     }
 
     pub fn ability(&self) -> Option<AbilitySummary> {

@@ -14,11 +14,12 @@ use crate::players::decode::{
 #[cfg(any(windows, test))]
 use crate::players::{AttributeDefinition, PositionDefinition};
 
-/// Fixed-width raw byte representation of one FM2013 live scalar field (1 or 2 bytes).
+/// Fixed-width raw byte representation of one FM2013 live scalar field (1, 2, or 4 bytes).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RawFieldBytes {
     U8(u8),
     U16([u8; 2]),
+    U32([u8; 4]),
 }
 
 impl RawFieldBytes {
@@ -27,6 +28,7 @@ impl RawFieldBytes {
         match self {
             Self::U8(byte) => std::slice::from_ref(byte),
             Self::U16(bytes) => bytes.as_slice(),
+            Self::U32(bytes) => bytes.as_slice(),
         }
     }
 }
@@ -115,6 +117,12 @@ pub(super) fn resolve_field_address(
             .person
             .checked_add(CAPS_OFFSET + 3)
             .ok_or_else(invalid),
+        LiveField::Condition => anchor.base.checked_add(324).ok_or_else(invalid),
+        LiveField::MatchSharpness => anchor.base.checked_add(326).ok_or_else(invalid),
+        LiveField::Jadedness => anchor.base.checked_add(328).ok_or_else(invalid),
+        LiveField::Morale => anchor.base.checked_add(348).ok_or_else(invalid),
+        LiveField::MarketValue => anchor.base.checked_add(276).ok_or_else(invalid),
+        LiveField::AskingPrice => anchor.base.checked_add(280).ok_or_else(invalid),
     }
 }
 
@@ -137,7 +145,8 @@ pub(super) fn read_decoded_field(
         | LiveField::IntCaps
         | LiveField::U21Caps
         | LiveField::IntGoals
-        | LiveField::U21Goals => {
+        | LiveField::U21Goals
+        | LiveField::Morale => {
             let mut raw = [0u8; 1];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(raw[0]), RawFieldBytes::U8(raw[0])))
@@ -156,10 +165,20 @@ pub(super) fn read_decoded_field(
                 (i32::from(decoded), RawFieldBytes::U16(raw))
             })
         }
-        LiveField::Reputation(_) | LiveField::WeightKg | LiveField::HeightCm => {
+        LiveField::Reputation(_)
+        | LiveField::WeightKg
+        | LiveField::HeightCm
+        | LiveField::Condition
+        | LiveField::MatchSharpness
+        | LiveField::Jadedness => {
             let mut raw = [0u8; 2];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(i16::from_le_bytes(raw)), RawFieldBytes::U16(raw)))
+        }
+        LiveField::MarketValue | LiveField::AskingPrice => {
+            let mut raw = [0u8; 4];
+            port.read_bytes(address, &mut raw)
+                .then(|| (i32::from_le_bytes(raw), RawFieldBytes::U32(raw)))
         }
     }
 }
@@ -185,15 +204,20 @@ pub(super) fn encode_field_value(
         | LiveField::IntCaps
         | LiveField::U21Caps
         | LiveField::IntGoals
-        | LiveField::U21Goals => RawFieldBytes::U8(value as u8),
+        | LiveField::U21Goals
+        | LiveField::Morale => RawFieldBytes::U8(value as u8),
         LiveField::CurrentAbility => {
             RawFieldBytes::U16(encode_ca_mode3(value as i16, address).to_le_bytes())
         }
         LiveField::PotentialAbility => {
             RawFieldBytes::U16(encode_pa_mode3(value as i16, address).to_le_bytes())
         }
-        LiveField::Reputation(_) | LiveField::WeightKg | LiveField::HeightCm => {
-            RawFieldBytes::U16((value as i16).to_le_bytes())
-        }
+        LiveField::Reputation(_)
+        | LiveField::WeightKg
+        | LiveField::HeightCm
+        | LiveField::Condition
+        | LiveField::MatchSharpness
+        | LiveField::Jadedness => RawFieldBytes::U16((value as i16).to_le_bytes()),
+        LiveField::MarketValue | LiveField::AskingPrice => RawFieldBytes::U32(value.to_le_bytes()),
     })
 }

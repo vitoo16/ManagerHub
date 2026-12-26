@@ -192,6 +192,8 @@ pub struct Observation {
     timing: AcquisitionTiming,
     #[cfg(windows)]
     locations: Vec<ObjectAnchor>,
+    #[cfg(windows)]
+    entity_anchors: entities::EntityAnchors,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -369,6 +371,34 @@ impl Observation {
         Some(self.locations[index])
     }
 
+    #[cfg(windows)]
+    pub(crate) fn entity_anchor(
+        &self,
+        target: writer::entity_writer::EntityTarget,
+    ) -> Option<writer::entity_writer::ResolvedEntityAnchor> {
+        use writer::entity_writer::{EntityTarget, ResolvedEntityAnchor};
+        match target {
+            EntityTarget::Club(uid) => self
+                .entity_anchors
+                .clubs
+                .get(&uid.get())
+                .copied()
+                .map(ResolvedEntityAnchor::Club),
+            EntityTarget::Staff(uid) => self
+                .entity_anchors
+                .staff
+                .get(&uid.get())
+                .copied()
+                .map(ResolvedEntityAnchor::Staff),
+            EntityTarget::Stadium(uid) => self
+                .entity_anchors
+                .stadiums
+                .get(&uid.get())
+                .copied()
+                .map(ResolvedEntityAnchor::Stadium),
+        }
+    }
+
     /// Applies an explicitly reviewed and user-confirmed patch set to the live FM2013 process.
     ///
     /// Never modifies `.fm` files on disk; FM2013 persists via its own Save Game flow.
@@ -402,6 +432,42 @@ impl Observation {
         {
             let _ = (receipt, cancel);
             Err(writer::WriteError::UnsupportedPlatform)
+        }
+    }
+
+    /// Applies an explicitly confirmed patch batch to a live Club, Staff, or Stadium.
+    pub fn apply_entity_patches(
+        &self,
+        batch: &writer::entity_writer::EntityPatchBatch,
+        cancel: &AtomicBool,
+    ) -> Result<writer::entity_writer::EntityApplyReport, writer::entity_writer::EntityWriteError>
+    {
+        #[cfg(windows)]
+        {
+            platform::write::apply_entity_patches(self, batch, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (batch, cancel);
+            Err(writer::entity_writer::EntityWriteError::UnsupportedBuild)
+        }
+    }
+
+    /// Restores exact pre-write bytes recorded in an [`writer::entity_writer::EntityCompensationReceipt`].
+    pub fn compensate_entity_patches(
+        &self,
+        receipt: &writer::entity_writer::EntityCompensationReceipt,
+        cancel: &AtomicBool,
+    ) -> Result<writer::entity_writer::EntityApplyReport, writer::entity_writer::EntityWriteError>
+    {
+        #[cfg(windows)]
+        {
+            platform::write::compensate_entity_patches(self, receipt, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (receipt, cancel);
+            Err(writer::entity_writer::EntityWriteError::UnsupportedBuild)
         }
     }
 }

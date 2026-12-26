@@ -113,6 +113,12 @@ pub(crate) fn observed_extended(
         LiveField::U21Caps => Some(i32::from(editor.vitals()?.u21_caps)),
         LiveField::IntGoals => Some(i32::from(editor.vitals()?.int_goals)),
         LiveField::U21Goals => Some(i32::from(editor.vitals()?.u21_goals)),
+        LiveField::Condition => Some(i32::from(editor.dynamic()?.condition_x100)),
+        LiveField::MatchSharpness => Some(i32::from(editor.dynamic()?.match_sharpness_x100)),
+        LiveField::Jadedness => Some(i32::from(editor.dynamic()?.jadedness)),
+        LiveField::Morale => Some(i32::from(editor.dynamic()?.morale)),
+        LiveField::MarketValue => Some(editor.dynamic()?.market_value_gbp),
+        LiveField::AskingPrice => Some(editor.dynamic()?.asking_price_gbp.unwrap_or(-1)),
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

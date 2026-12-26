@@ -610,25 +610,23 @@ impl AppView {
             );
         }
 
-        // Dynamic Status Card (Condition %, Match Sharpness %, Morale, Jadedness, Market Value, Injuries)
+        // Dynamic Status Card (Live-editable Condition %, Match Sharpness %, Morale, Jadedness, Market Value)
         if let Some(d) = values.dynamic() {
-            let fmt_gbp = |amount: i32| -> String {
-                let s = amount.unsigned_abs().to_string();
-                let mut out = String::new();
-                for (idx, ch) in s.chars().rev().enumerate() {
-                    if idx > 0 && idx % 3 == 0 {
-                        out.push(',');
-                    }
-                    out.push(ch);
-                }
-                let formatted: String = out.chars().rev().collect();
-                if amount < 0 {
-                    format!("-£{formatted}")
-                } else {
-                    format!("£{formatted}")
-                }
-            };
-            let morale_label = match d.morale {
+            let cur_cond = self
+                .live
+                .draft_value(p_uid, "condition", i32::from(d.condition_x100));
+            let cur_sharp =
+                self.live
+                    .draft_value(p_uid, "match_sharpness", i32::from(d.match_sharpness_x100));
+            let cur_jade = self
+                .live
+                .draft_value(p_uid, "jadedness", i32::from(d.jadedness));
+            let cur_morale = self.live.draft_value(p_uid, "morale", i32::from(d.morale));
+            let cur_val = self
+                .live
+                .draft_value(p_uid, "market_value", d.market_value_gbp);
+            let fmt_gbp = super::super::entity_edit::format_gbp_signed;
+            let morale_label = match cur_morale {
                 18..=20 => self.t("Superb", "Tuyệt vời"),
                 15..=17 => self.t("Very Good", "Rất tốt"),
                 12..=14 => self.t("Good", "Tốt"),
@@ -647,39 +645,152 @@ impl AppView {
                     self.t("Suspended", "Treo giò")
                 ),
             };
+            let fmt_stepper = |id: &'static str,
+                               key: &'static str,
+                               label: &'static str,
+                               base: i32,
+                               cur: i32,
+                               step: i32,
+                               min: i32,
+                               max: i32,
+                               shown: String,
+                               cx: &mut Context<Self>| {
+                let modified = cur != base;
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .py(px(2.))
+                    .border_b_1()
+                    .border_color(cx.theme().border.opacity(0.45))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new((id, 1usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .disabled(self.busy || cur <= min)
+                                    .label("−")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.set_draft_value(
+                                            p_uid,
+                                            key.into(),
+                                            base,
+                                            cur.saturating_sub(step),
+                                            min,
+                                            max,
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(if modified {
+                                        FontWeight::BOLD
+                                    } else {
+                                        FontWeight::SEMIBOLD
+                                    })
+                                    .text_color(if modified {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().foreground
+                                    })
+                                    .child(shown),
+                            )
+                            .child(
+                                Button::new((id, 2usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .disabled(self.busy || cur >= max)
+                                    .label("+")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.set_draft_value(
+                                            p_uid,
+                                            key.into(),
+                                            base,
+                                            cur.saturating_add(step),
+                                            min,
+                                            max,
+                                        );
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+            };
             col2 = col2.child(
                 card_shell(
                     self.t("CONDITION, MORALE & VALUE", "THỂ LỰC, TINH THẦN & GIÁ TRỊ"),
                     cx,
                 )
-                .child(kv_row(
+                .child(fmt_stepper(
+                    "live-dyn-cond",
+                    "condition",
                     self.t("Match Condition", "Thể lực thi đấu"),
-                    format!("{:.1}%", d.condition_percent()),
-                    true,
+                    i32::from(d.condition_x100),
+                    cur_cond,
+                    500,
+                    0,
+                    10_000,
+                    format!("{:.1}%", f32::from(cur_cond as i16) / 100.0),
                     cx,
                 ))
-                .child(kv_row(
+                .child(fmt_stepper(
+                    "live-dyn-sharp",
+                    "match_sharpness",
                     self.t("Match Sharpness", "Cảm giác bóng"),
-                    format!("{:.1}%", d.sharpness_percent()),
-                    false,
+                    i32::from(d.match_sharpness_x100),
+                    cur_sharp,
+                    500,
+                    0,
+                    10_000,
+                    format!("{:.1}%", f32::from(cur_sharp as i16) / 100.0),
                     cx,
                 ))
-                .child(kv_row(
+                .child(fmt_stepper(
+                    "live-dyn-morale",
+                    "morale",
                     self.t("Morale", "Tinh thần"),
-                    format!("{}/20 ({morale_label})", d.morale),
-                    true,
+                    i32::from(d.morale),
+                    cur_morale,
+                    1,
+                    1,
+                    20,
+                    format!("{cur_morale}/20 ({morale_label})"),
                     cx,
                 ))
-                .child(kv_row(
+                .child(fmt_stepper(
+                    "live-dyn-jade",
+                    "jadedness",
                     self.t("Jadedness", "Độ mệt mỏi"),
-                    d.jadedness.to_string(),
-                    false,
+                    i32::from(d.jadedness),
+                    cur_jade,
+                    100,
+                    -10_000,
+                    10_000,
+                    cur_jade.to_string(),
                     cx,
                 ))
-                .child(kv_row(
+                .child(fmt_stepper(
+                    "live-dyn-val",
+                    "market_value",
                     self.t("Market Value", "Giá trị thị trường"),
-                    fmt_gbp(d.market_value_gbp),
-                    true,
+                    d.market_value_gbp,
+                    cur_val,
+                    500_000,
+                    0,
+                    2_000_000_000,
+                    fmt_gbp(cur_val),
                     cx,
                 ))
                 .when_some(d.asking_price_gbp, |card, ask| {

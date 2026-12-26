@@ -492,7 +492,8 @@ pub(super) fn observe_bound(
     }
     let candidate_game_date = read_simulation_date(&process, base)?;
     let connected = Instant::now();
-    let (roster, locations, scan) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let (roster, locations, entity_anchors, scan) =
+        roster::scan(&process, base, profile, candidate.mode, cancel)?;
     let indexed = Instant::now();
     if read_simulation_date(&process, base)? != candidate_game_date {
         return Err(LiveError::ChangingDate);
@@ -540,6 +541,7 @@ pub(super) fn observe_bound(
             scan,
         },
         locations,
+        entity_anchors,
     })
 }
 

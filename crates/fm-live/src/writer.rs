@@ -22,6 +22,7 @@ use crate::{
 use std::{collections::BTreeSet, fmt, num::NonZeroU32};
 
 mod codec;
+pub mod entity_writer;
 pub(crate) use codec::RawFieldBytes;
 #[cfg(any(windows, test))]
 use codec::{encode_field_value, read_decoded_field, resolve_field_address};
@@ -177,7 +178,7 @@ impl ReputationField {
     }
 }
 
-/// Strongly-typed player field supported by the live writer (88 verified FM2013 live fields).
+/// Strongly-typed player field supported by the live writer (94 verified FM2013 live fields).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LiveField {
     /// One of the 49 ordinary FM2013 attribute keys (e.g. `"passing"`, `"finishing"`).
@@ -206,6 +207,18 @@ pub enum LiveField {
     IntGoals,
     /// U21 international goals (`0..=255`, `u8`).
     U21Goals,
+    /// Match condition (`0..=10_000`, `i16` LE; `10_000` = `100.0%`).
+    Condition,
+    /// Match sharpness / fitness (`0..=10_000`, `i16` LE; `10_000` = `100.0%`).
+    MatchSharpness,
+    /// Jadedness (`-10_000..=10_000`, `i16` LE; lower = fresher).
+    Jadedness,
+    /// Morale (`1..=20`, `u8`).
+    Morale,
+    /// Market value in GBP (`0..=2_000_000_000`, `i32` LE).
+    MarketValue,
+    /// Club asking price in GBP (`-1..=2_000_000_000`, `i32` LE; `-1` = unset).
+    AskingPrice,
 }
 
 impl LiveField {
@@ -220,6 +233,12 @@ impl LiveField {
             "u21_caps" | "u21Caps" => Ok(Self::U21Caps),
             "int_goals" | "intGoals" => Ok(Self::IntGoals),
             "u21_goals" | "u21Goals" => Ok(Self::U21Goals),
+            "condition" => Ok(Self::Condition),
+            "match_sharpness" | "matchSharpness" | "fitness" => Ok(Self::MatchSharpness),
+            "jadedness" => Ok(Self::Jadedness),
+            "morale" => Ok(Self::Morale),
+            "market_value" | "marketValue" => Ok(Self::MarketValue),
+            "asking_price" | "askingPrice" => Ok(Self::AskingPrice),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -260,18 +279,27 @@ impl LiveField {
             Self::U21Caps => "u21_caps".to_owned(),
             Self::IntGoals => "int_goals".to_owned(),
             Self::U21Goals => "u21_goals".to_owned(),
+            Self::Condition => "condition".to_owned(),
+            Self::MatchSharpness => "match_sharpness".to_owned(),
+            Self::Jadedness => "jadedness".to_owned(),
+            Self::Morale => "morale".to_owned(),
+            Self::MarketValue => "market_value".to_owned(),
+            Self::AskingPrice => "asking_price".to_owned(),
         }
     }
 
     pub fn valid_range(&self) -> std::ops::RangeInclusive<i32> {
         match self {
-            Self::Attribute(_) | Self::Hidden(_) | Self::Personality(_) => 1..=20,
+            Self::Attribute(_) | Self::Hidden(_) | Self::Personality(_) | Self::Morale => 1..=20,
             Self::Position(_) => 0..=20,
             Self::CurrentAbility | Self::PotentialAbility => 1..=200,
-            Self::Reputation(_) => 0..=10_000,
+            Self::Reputation(_) | Self::Condition | Self::MatchSharpness => 0..=10_000,
+            Self::Jadedness => -10_000..=10_000,
             Self::WeightKg => 0..=200,
             Self::HeightCm => 0..=250,
             Self::IntCaps | Self::U21Caps | Self::IntGoals | Self::U21Goals => 0..=255,
+            Self::MarketValue => 0..=2_000_000_000,
+            Self::AskingPrice => -1..=2_000_000_000,
         }
     }
 }
@@ -292,6 +320,12 @@ impl fmt::Display for LiveField {
             Self::U21Caps => f.write_str("u21_caps"),
             Self::IntGoals => f.write_str("int_goals"),
             Self::U21Goals => f.write_str("u21_goals"),
+            Self::Condition => f.write_str("condition"),
+            Self::MatchSharpness => f.write_str("match_sharpness"),
+            Self::Jadedness => f.write_str("jadedness"),
+            Self::Morale => f.write_str("morale"),
+            Self::MarketValue => f.write_str("market_value"),
+            Self::AskingPrice => f.write_str("asking_price"),
         }
     }
 }
@@ -545,7 +579,13 @@ impl DraftPatchSet {
                 | LiveField::IntCaps
                 | LiveField::U21Caps
                 | LiveField::IntGoals
-                | LiveField::U21Goals => {}
+                | LiveField::U21Goals
+                | LiveField::Condition
+                | LiveField::MatchSharpness
+                | LiveField::Jadedness
+                | LiveField::Morale
+                | LiveField::MarketValue
+                | LiveField::AskingPrice => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {

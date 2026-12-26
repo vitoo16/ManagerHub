@@ -149,12 +149,29 @@ pub(crate) fn decode_balance_mode3(raw: u32, eff_addr: u32) -> i32 {
     step2.rotate_left(6) as i32
 }
 
+/// Exact inverse mode-3 encoder for `FINANCE_FULL::Balance` (`u32` at `+12`).
+#[cfg(any(windows, test))]
+pub(crate) fn encode_balance_mode3(balance: i32, eff_addr: u32) -> u32 {
+    let shift = eff_addr & 31;
+    let step2 = (balance as u32).rotate_right(6);
+    let step1 = (!step2) ^ 0x6FA8_8E90;
+    (!step1).rotate_right(shift)
+}
+
 /// Exact-build `13.3.3f359652` mode-3 decoder for `STADIUM` capacity words (`+140..=+156`).
 #[cfg(any(windows, test))]
 pub(crate) fn decode_stadium_cap_mode3(raw: u32, eff_addr: u32) -> i32 {
     let shift = eff_addr & 31;
     let step1 = (!raw.rotate_left(shift)) ^ 0xD92D_68D3;
     (step1.rotate_left(25) ^ 0x0F92_AEB2) as i32
+}
+
+/// Exact inverse mode-3 encoder for `STADIUM` capacity words (`+140..=+156`).
+#[cfg(any(windows, test))]
+pub(crate) fn encode_stadium_cap_mode3(capacity: i32, eff_addr: u32) -> u32 {
+    let shift = eff_addr & 31;
+    let step1 = ((capacity as u32) ^ 0x0F92_AEB2).rotate_right(25);
+    (!(step1 ^ 0xD92D_68D3)).rotate_right(shift)
 }
 
 /// Exact-build `13.3.3f359652` mode-3 decoder for `TEAM::Reputation` (`u16` at `+340`).
@@ -164,6 +181,53 @@ pub(crate) fn decode_team_rep_mode3(raw: u16, eff_addr: u32) -> i16 {
     let step1 = !raw.rotate_left(shift);
     let step2 = !step1.rotate_left(12);
     step2.rotate_left(shift) as i16
+}
+
+/// Exact inverse mode-3 encoder for `TEAM::Reputation` (`u16` at `+340`).
+#[cfg(any(windows, test))]
+pub(crate) fn encode_team_rep_mode3(reputation: i16, eff_addr: u32) -> u16 {
+    let shift = eff_addr & 15;
+    let step2 = (reputation as u16).rotate_right(shift);
+    let step1 = (!step2).rotate_right(12);
+    (!step1).rotate_right(shift)
+}
+
+/// Private native memory anchor for a verified live Club. Never exposed outside `fm-live`.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ClubAnchor {
+    pub club_ptr: u32,
+    pub uid: u32,
+    pub finance_ptr: Option<u32>,
+    pub first_team_ptr: Option<u32>,
+}
+
+/// Private native memory anchor for a verified live Staff / Human Manager / Dual PlayerStaff.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StaffAnchor {
+    pub person: u32,
+    pub staff_base: u32,
+    pub marker: u32,
+    pub uid: u32,
+}
+
+/// Private native memory anchor for a verified live Stadium.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StadiumAnchor {
+    pub object: u32,
+    pub marker: u32,
+    pub uid: u32,
+}
+
+/// Private collection of verified live entity anchors retained inside [`crate::Observation`].
+#[cfg(any(windows, test))]
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct EntityAnchors {
+    pub clubs: std::collections::BTreeMap<u32, ClubAnchor>,
+    pub staff: std::collections::BTreeMap<u32, StaffAnchor>,
+    pub stadiums: std::collections::BTreeMap<u32, StadiumAnchor>,
 }
 
 #[cfg(any(windows, test))]
@@ -390,14 +454,14 @@ fn decode_club_finance(
     })
 }
 
-/// Decode live Club details (facilities, finance, reputation, stadium, year founded, attendance).
+/// Decode live Club details + its private native anchor for verified live writes.
 #[cfg(any(windows, test))]
-pub(crate) fn decode_club_details(
+pub(crate) fn decode_club_details_with_anchor(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     club_ptr: u32,
     expected_uid: u32,
     mode: ObservationMode,
-) -> Option<ClubDetails> {
+) -> Option<(ClubDetails, ClubAnchor)> {
     let club_ptr = pointer(club_ptr)?;
     if word(read, club_ptr.checked_add(20)?)? != expected_uid {
         return None;
@@ -466,7 +530,7 @@ pub(crate) fn decode_club_details(
     };
 
     // First team via club+76 vector -> Stadium (+280) and Reputation (+340, mode-3)
-    let (stadium_uid, reputation) = club_ptr
+    let (first_team_ptr, stadium_uid, reputation) = club_ptr
         .checked_add(76)
         .and_then(|vec_slot| {
             let begin = pointer(word(read, vec_slot)?)?;
@@ -490,30 +554,37 @@ pub(crate) fn decode_club_details(
             } else {
                 None
             };
-            Some((st_uid, rep))
+            Some((Some(team_ptr), st_uid, rep))
         })
-        .unwrap_or((None, None));
+        .unwrap_or((None, None, None));
 
     // Finances via club+580
-    let finance = word(read, club_ptr.checked_add(580)?)
-        .and_then(pointer)
-        .and_then(|fin_ptr| decode_club_finance(read, fin_ptr));
+    let finance_ptr = word(read, club_ptr.checked_add(580)?).and_then(pointer);
+    let finance = finance_ptr.and_then(|ptr| decode_club_finance(read, ptr));
 
     if word(read, club_ptr.checked_add(20)?)? != expected_uid {
         return None;
     }
 
-    Some(ClubDetails {
-        short_name,
-        nation_uid,
-        stadium_uid,
-        year_founded,
-        reputation,
-        status,
-        morale,
-        facilities,
-        finance,
-    })
+    Some((
+        ClubDetails {
+            short_name,
+            nation_uid,
+            stadium_uid,
+            year_founded,
+            reputation,
+            status,
+            morale,
+            facilities,
+            finance,
+        },
+        ClubAnchor {
+            club_ptr,
+            uid: expected_uid,
+            finance_ptr: finance.and(finance_ptr),
+            first_team_ptr,
+        },
+    ))
 }
 
 /// Decode live Stadium capacity (mode-3 encrypted), owner, build date, pitch, and facilities.
@@ -573,14 +644,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mode3_transforms_are_deterministic_for_all_alignment_shifts() {
+    fn mode3_transforms_roundtrip_bit_exact_for_all_shifts() {
         for addr in (0x1000_0000u32..0x1000_0080).step_by(4) {
-            let bal = decode_balance_mode3(0x1234_5678, addr);
-            assert_eq!(bal, decode_balance_mode3(0x1234_5678, addr));
-            let cap = decode_stadium_cap_mode3(0x8765_4321, addr);
-            assert_eq!(cap, decode_stadium_cap_mode3(0x8765_4321, addr));
-            let rep = decode_team_rep_mode3(0xABCD, addr);
-            assert_eq!(rep, decode_team_rep_mode3(0xABCD, addr));
+            for bal in [
+                -250_000_000i32,
+                -1,
+                0,
+                9_798_117,
+                148_115_464,
+                1_500_000_000,
+            ] {
+                let raw = encode_balance_mode3(bal, addr);
+                assert_eq!(decode_balance_mode3(raw, addr), bal);
+            }
+            for cap in [0i32, 12_000, 38_000, 42_785, 75_797, 150_000, 500_000] {
+                let raw = encode_stadium_cap_mode3(cap, addr);
+                assert_eq!(decode_stadium_cap_mode3(raw, addr), cap);
+            }
+            for rep in [0i16, 1, 5_300, 8_350, 9_150, 10_000] {
+                let raw = encode_team_rep_mode3(rep, addr);
+                assert_eq!(decode_team_rep_mode3(raw, addr), rep);
+            }
         }
     }
 }

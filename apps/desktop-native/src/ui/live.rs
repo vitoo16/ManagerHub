@@ -11,6 +11,8 @@ use managerhub_save_session::live_stats::StatKind;
 mod analysis;
 mod browse;
 mod club_modules;
+mod entity_edit;
+mod entity_panels;
 mod finder;
 mod graph;
 mod personal;
@@ -188,6 +190,7 @@ pub(super) struct LiveControls {
     draft_edits: std::collections::BTreeMap<(u32, String), i32>,
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
     review: preflight::Review,
+    entity_editor: entity_edit::EntityEditorState,
     apply_notice: Option<String>,
     staff_preset_role: StaffPresetRole,
     analysis: analysis::LiveAnalysisState,
@@ -241,6 +244,7 @@ impl LiveControls {
             draft_edits: std::collections::BTreeMap::new(),
             draft_text_edits: std::collections::BTreeMap::new(),
             review: preflight::Review::default(),
+            entity_editor: entity_edit::EntityEditorState::default(),
             apply_notice: None,
             staff_preset_role: StaffPresetRole::Physio,
             analysis: analysis::LiveAnalysisState::default(),
@@ -349,6 +353,7 @@ impl LiveControls {
 
     fn reset(&mut self) {
         self.reset_player();
+        self.entity_editor.reset();
         self.open_tabs.clear();
         self.draft_offset = 0;
         self.review.cancel();
