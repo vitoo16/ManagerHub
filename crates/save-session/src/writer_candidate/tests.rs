@@ -420,7 +420,6 @@ fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
     assert!(
         Command::new("node")
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .arg("--experimental-transform-types")
             .arg("tests/native/generate-writer-transaction-fixtures.mjs")
             .arg(oracle.path())
             .status()
@@ -618,7 +617,6 @@ fn synthetic_afe_candidate_roundtrip_with_independent_rust_reparse() {
     assert!(
         Command::new("node")
             .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-            .arg("--experimental-transform-types")
             .arg("tests/native/verify-native-candidate-fixtures.mjs")
             .arg(oracle.path())
             .status()

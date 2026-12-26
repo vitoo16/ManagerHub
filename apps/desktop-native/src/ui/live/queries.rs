@@ -19,6 +19,10 @@ fn exact_uid_query(query: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("uid:"))
 }
 
+pub(super) fn invalid_uid_query(query: &str) -> bool {
+    exact_uid_query(query) && query[4..].trim().parse::<u32>().is_err()
+}
+
 fn trace_search() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var_os("MANAGERHUB_QA_LIVE_SEARCH_TIMING").is_some())
@@ -44,7 +48,10 @@ enum AnalysisResult {
 
 #[derive(Default)]
 pub(super) struct LiveQueries {
-    search: String,
+    search: Option<(String, PlayerOrder, bool)>,
+    pub(super) order: PlayerOrder,
+    pub(super) dual_only: bool,
+    open_when_ready: Option<LiveObject>,
     search_cancel: Option<Arc<AtomicBool>>,
     search_result: Option<PlayerSearchResult>,
     request: Option<ProjectionRequest>,
@@ -53,7 +60,7 @@ pub(super) struct LiveQueries {
     pub(super) recruitment_progress: Option<Arc<recruitment::RecruitmentProgress>>,
     projection: ProjectionState,
     cache: DetailCache<PlayerProjection>,
-    worker: Arc<Mutex<()>>,
+    pub(super) worker: Arc<Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -211,15 +218,30 @@ impl LiveQueries {
     }
 
     pub(super) fn clear(&mut self) {
-        cancel(&mut self.search_cancel);
+        self.reset_search();
         self.projection.clear();
-        self.search.clear();
-        self.search_result = None;
+        self.order = PlayerOrder::Uid;
+        self.dual_only = false;
         self.request = None;
         self.club_summary = None;
         self.recruitment_result = None;
         self.recruitment_progress = None;
         self.cache.clear();
+    }
+
+    pub(super) fn reset_search(&mut self) {
+        cancel(&mut self.search_cancel);
+        self.search = None;
+        self.search_result = None;
+        self.open_when_ready = None;
+    }
+
+    pub(super) fn cancel_pending_open(&mut self) {
+        self.open_when_ready = None;
+    }
+
+    pub(super) fn searching(&self) -> bool {
+        self.search_cancel.is_some()
     }
 
     pub(super) fn player_page<'a>(
@@ -228,6 +250,9 @@ impl LiveQueries {
         offset: usize,
         limit: usize,
     ) -> Option<PlayerPage<'a>> {
+        if self.search.is_none() {
+            return roster.browse("", offset, limit);
+        }
         self.search_result.as_ref()?.page(roster, offset, limit)
     }
 }
@@ -243,12 +268,10 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
         LiveObject::Player => {
             uids.push(controls.selected?);
             match controls.tab {
+                LiveTab::Season if editor => PlayerFields::SEASON.with(PlayerFields::BIOGRAPHY),
                 LiveTab::Season => PlayerFields::SEASON,
                 LiveTab::Overview if editor => profile,
-                LiveTab::Attributes if editor => {
-                    PlayerFields::RATINGS.with(PlayerFields::PERSONALITY)
-                }
-                LiveTab::Positions | LiveTab::Roles if editor => PlayerFields::RATINGS,
+                LiveTab::Attributes if editor => profile.with(PlayerFields::PERSONALITY),
                 LiveTab::Contract if editor => PlayerFields::CONTRACTS,
                 LiveTab::Compare if editor => {
                     if let Some(uid) = controls.analysis.compare_uid {
@@ -256,7 +279,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
                     }
                     profile
                 }
-                LiveTab::Development if editor => profile,
+                LiveTab::Tactics if editor => profile.with(PlayerFields::PERSONALITY),
                 _ => return None,
             }
         }
@@ -268,7 +291,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
             uids.push(uid);
             match controls.staff_tab {
                 StaffTab::Overview => PlayerFields::BIOGRAPHY,
-                StaffTab::Contract => PlayerFields::CONTRACTS,
+                StaffTab::Contract | StaffTab::Editor => PlayerFields::CONTRACTS,
                 StaffTab::Tactics => PlayerFields::PERSONALITY,
                 _ => return None,
             }
@@ -320,38 +343,70 @@ impl AppView {
         self.sync_live_projection(cx);
     }
 
+    pub(in crate::ui) fn open_unique_player(&mut self, cx: &mut Context<Self>) {
+        if self.busy
+            || !matches!(self.live.object, LiveObject::Player | LiveObject::Dashboard)
+            || (self.live.search.read(cx).value().trim().is_empty() && !self.live.queries.dual_only)
+        {
+            return;
+        }
+        self.sync_live_search(cx);
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if obs.ticket().expired() {
+            return;
+        }
+        if self.live.queries.searching() {
+            self.live.queries.open_when_ready = Some(self.live.object);
+            return;
+        }
+        if let Some(page) = self.live.queries.player_page(obs.roster(), 0, 1)
+            && page.total == 1
+            && let Some(player) = page.rows.first()
+        {
+            self.live.open_player(player.uid());
+            cx.notify();
+        }
+    }
+
     fn sync_live_search(&mut self, cx: &mut Context<Self>) {
         let Some(Admission::Observed(observation)) = &self.live_admission else {
             return;
         };
         let text = self.live.search.read(cx).value().to_string();
-        let query = if self.live.object == LiveObject::Player {
-            text.trim()
-        } else {
-            ""
-        };
         let queries = &mut self.live.queries;
-        if queries.search == query {
+        let query = text.trim();
+        let visible = matches!(self.live.object, LiveObject::Player | LiveObject::Dashboard);
+        let active = visible
+            && (!query.is_empty() || queries.dual_only || queries.order != PlayerOrder::Uid);
+        if queries.open_when_ready != Some(self.live.object) {
+            queries.open_when_ready = None;
+        }
+        let key = active.then(|| (query.to_owned(), queries.order, queries.dual_only));
+        if queries.search == key {
             return;
         }
-        cancel(&mut queries.search_cancel);
-        queries.search = query.to_owned();
-        queries.search_result = None;
+        queries.reset_search();
         self.live.offset = 0;
-        if query.is_empty() {
+        queries.search = key;
+        if !active || query.len() > 512 || invalid_uid_query(query) {
             return;
         }
         let submitted = trace_search().then(Instant::now);
-        let Some(job) = observation
-            .roster()
-            .prepare_player_search(&text, None, PlayerOrder::Uid)
-        else {
+        let Some(job) = observation.roster().prepare_player_search(
+            query,
+            queries.dual_only.then_some(CandidateKind::PlayerStaff),
+            queries.order,
+        ) else {
             return;
         };
         let cancelled = Arc::new(AtomicBool::new(false));
         let ticket = observation.ticket().clone();
         queries.search_cancel = Some(cancelled.clone());
         let exact = exact_uid_query(query);
+        let submitted_order = queries.order;
+        let submitted_dual = queries.dual_only;
         let delay = if exact { Duration::ZERO } else { SEARCH_DELAY };
         cx.spawn(async move |view, cx| {
             if !delay.is_zero() {
@@ -371,6 +426,10 @@ impl AppView {
                     && !ticket.expired()
                     && let Some(Admission::Observed(current)) = &this.live_admission
                     && current.ticket() == &ticket
+                    && matches!(this.live.object, LiveObject::Player | LiveObject::Dashboard)
+                    && this.live.search.read(cx).value().trim() == text.trim()
+                    && this.live.queries.order == submitted_order
+                    && this.live.queries.dual_only == submitted_dual
                 {
                     if let Some((submitted, work)) = submitted.zip(work) {
                         let kind = if exact { "uid" } else { "name" };
@@ -379,6 +438,9 @@ impl AppView {
                     }
                     this.live.queries.search_result = result.ok();
                     this.live.queries.search_cancel = None;
+                    if this.live.queries.open_when_ready.take() == Some(this.live.object) {
+                        this.open_unique_player(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -530,7 +592,7 @@ impl AppView {
                                 .remember(request, projection, rows, bytes);
                         }
                         if this.live.object == LiveObject::Player
-                            && this.live.tab == LiveTab::Development
+                            && this.live.tab == LiveTab::Tactics
                             && let Some(uid) = this.live.selected
                         {
                             this.live.analysis.sync_dev_player(
@@ -590,6 +652,31 @@ mod tests {
         Arc, AtomicBool, DETAIL_CACHE_BYTES, DETAIL_CACHE_ROWS, DetailCache, LiveError,
         LiveQueries, Ordering, PlayerFields, ProjectionRequest, ProjectionState, exact_uid_query,
     };
+
+    #[test]
+    fn incomplete_uid_and_overflow_are_not_empty_result_sets() {
+        assert!(super::invalid_uid_query("UID:"));
+        assert!(super::invalid_uid_query("uid:4294967296"));
+        assert!(!super::invalid_uid_query("Uid: 5108390"));
+        assert!(!super::invalid_uid_query("Fauré"));
+    }
+
+    #[test]
+    fn changing_the_search_cancels_deferred_navigation_but_keeps_filters() {
+        let token = Arc::new(AtomicBool::new(false));
+        let mut queries = LiveQueries {
+            dual_only: true,
+            search_cancel: Some(token.clone()),
+            open_when_ready: Some(super::LiveObject::Dashboard),
+            ..Default::default()
+        };
+        queries.reset_search();
+        assert!(token.load(Ordering::Acquire));
+        assert!(queries.open_when_ready.is_none());
+        assert!(queries.dual_only);
+        queries.clear();
+        assert!(!queries.dual_only);
+    }
 
     fn request(uid: u32) -> ProjectionRequest {
         ProjectionRequest {

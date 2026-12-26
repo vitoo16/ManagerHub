@@ -1,10 +1,10 @@
 //! Bounded candidate scan of the selected FM process. Never opens another handle.
 use super::*;
 use crate::players::{
-    self, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, NATION_DECORATED_NAME,
-    NATION_MARKER_RVA, PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA,
-    STAFF_DECORATED_NAME, STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, TEAM_DECORATED_NAME,
-    TEAM_MARKER_RVA,
+    self, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, HUMAN_DECORATED_NAME,
+    HUMAN_MARKER_RVA, HUMAN_PERSON_OFFSET, NATION_DECORATED_NAME, NATION_MARKER_RVA,
+    PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA, STAFF_DECORATED_NAME,
+    STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, TEAM_DECORATED_NAME, TEAM_MARKER_RVA,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,6 +15,7 @@ use windows_sys::Win32::System::Memory::MEM_PRIVATE;
 const CHUNK: usize = 64 * 1024;
 const END: u64 = 1u64 << 32;
 const REGION_CACHE_SIZE: usize = 8;
+const MAX_HUMAN_RECORDS: usize = 64;
 const MAX_STAFF_RECORDS: usize = 16_384;
 const MAX_STADIUM_RECORDS: usize = 32_768;
 const MAX_NATION_RECORDS: usize = 1_024;
@@ -152,7 +153,15 @@ pub(super) fn scan(
     profile: &Profile,
     mode: ObservationMode,
     cancel: &AtomicBool,
-) -> Result<(RosterObservation, Vec<ObjectAnchor>, ScanTiming), LiveError> {
+) -> Result<
+    (
+        RosterObservation,
+        Vec<ObjectAnchor>,
+        crate::entities::EntityAnchors,
+        ScanTiming,
+    ),
+    LiveError,
+> {
     let markers_started = Instant::now();
     let types = [
         (
@@ -180,6 +189,16 @@ pub(super) fn scan(
         )
         .ok_or(LiveError::MemoryUnavailable)?;
     }
+    check_cancel(cancel)?;
+    let human_marker = verified_marker(
+        process,
+        base,
+        profile.game_date.image_size,
+        HUMAN_MARKER_RVA,
+        HUMAN_PERSON_OFFSET,
+        4,
+        HUMAN_DECORATED_NAME,
+    );
     check_cancel(cancel)?;
     let staff_marker = verified_marker(
         process,
@@ -241,6 +260,7 @@ pub(super) fn scan(
     let mut result = RosterObservation {
         players: std::sync::Arc::default(),
         projection: None,
+        human_managers: Vec::new(),
         standalone_staff: Vec::new(),
         stadiums: Vec::new(),
         nations: Vec::new(),
@@ -273,6 +293,8 @@ pub(super) fn scan(
     result.diagnostics.team.marker_unavailable = team_marker.is_none();
     let mut records = BTreeMap::new();
     let mut duplicates = BTreeSet::new();
+    let mut human_records = BTreeMap::new();
+    let mut human_duplicates = BTreeSet::new();
     let mut staff_records = BTreeMap::new();
     let mut staff_duplicates = BTreeSet::new();
     let mut stadium_records = BTreeMap::new();
@@ -283,6 +305,9 @@ pub(super) fn scan(
     let mut comp_duplicates = BTreeSet::new();
     let mut team_records = BTreeMap::new();
     let mut team_duplicates = BTreeSet::new();
+    let mut club_details = BTreeMap::new();
+    let mut club_ptrs_seen = BTreeSet::new();
+    let mut entity_anchors = crate::entities::EntityAnchors::default();
     let mut region_cache = RegionCache::new();
     let mut buffer = vec![0; CHUNK];
     let mut cursor = 0x10000u64;
@@ -292,6 +317,7 @@ pub(super) fn scan(
     let known_markers: Vec<_> = [
         Some(markers[0]),
         Some(markers[1]),
+        human_marker,
         staff_marker,
         stadium_marker,
         nation_marker,
@@ -392,6 +418,52 @@ pub(super) fn scan(
             );
             timing.marker_search += search_started.elapsed();
             for &(index, value) in &pending {
+                if human_marker == Some(value) {
+                    let _stage = Stage(&mut timing.other_families, Instant::now());
+                    if human_records.len() >= MAX_HUMAN_RECORDS {
+                        continue;
+                    }
+                    check_cancel(cancel)?;
+                    if started.elapsed() >= duration {
+                        result.stop = ScanStop::TimeLimit;
+                        break 'regions;
+                    }
+                    let person = (cursor + index as u64 * 4) as u32;
+                    if let Some(human) = players::human_manager(
+                        &mut |address, bytes| {
+                            if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
+                                return false;
+                            }
+                            region_cache.read(process, address as usize, bytes)
+                        },
+                        person,
+                        value,
+                        profile,
+                        mode,
+                    ) {
+                        let uid = human.uid();
+                        if !human_duplicates.contains(&uid) {
+                            if human_records.remove(&uid).is_some() {
+                                human_duplicates.insert(uid);
+                                entity_anchors.staff.remove(&uid);
+                            } else {
+                                human_records.insert(uid, human);
+                                if let Some(staff_base) = person.checked_sub(HUMAN_PERSON_OFFSET) {
+                                    entity_anchors.staff.insert(
+                                        uid,
+                                        crate::entities::StaffAnchor {
+                                            person,
+                                            staff_base,
+                                            marker: value,
+                                            uid,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if staff_marker == Some(value) {
                     let _stage = Stage(&mut timing.other_families, Instant::now());
                     result.diagnostics.standalone_staff.encountered += 1;
@@ -422,9 +494,21 @@ pub(super) fn scan(
                             result.diagnostics.standalone_staff.duplicates += 1;
                         } else if staff_records.remove(&uid).is_some() {
                             staff_duplicates.insert(uid);
+                            entity_anchors.staff.remove(&uid);
                             result.diagnostics.standalone_staff.duplicates += 2;
                         } else {
                             staff_records.insert(uid, staff);
+                            if let Some(staff_base) = person.checked_sub(STAFF_PERSON_OFFSET) {
+                                entity_anchors.staff.insert(
+                                    uid,
+                                    crate::entities::StaffAnchor {
+                                        person,
+                                        staff_base,
+                                        marker: value,
+                                        uid,
+                                    },
+                                );
+                            }
                         }
                     } else {
                         result.diagnostics.standalone_staff.rejected += 1;
@@ -459,9 +543,18 @@ pub(super) fn scan(
                             result.diagnostics.stadium.duplicates += 1;
                         } else if stadium_records.remove(&uid).is_some() {
                             stadium_duplicates.insert(uid);
+                            entity_anchors.stadiums.remove(&uid);
                             result.diagnostics.stadium.duplicates += 2;
                         } else {
                             stadium_records.insert(uid, stadium);
+                            entity_anchors.stadiums.insert(
+                                uid,
+                                crate::entities::StadiumAnchor {
+                                    object,
+                                    marker: value,
+                                    uid,
+                                },
+                            );
                         }
                     } else {
                         result.diagnostics.stadium.rejected += 1;
@@ -556,7 +649,7 @@ pub(super) fn scan(
                         break 'regions;
                     }
                     let object = (cursor + index as u64 * 4) as u32;
-                    if let Some(team) = players::team_record(
+                    if let Some((team, club_ptr)) = players::team_record_with_club_ptr(
                         &mut |address, bytes| {
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
@@ -566,6 +659,26 @@ pub(super) fn scan(
                         object,
                         value,
                     ) {
+                        let c_uid = team.club_uid();
+                        if club_ptrs_seen.insert(c_uid)
+                            && let Some((details, c_anchor)) =
+                                crate::entities::decode_club_details_with_anchor(
+                                    &mut |address, bytes| {
+                                        if cancel.load(Ordering::Acquire)
+                                            || started.elapsed() >= duration
+                                        {
+                                            return false;
+                                        }
+                                        region_cache.read(process, address as usize, bytes)
+                                    },
+                                    club_ptr,
+                                    c_uid,
+                                    mode,
+                                )
+                        {
+                            club_details.insert(c_uid, details);
+                            entity_anchors.clubs.insert(c_uid, c_anchor);
+                        }
                         let uid = team.uid();
                         if team_duplicates.contains(&uid) {
                             result.diagnostics.team.duplicates += 1;
@@ -665,11 +778,25 @@ pub(super) fn scan(
     let mut identities = Vec::with_capacity(records.len());
     for (player, anchor) in records.into_values() {
         if staff_records.remove(&player.uid()).is_some() {
+            entity_anchors.staff.remove(&player.uid());
             result.diagnostics.standalone_staff.duplicates += 1;
         }
         match player.kind() {
             CandidateKind::Player => result.diagnostics.player.accepted += 1,
-            CandidateKind::PlayerStaff => result.diagnostics.player_staff.accepted += 1,
+            CandidateKind::PlayerStaff => {
+                result.diagnostics.player_staff.accepted += 1;
+                if let Some(staff_base) = anchor.base.checked_add(352) {
+                    entity_anchors.staff.insert(
+                        anchor.uid,
+                        crate::entities::StaffAnchor {
+                            person: anchor.person,
+                            staff_base,
+                            marker: anchor.marker,
+                            uid: anchor.uid,
+                        },
+                    );
+                }
+            }
         }
         if player.club().is_none() {
             result.diagnostics.unresolved_player_clubs += 1;
@@ -678,6 +805,7 @@ pub(super) fn scan(
         all_anchors.push(anchor);
     }
     result.players = identities.into();
+    result.human_managers = human_records.into_values().collect();
     result.standalone_staff = staff_records.into_values().collect();
     result.stadiums = stadium_records.into_values().collect();
     result.nations = nation_records.into_values().collect();
@@ -698,7 +826,7 @@ pub(super) fn scan(
         .iter()
         .filter(|c| c.nation_uid().is_none())
         .count();
-    result.clubs = ClubIndex::build(&result.players);
+    result.clubs = ClubIndex::build_with_details(&result.players, club_details);
     result.diagnostics.clubs_indexed = result.clubs.rows().len();
     result.diagnostics.clubs_conflicted = result.clubs.conflicted_club_uids();
     result.diagnostics.player_links_unknown = result.clubs.unknown_player_links();
@@ -720,7 +848,7 @@ pub(super) fn scan(
         .filter(|team| result.clubs.club(team.club_uid()).is_none())
         .count();
     timing.index_construction = index_started.elapsed();
-    Ok((result, all_anchors, timing))
+    Ok((result, all_anchors, entity_anchors, timing))
 }
 
 pub(super) fn project(

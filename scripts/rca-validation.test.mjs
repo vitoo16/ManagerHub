@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { compareRcaReference } from './qa/rca-reference.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -62,4 +63,17 @@ test('historical synthetic receipt preserves numeric results and the current mod
   assert.deepEqual(errorMetrics([2,2,0,-6,-3]), {
     n: 5, mae: 2.6, rmse: Math.sqrt(10.6), bias: -1, p50: 2, p90: 6, p95: 6, p99: 6, maxAbs: 6, within3: 4, within5: 4
   });
+});
+
+test('RCA reference distinguishes absent weights from zero and reports unknown roles', () => {
+  const report = compareRcaReference({ SettingsVersion: 'wrong', Attributes: {
+    Unknown: {}, Goalkeeper: { PhysicalAttributes: { LeftFoot: { Weight: 0 } }, WeakerFoot: { Weight: 4 } }
+  } });
+  const paths = new Set(report.mismatches.map(entry => entry.path));
+  assert.equal(report.checked, 630);
+  assert.equal(report.formulaVerified, false);
+  assert.ok(paths.has('SettingsVersion') && paths.has('Attributes.Unknown'));
+  assert.ok(paths.has('Goalkeeper.WeakerFoot'));
+  assert.ok(paths.has('Goalkeeper.PhysicalAttributes.RightFoot'));
+  assert.ok(!paths.has('Goalkeeper.PhysicalAttributes.LeftFoot'));
 });

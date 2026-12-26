@@ -1,0 +1,789 @@
+//! Opt-in Windows L5 verification for the general typestate Live Writer (`crates/fm-live/src/writer.rs`).
+//!
+//! Run ONLY against a disposable QA FM2013 `13.3.3f359652` career (never a user's real career):
+//!   cargo test -p managerhub-fm-live --locked --test live_writer_roundtrip -- --ignored --nocapture
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation on disposable FM2013 QA career"]
+fn general_live_writer_verifies_attributes_positions_capa_dual_and_compensation() {
+    use managerhub_fm_live::{
+        Admission, CandidateKind, Observation, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{
+            DraftPatchSet, FieldPatch, HiddenField, LiveField, PersonalityField, ReputationField,
+            WriteError,
+        },
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected one running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+
+    // Pick one ordinary Player, one dual PlayerStaff, and one unrelated control Player.
+    let mut ordinary_uid = None;
+    let mut dual_uid = None;
+    let mut control_uid = None;
+    let fields = PlayerFields::RATINGS
+        .with(PlayerFields::ABILITY)
+        .with(PlayerFields::PERSONALITY);
+
+    for p in obs.roster().players() {
+        let uid = p.uid();
+        match p.kind() {
+            CandidateKind::Player if ordinary_uid.is_none() => ordinary_uid = Some(uid),
+            CandidateKind::Player if control_uid.is_none() && Some(uid) != ordinary_uid => {
+                control_uid = Some(uid);
+            }
+            CandidateKind::PlayerStaff if dual_uid.is_none() => dual_uid = Some(uid),
+            _ => {}
+        }
+        if ordinary_uid.is_some() && dual_uid.is_some() && control_uid.is_some() {
+            break;
+        }
+    }
+    let ordinary_uid = ordinary_uid.expect("at least one ordinary Player");
+    let dual_uid = dual_uid.expect("at least one dual PlayerStaff");
+    let control_uid = control_uid.expect("at least one unrelated control Player");
+
+    let read_fresh = |obs: &Observation, uid: u32| {
+        let proj = obs
+            .prepare_players(&[uid], fields)
+            .expect("prepare player")
+            .read(&cancel)
+            .expect("fresh read");
+        proj.rows()[0].clone()
+    };
+
+    let control_before = read_fresh(&obs, control_uid);
+
+    // Exercise BOTH an ordinary Player and a dual PlayerStaff across all 7 verified field families:
+    // Attribute (passing), Position (MC), CA (mode-3), PA (mode-3), Hidden (consistency),
+    // Personality (professionalism, indirect pointer!), Reputation (current), Weight, Height, IntCaps.
+    for (label, uid) in [("Player", ordinary_uid), ("PlayerStaff", dual_uid)] {
+        let before = read_fresh(&obs, uid);
+        let ev = before.editor_values().expect("editor values");
+        let ability = ev.ability().expect("observed CA/PA");
+        let hidden = ev.hidden().expect("observed hidden");
+        let personality = ev.personality().expect("observed personality");
+        let vitals = ev.vitals().expect("observed vitals");
+
+        let old_ca = i32::from(ability.current_ability);
+        let old_pa = i32::from(ability.potential_ability);
+        assert!(
+            (1..=200).contains(&old_ca) && (1..=200).contains(&old_pa),
+            "{label} uid={uid} needs fixed positive CA/PA (got {old_ca}/{old_pa})"
+        );
+
+        let old_passing = i32::from(
+            obs.roster()
+                .ratings_for(&before)
+                .unwrap()
+                .find(|(d, _)| d.key() == "passing")
+                .unwrap()
+                .1,
+        );
+        let old_mc = i32::from(
+            obs.roster()
+                .familiarity_for(&before)
+                .unwrap()
+                .find(|(d, _)| d.native_code() == "MC")
+                .unwrap()
+                .1,
+        );
+        let old_cons = i32::from(hidden.consistency);
+        let old_prof = i32::from(personality.professionalism);
+        let old_rep = i32::from(vitals.current_reputation);
+        let old_weight = i32::from(vitals.weight_kg);
+        let old_height = i32::from(vitals.height_cm);
+        let old_caps = i32::from(vitals.int_caps);
+
+        let step = |v: i32, max: i32| if v < max { v + 1 } else { v - 1 };
+        let new_passing = step(old_passing, 20);
+        let new_mc = step(old_mc, 20);
+        let new_pa = step(old_pa, 200);
+        let new_ca = if old_ca < new_pa {
+            old_ca + 1
+        } else {
+            old_ca - 1
+        };
+        let new_cons = step(old_cons, 20);
+        let new_prof = step(old_prof, 20);
+        let new_rep = if old_rep <= 9_950 {
+            old_rep + 50
+        } else {
+            old_rep - 50
+        };
+        let new_weight = step(old_weight, 200);
+        let new_height = step(old_height, 250);
+        let new_caps = step(old_caps, 255);
+
+        let nz_uid = NonZeroU32::new(uid).unwrap();
+
+        // 1. Negative guard: stale expected_old must reject before mutating ANY byte.
+        let wrong_ca = if old_ca > 1 { old_ca - 1 } else { old_ca + 1 };
+        let stale_confirmed = DraftPatchSet::new(
+            nz_uid,
+            vec![
+                FieldPatch::new(
+                    LiveField::Attribute("passing".into()),
+                    old_passing,
+                    new_passing,
+                )
+                .unwrap(),
+                FieldPatch::new(LiveField::CurrentAbility, wrong_ca, new_ca).unwrap(),
+            ],
+        )
+        .unwrap()
+        .review_against(&obs)
+        .unwrap()
+        .confirm(true)
+        .unwrap();
+        let stale_err = obs.apply_patches(&stale_confirmed, &cancel).unwrap_err();
+        assert!(
+            matches!(
+                stale_err,
+                WriteError::StaleValue {
+                    field: LiveField::CurrentAbility,
+                    ..
+                }
+            ),
+            "expected StaleValue, got {stale_err:?}"
+        );
+        assert_eq!(
+            read_fresh(&obs, uid).editor_values(),
+            before.editor_values(),
+            "stale batch must leave live memory untouched"
+        );
+
+        // 2. Positive 10-field batch spanning all 7 verified field categories.
+        let confirmed = DraftPatchSet::new(
+            nz_uid,
+            vec![
+                FieldPatch::new(
+                    LiveField::Attribute("passing".into()),
+                    old_passing,
+                    new_passing,
+                )
+                .unwrap(),
+                FieldPatch::new(LiveField::Position("MC".into()), old_mc, new_mc).unwrap(),
+                FieldPatch::new(LiveField::PotentialAbility, old_pa, new_pa).unwrap(),
+                FieldPatch::new(LiveField::CurrentAbility, old_ca, new_ca).unwrap(),
+                FieldPatch::new(
+                    LiveField::Hidden(HiddenField::Consistency),
+                    old_cons,
+                    new_cons,
+                )
+                .unwrap(),
+                FieldPatch::new(
+                    LiveField::Personality(PersonalityField::Professionalism),
+                    old_prof,
+                    new_prof,
+                )
+                .unwrap(),
+                FieldPatch::new(
+                    LiveField::Reputation(ReputationField::Current),
+                    old_rep,
+                    new_rep,
+                )
+                .unwrap(),
+                FieldPatch::new(LiveField::WeightKg, old_weight, new_weight).unwrap(),
+                FieldPatch::new(LiveField::HeightCm, old_height, new_height).unwrap(),
+                FieldPatch::new(LiveField::IntCaps, old_caps, new_caps).unwrap(),
+            ],
+        )
+        .unwrap()
+        .review_against(&obs)
+        .unwrap()
+        .confirm(true)
+        .unwrap();
+
+        let report = obs.apply_patches(&confirmed, &cancel).expect("live apply");
+        assert!(report.is_complete(), "apply failed: {:?}", report.failure());
+        assert_eq!(report.applied().len(), 10);
+
+        // 3. Independent uncached readback verification of all 10 written fields.
+        let after = read_fresh(&obs, uid);
+        let after_ev = after.editor_values().unwrap();
+        let after_ability = after_ev.ability().unwrap();
+        let after_hidden = after_ev.hidden().unwrap();
+        let after_pers = after_ev.personality().unwrap();
+        let after_vitals = after_ev.vitals().unwrap();
+        let after_passing = i32::from(
+            obs.roster()
+                .ratings_for(&after)
+                .unwrap()
+                .find(|(d, _)| d.key() == "passing")
+                .unwrap()
+                .1,
+        );
+        let after_mc = i32::from(
+            obs.roster()
+                .familiarity_for(&after)
+                .unwrap()
+                .find(|(d, _)| d.native_code() == "MC")
+                .unwrap()
+                .1,
+        );
+        assert_eq!(after_passing, new_passing);
+        assert_eq!(after_mc, new_mc);
+        assert_eq!(i32::from(after_ability.current_ability), new_ca);
+        assert_eq!(i32::from(after_ability.potential_ability), new_pa);
+        assert_eq!(i32::from(after_hidden.consistency), new_cons);
+        assert_eq!(i32::from(after_pers.professionalism), new_prof);
+        assert_eq!(i32::from(after_vitals.current_reputation), new_rep);
+        assert_eq!(i32::from(after_vitals.weight_kg), new_weight);
+        assert_eq!(i32::from(after_vitals.height_cm), new_height);
+        assert_eq!(i32::from(after_vitals.int_caps), new_caps);
+
+        // 4. Exact compensating undo restoring bit-for-bit original raw bytes.
+        let receipt = report.compensation_receipt().expect("compensation receipt");
+        let undo_report = obs
+            .compensate_patches(&receipt, &cancel)
+            .expect("live compensate");
+        assert!(
+            undo_report.is_complete(),
+            "compensation failed: {:?}",
+            undo_report.failure()
+        );
+        assert_eq!(undo_report.applied().len(), 10);
+
+        let restored = read_fresh(&obs, uid);
+        assert_eq!(
+            restored.editor_values(),
+            before.editor_values(),
+            "{label} uid={uid} must be restored bit-for-bit across all 10 fields"
+        );
+
+        println!(
+            "PASS {label:11} uid={uid}: Passing {old_passing}->{new_passing}, pos:MC {old_mc}->{new_mc}, CA {old_ca}->{new_ca}, PA {old_pa}->{new_pa}, Cons {old_cons}->{new_cons}, Prof {old_prof}->{new_prof}, Rep {old_rep}->{new_rep}, Wt {old_weight}->{new_weight}, Ht {old_height}->{new_height}, Caps {old_caps}->{new_caps} (all 10 exact raw restore verified)"
+        );
+    }
+
+    // 5. Verify unrelated control player stayed bit-for-bit identical.
+    let control_after = read_fresh(&obs, control_uid);
+    assert_eq!(
+        control_after.editor_values(),
+        control_before.editor_values(),
+        "unrelated control player must remain completely untouched"
+    );
+    println!("PASS control    uid={control_uid}: unchanged");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation for PlayerDynamic, Club, Staff, and Stadium on disposable FM2013 QA career"]
+fn extended_live_writer_verifies_player_dynamic_club_staff_and_stadium_roundtrip() {
+    use managerhub_fm_live::{
+        Admission, Observation, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{
+            DraftPatchSet, FieldPatch, LiveField, PersonalityField, WriteError,
+            entity_writer::{
+                ClubField, EntityField, EntityFieldPatch, EntityPatchBatch, EntityTarget,
+                EntityWriteError, StadiumField, StaffField,
+            },
+        },
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let fresh_obs = || {
+        let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+        else {
+            panic!("expected one running FM2013 13.3.3f359652 QA career");
+        };
+        assert_eq!(obs.build(), "13.3.3f359652");
+        obs
+    };
+    let read_player = |obs: &Observation, uid: u32| {
+        let proj = obs
+            .prepare_players(&[uid], PlayerFields::ALL)
+            .expect("prepare player")
+            .read(&cancel)
+            .expect("read player");
+        proj.rows()[0].clone()
+    };
+
+    let obs = fresh_obs();
+
+    // 1. PlayerDynamic (6 fields: Condition, MatchSharpness, Jadedness, Morale, MarketValue, AskingPrice)
+    let player_uid = obs
+        .roster()
+        .players()
+        .iter()
+        .find(|p| p.club().is_some_and(|c| c.club().uid() == 732))
+        .or_else(|| obs.roster().players().first())
+        .expect("at least one player")
+        .uid();
+    let p_before = read_player(&obs, player_uid);
+    let dyn_before = p_before
+        .editor_values()
+        .and_then(|e| e.dynamic())
+        .expect("observed PlayerDynamic");
+    let old_cond = i32::from(dyn_before.condition_x100);
+    let old_sharp = i32::from(dyn_before.match_sharpness_x100);
+    let old_jade = i32::from(dyn_before.jadedness);
+    let old_morale = i32::from(dyn_before.morale);
+    let old_val = dyn_before.market_value_gbp;
+    let old_ask = dyn_before.asking_price_gbp.unwrap_or(-1);
+
+    let new_cond = if old_cond <= 9_900 {
+        old_cond + 100
+    } else {
+        old_cond - 100
+    };
+    let new_sharp = if old_sharp <= 9_900 {
+        old_sharp + 100
+    } else {
+        old_sharp - 100
+    };
+    let new_jade = if old_jade < 9_900 {
+        old_jade + 50
+    } else {
+        old_jade - 50
+    };
+    let new_morale = if old_morale < 20 {
+        old_morale + 1
+    } else {
+        old_morale - 1
+    };
+    let new_val = if old_val <= 1_999_000_000 {
+        old_val + 10_000
+    } else {
+        old_val - 10_000
+    };
+    let new_ask = if old_ask < 0 {
+        500_000
+    } else {
+        old_ask + 25_000
+    };
+
+    let nz_player = NonZeroU32::new(player_uid).unwrap();
+    // Stale guard on PlayerDynamic
+    let wrong_morale = if old_morale > 1 {
+        old_morale - 1
+    } else {
+        old_morale + 1
+    };
+    let stale_dyn = DraftPatchSet::new(
+        nz_player,
+        vec![FieldPatch::new(LiveField::Morale, wrong_morale, new_morale).unwrap()],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+    assert!(matches!(
+        obs.apply_patches(&stale_dyn, &cancel),
+        Err(WriteError::StaleValue {
+            field: LiveField::Morale,
+            ..
+        })
+    ));
+
+    let confirmed_dyn = DraftPatchSet::new(
+        nz_player,
+        vec![
+            FieldPatch::new(LiveField::Condition, old_cond, new_cond).unwrap(),
+            FieldPatch::new(LiveField::MatchSharpness, old_sharp, new_sharp).unwrap(),
+            FieldPatch::new(LiveField::Jadedness, old_jade, new_jade).unwrap(),
+            FieldPatch::new(LiveField::Morale, old_morale, new_morale).unwrap(),
+            FieldPatch::new(LiveField::MarketValue, old_val, new_val).unwrap(),
+            FieldPatch::new(LiveField::AskingPrice, old_ask, new_ask).unwrap(),
+        ],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+    let dyn_report = obs
+        .apply_patches(&confirmed_dyn, &cancel)
+        .expect("apply PlayerDynamic");
+    assert!(dyn_report.is_complete());
+    assert_eq!(dyn_report.applied().len(), 6);
+
+    let p_after = read_player(&obs, player_uid);
+    let dyn_after = p_after.editor_values().unwrap().dynamic().unwrap();
+    assert_eq!(i32::from(dyn_after.condition_x100), new_cond);
+    assert_eq!(i32::from(dyn_after.match_sharpness_x100), new_sharp);
+    assert_eq!(i32::from(dyn_after.jadedness), new_jade);
+    assert_eq!(i32::from(dyn_after.morale), new_morale);
+    assert_eq!(dyn_after.market_value_gbp, new_val);
+    assert_eq!(dyn_after.asking_price_gbp.unwrap_or(-1), new_ask);
+
+    let dyn_receipt = dyn_report.compensation_receipt().unwrap();
+    let dyn_undo = obs
+        .compensate_patches(&dyn_receipt, &cancel)
+        .expect("compensate PlayerDynamic");
+    assert!(dyn_undo.is_complete());
+    assert_eq!(
+        read_player(&obs, player_uid)
+            .editor_values()
+            .unwrap()
+            .dynamic(),
+        Some(dyn_before)
+    );
+    println!(
+        "PASS PlayerDynamic uid={player_uid}: Cond {old_cond}->{new_cond}, Sharp {old_sharp}->{new_sharp}, Jade {old_jade}->{new_jade}, Morale {old_morale}->{new_morale}, Val {old_val}->{new_val}, Ask {old_ask}->{new_ask} (exact restore verified)"
+    );
+
+    // 2. Club (5 fields spanning mode-3 Balance, Finance budgets, Facilities, mode-3 Reputation)
+    let club_entry = obs
+        .roster()
+        .clubs()
+        .rows()
+        .iter()
+        .find(|c| {
+            c.details().is_some_and(|d| {
+                d.finance.is_some() && d.facilities.is_some() && d.reputation.is_some()
+            })
+        })
+        .expect("at least one club with finance, facilities, and reputation");
+    let club_uid = club_entry.club().uid();
+    let club_before = club_entry.details().unwrap().clone();
+    let fin_before = club_before.finance.unwrap();
+    let fac_before = club_before.facilities.unwrap();
+    let rep_before = i32::from(club_before.reputation.unwrap());
+
+    let new_bal = fin_before.balance_gbp + 50_000;
+    let new_xfer = fin_before.remaining_transfer_budget_gbp + 25_000;
+    let new_wage = fin_before.weekly_wage_budget_gbp + 1_000;
+    let old_tf = i32::from(fac_before.training_facilities);
+    let new_tf = if old_tf < 20 { old_tf + 1 } else { old_tf - 1 };
+    let new_crep = if rep_before <= 9_950 {
+        rep_before + 50
+    } else {
+        rep_before - 50
+    };
+
+    let club_target = EntityTarget::Club(NonZeroU32::new(club_uid).unwrap());
+    let stale_club = EntityPatchBatch::confirm(
+        obs.ticket().generation(),
+        club_target,
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::BalanceGbp),
+                fin_before.balance_gbp - 1,
+                new_bal,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        obs.apply_entity_patches(&stale_club, &cancel),
+        Err(EntityWriteError::StaleValue {
+            field: EntityField::Club(ClubField::BalanceGbp),
+            ..
+        })
+    ));
+
+    let club_batch = EntityPatchBatch::confirm(
+        obs.ticket().generation(),
+        club_target,
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::BalanceGbp),
+                fin_before.balance_gbp,
+                new_bal,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::RemainingTransferBudget),
+                fin_before.remaining_transfer_budget_gbp,
+                new_xfer,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::WeeklyWageBudget),
+                fin_before.weekly_wage_budget_gbp,
+                new_wage,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::TrainingFacilities),
+                old_tf,
+                new_tf,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::Reputation),
+                rep_before,
+                new_crep,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let club_report = obs
+        .apply_entity_patches(&club_batch, &cancel)
+        .expect("apply Club batch");
+    assert_eq!(club_report.fields_applied, 5);
+
+    // 3. Staff (5 fields: CA, PA, Attacking scale5, WorkingWithYoungsters direct, Personality indirect)
+    let staff_page = obs.roster().browse_staff("", 0, 100).unwrap();
+    let staff_entry = staff_page
+        .rows
+        .iter()
+        .find(|s| {
+            s.ability_and_ratings().is_some_and(|a| {
+                (1..=200).contains(&a.current_ability) && (1..=200).contains(&a.potential_ability)
+            }) && s.personality().is_some()
+        })
+        .expect("at least one staff with ability_and_ratings + personality");
+    let staff_uid = staff_entry.uid();
+    let st_before = staff_entry.ability_and_ratings().unwrap();
+    let st_pers_before = staff_entry.personality().unwrap();
+    let old_sca = i32::from(st_before.current_ability);
+    let old_spa = i32::from(st_before.potential_ability);
+    let old_att = i32::from(st_before.attacking);
+    let old_yng = i32::from(st_before.working_with_youngsters);
+    let old_sprof = i32::from(st_pers_before.professionalism);
+    let step = |v: i32, max: i32| if v < max { v + 1 } else { v - 1 };
+    let new_sca = step(old_sca, 200);
+    let new_spa = step(old_spa, 200);
+    let new_att = step(old_att, 20);
+    let new_yng = step(old_yng, 20);
+    let new_sprof = step(old_sprof, 20);
+
+    let staff_target = EntityTarget::Staff(NonZeroU32::new(staff_uid).unwrap());
+    let stale_staff = EntityPatchBatch::confirm(
+        obs.ticket().generation(),
+        staff_target,
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::Attacking),
+                if old_att > 1 {
+                    old_att - 1
+                } else {
+                    old_att + 1
+                },
+                new_att,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        obs.apply_entity_patches(&stale_staff, &cancel),
+        Err(EntityWriteError::StaleValue {
+            field: EntityField::Staff(StaffField::Attacking),
+            ..
+        })
+    ));
+
+    let staff_batch = EntityPatchBatch::confirm(
+        obs.ticket().generation(),
+        staff_target,
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::CurrentAbility),
+                old_sca,
+                new_sca,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::PotentialAbility),
+                old_spa,
+                new_spa,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(EntityField::Staff(StaffField::Attacking), old_att, new_att)
+                .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::WorkingWithYoungsters),
+                old_yng,
+                new_yng,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::Personality(PersonalityField::Professionalism)),
+                old_sprof,
+                new_sprof,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let staff_report = obs
+        .apply_entity_patches(&staff_batch, &cancel)
+        .expect("apply Staff batch");
+    assert_eq!(staff_report.fields_applied, 5);
+
+    // 4. Stadium (3 fields: mode-3 Capacity, mode-3 SeatingCapacity, PitchCondition)
+    let stad_entry = obs
+        .roster()
+        .stadiums()
+        .iter()
+        .find(|s| {
+            s.details()
+                .is_some_and(|d| d.capacity > 5_000 && d.seating_capacity > 1_000)
+        })
+        .expect("at least one stadium with details");
+    let stad_uid = stad_entry.uid();
+    let stad_before = stad_entry.details().unwrap();
+    let new_cap = stad_before.capacity + 250;
+    let new_seat = stad_before.seating_capacity + 100;
+    let old_pitch = i32::from(stad_before.pitch_condition);
+    let new_pitch = if old_pitch < 200 {
+        old_pitch + 1
+    } else {
+        old_pitch - 1
+    };
+
+    let stad_target = EntityTarget::Stadium(NonZeroU32::new(stad_uid).unwrap());
+    let stale_stad = EntityPatchBatch::confirm(
+        obs.ticket().generation(),
+        stad_target,
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Stadium(StadiumField::Capacity),
+                stad_before.capacity - 1,
+                new_cap,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    assert!(matches!(
+        obs.apply_entity_patches(&stale_stad, &cancel),
+        Err(EntityWriteError::StaleValue {
+            field: EntityField::Stadium(StadiumField::Capacity),
+            ..
+        })
+    ));
+
+    let stad_batch = EntityPatchBatch::confirm(
+        obs.ticket().generation(),
+        stad_target,
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Stadium(StadiumField::Capacity),
+                stad_before.capacity,
+                new_cap,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Stadium(StadiumField::SeatingCapacity),
+                stad_before.seating_capacity,
+                new_seat,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Stadium(StadiumField::PitchCondition),
+                old_pitch,
+                new_pitch,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let stad_report = obs
+        .apply_entity_patches(&stad_batch, &cancel)
+        .expect("apply Stadium batch");
+    assert_eq!(stad_report.fields_applied, 3);
+
+    // Independent uncached fresh observation verifying ALL Club, Staff, and Stadium writes!
+    let obs_after = fresh_obs();
+    let club_after = obs_after
+        .roster()
+        .clubs()
+        .club(club_uid)
+        .unwrap()
+        .details()
+        .unwrap();
+    assert_eq!(club_after.finance.unwrap().balance_gbp, new_bal);
+    assert_eq!(
+        club_after.finance.unwrap().remaining_transfer_budget_gbp,
+        new_xfer
+    );
+    assert_eq!(club_after.finance.unwrap().weekly_wage_budget_gbp, new_wage);
+    assert_eq!(
+        i32::from(club_after.facilities.unwrap().training_facilities),
+        new_tf
+    );
+    assert_eq!(i32::from(club_after.reputation.unwrap()), new_crep);
+
+    let staff_after = obs_after.roster().staff(staff_uid).unwrap();
+    let st_after = staff_after.ability_and_ratings().unwrap();
+    assert_eq!(i32::from(st_after.current_ability), new_sca);
+    assert_eq!(i32::from(st_after.potential_ability), new_spa);
+    assert_eq!(i32::from(st_after.attacking), new_att);
+    assert_eq!(i32::from(st_after.working_with_youngsters), new_yng);
+    assert_eq!(
+        i32::from(staff_after.personality().unwrap().professionalism),
+        new_sprof
+    );
+
+    let stad_after = obs_after
+        .roster()
+        .stadiums()
+        .iter()
+        .find(|s| s.uid() == stad_uid)
+        .unwrap()
+        .details()
+        .unwrap();
+    assert_eq!(stad_after.capacity, new_cap);
+    assert_eq!(stad_after.seating_capacity, new_seat);
+    assert_eq!(i32::from(stad_after.pitch_condition), new_pitch);
+
+    // Exact bit-for-bit compensation restoring Club, Staff, and Stadium!
+    obs.compensate_entity_patches(&club_report.receipt, &cancel)
+        .expect("compensate Club");
+    obs.compensate_entity_patches(&staff_report.receipt, &cancel)
+        .expect("compensate Staff");
+    obs.compensate_entity_patches(&stad_report.receipt, &cancel)
+        .expect("compensate Stadium");
+
+    // Final independent uncached observation proving bit-exact restoration!
+    let obs_restored = fresh_obs();
+    let club_restored = obs_restored
+        .roster()
+        .clubs()
+        .club(club_uid)
+        .unwrap()
+        .details()
+        .unwrap();
+    assert_eq!(club_restored.finance, Some(fin_before));
+    assert_eq!(club_restored.facilities, Some(fac_before));
+    assert_eq!(club_restored.reputation, club_before.reputation);
+
+    let staff_restored = obs_restored.roster().staff(staff_uid).unwrap();
+    assert_eq!(staff_restored.ability_and_ratings(), Some(st_before));
+    assert_eq!(staff_restored.personality(), Some(st_pers_before));
+
+    let stad_restored = obs_restored
+        .roster()
+        .stadiums()
+        .iter()
+        .find(|s| s.uid() == stad_uid)
+        .unwrap()
+        .details()
+        .unwrap();
+    assert_eq!(stad_restored, stad_before);
+
+    println!(
+        "PASS Club          uid={club_uid}: Bal {}->{new_bal}, Xfer {}->{new_xfer}, Wage {}->{new_wage}, TF {old_tf}->{new_tf}, Rep {rep_before}->{new_crep} (exact restore verified)",
+        fin_before.balance_gbp,
+        fin_before.remaining_transfer_budget_gbp,
+        fin_before.weekly_wage_budget_gbp
+    );
+    println!(
+        "PASS Staff         uid={staff_uid}: CA {old_sca}->{new_sca}, PA {old_spa}->{new_spa}, Att {old_att}->{new_att}, Yng {old_yng}->{new_yng}, Prof {old_sprof}->{new_sprof} (exact restore verified)"
+    );
+    println!(
+        "PASS Stadium       uid={stad_uid}: Cap {}->{new_cap}, Seat {}->{new_seat}, Pitch {old_pitch}->{new_pitch} (exact restore verified)",
+        stad_before.capacity, stad_before.seating_capacity
+    );
+}

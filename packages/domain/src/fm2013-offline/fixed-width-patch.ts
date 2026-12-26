@@ -9,11 +9,15 @@ const RANGE: Readonly<Record<Encoding, readonly [number, number]>> = {
 /** A bounded fixed-width edit plan. No writes are permitted into the integrity trailer. */
 export class FixedWidthPatch {
   private readonly writes = new Map<number, { readonly encoding: Encoding; readonly value: number }>();
+  private readonly original: Uint8Array;
+  private readonly payloadEnd: number;
 
-  constructor(private readonly original: Uint8Array, private readonly payloadEnd: number) {
+  constructor(original: Uint8Array, payloadEnd: number) {
     if (!Number.isSafeInteger(payloadEnd) || payloadEnd < 0 || payloadEnd > original.length) {
       throw new FM2013DecodeError('CORRUPT_DATABASE', 'Invalid fixed-width payload boundary.');
     }
+    this.original = original;
+    this.payloadEnd = payloadEnd;
   }
 
   private add(offset: number, encoding: Encoding, value: number): void {

@@ -1,8 +1,8 @@
-//! Isolated Win32 read-only boundary. No write, injection, suspension, elevation,
-//! or raw address API is exposed. See the separate FFI review in ADR evidence.
+//! Windows process discovery, exact-build admission, bounded reads, and certified writes.
 
 use super::*;
 mod roster;
+pub(crate) mod write;
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
@@ -79,6 +79,11 @@ fn snapshot(flags: u32, pid: u32) -> Result<OwnedHandle, LiveError> {
 }
 
 #[allow(unsafe_code)]
+pub(super) fn open_with_rights(pid: u32, rights: u32) -> Result<OwnedHandle, LiveError> {
+    // SAFETY: scalar arguments, non-inheritable handle; callers pass exact minimum access rights.
+    owned(unsafe { OpenProcess(rights, 0, pid) })
+}
+
 fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
     let rights = SYNCHRONIZE
         | if read {
@@ -86,8 +91,7 @@ fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
         } else {
             PROCESS_QUERY_LIMITED_INFORMATION
         };
-    // SAFETY: scalar arguments, non-inheritable handle; no write or debug privileges.
-    owned(unsafe { OpenProcess(rights, 0, pid) })
+    open_with_rights(pid, rights)
 }
 
 #[allow(unsafe_code)]
@@ -488,7 +492,8 @@ pub(super) fn observe_bound(
     }
     let candidate_game_date = read_simulation_date(&process, base)?;
     let connected = Instant::now();
-    let (roster, locations, scan) = roster::scan(&process, base, profile, candidate.mode, cancel)?;
+    let (roster, locations, entity_anchors, scan) =
+        roster::scan(&process, base, profile, candidate.mode, cancel)?;
     let indexed = Instant::now();
     if read_simulation_date(&process, base)? != candidate_game_date {
         return Err(LiveError::ChangingDate);
@@ -497,6 +502,11 @@ pub(super) fn observe_bound(
     let roots_after = read_root_incarnation(&process, base)?;
     if roots_before != roots_after {
         return Err(LiveError::CareerChanged);
+    }
+    if let Some(ticket) = prior {
+        check_cancel(cancel)?;
+        let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+        require_refresh_continuity(&ticket.incarnation, &roots_after, &locations, &mut read)?;
     }
     let incarnation = IncarnationSnapshot {
         roots: roots_after,
@@ -531,6 +541,7 @@ pub(super) fn observe_bound(
             scan,
         },
         locations,
+        entity_anchors,
     })
 }
 

@@ -25,6 +25,6 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_Threading",
 ] }
 
-# Existing workspace remains forbid. Only platform.rs may use reviewed Win32 FFI.
+# Existing workspace remains forbid. Only the platform module tree may use reviewed Win32 FFI.
 [lints.rust]
 unsafe_code = "deny"

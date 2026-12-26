@@ -35,7 +35,7 @@ impl StatsControls {
         self.failed = false;
         self.cancel();
     }
-    fn effective(&self) -> Layouts {
+    pub(super) fn effective(&self) -> Layouts {
         self.stored
             .as_ref()
             .and_then(|v| v.as_ref())
@@ -193,7 +193,9 @@ impl AppView {
                     }),
             );
         }
-        panel = panel.child(self.live_stats_preview(kind, columns, cx));
+        if kind != StatKind::Player {
+            panel = panel.child(self.live_stats_preview(kind, columns, cx));
+        }
         if kind == StatKind::Club {
             panel = panel.child(
                 div()
