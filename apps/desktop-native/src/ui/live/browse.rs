@@ -1080,18 +1080,6 @@ impl AppView {
                                     .disabled(self.busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.start(
-                                            Request::DiscoverLive(ObservationMode::Public),
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new("load-editor-preview")
-                                    .outline()
-                                    .label(self.t("Editor preview", "Xem trước Editor"))
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.start(
                                             Request::DiscoverLive(ObservationMode::EditorPreview),
                                             cx,
                                         );
@@ -1130,8 +1118,8 @@ impl AppView {
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(self.t(
-                            "Editor preview includes exact ratings, CA/PA, biography, contracts, and reviewed Ctrl+S live apply. FM2013 persists changes via Save Game.",
-                            "Xem trước Editor bao gồm chỉ số chính xác, CA/PA, tiểu sử, hợp đồng và xác nhận ghi trực tiếp Ctrl+S. FM2013 tự lưu thay đổi qua Save Game.",
+                            "Connect directly to running FM2013 to view and edit players, staff, clubs, finances, and stadiums. Save your game in FM2013 to keep changes.",
+                            "Kết nối trực tiếp với FM2013 đang chạy để xem và chỉnh sửa cầu thủ, nhân sự, CLB, tài chính và sân vận động. Lưu game trong FM2013 để giữ thay đổi.",
                         )),
                 )
             })
@@ -1287,25 +1275,6 @@ impl AppView {
                                                 })),
                                         )
                                     },
-                                )
-                                .child(
-                                    Button::new("live-switch-mode")
-                                        .xsmall()
-                                        .outline()
-                                        .label(if is_editor {
-                                            self.t("Realism", "Công khai")
-                                        } else {
-                                            self.t("Editor", "Chế độ Editor")
-                                        })
-                                        .disabled(self.busy)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = if is_editor {
-                                                ObservationMode::Public
-                                            } else {
-                                                ObservationMode::EditorPreview
-                                            };
-                                            this.start(Request::DiscoverLive(next), cx);
-                                        })),
                                 )
                                 .when_some(refresh_ticket.cloned(), |bar, ticket| {
                                     bar.child(

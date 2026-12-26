@@ -31,7 +31,7 @@ impl AppView {
             })
             .unwrap_or_else(|| {
                 if live_mode.is_some() {
-                    self.t("Live FM2013 observation", "Quan sát FM2013 trực tiếp")
+                    "FM2013 · Live Editor"
                 } else {
                     self.t("No active career", "Chưa có sự nghiệp đang hoạt động")
                 }
@@ -103,17 +103,11 @@ impl AppView {
                                 })),
                         )
                     })
-                    .when(selection.is_some() || live_mode.is_some(), |row| {
+                    .when(selection.is_some(), |row| {
                         row.child(
                             Button::new("mode")
-                                .label(if selection.is_none() {
-                                    live_mode.unwrap_or("Realism")
-                                } else if self.editor() {
-                                    "Editor"
-                                } else {
-                                    "Realism"
-                                })
-                                .disabled(selection.is_none() || self.busy)
+                                .label(if self.editor() { "Editor" } else { "Realism" })
+                                .disabled(self.busy)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(id) = this.id() {
                                         let mode = if this.editor() {
