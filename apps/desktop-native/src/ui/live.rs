@@ -25,7 +25,9 @@ mod preflight;
 mod presets;
 mod profiles;
 mod queries;
+mod quick_search;
 mod recruitment;
+mod scout_table;
 mod squad_ops;
 mod staff;
 mod watch;
@@ -183,6 +185,9 @@ pub(super) struct LiveControls {
     team_selected: Option<u32>,
     pub(super) stats: super::live_stats::StatsControls,
     pub(in crate::ui) object: LiveObject,
+    player_view_mode: scout_table::PlayerViewMode,
+    scout_table: scout_table::ScoutTableState,
+    pub(in crate::ui) quick_search: quick_search::QuickSearchState,
     personal_tab: personal::PersonalTab,
     pub(in crate::ui) personal_manager_index: usize,
     personal_club_override: Option<u32>,
@@ -242,6 +247,9 @@ impl LiveControls {
             team_selected: None,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
+            player_view_mode: scout_table::PlayerViewMode::Profile,
+            scout_table: scout_table::ScoutTableState::new(window, cx),
+            quick_search: quick_search::QuickSearchState::new(window, cx),
             personal_tab: personal::PersonalTab::MySquad,
             personal_manager_index: 0,
             personal_club_override: None,
@@ -295,6 +303,16 @@ impl LiveControls {
             (&self.nation_search, "Nation / UID", "Quốc gia / UID"),
             (&self.comp_search, "Competition / UID", "Giải đấu / UID"),
             (&self.team_search, "Team / Club / UID", "Đội / CLB / UID"),
+            (
+                &self.scout_table.filter_input,
+                "Filter name or club…",
+                "Lọc tên cầu thủ hoặc CLB…",
+            ),
+            (
+                &self.quick_search.input,
+                "Search Players, Clubs, Staff, Stadiums, #UID…",
+                "Tìm Cầu thủ, CLB, Nhân sự, Sân VĐ, #UID…",
+            ),
         ] {
             input.update(cx, |state, cx| {
                 state.set_placeholder(language.text(english, vietnamese), window, cx);
@@ -375,6 +393,8 @@ impl LiveControls {
         self.squad_cache.clear();
         self.squad_cache_key = None;
         self.squad_cache_loading = false;
+        self.scout_table.invalidate();
+        self.quick_search.close();
         self.review.cancel();
         self.batch_receipts.clear();
     }
@@ -438,6 +458,8 @@ impl LiveControls {
         self.squad_cache.clear();
         self.squad_cache_key = None;
         self.squad_cache_loading = false;
+        self.scout_table.invalidate();
+        self.quick_search.close();
         self.batch_receipts.clear();
         self.draft_offset = 0;
         self.review.cancel();

@@ -31,8 +31,8 @@ impl AppView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Not yet supported in Live mode (open an offline .fm save to view & edit all 18 staff attributes).",
-                        "Chưa hỗ trợ đọc trực tiếp ở chế độ Live (hãy mở tệp .fm ngoại tuyến để xem & chỉnh đủ 18 chỉ số nhân sự).",
+                        "No coaching/non-playing attribute block is present in FM2013 memory for this staff record.",
+                        "Bản ghi nhân sự này không có khối chỉ số huấn luyện trong bộ nhớ FM2013.",
                     )),
             )
             .children(
