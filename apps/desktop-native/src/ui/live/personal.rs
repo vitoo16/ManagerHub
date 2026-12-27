@@ -483,6 +483,13 @@ impl AppView {
                 .child(div().w(px(68.)).flex_none().text_right().child("CA / PA"))
                 .child(
                     div()
+                        .w(px(56.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("G / A", "B / KT")),
+                )
+                .child(
+                    div()
                         .w(px(64.))
                         .flex_none()
                         .text_right()
@@ -681,6 +688,27 @@ impl AppView {
                                             )
                                         })
                                         .unwrap_or_else(|| "…".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(56.))
+                                .flex_none()
+                                .text_right()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(
+                                    rich.season_stats()
+                                        .and_then(|s| s.competitive)
+                                        .filter(|c| c.goals > 0 || c.assists > 0)
+                                        .map_or(cx.theme().muted_foreground, |_| {
+                                            cx.theme().primary
+                                        }),
+                                )
+                                .child(
+                                    rich.season_stats()
+                                        .and_then(|s| s.competitive)
+                                        .map(|c| format!("{} / {}", c.goals, c.assists))
+                                        .unwrap_or_else(|| "0 / 0".to_owned()),
                                 ),
                         )
                         .child(

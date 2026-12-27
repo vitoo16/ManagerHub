@@ -36,6 +36,10 @@ pub(super) struct EntityEditorState {
 }
 
 impl EntityEditorState {
+    pub(super) fn has_drafts(&self) -> bool {
+        !self.drafts.is_empty()
+    }
+
     pub(super) fn reset(&mut self) {
         self.drafts.clear();
         self.last_receipt = None;

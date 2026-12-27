@@ -260,26 +260,19 @@ impl LiveQueries {
 fn request_for(controls: &LiveControls, observation: &Observation) -> Option<ProjectionRequest> {
     let roster = observation.roster();
     let editor = roster.mode() == ObservationMode::EditorPreview;
-    let profile = PlayerFields::BIOGRAPHY
-        .with(PlayerFields::ABILITY)
-        .with(PlayerFields::RATINGS);
     let mut uids = Vec::new();
     let fields = match controls.object {
         LiveObject::Player => {
             uids.push(controls.selected?);
             match controls.tab {
-                LiveTab::Season if editor => PlayerFields::SEASON.with(PlayerFields::BIOGRAPHY),
-                LiveTab::Season => PlayerFields::SEASON,
-                LiveTab::Overview if editor => profile,
-                LiveTab::Attributes if editor => profile.with(PlayerFields::PERSONALITY),
-                LiveTab::Contract if editor => PlayerFields::CONTRACTS,
                 LiveTab::Compare if editor => {
                     if let Some(uid) = controls.analysis.compare_uid {
                         uids.push(uid);
                     }
-                    profile
+                    PlayerFields::ALL
                 }
-                LiveTab::Tactics if editor => profile.with(PlayerFields::PERSONALITY),
+                _ if editor => PlayerFields::ALL,
+                LiveTab::Season => PlayerFields::SEASON,
                 _ => return None,
             }
         }

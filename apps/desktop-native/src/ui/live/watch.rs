@@ -103,14 +103,50 @@ impl AppView {
                         return false;
                     }
                     if result == ObservationCheck::Matched {
-                        // A heartbeat never renews capture age or asserts career identity.
                         if !this.live.check_matched {
                             this.live.check_matched = true;
                             cx.notify();
                         }
                         true
+                    } else if Self::live_refresh_allowed(result) {
+                        // In-game date advanced (e.g. user pressed Continue in FM2013) or session aged out:
+                        // auto-refresh seamlessly in the background instead of kicking the user out!
+                        if !this.live.has_unsaved_edits() && !this.busy {
+                            if let ObservationCheck::DateChanged(new_date) = result {
+                                this.live.apply_notice = Some(format!(
+                                    "{} {new_date}…",
+                                    this.t(
+                                        "FM2013 advanced to — syncing live data:",
+                                        "FM2013 đã sang ngày — đang tự đồng bộ:"
+                                    )
+                                ));
+                            }
+                            this.start(Request::RefreshLive(current_ticket), cx);
+                        } else {
+                            this.live.apply_notice = Some(match result {
+                                ObservationCheck::DateChanged(new_date) => format!(
+                                    "{} {new_date}. {}",
+                                    this.t(
+                                        "FM2013 advanced to",
+                                        "FM2013 đã sang ngày"
+                                    ),
+                                    this.t(
+                                        "Click Refresh in the top bar when ready (your unsaved drafts are kept).",
+                                        "Bấm Làm mới ở thanh trên khi sẵn sàng (bản nháp chưa ghi vẫn được giữ)."
+                                    )
+                                ),
+                                _ => this
+                                    .t(
+                                        "FM2013 session needs a quick refresh. Click Refresh in the top bar.",
+                                        "Phiên FM2013 cần đồng bộ lại. Hãy bấm Làm mới ở thanh trên.",
+                                    )
+                                    .to_owned(),
+                            });
+                            cx.notify();
+                        }
+                        false
                     } else {
-                        this.live_admission = None; // release all old object values
+                        this.live_admission = None; // process exited or career switched
                         this.live.invalidate();
                         this.live.stale = Some((current_ticket, result));
                         cx.notify();

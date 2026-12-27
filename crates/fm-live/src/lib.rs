@@ -105,8 +105,10 @@ impl Candidate {
     }
 }
 
-/// A point-in-time development observation is never valid indefinitely.
-pub const MAX_OBSERVATION_AGE: Duration = Duration::from_secs(120);
+/// Maximum idle age before an observation ticket must be refreshed against FM2013.
+/// Active sessions stay live across multi-hour gameplay while the 5-second heartbeat
+/// continuously verifies process identity, career marker, incarnation, and in-game date.
+pub const MAX_OBSERVATION_AGE: Duration = Duration::from_secs(6 * 3600);
 
 /// Opaque, process-local ticket. It cannot admit a career, retarget a PID,
 /// authorize a write or contain an exposed heap address. No native coordinates

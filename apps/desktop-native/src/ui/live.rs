@@ -1,10 +1,12 @@
 //! Address-free read-only inspection of one bounded observation. Never an active career.
 use super::*;
 use chrono::{Datelike, NaiveDate};
+#[cfg(test)]
+use managerhub_fm_live::SeasonStatLine;
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
     ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
-    ObservationTicket, ObservedClub, SeasonStatLine,
+    ObservationTicket, ObservedClub,
 };
 use managerhub_save_session::live_stats::StatKind;
 
@@ -144,6 +146,13 @@ enum StaffTab {
     Editor,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TacticsSubTab {
+    #[default]
+    PositionsAndRoles,
+    Development,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenTab {
     Player(u32),
@@ -201,6 +210,7 @@ pub(super) struct LiveControls {
     staff_preset_role: StaffPresetRole,
     analysis: analysis::LiveAnalysisState,
     tab: LiveTab,
+    tactics_subtab: TacticsSubTab,
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
     pub(in crate::ui) stale: Option<(ObservationTicket, ObservationCheck)>,
@@ -259,6 +269,7 @@ impl LiveControls {
             staff_preset_role: StaffPresetRole::Physio,
             analysis: analysis::LiveAnalysisState::default(),
             tab: LiveTab::Overview,
+            tactics_subtab: TacticsSubTab::PositionsAndRoles,
             watch_cancel: None,
             check_matched: false,
             stale: None,
@@ -345,6 +356,65 @@ impl LiveControls {
         self.stats.cancel();
         self.object = LiveObject::Nation;
         self.nation_selected = Some(uid);
+    }
+
+    pub(super) fn has_unsaved_edits(&self) -> bool {
+        !self.draft_edits.is_empty()
+            || !self.draft_text_edits.is_empty()
+            || self.entity_editor.has_drafts()
+    }
+
+    /// Soft refresh when FM2013 advances its in-game date or user clicks Refresh:
+    /// clears stale caches and stops the old watcher while PRESERVING open tabs,
+    /// active screen, selected player/club/staff/stadium, and manager context.
+    pub(in crate::ui) fn prepare_soft_refresh(&mut self) {
+        self.cancel_watch();
+        self.stale = None;
+        self.check_matched = false;
+        self.queries.clear();
+        self.squad_cache.clear();
+        self.squad_cache_key = None;
+        self.squad_cache_loading = false;
+        self.review.cancel();
+        self.batch_receipts.clear();
+    }
+
+    /// After a refreshed observation arrives, drop any open/selected UID that no
+    /// longer exists in the refreshed roster while keeping everything else intact.
+    pub(in crate::ui) fn prune_missing_selection(
+        &mut self,
+        roster: &managerhub_fm_live::RosterObservation,
+    ) {
+        if self
+            .selected
+            .is_some_and(|uid| roster.player(uid).is_none())
+        {
+            self.selected = None;
+        }
+        if self
+            .club_selected
+            .is_some_and(|uid| roster.clubs().club(uid).is_none())
+        {
+            self.club_selected = None;
+        }
+        if self
+            .staff_selected
+            .is_some_and(|uid| roster.staff(uid).is_none())
+        {
+            self.staff_selected = None;
+        }
+        if self
+            .stadium_selected
+            .is_some_and(|uid| !roster.stadiums().iter().any(|s| s.uid() == uid))
+        {
+            self.stadium_selected = None;
+        }
+        self.open_tabs.retain(|tab| match *tab {
+            OpenTab::Player(uid) => roster.player(uid).is_some(),
+            OpenTab::Staff(uid) => roster.staff(uid).is_some(),
+            OpenTab::Club(uid) => roster.clubs().club(uid).is_some(),
+            OpenTab::Stadium(uid) => roster.stadiums().iter().any(|s| s.uid() == uid),
+        });
     }
 
     pub(super) fn open_personal_on_connect(&mut self) {

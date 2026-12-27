@@ -40,38 +40,39 @@ impl AppView {
                 if let Some(values) = editor
                     && let Some(v) = values.vitals()
                 {
-                    season_box =
-                        season_box.child(
-                            div()
-                                .p_3()
-                                .rounded(cx.theme().radius)
-                                .bg(cx.theme().sidebar)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
-                                    self.t(
-                                        "Career International Record (Historical)",
-                                        "Thành tích ĐTQG (Lịch sử sự nghiệp)",
-                                    ),
-                                ))
-                                .child(property(
-                                    self.t("Senior Caps / Goals", "Trận / Bàn ĐTQG").into(),
-                                    format!("{} / {}", v.int_caps, v.int_goals),
-                                    cx,
-                                ))
-                                .child(property(
-                                    self.t("U21 Caps / Goals", "Trận / Bàn U21").into(),
-                                    format!("{} / {}", v.u21_caps, v.u21_goals),
-                                    cx,
-                                )),
-                        );
+                    season_box = season_box.child(
+                        div()
+                            .p_3()
+                            .rounded(px(10.))
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border.opacity(0.75))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(self.t(
+                                        "CAREER INTERNATIONAL RECORD",
+                                        "THÀNH TÍCH ĐTQG (SỰ NGHIỆP)",
+                                    )),
+                            )
+                            .child(property(
+                                self.t("Senior Caps / Goals", "Trận / Bàn ĐTQG").into(),
+                                format!("{} / {}", v.int_caps, v.int_goals),
+                                cx,
+                            ))
+                            .child(property(
+                                self.t("U21 Caps / Goals", "Trận / Bàn U21").into(),
+                                format!("{} / {}", v.u21_caps, v.u21_goals),
+                                cx,
+                            )),
+                    );
                 }
-                season_box
-                    .child(self.live_season_stats(StatKind::Player, cx))
-                    .into_any_element()
+                season_box.into_any_element()
             }
             LiveTab::Contract => self
                 .live_player_contracts(observation, player, cx)
@@ -300,6 +301,22 @@ impl AppView {
         }
         if let Some(val) = intl_text {
             bio_strip = bio_strip.child(bio_chip(self.t("International", "ĐTQG"), val, cx));
+        }
+        if let Some(comp) = player.season_stats().and_then(|s| s.competitive) {
+            let apps = comp.appearances();
+            let avg = comp
+                .average_rating()
+                .map_or_else(|| "—".to_owned(), |r| format!("{r:.2}"));
+            bio_strip = bio_strip.child(bio_chip(
+                self.t("Season", "Mùa này"),
+                format!(
+                    "{apps} {} · {}G {}A · {avg}",
+                    self.t("apps", "trận"),
+                    comp.goals,
+                    comp.assists
+                ),
+                cx,
+            ));
         }
 
         let identity_card = profiles::identity_surface(cx)
