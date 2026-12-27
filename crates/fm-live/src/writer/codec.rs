@@ -61,6 +61,41 @@ fn resolve_personality_block(port: &mut impl LiveMemoryPort, anchor: &ObjectAnch
     Some(start)
 }
 
+/// Resolves and double-verifies the primary active contract pointer (`anchor.base + 512` for
+/// `Player`, `anchor.base + 608` for `PlayerStaff`). Confirms contract vector bounds,
+/// `contract.person == anchor.person`, non-null `team`, and pointer stability across two reads.
+#[cfg(any(windows, test))]
+fn resolve_primary_contract(port: &mut impl LiveMemoryPort, anchor: &ObjectAnchor) -> Option<u32> {
+    // FM2013 `PLAYER` places `PERSON` at `base + 356` (`contract_vec` at `+512`);
+    // `PLAYER_STAFF` places `PERSON` at `base + 452` or higher (`contract_vec` at `+608`).
+    let vec_offset = if anchor.person.saturating_sub(anchor.base) >= 400 {
+        608
+    } else {
+        512
+    };
+    let slot = anchor.base.checked_add(vec_offset)?;
+    let begin = pointer(read_u32_word(port, slot)?)?;
+    let end = read_u32_word(port, slot.checked_add(4)?)?;
+    let bytes = end.checked_sub(begin)?;
+    if bytes == 0 || bytes % 4 != 0 || bytes / 4 > 8 {
+        return None;
+    }
+    let contract = pointer(read_u32_word(port, begin)?)?;
+    let c_person = read_u32_word(port, contract.checked_add(4)?)?;
+    let c_team = pointer(read_u32_word(port, contract.checked_add(8)?)?)?;
+    if c_person != anchor.person || c_team == 0 {
+        return None;
+    }
+    // Double-read stability guard
+    if read_u32_word(port, slot)? != begin
+        || read_u32_word(port, begin)? != contract
+        || read_u32_word(port, contract.checked_add(4)?)? != anchor.person
+    {
+        return None;
+    }
+    Some(contract)
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn resolve_field_address(
     port: &mut impl LiveMemoryPort,
@@ -123,6 +158,12 @@ pub(super) fn resolve_field_address(
         LiveField::Morale => anchor.base.checked_add(348).ok_or_else(invalid),
         LiveField::MarketValue => anchor.base.checked_add(276).ok_or_else(invalid),
         LiveField::AskingPrice => anchor.base.checked_add(280).ok_or_else(invalid),
+        LiveField::WeeklyWage => resolve_primary_contract(port, anchor)
+            .and_then(|c| c.checked_add(16))
+            .ok_or_else(invalid),
+        LiveField::SquadNumber => resolve_primary_contract(port, anchor)
+            .and_then(|c| c.checked_add(61))
+            .ok_or_else(invalid),
     }
 }
 
@@ -146,7 +187,8 @@ pub(super) fn read_decoded_field(
         | LiveField::U21Caps
         | LiveField::IntGoals
         | LiveField::U21Goals
-        | LiveField::Morale => {
+        | LiveField::Morale
+        | LiveField::SquadNumber => {
             let mut raw = [0u8; 1];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(raw[0]), RawFieldBytes::U8(raw[0])))
@@ -175,7 +217,7 @@ pub(super) fn read_decoded_field(
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(i16::from_le_bytes(raw)), RawFieldBytes::U16(raw)))
         }
-        LiveField::MarketValue | LiveField::AskingPrice => {
+        LiveField::MarketValue | LiveField::AskingPrice | LiveField::WeeklyWage => {
             let mut raw = [0u8; 4];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from_le_bytes(raw), RawFieldBytes::U32(raw)))
@@ -205,7 +247,8 @@ pub(super) fn encode_field_value(
         | LiveField::U21Caps
         | LiveField::IntGoals
         | LiveField::U21Goals
-        | LiveField::Morale => RawFieldBytes::U8(value as u8),
+        | LiveField::Morale
+        | LiveField::SquadNumber => RawFieldBytes::U8(value as u8),
         LiveField::CurrentAbility => {
             RawFieldBytes::U16(encode_ca_mode3(value as i16, address).to_le_bytes())
         }
@@ -218,6 +261,8 @@ pub(super) fn encode_field_value(
         | LiveField::Condition
         | LiveField::MatchSharpness
         | LiveField::Jadedness => RawFieldBytes::U16((value as i16).to_le_bytes()),
-        LiveField::MarketValue | LiveField::AskingPrice => RawFieldBytes::U32(value.to_le_bytes()),
+        LiveField::MarketValue | LiveField::AskingPrice | LiveField::WeeklyWage => {
+            RawFieldBytes::U32(value.to_le_bytes())
+        }
     })
 }

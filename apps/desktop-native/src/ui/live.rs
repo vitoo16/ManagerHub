@@ -3,13 +3,14 @@ use super::*;
 use chrono::{Datelike, NaiveDate};
 use managerhub_fm_live::{
     Admission, AttributeCategory, CandidateKind, CandidatePlayer, ClubRelation,
-    ContractObservation, FamilyCoverage, LiveError, ObjectFamily, Observation, ObservationCheck,
-    ObservationMode, ObservationTicket, ObservedClub, SeasonStatLine,
+    ContractObservation, LiveError, Observation, ObservationCheck, ObservationMode,
+    ObservationTicket, ObservedClub, SeasonStatLine,
 };
 use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
 mod browse;
+mod chrome;
 mod club_modules;
 mod entity_edit;
 mod entity_panels;
@@ -23,6 +24,7 @@ mod presets;
 mod profiles;
 mod queries;
 mod recruitment;
+mod squad_ops;
 mod staff;
 mod watch;
 
@@ -104,7 +106,7 @@ enum LiveTab {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum LiveObject {
+pub(in crate::ui) enum LiveObject {
     Personal,
     #[default]
     Player,
@@ -171,13 +173,17 @@ pub(super) struct LiveControls {
     team_offset: usize,
     team_selected: Option<u32>,
     pub(super) stats: super::live_stats::StatsControls,
-    object: LiveObject,
+    pub(in crate::ui) object: LiveObject,
     personal_tab: personal::PersonalTab,
-    personal_manager_index: usize,
+    pub(in crate::ui) personal_manager_index: usize,
     personal_club_override: Option<u32>,
     personal_squad_offset: usize,
-    list_collapsed: bool,
+    pub(in crate::ui) list_collapsed: bool,
     compact_detail: bool,
+    squad_cache: std::collections::BTreeMap<u32, CandidatePlayer>,
+    squad_cache_key: Option<(u64, u32, usize)>,
+    squad_cache_loading: bool,
+    pub(super) batch_receipts: Vec<managerhub_fm_live::writer::CompensationReceipt>,
     club_offset: usize,
     club_selected: Option<u32>,
     club_tab: ClubTab,
@@ -197,7 +203,7 @@ pub(super) struct LiveControls {
     tab: LiveTab,
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
-    stale: Option<(ObservationTicket, ObservationCheck)>,
+    pub(in crate::ui) stale: Option<(ObservationTicket, ObservationCheck)>,
     queries: queries::LiveQueries,
     recruitment: recruitment::RecruitmentControls,
 }
@@ -232,6 +238,10 @@ impl LiveControls {
             personal_squad_offset: 0,
             list_collapsed: false,
             compact_detail: false,
+            squad_cache: std::collections::BTreeMap::new(),
+            squad_cache_key: None,
+            squad_cache_loading: false,
+            batch_receipts: Vec::new(),
             club_offset: 0,
             club_selected: None,
             club_tab: ClubTab::Overview,
@@ -355,6 +365,10 @@ impl LiveControls {
         self.reset_player();
         self.entity_editor.reset();
         self.open_tabs.clear();
+        self.squad_cache.clear();
+        self.squad_cache_key = None;
+        self.squad_cache_loading = false;
+        self.batch_receipts.clear();
         self.draft_offset = 0;
         self.review.cancel();
         self.review = preflight::Review::default();

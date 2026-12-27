@@ -1,0 +1,328 @@
+//! Practical 1-click Live Squad Operations:
+//! - Background projection of the active club squad table (Cond%, Sharp%, Morale, CA/PA, Value, Pos, Age)
+//! - 1-click Heal & Inspire Whole Squad (100% Condition, 100% Sharpness, 0 Jadedness, 20 Morale)
+//! - 1-click Heal Single Player directly from the squad table
+//! - 1-click bit-exact Batch Undo restoring every modified player's original raw bytes.
+use super::*;
+use managerhub_fm_live::{
+    PlayerFields,
+    writer::{CompensationReceipt, DraftPatchSet, FieldPatch, LiveField},
+};
+use std::num::NonZeroU32;
+
+const MAX_SQUAD_BATCH_PLAYERS: usize = 80;
+
+impl AppView {
+    /// Lazily fetches `PlayerFields::ALL` for the visible My Squad page (~25 players, ~20ms)
+    /// so the squad table shows real Condition %, Sharpness %, Morale, CA/PA, Value, and Squad #.
+    pub(in crate::ui) fn sync_personal_squad_cache(&mut self, cx: &mut Context<Self>) {
+        if self.live.object != LiveObject::Personal
+            || self.live.personal_tab != personal::PersonalTab::MySquad
+            || self.live.squad_cache_loading
+        {
+            return;
+        }
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if obs.ticket().expired() || obs.roster().mode() != ObservationMode::EditorPreview {
+            return;
+        }
+        let roster = obs.roster();
+        let humans = roster.human_managers();
+        let active_idx = self
+            .live
+            .personal_manager_index
+            .min(humans.len().saturating_sub(1));
+        let detected_club_uid = humans
+            .get(active_idx)
+            .and_then(|h| h.club())
+            .map(|c| c.club().uid());
+        let Some(club_uid) = self
+            .live
+            .personal_club_override
+            .or(detected_club_uid)
+            .filter(|&uid| roster.clubs().club(uid).is_some())
+        else {
+            return;
+        };
+        let key = (
+            obs.ticket().generation(),
+            club_uid,
+            self.live.personal_squad_offset,
+        );
+        if self.live.squad_cache_key == Some(key) {
+            return;
+        }
+        let Some(page) =
+            roster.club_players(club_uid, self.live.personal_squad_offset, LIVE_PAGE_SIZE)
+        else {
+            return;
+        };
+        let uids: Vec<u32> = page.rows.iter().map(|p| p.uid()).collect();
+        if uids.is_empty() {
+            self.live.squad_cache_key = Some(key);
+            return;
+        }
+        let Some(query) = obs.prepare_players(&uids, PlayerFields::ALL) else {
+            return;
+        };
+        self.live.squad_cache_loading = true;
+        cx.spawn(async move |this, cx| {
+            let cancel = AtomicBool::new(false);
+            let result = cx
+                .background_spawn(async move { query.read(&cancel) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.live.squad_cache_loading = false;
+                if let Ok(proj) = result {
+                    this.live.squad_cache.clear();
+                    for row in proj.rows() {
+                        this.live.squad_cache.insert(row.uid(), row.clone());
+                    }
+                    this.live.squad_cache_key = Some(key);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 1-click Live Heal & Inspire for a single player directly from the Squad Table.
+    pub(super) fn heal_single_player_live(&mut self, uid: u32, cx: &mut Context<Self>) {
+        self.run_live_heal_batch(vec![uid], false, cx);
+    }
+
+    /// 1-click Live Heal & Inspire for the entire active club squad (bounded to 80 players).
+    pub(super) fn heal_and_inspire_whole_squad(&mut self, club_uid: u32, cx: &mut Context<Self>) {
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        let uids: Vec<u32> = obs
+            .roster()
+            .players()
+            .iter()
+            .filter(|p| p.club().is_some_and(|c| c.club().uid() == club_uid))
+            .take(MAX_SQUAD_BATCH_PLAYERS)
+            .map(|p| p.uid())
+            .collect();
+        if uids.is_empty() {
+            return;
+        }
+        self.run_live_heal_batch(uids, true, cx);
+    }
+
+    fn run_live_heal_batch(&mut self, uids: Vec<u32>, is_squad: bool, cx: &mut Context<Self>) {
+        if self.busy || uids.is_empty() {
+            return;
+        }
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if obs.ticket().expired() || obs.roster().mode() != ObservationMode::EditorPreview {
+            return;
+        }
+        let obs_clone = (**obs).clone();
+        self.busy = true;
+        self.live.apply_notice = Some(
+            self.t(
+                "Applying Heal & Inspire 100% live to FM2013…",
+                "Đang hồi 100% thể lực & tinh thần trực tiếp vào FM2013…",
+            )
+            .to_owned(),
+        );
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let cancel = AtomicBool::new(false);
+                    let proj = obs_clone
+                        .prepare_players(&uids, PlayerFields::ALL)
+                        .ok_or_else(|| "Observation expired or unavailable".to_owned())?
+                        .read(&cancel)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let mut receipts: Vec<CompensationReceipt> = Vec::new();
+                    let mut already_peak = 0usize;
+                    let mut failed = 0usize;
+                    for row in proj.rows() {
+                        let Some(dyn_state) = row.editor_values().and_then(|e| e.dynamic()) else {
+                            continue;
+                        };
+                        let mut patches = Vec::new();
+                        if dyn_state.condition_x100 != 10_000
+                            && let Ok(p) = FieldPatch::new(
+                                LiveField::Condition,
+                                i32::from(dyn_state.condition_x100),
+                                10_000,
+                            )
+                        {
+                            patches.push(p);
+                        }
+                        if dyn_state.match_sharpness_x100 != 10_000
+                            && let Ok(p) = FieldPatch::new(
+                                LiveField::MatchSharpness,
+                                i32::from(dyn_state.match_sharpness_x100),
+                                10_000,
+                            )
+                        {
+                            patches.push(p);
+                        }
+                        if dyn_state.jadedness != 0
+                            && let Ok(p) = FieldPatch::new(
+                                LiveField::Jadedness,
+                                i32::from(dyn_state.jadedness),
+                                0,
+                            )
+                        {
+                            patches.push(p);
+                        }
+                        if dyn_state.morale != 20
+                            && let Ok(p) =
+                                FieldPatch::new(LiveField::Morale, i32::from(dyn_state.morale), 20)
+                        {
+                            patches.push(p);
+                        }
+                        if patches.is_empty() {
+                            already_peak += 1;
+                            continue;
+                        }
+                        let Some(nz_uid) = NonZeroU32::new(row.uid()) else {
+                            continue;
+                        };
+                        let applied = DraftPatchSet::new(nz_uid, patches)
+                            .and_then(|d| d.review_against(&obs_clone))
+                            .and_then(|r| r.confirm(true))
+                            .and_then(|c| obs_clone.apply_patches(&c, &cancel));
+                        match applied {
+                            Ok(report) if report.is_complete() => {
+                                if let Some(receipt) = report.compensation_receipt() {
+                                    receipts.push(receipt);
+                                }
+                            }
+                            _ => failed += 1,
+                        }
+                    }
+                    Ok::<(Vec<CompensationReceipt>, usize, usize), String>((
+                        receipts,
+                        already_peak,
+                        failed,
+                    ))
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.live.squad_cache_key = None;
+                match outcome {
+                    Ok((receipts, already_peak, failed)) => {
+                        let count = receipts.len();
+                        if !receipts.is_empty() {
+                            this.live.batch_receipts = receipts;
+                        }
+                        this.live.apply_notice = Some(if count == 0 && failed == 0 {
+                            if is_squad {
+                                this.t(
+                                    "Every squad player is already at 100% Condition, 100% Sharpness, 0 Jadedness, and 20 Morale.",
+                                    "Toàn đội đã ở mức 100% Thể lực, 100% Cảm giác bóng, 0 Mệt mỏi và Tinh thần 20.",
+                                )
+                                .to_owned()
+                            } else {
+                                this.t(
+                                    "Player is already at peak fitness and morale.",
+                                    "Cầu thủ đã đạt 100% thể lực & tinh thần tối đa.",
+                                )
+                                .to_owned()
+                            }
+                        } else if failed == 0 {
+                            format!(
+                                "{} {count} {} ({already_peak} {}).",
+                                this.t("Healed & Inspired", "Đã hồi 100% thể lực & tinh thần cho"),
+                                this.t("player(s) live in FM2013", "cầu thủ trực tiếp trong FM2013"),
+                                this.t("already at peak", "đã đạt đỉnh sẵn")
+                            )
+                        } else {
+                            format!(
+                                "{} {count}, {} {failed}.",
+                                this.t("Updated live:", "Đã ghi live:"),
+                                this.t("skipped/failed:", "bỏ qua/lỗi:")
+                            )
+                        });
+                    }
+                    Err(err) => {
+                        this.live.apply_notice = Some(format!(
+                            "{}: {err}",
+                            this.t("Live squad action failed", "Thao tác đội hình thất bại")
+                        ));
+                    }
+                }
+                this.sync_personal_squad_cache(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 1-click bit-exact rollback of the last Heal & Inspire squad/player batch.
+    pub(super) fn undo_live_squad_batch(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.live.batch_receipts.is_empty() {
+            return;
+        }
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        let obs_clone = (**obs).clone();
+        let receipts = std::mem::take(&mut self.live.batch_receipts);
+        let total = receipts.len();
+        self.busy = true;
+        self.live.apply_notice = Some(
+            self.t(
+                "Restoring original squad fitness & morale bytes…",
+                "Đang hoàn tác nguyên byte thể lực & tinh thần gốc…",
+            )
+            .to_owned(),
+        );
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let (restored, failed) = cx
+                .background_spawn(async move {
+                    let cancel = AtomicBool::new(false);
+                    let mut restored = 0usize;
+                    let mut failed = 0usize;
+                    for receipt in receipts.into_iter().rev() {
+                        match obs_clone.compensate_patches(&receipt, &cancel) {
+                            Ok(rep) if rep.is_complete() => restored += 1,
+                            _ => failed += 1,
+                        }
+                    }
+                    (restored, failed)
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.live.squad_cache_key = None;
+                this.live.apply_notice = Some(if failed == 0 {
+                    format!(
+                        "{} {restored}/{total} {}.",
+                        this.t(
+                            "Restored exact pre-write bytes for",
+                            "Đã hoàn tác nguyên byte gốc cho"
+                        ),
+                        this.t("player(s)", "cầu thủ")
+                    )
+                } else {
+                    format!(
+                        "{} {restored}/{total} ({} {failed}).",
+                        this.t("Partially restored", "Đã hoàn tác một phần"),
+                        this.t("failed", "lỗi")
+                    )
+                });
+                this.sync_personal_squad_cache(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

@@ -1,7 +1,7 @@
 //! Shared rules for live draft previews and fresh checks. No mutation capability.
 use managerhub_domain::rca::RcaPlayerInput;
-use managerhub_fm_live::EditorValues;
 use managerhub_fm_live::writer::{HiddenField, LiveField, PersonalityField, ReputationField};
+use managerhub_fm_live::{ContractObservation, EditorValues};
 use std::collections::BTreeMap;
 pub(crate) const ALL_POSITIONS: &[&str] = &[
     "GK", "SW", "DL", "DC", "DR", "WBL", "WBR", "DM", "ML", "MC", "MR", "AML", "AMC", "AMR", "ST",
@@ -119,6 +119,16 @@ pub(crate) fn observed_extended(
         LiveField::Morale => Some(i32::from(editor.dynamic()?.morale)),
         LiveField::MarketValue => Some(editor.dynamic()?.market_value_gbp),
         LiveField::AskingPrice => Some(editor.dynamic()?.asking_price_gbp.unwrap_or(-1)),
+        LiveField::WeeklyWage => match editor.contracts() {
+            ContractObservation::Observed(rows) => rows.first().and_then(|c| c.weekly_wage_gbp()),
+            _ => None,
+        },
+        LiveField::SquadNumber => match editor.contracts() {
+            ContractObservation::Observed(rows) => {
+                rows.first().and_then(|c| c.squad_number()).map(i32::from)
+            }
+            _ => None,
+        },
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

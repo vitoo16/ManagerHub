@@ -144,6 +144,8 @@ impl AppView {
             "morale" => self.t("Morale", "Tinh thần").into(),
             "market_value" => self.t("Market Value", "Giá trị thị trường").into(),
             "asking_price" => self.t("Asking Price", "Giá bán yêu cầu").into(),
+            "weekly_wage" => self.t("Weekly Wage", "Lương tuần").into(),
+            "squad_number" => self.t("Squad Number", "Số áo").into(),
             k if k.starts_with("pos:") => k[4..].to_owned(),
             k => self.live_attribute_label(k, k),
         }
@@ -822,9 +824,7 @@ impl AppView {
                     .copied(),
             )
             .filter(|_| count == 1);
-        let fields = PlayerFields::RATINGS
-            .with(PlayerFields::ABILITY)
-            .with(PlayerFields::PERSONALITY);
+        let fields = PlayerFields::ALL;
         let Some(job) = obs.prepare_players(&[uid], fields) else {
             self.live.review.complete(uid, Vec::new(), false);
             self.live.apply_notice = Some(

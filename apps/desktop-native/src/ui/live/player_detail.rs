@@ -187,13 +187,12 @@ impl AppView {
         let bio_chip = |label: &'static str, value: String, cx: &App| {
             div()
                 .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(cx.theme().muted)
-                .border_1()
-                .border_color(cx.theme().border)
+                .py(px(4.))
+                .rounded(px(6.))
+                .bg(cx.theme().muted.opacity(0.65))
                 .flex()
-                .flex_col()
+                .items_baseline()
+                .gap_1()
                 .child(
                     div()
                         .text_xs()
@@ -202,7 +201,7 @@ impl AppView {
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(cx.theme().foreground)
                         .child(value),
@@ -400,41 +399,16 @@ impl AppView {
                     .child(
                         Button::new("player-preset-heal-inspire")
                             .disabled(
-                                roster.mode() != ObservationMode::EditorPreview
+                                self.busy
+                                    || roster.mode() != ObservationMode::EditorPreview
                                     || editor.and_then(|v| v.dynamic()).is_none(),
                             )
                             .xsmall()
                             .primary()
-                            .label(self.t("Heal & Inspire 100%", "Hồi thể lực & Tinh thần 100%"))
+                            .icon(IconName::Heart)
+                            .label(self.t("Heal & Inspire 100%", "Hồi 100% ngay"))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(Admission::Observed(obs)) = &this.live_admission
-                                    && let Some(p) = obs.roster().player(p_uid)
-                                {
-                                    let edits = presets::PlayerQuickPreset::HealAndInspire
-                                        .build_edits(obs.roster(), p);
-                                    let changed =
-                                        this.live.apply_player_quick_preset(p_uid, &edits);
-                                    this.live.apply_notice = Some(if changed > 0 {
-                                        format!(
-                                            "UID {p_uid} · {} ({changed}) · {}",
-                                            this.t(
-                                                "Condition 100%, Sharpness 100%, Morale 20 staged",
-                                                "Đã nạp nháp Thể lực 100%, Cảm giác 100%, Tinh thần 20"
-                                            ),
-                                            this.t(
-                                                "Press Ctrl+S to verify & apply.",
-                                                "Nhấn Ctrl+S để kiểm tra & ghi vào FM."
-                                            ),
-                                        )
-                                    } else {
-                                        this.t(
-                                            "Player is already at 100% condition, sharpness & peak morale.",
-                                            "Cầu thủ đã đạt tối đa thể lực 100% và tinh thần 20/20.",
-                                        )
-                                        .into()
-                                    });
-                                }
-                                cx.notify();
+                                this.heal_single_player_live(p_uid, cx);
                             })),
                     )
                     .child(
