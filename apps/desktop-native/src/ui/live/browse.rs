@@ -108,48 +108,38 @@ impl AppView {
                 .child(self.live_scout_table_view(observation, cx));
         }
 
-        let mode_bar = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child({
-                        let active =
-                            self.live.player_view_mode == scout_table::PlayerViewMode::Profile;
-                        let btn = Button::new("players-mode-profile")
-                            .xsmall()
-                            .icon(IconName::User)
-                            .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.player_view_mode = scout_table::PlayerViewMode::Profile;
-                                cx.notify();
-                            }));
-                        if active { btn.primary() } else { btn.ghost() }
-                    })
-                    .child({
-                        let active =
-                            self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable;
-                        let btn = Button::new("players-mode-scout")
-                            .xsmall()
-                            .icon(IconName::Star)
-                            .label(self.t(
-                                "Scout & Wonderkid Table",
-                                "Bảng Scout & Tìm Thần đồng",
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.player_view_mode =
-                                    scout_table::PlayerViewMode::ScoutTable;
-                                this.ensure_scout_index(cx);
-                                cx.notify();
-                            }));
-                        if active { btn.primary() } else { btn.ghost() }
-                    }),
-            );
+        let mode_bar = div().flex().items_center().justify_between().gap_2().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child({
+                    let active = self.live.player_view_mode == scout_table::PlayerViewMode::Profile;
+                    let btn = Button::new("players-mode-profile")
+                        .xsmall()
+                        .icon(IconName::User)
+                        .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.player_view_mode = scout_table::PlayerViewMode::Profile;
+                            cx.notify();
+                        }));
+                    if active { btn.primary() } else { btn.ghost() }
+                })
+                .child({
+                    let active =
+                        self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable;
+                    let btn = Button::new("players-mode-scout")
+                        .xsmall()
+                        .icon(IconName::Star)
+                        .label(self.t("Scout & Wonderkid Table", "Bảng Scout & Tìm Thần đồng"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.player_view_mode = scout_table::PlayerViewMode::ScoutTable;
+                            this.ensure_scout_index(cx);
+                            cx.notify();
+                        }));
+                    if active { btn.primary() } else { btn.ghost() }
+                }),
+        );
 
         if self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable {
             return div()
