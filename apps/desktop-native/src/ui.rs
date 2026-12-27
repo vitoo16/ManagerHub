@@ -6,7 +6,7 @@ use crate::workspace::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     component::{
-        ActiveTheme, Disableable, Sizable,
+        ActiveTheme, Disableable, Icon, IconName, Sizable,
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
         table::{Column, DataTable, TableDelegate, TableEvent, TableState},
@@ -253,12 +253,35 @@ fn is_live_check_shortcut(key: &gpui::Keystroke) -> bool {
     key.modifiers == gpui::Modifiers::control() && key.key.eq_ignore_ascii_case("s")
 }
 
+fn workspace_tab_direction(keystroke: &gpui::Keystroke) -> Option<bool> {
+    let modifiers = keystroke.modifiers;
+    (keystroke.key == "tab"
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.platform
+        && !modifiers.function)
+        .then_some(modifiers.shift)
+}
+
 impl Render for AppView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = compact_workbench(window.viewport_size());
         self.live.localize_search(self.language, window, cx);
         self.sync_live_queries(cx);
+        self.sync_personal_squad_cache(cx);
         div()
+            .id("managerhub-workspace")
+            .tab_group()
+            .on_key_down(|event, window, cx| {
+                if let Some(reverse) = workspace_tab_direction(&event.keystroke) {
+                    if reverse {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    cx.stop_propagation();
+                }
+            })
             .size_full()
             .font_family("Be Vietnam Pro")
             .flex()
@@ -422,6 +445,24 @@ mod layout_tests {
         assert!(matches("ctrl-s"));
         for other in ["s", "ctrl-shift-s", "ctrl-alt-s", "ctrl-o"] {
             assert!(!matches(other));
+        }
+    }
+
+    #[test]
+    fn workspace_focus_uses_tab_and_shift_tab_without_hijacking_other_keys() {
+        for (key, expected) in [
+            ("tab", Some(false)),
+            ("shift-tab", Some(true)),
+            ("ctrl-tab", None),
+            ("alt-tab", None),
+            ("escape", None),
+            ("enter", None),
+        ] {
+            assert_eq!(
+                super::workspace_tab_direction(&gpui::Keystroke::parse(key).unwrap()),
+                expected,
+                "{key}"
+            );
         }
     }
 

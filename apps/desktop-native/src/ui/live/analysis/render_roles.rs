@@ -79,31 +79,19 @@ impl AppView {
 
             let section_heading = match filter_position {
                 Some(pos) => format!(
-                    "{} ({pos})",
-                    self.t(
-                        "2. Roles & Duties at Selected Position",
-                        "2. Vai trò & Nhiệm vụ tại vị trí đang chọn"
-                    )
+                    "{} · {pos}",
+                    self.t("Best Roles & Duties", "Vai trò & Nhiệm vụ phù hợp nhất")
                 ),
                 None => self
-                    .t(
-                        "Concrete Position × Role × Duty (Familiarity ≥ 10)",
-                        "Vị trí × Vai trò × Nhiệm vụ cụ thể (Quen thuộc ≥ 10)",
-                    )
+                    .t("Best Roles & Duties", "Vai trò & Nhiệm vụ phù hợp nhất")
                     .to_owned(),
             };
-            panel = panel
-                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                    self.t(
-                        "Click any role below to inspect key attributes and sync the Development Planner.",
-                        "Bấm vào vai trò bên dưới để xem thuộc tính then chốt và tự động đồng bộ phần Phát triển.",
-                    ),
-                ))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(section_heading),
-                );
+            panel = panel.child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .child(section_heading),
+            );
             let score_badge = |score: Option<u8>| {
                 let Some(s) = score else {
                     return div()
@@ -178,7 +166,7 @@ impl AppView {
                             })
                             .collect();
                         ev.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| b.1.cmp(&a.1)));
-                        ev.truncate(12);
+                        ev.truncate(8);
                         ev
                     })
                     .unwrap_or_default();
@@ -438,45 +426,65 @@ impl AppView {
                                 .child(score_badge(item.fit_score));
                         }
                     }
-                    panel = panel.child(choices)
-                        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.t(
-                            "Each role shows its best duty score. Select a duty to inspect the differences.",
-                            "Điểm bên cạnh vai trò là điểm nhiệm vụ cao nhất. Chọn nhiệm vụ để xem khác biệt."
-                        )))
-                        .child(duties)
-                        .child(role_spotlight)
-                        .when_some(self.role_alternative(&input, active_item, &concrete, cx),
-                            |panel, card| panel.child(card))
-                        .when_some(recruitment::RoleBrief::new(p_uid, active_item), |panel, brief| {
-                            panel.child(Button::new("role-find-replacement").small().primary()
-                                .label(self.t("Find replacements in this role", "Tìm người thay thế ở vai trò này"))
+                    let action_row = div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .when_some(
+                            recruitment::RoleBrief::new(p_uid, active_item),
+                            |row, brief| {
+                                row.child(
+                                    Button::new("role-find-replacement")
+                                        .xsmall()
+                                        .primary()
+                                        .icon(IconName::Search)
+                                        .label(self.t("Find replacements", "Tìm người thay thế"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(Admission::Observed(obs)) =
+                                                &this.live_admission
+                                                && analysis_key(obs) == expected_key
+                                                && !obs.ticket().expired()
+                                                && this.live.selected == Some(p_uid)
+                                                && this.live.tab == LiveTab::Tactics
+                                                && this.live.object == LiveObject::Player
+                                                && !this.busy
+                                            {
+                                                this.live.stats.cancel();
+                                                this.live.recruitment.select_brief(brief);
+                                                this.live.object = LiveObject::Recruitment;
+                                                this.live.compact_detail = false;
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                            },
+                        )
+                        .child(
+                            Button::new("role-open-comparison")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Compare player", "So sánh cầu thủ"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some(Admission::Observed(obs)) = &this.live_admission
-                                        && analysis_key(obs) == expected_key && !obs.ticket().expired()
+                                        && analysis_key(obs) == expected_key
+                                        && !obs.ticket().expired()
                                         && this.live.selected == Some(p_uid)
-                                        && this.live.tab == LiveTab::Tactics
-                                        && this.live.object == LiveObject::Player
-                                        && !this.busy
                                     {
-                                        this.live.stats.cancel();
-                                        this.live.recruitment.select_brief(brief);
-                                        this.live.object = LiveObject::Recruitment;
-                                        this.live.compact_detail = false;
+                                        this.live.tab = LiveTab::Compare;
                                         cx.notify();
                                     }
-                                })))
-                        })
-                        .child(Button::new("role-open-comparison").small().outline()
-                            .label(self.t("Compare in this role", "So sánh ở vai trò này"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(Admission::Observed(obs)) = &this.live_admission
-                                    && analysis_key(obs) == expected_key && !obs.ticket().expired()
-                                    && this.live.selected == Some(p_uid)
-                                {
-                                    this.live.tab = LiveTab::Compare;
-                                    cx.notify();
-                                }
-                            })));
+                                })),
+                        );
+                    panel = panel
+                        .child(choices)
+                        .child(duties)
+                        .child(role_spotlight)
+                        .when_some(
+                            self.role_alternative(&input, active_item, &concrete, cx),
+                            |panel, card| panel.child(card),
+                        )
+                        .child(action_row);
                 }
             }
         } else {

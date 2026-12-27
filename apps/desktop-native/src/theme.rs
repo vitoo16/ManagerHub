@@ -1,4 +1,4 @@
-//! Native projection of the existing ManagerHub semantic palette.
+//! Native 2026 studio palette for ManagerHub ("Obsidian Pitch" dark & "Editorial Slate" light).
 use gpui_kit::{
     App, Hsla,
     component::{Theme, ThemeMode},
@@ -22,37 +22,40 @@ struct Palette {
     info: u32,
 }
 
+/// Obsidian Pitch — crisp carbon-obsidian studio dark mode with layered elevation & electric emerald accent.
 const DARK: Palette = Palette {
-    background: 0x080d12,
-    surface: 0x101821,
-    raised: 0x16212d,
-    hover: 0x1e2a36,
-    border: 0x293744,
-    foreground: 0xeaf0f3,
-    muted: 0x9eabb7,
-    primary: 0xa7e4bb,
-    primary_active: 0x6bc89a,
-    primary_ink: 0x10281a,
-    danger: 0xf1a39e,
-    danger_active: 0xe37f78,
-    danger_ink: 0x260c0a,
-    info: 0x93b9eb,
+    background: 0x090b10,
+    surface: 0x0f131a,
+    raised: 0x161c26,
+    hover: 0x1e2633,
+    border: 0x222b38,
+    foreground: 0xf1f5f9,
+    muted: 0x8e9bb0,
+    primary: 0x34d399,
+    primary_active: 0x10b981,
+    primary_ink: 0x051c14,
+    danger: 0xf87171,
+    danger_active: 0xef4444,
+    danger_ink: 0x2a0808,
+    info: 0x60a5fa,
 };
+
+/// Editorial Slate — clean warm-neutral studio light mode (zero 2020 mint tint), refined emerald ink.
 const LIGHT: Palette = Palette {
-    background: 0xedf2f1,
+    background: 0xf5f6f8,
     surface: 0xffffff,
-    raised: 0xf6f9f9,
-    hover: 0xe8efed,
-    border: 0xd9e4e1,
-    foreground: 0x172525,
-    muted: 0x4f6063,
-    primary: 0x25784d,
-    primary_active: 0x13683c,
+    raised: 0xf8f9fb,
+    hover: 0xecedf1,
+    border: 0xe2e6ec,
+    foreground: 0x0f172a,
+    muted: 0x526075,
+    primary: 0x047857,
+    primary_active: 0x065f46,
     primary_ink: 0xffffff,
-    danger: 0xb84e41,
-    danger_active: 0x993c31,
+    danger: 0xdc2626,
+    danger_active: 0xb91c1c,
     danger_ink: 0xffffff,
-    info: 0x245a91,
+    info: 0x2563eb,
 };
 pub(crate) fn apply(dark: bool, cx: &mut App) {
     let p = if dark { &DARK } else { &LIGHT };
@@ -68,8 +71,8 @@ pub(crate) fn apply(dark: bool, cx: &mut App) {
     let color = |hex| -> Hsla { rgb(hex).into() };
     Theme::update(cx, |theme| {
         theme.font_family = "Be Vietnam Pro".into();
-        theme.font_size = px(14.);
-        theme.radius = px(10.);
+        theme.font_size = px(13.5);
+        theme.radius = px(8.);
         let c = &mut theme.colors;
         c.background = color(p.background);
         c.foreground = color(p.foreground);

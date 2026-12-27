@@ -241,7 +241,6 @@ impl StaffPresetRole {
 /// `managerhub_fm_live::writer::LiveField` and flow through `Ctrl+S` → Confirm Apply → Undo).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PlayerQuickPreset {
-    HealAndInspire,
     ModelProfessional,
     PeakCaToPa,
     TwoFooted,
@@ -265,14 +264,6 @@ impl PlayerQuickPreset {
             }
         };
         match self {
-            Self::HealAndInspire => {
-                if let Some(d) = editor.dynamic() {
-                    push_if_changed("condition", i32::from(d.condition_x100), 10_000);
-                    push_if_changed("match_sharpness", i32::from(d.match_sharpness_x100), 10_000);
-                    push_if_changed("jadedness", i32::from(d.jadedness), 0);
-                    push_if_changed("morale", i32::from(d.morale), 20);
-                }
-            }
             Self::ModelProfessional => {
                 if let Some(p) = editor.personality() {
                     push_if_changed("professionalism", i32::from(p.professionalism), 20);

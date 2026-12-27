@@ -41,201 +41,46 @@ impl AppView {
             .as_ref()
             .and_then(|f| f.calendar_age(observation.candidate_game_date()));
 
-        // --- 1. Hero Career Banner ---
-        let mut hero = div()
-            .p_4()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
-            .flex()
-            .flex_col()
-            .gap_3();
-
-        let title_row =
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .bg(cx
-                                    .theme()
-                                    .primary
-                                    .opacity(if self.dark { 0.22 } else { 0.14 }))
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(cx.theme().primary)
-                                .child(self.t("ACTIVE MANAGER", "HLV ĐANG ĐIỀU KHIỂN")),
-                        )
-                        .child(div().text_xl().font_weight(FontWeight::BOLD).child(
-                            human.map_or_else(
-                                || {
-                                    self.t(
-                                        "No Human Manager Detected",
-                                        "Chưa nhận diện HLV người chơi",
-                                    )
-                                    .to_owned()
-                                },
-                                |h| h.name().to_owned(),
-                            ),
-                        ))
-                        .when_some(human, |row, h| {
-                            row.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("UID #{}", h.uid())),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .bg(cx.theme().muted)
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(format!(
-                                    "{} {}",
-                                    self.t("Date:", "Ngày game:"),
-                                    observation.candidate_game_date()
-                                )),
-                        )
-                        .when(humans.len() > 1, |bar| {
-                            bar.children(humans.iter().enumerate().map(|(i, h)| {
-                                let btn = Button::new(("personal-human-switch", i))
-                                    .xsmall()
-                                    .label(h.name().to_owned())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.personal_manager_index = i;
-                                        this.live.personal_club_override = None;
-                                        this.live.personal_squad_offset = 0;
-                                        cx.notify();
-                                    }));
-                                if i == active_idx {
-                                    btn.primary()
-                                } else {
-                                    btn.outline()
-                                }
-                            }))
-                        }),
-                );
-
-        // Bio & Quick Facts Strip inside Career Hero
-        let fact_chip = |label: &'static str, value: String, highlight: bool, cx: &App| {
-            div()
-                .px_3()
-                .py_1()
-                .rounded(cx.theme().radius)
-                .bg(if highlight {
-                    cx.theme()
-                        .primary
-                        .opacity(if self.dark { 0.16 } else { 0.10 })
-                } else {
-                    cx.theme().muted
-                })
-                .border_1()
-                .border_color(if highlight {
-                    cx.theme().primary.opacity(0.45)
-                } else {
-                    cx.theme().border
-                })
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if highlight {
-                            cx.theme().primary
-                        } else {
-                            cx.theme().foreground
-                        })
-                        .child(value),
-                )
-        };
-
-        let club_label = active_club.map_or_else(
-            || {
-                self.t("Unemployed / Pick Club", "Tự do / Chọn CLB")
-                    .to_owned()
-            },
-            |c| {
-                format!(
-                    "{} ({} {})",
-                    c.club().name(),
-                    c.observed_links(),
-                    self.t("players", "cầu thủ")
-                )
-            },
+        // --- 1. Compact Modern Career Header (no nested bordered chip soup) ---
+        let club_name_display = active_club.map_or_else(
+            || self.t("Unemployed", "Tự do").to_owned(),
+            |c| format!("{} ({})", c.club().name(), c.observed_links()),
         );
         let age_dob_label = match (manager_age, manager_dob) {
-            (Some(a), Some(d)) => format!("{a} {} · {d}", self.t("yo", "tuổi")),
+            (Some(a), Some(d)) => format!("{a} {} ({d})", self.t("yo", "tuổi")),
             (Some(a), None) => format!("{a} {}", self.t("yo", "tuổi")),
             (None, Some(d)) => d.to_string(),
-            (None, None) => self.missing_live().to_owned(),
+            (None, None) => "—".to_owned(),
         };
         let nation_label = manager_nation
             .map(|n| n.name().to_owned())
-            .unwrap_or_else(|| self.missing_live().to_owned());
+            .unwrap_or_else(|| "—".to_owned());
 
-        let facts_row = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .child(fact_chip(
-                self.t("Managed Club", "CLB đang dẫn dắt"),
-                club_label,
-                active_club.is_some(),
-                cx,
-            ))
-            .child(fact_chip(
-                self.t("Age & Birth Date", "Tuổi & Ngày sinh"),
-                age_dob_label,
-                false,
-                cx,
-            ))
-            .child(fact_chip(
-                self.t("Nationality", "Quốc tịch"),
-                nation_label,
-                false,
-                cx,
-            ));
-
-        // 1-Click Quick Jump Strip
-        let mut quick_bar = div().flex().flex_wrap().items_center().gap_2();
+        let mut quick_bar = div().flex().flex_wrap().items_center().gap_1();
         if let Some(c_uid) = active_club_uid {
             quick_bar = quick_bar
+                .when(is_editor, |bar| {
+                    bar.child(
+                        Button::new("personal-mass-heal-squad")
+                            .small()
+                            .primary()
+                            .icon(IconName::Heart)
+                            .label(self.t(
+                                "Heal & Inspire Whole Squad",
+                                "Hồi 100% Thể lực & Tinh thần cả đội",
+                            ))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.heal_and_inspire_whole_squad(c_uid, cx);
+                            })),
+                    )
+                })
                 .child(
                     Button::new("personal-jump-club-squad")
                         .small()
-                        .primary()
-                        .label(self.t("Club Squad & Best XI ↗", "Đội hình & Best XI ↗"))
+                        .outline()
+                        .icon(IconName::Star)
+                        .label(self.t("Best XI", "Đội hình tối ưu"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.live.open_club(c_uid);
                             this.live.club_tab = ClubTab::Squad;
@@ -246,7 +91,8 @@ impl AppView {
                     Button::new("personal-jump-club-finance")
                         .small()
                         .outline()
-                        .label(self.t("Club Finance & Contracts ↗", "Tài chính & Hợp đồng CLB ↗"))
+                        .icon(IconName::Building2)
+                        .label(self.t("Finance", "Tài chính"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.live.open_club(c_uid);
                             this.live.club_tab = ClubTab::Finance;
@@ -256,8 +102,9 @@ impl AppView {
                 .child(
                     Button::new("personal-jump-club-season")
                         .small()
-                        .outline()
-                        .label(self.t("Club Season Stats ↗", "Thống kê mùa CLB ↗"))
+                        .ghost()
+                        .icon(IconName::ChartPie)
+                        .label(self.t("Season Stats", "Thống kê mùa"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.live.open_club(c_uid);
                             this.live.club_tab = ClubTab::Season;
@@ -271,8 +118,9 @@ impl AppView {
             quick_bar = quick_bar.child(
                 Button::new("personal-jump-nation")
                     .small()
-                    .outline()
-                    .label(format!("{}: {} ↗", self.t("Nation", "Quốc gia"), n.name()))
+                    .ghost()
+                    .icon(IconName::Globe)
+                    .label(n.name().to_owned())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.live.object = LiveObject::Nation;
                         this.live.nation_selected = Some(n_uid);
@@ -281,66 +129,130 @@ impl AppView {
                     })),
             );
         }
-        if let Some(h) = human {
-            let h_uid = h.uid();
-            quick_bar = quick_bar.child(
-                Button::new("personal-jump-manager-tab")
-                    .small()
-                    .outline()
-                    .label(self.t("Manager Tab & Attributes", "Tab HLV & Chỉ số bản thân"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.personal_tab = PersonalTab::Manager;
-                        let _ = h_uid;
-                        cx.notify();
-                    })),
-            );
-        }
 
-        hero = hero.child(title_row).child(facts_row).child(quick_bar);
+        let hero = div()
+            .px_4()
+            .py_3()
+            .rounded(px(10.))
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.75))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().text_lg().font_weight(FontWeight::BOLD).child(
+                                        human.map_or_else(
+                                            || {
+                                                self.t(
+                                                    "No Human Manager Detected",
+                                                    "Chưa nhận diện HLV người chơi",
+                                                )
+                                                .to_owned()
+                                            },
+                                            |h| h.name().to_owned(),
+                                        ),
+                                    ))
+                                    .child(
+                                        div()
+                                            .px_2()
+                                            .py(px(1.))
+                                            .rounded_sm()
+                                            .bg(cx.theme().primary.opacity(if self.dark {
+                                                0.16
+                                            } else {
+                                                0.11
+                                            }))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(club_name_display),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!(
+                                        "{age_dob_label} · {nation_label} · {} {}",
+                                        self.t("In-game", "Ngày game"),
+                                        observation.candidate_game_date()
+                                    )),
+                            ),
+                    )
+                    .when(humans.len() > 1, |bar| {
+                        bar.child(div().flex().flex_wrap().gap_1().children(
+                            humans.iter().enumerate().map(|(i, h)| {
+                                let btn = Button::new(("personal-human-switch", i))
+                                    .xsmall()
+                                    .label(h.name().to_owned())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.personal_manager_index = i;
+                                        this.live.personal_club_override = None;
+                                        this.live.personal_squad_offset = 0;
+                                        this.live.squad_cache_key = None;
+                                        cx.notify();
+                                    }));
+                                if i == active_idx {
+                                    btn.primary()
+                                } else {
+                                    btn.outline()
+                                }
+                            }),
+                        ))
+                    }),
+            )
+            .child(quick_bar);
 
-        // --- 2. Sub-tab Switcher ---
+        // --- 2. Clean Underline Sub-tab Bar ---
         let sub_tabs = [
             (
                 PersonalTab::MySquad,
-                self.t(
-                    "My Club Squad (Quick Edit)",
-                    "Đội hình CLB của tôi (Chỉnh nhanh)",
-                ),
+                self.t("My Club Squad", "Đội hình CLB của tôi"),
             ),
             (
                 PersonalTab::Manager,
-                self.t(
-                    "Manager Profile & Personality",
-                    "Hồ sơ HLV & Tính cách bản thân",
-                ),
+                self.t("Manager Profile & Ratings", "Hồ sơ & Chỉ số HLV"),
             ),
             (
                 PersonalTab::Shortcuts,
-                self.t(
-                    "Nation, Club & Quick Links",
-                    "Quốc gia, CLB & Lối tắt nhanh",
-                ),
+                self.t("Career & Quick Links", "Sự nghiệp & Lối tắt"),
             ),
         ];
-        let sub_bar =
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .children(sub_tabs.into_iter().enumerate().map(|(i, (tab, label))| {
-                    let btn = Button::new(("personal-subtab", i))
-                        .small()
-                        .label(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.personal_tab = tab;
-                            cx.notify();
-                        }));
-                    if self.live.personal_tab == tab {
-                        btn.primary()
-                    } else {
-                        btn.ghost()
-                    }
-                }));
+        let sub_bar = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .children(sub_tabs.into_iter().enumerate().map(|(i, (tab, label))| {
+                let active = self.live.personal_tab == tab;
+                let btn = Button::new(("personal-subtab", i))
+                    .small()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.live.personal_tab = tab;
+                        cx.notify();
+                    }));
+                profiles::section_button(btn, active, cx)
+            }));
 
         // --- 3. Sub-tab Body ---
         let body = match self.live.personal_tab {
@@ -511,107 +423,345 @@ impl AppView {
             );
 
         if let Some(page) = page {
-            let mut left_col = div().flex_1().min_w(px(280.)).flex().flex_col().gap_1();
-            let mut right_col = div().flex_1().min_w(px(280.)).flex().flex_col().gap_1();
-            let mid = page.rows.len().div_ceil(2);
+            let game_date = observation.candidate_game_date();
+            let fmt_money_compact = |gbp: i32| -> String {
+                if gbp >= 1_000_000 {
+                    format!("£{:.1}M", f64::from(gbp) / 1_000_000.0)
+                } else if gbp >= 1_000 {
+                    format!("£{}K", gbp / 1_000)
+                } else {
+                    format!("£{gbp}")
+                }
+            };
+            let table_header = div()
+                .px_2()
+                .py(px(6.))
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(div().w(px(28.)).flex_none().child("#"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(140.))
+                        .child(self.t("Player", "Cầu thủ")),
+                )
+                .child(div().w(px(46.)).flex_none().child(self.t("Pos", "VT")))
+                .child(
+                    div()
+                        .w(px(34.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("Age", "Tuổi")),
+                )
+                .child(
+                    div()
+                        .w(px(60.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("Cond", "Thể lực")),
+                )
+                .child(
+                    div()
+                        .w(px(54.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("Sharp", "CGB")),
+                )
+                .child(
+                    div()
+                        .w(px(46.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("Mor", "TT")),
+                )
+                .child(div().w(px(68.)).flex_none().text_right().child("CA / PA"))
+                .child(
+                    div()
+                        .w(px(56.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("G / A", "B / KT")),
+                )
+                .child(
+                    div()
+                        .w(px(64.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("Value", "Giá trị")),
+                )
+                .child(
+                    div()
+                        .w(px(110.))
+                        .flex_none()
+                        .text_right()
+                        .child(self.t("Actions", "Thao tác")),
+                );
+
+            let mut table = div().flex().flex_col().child(table_header);
             for (idx, player) in page.rows.into_iter().enumerate() {
                 let p_uid = player.uid();
                 let drafts = self.live.player_draft_count(p_uid);
                 let is_dual = player.kind() == CandidateKind::PlayerStaff;
-                let row = div()
-                    .id(("personal-squad-row", p_uid as usize))
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .hover(|s| s.bg(cx.theme().accent))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.open_player(p_uid);
-                        this.live.tab = LiveTab::Overview;
-                        cx.notify();
-                    }))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(player.name().to_owned()),
-                            )
-                            .when(is_dual, |r| {
-                                r.child(
-                                    div()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(cx.theme().muted)
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t("Staff", "NS")),
-                                )
-                            })
-                            .when(drafts > 0, |r| {
-                                r.child(
-                                    div()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .bg(cx.theme().primary.opacity(0.18))
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().primary)
-                                        .child(format!("*{drafts}")),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!("#{p_uid}")),
-                            )
-                            .child(
-                                Button::new(("personal-edit-attr", p_uid as usize))
-                                    .xsmall()
-                                    .outline()
-                                    .label(self.t("Edit →", "Chỉnh →"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.open_player(p_uid);
-                                        this.live.tab = LiveTab::Attributes;
-                                        cx.notify();
-                                    })),
-                            ),
-                    );
-                if idx < mid {
-                    left_col = left_col.child(row);
+                let rich = self.live.squad_cache.get(&p_uid).unwrap_or(player);
+                let ev = rich.editor_values();
+                let dyn_info = ev.and_then(|e| e.dynamic());
+                let ability = ev.and_then(|e| e.ability());
+                let age = ev.and_then(|e| e.calendar_age(game_date));
+                let squad_num = ev.and_then(|e| {
+                    let ContractObservation::Observed(rows) = e.contracts() else {
+                        return None;
+                    };
+                    rows.first().and_then(|r| r.squad_number())
+                });
+                let best_pos = roster
+                    .familiarity_for(rich)
+                    .and_then(|iter| iter.max_by_key(|(_, v)| *v))
+                    .map(|(d, _)| d.native_code().to_owned())
+                    .unwrap_or_else(|| "—".to_owned());
+
+                let cond_pct = dyn_info.map(|d| d.condition_percent());
+                let sharp_pct = dyn_info.map(|d| d.sharpness_percent());
+                let morale = dyn_info.map(|d| d.morale);
+                let needs_heal = dyn_info.is_some_and(|d| {
+                    d.condition_x100 < 10_000
+                        || d.match_sharpness_x100 < 10_000
+                        || d.jadedness != 0
+                        || d.morale < 20
+                });
+                let cond_color: Hsla = match cond_pct {
+                    Some(c) if c >= 90.0 => cx.theme().primary,
+                    Some(c) if c >= 75.0 => rgb(0xf59e0b).into(),
+                    Some(_) => cx.theme().danger,
+                    None => cx.theme().muted_foreground,
+                };
+                let row_bg = if idx % 2 == 1 {
+                    cx.theme().muted.opacity(0.35)
                 } else {
-                    right_col = right_col.child(row);
-                }
+                    Hsla::transparent_black()
+                };
+
+                table = table.child(
+                    div()
+                        .id(("personal-squad-row", p_uid as usize))
+                        .px_2()
+                        .py(px(5.))
+                        .rounded(px(5.))
+                        .bg(row_bg)
+                        .border_b_1()
+                        .border_color(cx.theme().border.opacity(0.45))
+                        .hover(|s| s.bg(cx.theme().accent))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.live.open_player(p_uid);
+                            this.live.tab = LiveTab::Overview;
+                            cx.notify();
+                        }))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .child(
+                            div()
+                                .w(px(28.))
+                                .flex_none()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    squad_num
+                                        .map(|n| format!("{n}"))
+                                        .unwrap_or_else(|| "—".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(140.))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(player.name().to_owned()),
+                                )
+                                .when(is_dual, |r| {
+                                    r.child(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(cx.theme().muted)
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(self.t("Staff", "NS")),
+                                    )
+                                })
+                                .when(drafts > 0, |r| {
+                                    r.child(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(cx.theme().primary.opacity(0.18))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(format!("*{drafts}")),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .w(px(46.))
+                                .flex_none()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().muted_foreground)
+                                .child(best_pos),
+                        )
+                        .child(
+                            div()
+                                .w(px(34.))
+                                .flex_none()
+                                .text_right()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    age.map(|a| a.to_string()).unwrap_or_else(|| "—".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(60.))
+                                .flex_none()
+                                .text_right()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cond_color)
+                                .child(
+                                    cond_pct
+                                        .map(|c| format!("{c:.0}%"))
+                                        .unwrap_or_else(|| "…".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(54.))
+                                .flex_none()
+                                .text_right()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    sharp_pct
+                                        .map(|s| format!("{s:.0}%"))
+                                        .unwrap_or_else(|| "…".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(46.))
+                                .flex_none()
+                                .text_right()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(match morale {
+                                    Some(m) if m >= 16 => cx.theme().primary,
+                                    Some(m) if m <= 8 => cx.theme().danger,
+                                    _ => cx.theme().foreground,
+                                })
+                                .child(
+                                    morale
+                                        .map(|m| format!("{m}/20"))
+                                        .unwrap_or_else(|| "…".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(68.))
+                                .flex_none()
+                                .text_right()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(
+                                    ability
+                                        .map(|a| {
+                                            format!(
+                                                "{} / {}",
+                                                a.current_ability, a.potential_ability
+                                            )
+                                        })
+                                        .unwrap_or_else(|| "…".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(56.))
+                                .flex_none()
+                                .text_right()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(
+                                    rich.season_stats()
+                                        .and_then(|s| s.competitive)
+                                        .filter(|c| c.goals > 0 || c.assists > 0)
+                                        .map_or(cx.theme().muted_foreground, |_| {
+                                            cx.theme().primary
+                                        }),
+                                )
+                                .child(
+                                    rich.season_stats()
+                                        .and_then(|s| s.competitive)
+                                        .map(|c| format!("{} / {}", c.goals, c.assists))
+                                        .unwrap_or_else(|| "0 / 0".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(64.))
+                                .flex_none()
+                                .text_right()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    dyn_info
+                                        .map(|d| fmt_money_compact(d.market_value_gbp))
+                                        .unwrap_or_else(|| "…".to_owned()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(110.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_1()
+                                .when(needs_heal, |bar| {
+                                    bar.child(
+                                        Button::new(("personal-heal-one", p_uid as usize))
+                                            .xsmall()
+                                            .ghost()
+                                            .icon(IconName::Heart)
+                                            .tooltip(self.t(
+                                                "Heal & Inspire 100% live",
+                                                "Hồi 100% thể lực & tinh thần ngay",
+                                            ))
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.heal_single_player_live(p_uid, cx);
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new(("personal-edit-attr", p_uid as usize))
+                                        .xsmall()
+                                        .outline()
+                                        .label(self.t("Edit", "Chỉnh"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.open_player(p_uid);
+                                            this.live.tab = LiveTab::Attributes;
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                );
             }
-            panel = panel.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_2()
-                    .child(left_col)
-                    .child(right_col),
-            );
+            panel = panel.child(table);
         }
         panel
     }

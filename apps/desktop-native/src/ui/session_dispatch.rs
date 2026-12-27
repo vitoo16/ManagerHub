@@ -337,11 +337,14 @@ impl AppView {
         ) {
             self.historical_library.view = None;
         }
+        let is_soft_refresh = matches!(&request, Request::RefreshLive(_));
         self.live_request = matches!(
             &request,
             Request::DiscoverLive(_) | Request::ObserveLive(_) | Request::RefreshLive(_)
         );
-        if self.live_request || matches!(&request, Request::Open(_) | Request::ForgetLive) {
+        if is_soft_refresh {
+            self.live.prepare_soft_refresh();
+        } else if self.live_request || matches!(&request, Request::Open(_) | Request::ForgetLive) {
             self.live_admission = None;
             self.live.invalidate();
         }
@@ -518,10 +521,13 @@ impl AppView {
             }
             Ok(Response::LiveAdmission(admission)) => {
                 let (ticket, has_human) = match &admission {
-                    managerhub_fm_live::Admission::Observed(observation) => (
-                        Some(observation.ticket().clone()),
-                        !observation.roster().human_managers().is_empty(),
-                    ),
+                    managerhub_fm_live::Admission::Observed(observation) => {
+                        self.live.prune_missing_selection(observation.roster());
+                        (
+                            Some(observation.ticket().clone()),
+                            !observation.roster().human_managers().is_empty(),
+                        )
+                    }
                     _ => (None, false),
                 };
                 self.live_admission = Some(admission);

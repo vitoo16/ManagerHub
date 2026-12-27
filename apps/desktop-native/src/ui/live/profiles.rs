@@ -4,27 +4,28 @@ use managerhub_fm_live::RosterObservation;
 
 pub(super) fn identity_surface(cx: &App) -> Div {
     div()
-        .p_3()
-        .rounded(px(16.))
+        .px_4()
+        .py_3()
+        .rounded(px(10.))
         .bg(cx.theme().sidebar)
         .border_1()
-        .border_color(cx.theme().border)
+        .border_color(cx.theme().border.opacity(0.75))
         .flex()
         .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_2()
+        .gap_3()
 }
 
 pub(super) fn section_button(button: Button, active: bool, cx: &App) -> Div {
     div()
+        .pb(px(2.))
         .border_b_2()
         .border_color(if active {
             cx.theme().primary
         } else {
-            cx.theme().border
+            Hsla::transparent_black()
         })
-        .when(active, |el| el.bg(cx.theme().accent))
         .child(button.ghost())
 }
 

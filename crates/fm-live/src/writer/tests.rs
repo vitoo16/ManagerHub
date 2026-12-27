@@ -531,3 +531,81 @@ fn personality_write_fails_closed_on_null_or_corrupt_block() {
         WriteError::MemoryRegionInvalid(LiveField::Personality(PersonalityField::Professionalism))
     );
 }
+
+#[test]
+fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mismatch() {
+    let profile = crate::profile().unwrap();
+    let anchor = test_anchor();
+    let mut port = FakeMemoryPort::new();
+    seed_player_memory(&mut port, &anchor);
+
+    let vec_buf = 0x2000_6000u32;
+    let contract_obj = 0x2000_7000u32;
+    let team_obj = 0x2000_8000u32;
+    // CandidateKind::Player contract vector slot is at anchor.base + 512.
+    port.put(anchor.base + 512, &vec_buf.to_le_bytes());
+    port.put(anchor.base + 516, &(vec_buf + 4).to_le_bytes());
+    port.put(vec_buf, &contract_obj.to_le_bytes());
+    port.put(contract_obj + 4, &anchor.person.to_le_bytes());
+    port.put(contract_obj + 8, &team_obj.to_le_bytes());
+    port.put(contract_obj + 16, &15_000i32.to_le_bytes());
+    port.put(contract_obj + 61, &[10u8]);
+
+    let confirmed = ConfirmedPatchSet {
+        generation: 1,
+        uid: NonZeroU32::new(66).unwrap(),
+        patches: vec![
+            FieldPatch::new(LiveField::WeeklyWage, 15_000, 45_000).unwrap(),
+            FieldPatch::new(LiveField::SquadNumber, 10, 7).unwrap(),
+        ],
+    };
+    let report = execute_confirmed_batch(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &confirmed,
+    )
+    .unwrap();
+    assert!(report.is_complete());
+    assert_eq!(report.applied().len(), 2);
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::WeeklyWage, contract_obj + 16).map(|(v, _)| v),
+        Some(45_000)
+    );
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::SquadNumber, contract_obj + 61).map(|(v, _)| v),
+        Some(7)
+    );
+
+    let receipt = report.compensation_receipt().unwrap();
+    let undo = execute_compensation(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &receipt,
+    )
+    .unwrap();
+    assert!(undo.is_complete());
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::WeeklyWage, contract_obj + 16).map(|(v, _)| v),
+        Some(15_000)
+    );
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::SquadNumber, contract_obj + 61).map(|(v, _)| v),
+        Some(10)
+    );
+
+    // Corrupt contract.person back-pointer → must fail closed without touching bytes.
+    port.put(contract_obj + 4, &0x2000_9999u32.to_le_bytes());
+    let err = execute_confirmed_batch(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &confirmed,
+    )
+    .unwrap_err();
+    assert_eq!(err, WriteError::MemoryRegionInvalid(LiveField::WeeklyWage));
+}

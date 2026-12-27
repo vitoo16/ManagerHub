@@ -219,6 +219,10 @@ pub enum LiveField {
     MarketValue,
     /// Club asking price in GBP (`-1..=2_000_000_000`, `i32` LE; `-1` = unset).
     AskingPrice,
+    /// Primary contract weekly wage in GBP (`0..=5_000_000`, `i32` LE via verified contract vector).
+    WeeklyWage,
+    /// Primary contract squad number (`1..=99`, `u8` via verified contract vector).
+    SquadNumber,
 }
 
 impl LiveField {
@@ -239,6 +243,8 @@ impl LiveField {
             "morale" => Ok(Self::Morale),
             "market_value" | "marketValue" => Ok(Self::MarketValue),
             "asking_price" | "askingPrice" => Ok(Self::AskingPrice),
+            "weekly_wage" | "weeklyWage" => Ok(Self::WeeklyWage),
+            "squad_number" | "squadNumber" => Ok(Self::SquadNumber),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -285,6 +291,8 @@ impl LiveField {
             Self::Morale => "morale".to_owned(),
             Self::MarketValue => "market_value".to_owned(),
             Self::AskingPrice => "asking_price".to_owned(),
+            Self::WeeklyWage => "weekly_wage".to_owned(),
+            Self::SquadNumber => "squad_number".to_owned(),
         }
     }
 
@@ -300,6 +308,8 @@ impl LiveField {
             Self::IntCaps | Self::U21Caps | Self::IntGoals | Self::U21Goals => 0..=255,
             Self::MarketValue => 0..=2_000_000_000,
             Self::AskingPrice => -1..=2_000_000_000,
+            Self::WeeklyWage => 0..=5_000_000,
+            Self::SquadNumber => 1..=99,
         }
     }
 }
@@ -326,6 +336,8 @@ impl fmt::Display for LiveField {
             Self::Morale => f.write_str("morale"),
             Self::MarketValue => f.write_str("market_value"),
             Self::AskingPrice => f.write_str("asking_price"),
+            Self::WeeklyWage => f.write_str("weekly_wage"),
+            Self::SquadNumber => f.write_str("squad_number"),
         }
     }
 }
@@ -585,7 +597,9 @@ impl DraftPatchSet {
                 | LiveField::Jadedness
                 | LiveField::Morale
                 | LiveField::MarketValue
-                | LiveField::AskingPrice => {}
+                | LiveField::AskingPrice
+                | LiveField::WeeklyWage
+                | LiveField::SquadNumber => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {
