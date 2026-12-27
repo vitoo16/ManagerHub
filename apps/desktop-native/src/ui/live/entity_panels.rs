@@ -91,6 +91,101 @@ impl AppView {
                 );
             }
             card = card.child(header);
+            if is_editor && let Some(t) = target {
+                card = card.child(
+                    div()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(cx.theme().border.opacity(0.6))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(170.))
+                                .child(Input::new(&self.live.direct_club_money_input).xsmall()),
+                        )
+                        .child(
+                            Button::new("club-direct-set-bal")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Set Balance", "Đặt Quỹ"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let raw = this.live.direct_club_money_input.read(cx).value();
+                                    let cleaned: String = raw
+                                        .chars()
+                                        .filter(|c| c.is_ascii_digit() || *c == '-')
+                                        .collect();
+                                    if let Ok(v) = cleaned.parse::<i32>() {
+                                        this.live.entity_editor.stage(
+                                            t,
+                                            EntityField::Club(ClubField::BalanceGbp),
+                                            fin.balance_gbp,
+                                            v.clamp(-2_000_000_000, 2_000_000_000),
+                                        );
+                                        this.live.direct_club_money_input.update(cx, |s, cx| {
+                                            s.set_value("", window, cx);
+                                        });
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("club-direct-set-tb")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Set Transfer", "Đặt Chuyển nhượng"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let raw = this.live.direct_club_money_input.read(cx).value();
+                                    let cleaned: String =
+                                        raw.chars().filter(|c| c.is_ascii_digit()).collect();
+                                    if let Ok(v) = cleaned.parse::<i32>() {
+                                        let v = v.clamp(0, 2_000_000_000);
+                                        this.live.entity_editor.stage(
+                                            t,
+                                            EntityField::Club(ClubField::RemainingTransferBudget),
+                                            fin.remaining_transfer_budget_gbp,
+                                            v,
+                                        );
+                                        this.live.entity_editor.stage(
+                                            t,
+                                            EntityField::Club(ClubField::SeasonTransferBudget),
+                                            fin.season_transfer_budget_gbp,
+                                            v,
+                                        );
+                                        this.live.direct_club_money_input.update(cx, |s, cx| {
+                                            s.set_value("", window, cx);
+                                        });
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("club-direct-set-wb")
+                                .xsmall()
+                                .outline()
+                                .label(self.t("Set Wage/wk", "Đặt Lương/tuần"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let raw = this.live.direct_club_money_input.read(cx).value();
+                                    let cleaned: String =
+                                        raw.chars().filter(|c| c.is_ascii_digit()).collect();
+                                    if let Ok(v) = cleaned.parse::<i32>() {
+                                        this.live.entity_editor.stage(
+                                            t,
+                                            EntityField::Club(ClubField::WeeklyWageBudget),
+                                            fin.weekly_wage_budget_gbp,
+                                            v.clamp(0, 100_000_000),
+                                        );
+                                        this.live.direct_club_money_input.update(cx, |s, cx| {
+                                            s.set_value("", window, cx);
+                                        });
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                );
+            }
             if let Some(t) = target {
                 card = card
                     .child(self.entity_stepper(

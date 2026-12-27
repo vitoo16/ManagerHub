@@ -5,6 +5,8 @@ use super::{LiveField, LiveMemoryPort, ReputationField, WriteError};
 #[cfg(any(windows, test))]
 use crate::ObjectAnchor;
 #[cfg(any(windows, test))]
+use crate::incarnation::decode_date;
+#[cfg(any(windows, test))]
 use crate::players::decode::{
     CA_OFFSET, CAPS_OFFSET, HEIGHT_OFFSET, HIDDEN_OFFSETS, PA_OFFSET, PERSONALITY_BLOCK_OFFSET,
     PERSONALITY_PTR_OFFSET, REPUTATION_CURRENT_OFFSET, REPUTATION_HOME_OFFSET,
@@ -13,6 +15,8 @@ use crate::players::decode::{
 };
 #[cfg(any(windows, test))]
 use crate::players::{AttributeDefinition, PositionDefinition};
+#[cfg(any(windows, test))]
+use chrono::{Datelike, NaiveDate};
 
 /// Fixed-width raw byte representation of one FM2013 live scalar field (1, 2, or 4 bytes).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,31 @@ fn resolve_personality_block(port: &mut impl LiveMemoryPort, anchor: &ObjectAnch
         return None;
     }
     Some(start)
+}
+
+#[cfg(any(windows, test))]
+fn encode_si_date_yyyymmdd(yyyymmdd: i32) -> Option<[u8; 4]> {
+    let year = yyyymmdd / 10_000;
+    let month = u32::try_from((yyyymmdd / 100) % 100).ok()?;
+    let day = u32::try_from(yyyymmdd % 100).ok()?;
+    if !(1901..=2200).contains(&year) {
+        return None;
+    }
+    let date = NaiveDate::from_ymd_opt(year, month, day)?;
+    let doy0 = u16::try_from(date.ordinal0()).ok()?;
+    let yr = u16::try_from(year).ok()?;
+    let [d0, d1] = doy0.to_le_bytes();
+    let [y0, y1] = yr.to_le_bytes();
+    Some([d0, d1, y0, y1])
+}
+
+#[cfg(any(windows, test))]
+fn decode_si_date_yyyymmdd(bytes: [u8; 4]) -> Option<i32> {
+    let date = decode_date(bytes).ok()?;
+    if date.year() <= 1900 {
+        return None;
+    }
+    Some(date.year() * 10_000 + date.month() as i32 * 100 + date.day() as i32)
 }
 
 /// Resolves and double-verifies the primary active contract pointer (`anchor.base + 512` for
@@ -164,6 +193,9 @@ pub(super) fn resolve_field_address(
         LiveField::SquadNumber => resolve_primary_contract(port, anchor)
             .and_then(|c| c.checked_add(61))
             .ok_or_else(invalid),
+        LiveField::ContractExpiryDate => resolve_primary_contract(port, anchor)
+            .and_then(|c| c.checked_add(40))
+            .ok_or_else(invalid),
     }
 }
 
@@ -222,6 +254,13 @@ pub(super) fn read_decoded_field(
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from_le_bytes(raw), RawFieldBytes::U32(raw)))
         }
+        LiveField::ContractExpiryDate => {
+            let mut raw = [0u8; 4];
+            if !port.read_bytes(address, &mut raw) {
+                return None;
+            }
+            decode_si_date_yyyymmdd(raw).map(|v| (v, RawFieldBytes::U32(raw)))
+        }
     }
 }
 
@@ -263,6 +302,13 @@ pub(super) fn encode_field_value(
         | LiveField::Jadedness => RawFieldBytes::U16((value as i16).to_le_bytes()),
         LiveField::MarketValue | LiveField::AskingPrice | LiveField::WeeklyWage => {
             RawFieldBytes::U32(value.to_le_bytes())
+        }
+        LiveField::ContractExpiryDate => {
+            let raw = encode_si_date_yyyymmdd(value).ok_or_else(|| WriteError::OutOfRange {
+                field: field.clone(),
+                value,
+            })?;
+            RawFieldBytes::U32(raw)
         }
     })
 }

@@ -700,21 +700,26 @@ impl AppView {
             player.club(),
             observation.candidate_game_date(),
         );
+        let date_to_i32 =
+            |d: NaiveDate| d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32;
+        let fmt_yyyymmdd =
+            |v: i32| format!("{:04}-{:02}-{:02}", v / 10_000, (v / 100) % 100, v % 100);
         let extend = |years: u32| {
             expiry.and_then(|date| date.checked_add_months(chrono::Months::new(years * 12)))
         };
+        let one_y = extend(1);
         let three = extend(3);
         let five = extend(5);
-        let renewed = self
-            .live
-            .draft_text(p_uid, "contract:expiry")
-            .map(str::to_owned);
         let primary_contract = player.editor_values().and_then(|v| match v.contracts() {
             ContractObservation::Observed(rows) => rows.first(),
             _ => None,
         });
         let primary_wage = primary_contract.and_then(|c| c.weekly_wage_gbp());
         let primary_num = primary_contract.and_then(|c| c.squad_number());
+        let primary_expiry_i32 = primary_contract
+            .and_then(|c| c.expiry_date())
+            .filter(|d| !contract_date_is_unset(*d))
+            .map(date_to_i32);
         let live_contract_editor = if primary_wage.is_some() || primary_num.is_some() {
             let mut card = div()
                 .p_3()
@@ -853,6 +858,38 @@ impl AppView {
                                             );
                                             cx.notify();
                                         })),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(92.))
+                                        .child(Input::new(&self.live.direct_wage_input).xsmall()),
+                                )
+                                .child(
+                                    Button::new("contract-wage-set")
+                                        .xsmall()
+                                        .outline()
+                                        .label(self.t("Set", "Đặt"))
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let raw = this.live.direct_wage_input.read(cx).value();
+                                            let cleaned: String = raw
+                                                .chars()
+                                                .filter(|c| c.is_ascii_digit())
+                                                .collect();
+                                            if let Ok(v) = cleaned.parse::<i32>() {
+                                                this.live.set_draft_value(
+                                                    p_uid,
+                                                    "weekly_wage".into(),
+                                                    base_wage,
+                                                    v.clamp(0, 5_000_000),
+                                                    0,
+                                                    5_000_000,
+                                                );
+                                                this.live.direct_wage_input.update(cx, |s, cx| {
+                                                    s.set_value("", window, cx);
+                                                });
+                                                cx.notify();
+                                            }
+                                        })),
                                 ),
                         ),
                 );
@@ -949,10 +986,10 @@ impl AppView {
             .child(
                 div()
                     .p_3()
-                    .rounded(cx.theme().radius)
+                    .rounded(px(10.))
                     .bg(cx.theme().sidebar)
                     .border_1()
-                    .border_color(cx.theme().border)
+                    .border_color(cx.theme().border.opacity(0.75))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -964,18 +1001,38 @@ impl AppView {
                             .flex_col()
                             .gap(px(2.))
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
-                                self.t("Contract Renewal Preset", "Preset Gia hạn hợp đồng"),
+                                self.t(
+                                    "Live Contract Renewal (Ctrl+S to apply)",
+                                    "Gia hạn hợp đồng trực tiếp (Ctrl+S để ghi FM)",
+                                ),
                             ))
                             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(
-                                match &renewed {
-                                    Some(date) => format!(
-                                        "{}: {date}",
-                                        self.t("Proposed expiry", "Ngày hết hạn dự kiến")
-                                    ),
+                                match primary_expiry_i32 {
+                                    Some(base_exp) => {
+                                        let cur_exp = self.live.draft_value(
+                                            p_uid,
+                                            "contract_expiry_date",
+                                            base_exp,
+                                        );
+                                        if cur_exp != base_exp {
+                                            format!(
+                                                "{}: {} → {}",
+                                                self.t("Expiry", "Hết hạn"),
+                                                fmt_yyyymmdd(base_exp),
+                                                fmt_yyyymmdd(cur_exp)
+                                            )
+                                        } else {
+                                            format!(
+                                                "{}: {}",
+                                                self.t("Current expiry", "Ngày hết hạn hiện tại"),
+                                                fmt_yyyymmdd(base_exp)
+                                            )
+                                        }
+                                    }
                                     None => self
                                         .t(
-                                            "Preview an extension from one active contract with a known expiry.",
-                                            "Cần đúng một hợp đồng còn hiệu lực với CLB hiện tại và có ngày hết hạn rõ ràng.",
+                                            "Requires an active club contract with a valid expiry date.",
+                                            "Cần hợp đồng CLB đang hiệu lực có ngày hết hạn hợp lệ.",
                                         )
                                         .to_owned(),
                                 },
@@ -984,27 +1041,64 @@ impl AppView {
                     .child(
                         div()
                             .flex()
-                            .gap_2()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(
+                                Button::new("player-renew-1y")
+                                    .xsmall()
+                                    .outline()
+                                    .disabled(one_y.is_none() || primary_expiry_i32.is_none())
+                                    .label(self.t("+1 Year", "+1 năm"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let (Some(base_exp), Some(date)) = (primary_expiry_i32, one_y) {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "contract_expiry_date".into(),
+                                                base_exp,
+                                                date_to_i32(date),
+                                                19_010_101,
+                                                22_001_231,
+                                            );
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
                             .child(
                                 Button::new("player-renew-3y")
-                                    .small()
-                                    .disabled(three.is_none())
-                                    .label(self.t("Preview +3y", "Thử +3 năm"))
+                                    .xsmall()
+                                    .outline()
+                                    .disabled(three.is_none() || primary_expiry_i32.is_none())
+                                    .label(self.t("+3 Years", "+3 năm"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(date) = three {
-                                            this.live.set_draft_text(p_uid, "contract:expiry".into(), date.to_string());
+                                        if let (Some(base_exp), Some(date)) = (primary_expiry_i32, three) {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "contract_expiry_date".into(),
+                                                base_exp,
+                                                date_to_i32(date),
+                                                19_010_101,
+                                                22_001_231,
+                                            );
                                             cx.notify();
                                         }
                                     })),
                             )
                             .child(
                                 Button::new("player-renew-5y")
-                                    .small()
-                                    .disabled(five.is_none())
-                                    .label(self.t("Preview +5y", "Thử +5 năm"))
+                                    .xsmall()
+                                    .primary()
+                                    .disabled(five.is_none() || primary_expiry_i32.is_none())
+                                    .label(self.t("+5 Years", "+5 năm"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(date) = five {
-                                            this.live.set_draft_text(p_uid, "contract:expiry".into(), date.to_string());
+                                        if let (Some(base_exp), Some(date)) = (primary_expiry_i32, five) {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "contract_expiry_date".into(),
+                                                base_exp,
+                                                date_to_i32(date),
+                                                19_010_101,
+                                                22_001_231,
+                                            );
                                             cx.notify();
                                         }
                                     })),
