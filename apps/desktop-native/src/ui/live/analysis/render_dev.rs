@@ -5,7 +5,6 @@ use super::scoring::{build_rca_input, inspect_live_ability};
 use super::state::{
     BENCHMARK_PRESETS, BUDGET_PRESETS, DevAction, FeasibilityWarning, analysis_key,
 };
-use crate::live_review::ALL_POSITIONS;
 use managerhub_domain::{development, roles};
 
 impl AppView {
@@ -48,40 +47,52 @@ impl AppView {
             .unwrap_or_default();
 
         panel = panel
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
-                self.t(
-                    "Each duty keeps its own plan while this profile is open. Close the tab to discard these plans.",
-                    "Mỗi nhiệm vụ có kế hoạch riêng. Bạn có thể đổi vai trò rồi quay lại. Đóng thẻ cầu thủ sẽ xóa các kế hoạch này.",
-                ),
-            ))
-            // Position selector (supports positional retraining)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_1()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded(px(6.))
+                                    .bg(cx.theme().primary.opacity(if self.dark {
+                                        0.18
+                                    } else {
+                                        0.12
+                                    }))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(format!("{} {cur_pos}", self.t("Position", "Vị trí"))),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t(
+                                        "Click any position on the pitch map to switch.",
+                                        "Bấm vị trí trên sơ đồ sân bên trái để đổi.",
+                                    )),
+                            ),
+                    )
                     .child(
                         div()
                             .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t("Position:", "Vị trí:")),
-                    )
-                    .children(ALL_POSITIONS.iter().copied().enumerate().map(|(i, pos)| {
-                        let active = cur_pos == pos;
-                        let btn = Button::new(("live-dev-pos", i))
-                            .xsmall()
-                            .label(pos)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.dispatch_live_dev_action(
-                                    expected_key,
-                                    uid,
-                                    DevAction::SelectPosition(pos.to_owned()),
-                                    cx,
-                                );
-                            }));
-                        if active { btn.primary() } else { btn.ghost() }
-                    })),
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "Each duty keeps its own plan while open.",
+                                "Mỗi nhiệm vụ lưu kế hoạch riêng khi mở.",
+                            )),
+                    ),
             )
             // Role selector
             .child(

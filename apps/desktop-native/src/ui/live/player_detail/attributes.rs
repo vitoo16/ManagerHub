@@ -14,14 +14,12 @@ impl AppView {
         let p_uid = player.uid();
         let mut panel = div().flex().flex_col().gap_2();
 
-        // Compact Live Ability & RCA Strip right above the Attributes matrix (FMRTE-style!)
+        // Compact Live Ability & RCA Strip right above the Attributes matrix (direct typed CA/PA)
         if let Some(values) = editor
             && let Some(ability) = values.ability()
         {
             let base_ca = i32::from(ability.current_ability);
             let base_pa = i32::from(ability.potential_ability);
-            let cur_ca = self.live.draft_value(p_uid, "CA", base_ca);
-            let cur_pa = self.live.draft_value(p_uid, "PA", base_pa);
             let live_rca = self
                 .live
                 .preview_ability(observation, player)
@@ -35,29 +33,6 @@ impl AppView {
                 .as_ref()
                 .and_then(|s| s.rca_diagnostics.selected_position)
                 .unwrap_or("—");
-
-            let mini_step = |id: &'static str,
-                             label: &'static str,
-                             field: &'static str,
-                             base: i32,
-                             next: i32,
-                             cx: &mut Context<Self>| {
-                div()
-                    .id(id)
-                    .px_1()
-                    .py(px(1.))
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .bg(cx.theme().muted)
-                    .hover(|s| s.bg(cx.theme().accent))
-                    .text_xs()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live
-                            .set_draft_value(p_uid, field.into(), base, next, 1, 200);
-                        cx.notify();
-                    }))
-                    .child(label)
-            };
 
             panel = panel.child(
                 div()
@@ -78,148 +53,43 @@ impl AppView {
                             .flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div().text_color(cx.theme().muted_foreground).child("CA"),
-                                    )
-                                    .child(mini_step(
-                                        "attr-ca-m",
-                                        "−",
-                                        "CA",
-                                        base_ca,
-                                        cur_ca - 1,
-                                        cx,
-                                    ))
-                                    .child(
-                                        div()
-                                            .min_w(px(28.))
-                                            .text_center()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(cx.theme().primary)
-                                            .child(cur_ca.to_string()),
-                                    )
-                                    .child(mini_step(
-                                        "attr-ca-p",
-                                        "+",
-                                        "CA",
-                                        base_ca,
-                                        cur_ca + 1,
-                                        cx,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div().text_color(cx.theme().muted_foreground).child("PA"),
-                                    )
-                                    .child(mini_step(
-                                        "attr-pa-m",
-                                        "−",
-                                        "PA",
-                                        base_pa,
-                                        cur_pa - 1,
-                                        cx,
-                                    ))
-                                    .child(
-                                        div()
-                                            .min_w(px(28.))
-                                            .text_center()
-                                            .font_weight(FontWeight::BOLD)
-                                            .child(cur_pa.to_string()),
-                                    )
-                                    .child(mini_step(
-                                        "attr-pa-p",
-                                        "+",
-                                        "PA",
-                                        base_pa,
-                                        cur_pa + 1,
-                                        cx,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div().text_color(cx.theme().muted_foreground).child("RCA"),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::BOLD)
-                                            .child(format!("{rca_text} ({rca_pos})")),
-                                    ),
-                            ),
+                            .gap_4()
+                            .child(self.player_direct_inline_input(
+                                "attr-ca-set",
+                                p_uid,
+                                "CA",
+                                "CA",
+                                base_ca,
+                                1,
+                                200,
+                                self.live.direct_inputs.ca.clone(),
+                                72.0,
+                                cx,
+                            ))
+                            .child(self.player_direct_inline_input(
+                                "attr-pa-set",
+                                p_uid,
+                                "PA",
+                                "PA",
+                                base_pa,
+                                1,
+                                200,
+                                self.live.direct_inputs.pa.clone(),
+                                72.0,
+                                cx,
+                            )),
                     )
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
                             .items_center()
                             .gap_1()
+                            .child(div().text_color(cx.theme().muted_foreground).child("RCA"))
                             .child(
                                 div()
-                                    .w(px(74.))
-                                    .child(Input::new(&self.live.direct_ca_input).xsmall()),
-                            )
-                            .child(
-                                Button::new("attr-ca-set")
-                                    .xsmall()
-                                    .outline()
-                                    .label(self.t("Set CA", "Đặt CA"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let raw = this.live.direct_ca_input.read(cx).value();
-                                        if let Ok(v) = raw.trim().parse::<i32>() {
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "CA".into(),
-                                                base_ca,
-                                                v.clamp(1, 200),
-                                                1,
-                                                200,
-                                            );
-                                            this.live.direct_ca_input.update(cx, |s, cx| {
-                                                s.set_value("", window, cx);
-                                            });
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .w(px(74.))
-                                    .child(Input::new(&self.live.direct_pa_input).xsmall()),
-                            )
-                            .child(
-                                Button::new("attr-pa-set")
-                                    .xsmall()
-                                    .outline()
-                                    .label(self.t("Set PA", "Đặt PA"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let raw = this.live.direct_pa_input.read(cx).value();
-                                        if let Ok(v) = raw.trim().parse::<i32>() {
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "PA".into(),
-                                                base_pa,
-                                                v.clamp(1, 200),
-                                                1,
-                                                200,
-                                            );
-                                            this.live.direct_pa_input.update(cx, |s, cx| {
-                                                s.set_value("", window, cx);
-                                            });
-                                            cx.notify();
-                                        }
-                                    })),
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(format!("{rca_text} ({rca_pos})")),
                             ),
                     ),
             );

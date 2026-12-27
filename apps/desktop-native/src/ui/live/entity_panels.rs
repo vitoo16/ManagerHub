@@ -1,6 +1,7 @@
 //! Modular Live Editor panels for Club (Finances & Facilities), Staff (CA/PA & 18 Coaching/Scouting),
 //! and Stadium (Capacity & Pitch), backed by [`super::entity_edit`].
 
+use super::direct_inputs::NumericParseMode;
 use super::entity_edit::format_gbp_signed;
 use super::*;
 use managerhub_fm_live::writer::entity_writer::{
@@ -91,115 +92,28 @@ impl AppView {
                 );
             }
             card = card.child(header);
-            if is_editor && let Some(t) = target {
-                card = card.child(
-                    div()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(cx.theme().border.opacity(0.6))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(170.))
-                                .child(Input::new(&self.live.direct_club_money_input).xsmall()),
-                        )
-                        .child(
-                            Button::new("club-direct-set-bal")
-                                .xsmall()
-                                .outline()
-                                .label(self.t("Set Balance", "Đặt Quỹ"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let raw = this.live.direct_club_money_input.read(cx).value();
-                                    let cleaned: String = raw
-                                        .chars()
-                                        .filter(|c| c.is_ascii_digit() || *c == '-')
-                                        .collect();
-                                    if let Ok(v) = cleaned.parse::<i32>() {
-                                        this.live.entity_editor.stage(
-                                            t,
-                                            EntityField::Club(ClubField::BalanceGbp),
-                                            fin.balance_gbp,
-                                            v.clamp(-2_000_000_000, 2_000_000_000),
-                                        );
-                                        this.live.direct_club_money_input.update(cx, |s, cx| {
-                                            s.set_value("", window, cx);
-                                        });
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            Button::new("club-direct-set-tb")
-                                .xsmall()
-                                .outline()
-                                .label(self.t("Set Transfer", "Đặt Chuyển nhượng"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let raw = this.live.direct_club_money_input.read(cx).value();
-                                    let cleaned: String =
-                                        raw.chars().filter(|c| c.is_ascii_digit()).collect();
-                                    if let Ok(v) = cleaned.parse::<i32>() {
-                                        let v = v.clamp(0, 2_000_000_000);
-                                        this.live.entity_editor.stage(
-                                            t,
-                                            EntityField::Club(ClubField::RemainingTransferBudget),
-                                            fin.remaining_transfer_budget_gbp,
-                                            v,
-                                        );
-                                        this.live.entity_editor.stage(
-                                            t,
-                                            EntityField::Club(ClubField::SeasonTransferBudget),
-                                            fin.season_transfer_budget_gbp,
-                                            v,
-                                        );
-                                        this.live.direct_club_money_input.update(cx, |s, cx| {
-                                            s.set_value("", window, cx);
-                                        });
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                        .child(
-                            Button::new("club-direct-set-wb")
-                                .xsmall()
-                                .outline()
-                                .label(self.t("Set Wage/wk", "Đặt Lương/tuần"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    let raw = this.live.direct_club_money_input.read(cx).value();
-                                    let cleaned: String =
-                                        raw.chars().filter(|c| c.is_ascii_digit()).collect();
-                                    if let Ok(v) = cleaned.parse::<i32>() {
-                                        this.live.entity_editor.stage(
-                                            t,
-                                            EntityField::Club(ClubField::WeeklyWageBudget),
-                                            fin.weekly_wage_budget_gbp,
-                                            v.clamp(0, 100_000_000),
-                                        );
-                                        this.live.direct_club_money_input.update(cx, |s, cx| {
-                                            s.set_value("", window, cx);
-                                        });
-                                        cx.notify();
-                                    }
-                                })),
-                        ),
-                );
-            }
             if let Some(t) = target {
+                let signed_int = NumericParseMode::Integer {
+                    allow_negative: true,
+                };
+                let pos_int = NumericParseMode::Integer {
+                    allow_negative: false,
+                };
                 card = card
-                    .child(self.entity_stepper(
+                    .child(self.entity_direct_input_row(
                         "club-bal",
                         t,
                         EntityField::Club(ClubField::BalanceGbp),
                         self.t("Cash Balance", "Số dư quỹ (Balance)"),
                         fin.balance_gbp,
-                        5_000_000,
+                        signed_int,
                         format_gbp_signed,
+                        self.live.direct_inputs.club_balance.clone(),
+                        124.0,
                         is_editor,
                         cx,
                     ))
-                    .child(self.entity_stepper(
+                    .child(self.entity_direct_input_row(
                         "club-tb",
                         t,
                         EntityField::Club(ClubField::RemainingTransferBudget),
@@ -208,23 +122,27 @@ impl AppView {
                             "Ngân sách chuyển nhượng còn lại",
                         ),
                         fin.remaining_transfer_budget_gbp,
-                        5_000_000,
+                        pos_int,
                         format_gbp_signed,
+                        self.live.direct_inputs.club_rem_xfer.clone(),
+                        124.0,
                         is_editor,
                         cx,
                     ))
-                    .child(self.entity_stepper(
+                    .child(self.entity_direct_input_row(
                         "club-stb",
                         t,
                         EntityField::Club(ClubField::SeasonTransferBudget),
                         self.t("Season Transfer Budget", "Ngân sách chuyển nhượng cả mùa"),
                         fin.season_transfer_budget_gbp,
-                        5_000_000,
+                        pos_int,
                         format_gbp_signed,
+                        self.live.direct_inputs.club_season_xfer.clone(),
+                        124.0,
                         is_editor,
                         cx,
                     ))
-                    .child(self.entity_stepper(
+                    .child(self.entity_direct_input_row(
                         "club-rev",
                         t,
                         EntityField::Club(ClubField::TransferRevenuePct),
@@ -233,19 +151,23 @@ impl AppView {
                             "Tỷ lệ giữ lại tiền bán cầu thủ",
                         ),
                         i32::from(fin.transfer_revenue_pct),
-                        5,
+                        pos_int,
                         |v| format!("{v}%"),
+                        self.live.direct_inputs.club_xfer_pct.clone(),
+                        84.0,
                         is_editor,
                         cx,
                     ))
-                    .child(self.entity_stepper(
+                    .child(self.entity_direct_input_row(
                         "club-wb",
                         t,
                         EntityField::Club(ClubField::WeeklyWageBudget),
                         self.t("Weekly Wage Budget", "Ngân sách lương tuần"),
                         fin.weekly_wage_budget_gbp,
-                        50_000,
+                        pos_int,
                         format_gbp_signed,
+                        self.live.direct_inputs.club_wage_budget.clone(),
+                        124.0,
                         is_editor,
                         cx,
                     ))
@@ -426,14 +348,18 @@ impl AppView {
                 ));
             }
             if let Some(rep) = details.and_then(|d| d.reputation) {
-                fac_card = fac_card.child(self.entity_stepper(
+                fac_card = fac_card.child(self.entity_direct_input_row(
                     "club-f-rep",
                     t,
                     EntityField::Club(ClubField::Reputation),
                     self.t("Club Reputation", "Danh tiếng CLB"),
                     i32::from(rep),
-                    250,
+                    NumericParseMode::Integer {
+                        allow_negative: false,
+                    },
                     |v| format!("{v} / 10,000"),
+                    self.live.direct_inputs.club_rep.clone(),
+                    84.0,
                     is_editor,
                     cx,
                 ));
@@ -629,37 +555,46 @@ impl AppView {
         if let Some(sd) = stadium.details()
             && let Some(t) = target
         {
+            let pos_int = NumericParseMode::Integer {
+                allow_negative: false,
+            };
             cap_card = cap_card
-                .child(self.entity_stepper(
+                .child(self.entity_direct_input_row(
                     "st-cap",
                     t,
                     EntityField::Stadium(StadiumField::Capacity),
                     self.t("Total Capacity", "Tổng sức chứa"),
                     sd.capacity,
-                    5_000,
+                    pos_int,
                     |v| v.to_string(),
+                    self.live.direct_inputs.stad_cap.clone(),
+                    92.0,
                     is_editor,
                     cx,
                 ))
-                .child(self.entity_stepper(
+                .child(self.entity_direct_input_row(
                     "st-seat",
                     t,
                     EntityField::Stadium(StadiumField::SeatingCapacity),
                     self.t("Seating Capacity", "Ghế ngồi"),
                     sd.seating_capacity,
-                    5_000,
+                    pos_int,
                     |v| v.to_string(),
+                    self.live.direct_inputs.stad_seat.clone(),
+                    92.0,
                     is_editor,
                     cx,
                 ))
-                .child(self.entity_stepper(
+                .child(self.entity_direct_input_row(
                     "st-exp",
                     t,
                     EntityField::Stadium(StadiumField::ExpansionCapacity),
                     self.t("Expansion Capacity", "Mở rộng tối đa"),
                     sd.expansion_capacity,
-                    5_000,
+                    pos_int,
                     |v| v.to_string(),
+                    self.live.direct_inputs.stad_exp.clone(),
+                    92.0,
                     is_editor,
                     cx,
                 ))
@@ -725,14 +660,16 @@ impl AppView {
             .flatten()
             .collect();
             info_card = info_card
-                .child(self.entity_stepper(
+                .child(self.entity_direct_input_row(
                     "st-pitch",
                     t,
                     EntityField::Stadium(StadiumField::PitchCondition),
                     self.t("Pitch Condition", "Tình trạng mặt cỏ"),
                     i32::from(sd.pitch_condition),
-                    10,
+                    NumericParseMode::PercentScaled { scale: 2.0 },
                     |v| format!("{:.0}%", f32::from(v as u8) / 2.0),
+                    self.live.direct_inputs.stad_pitch.clone(),
+                    76.0,
                     is_editor,
                     cx,
                 ))
@@ -938,103 +875,188 @@ impl AppView {
             card
         };
 
-        let mut top_bar = div()
-            .p_2()
+        let pos_int = NumericParseMode::Integer {
+            allow_negative: false,
+        };
+        let top_bar = div()
+            .p_3()
             .rounded(cx.theme().radius)
             .bg(cx.theme().sidebar)
             .border_1()
             .border_color(cx.theme().border)
             .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap_3()
+            .flex_col()
+            .gap_2()
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_3()
-                    .child(self.entity_stepper(
-                        "stf-ca",
-                        target,
-                        EntityField::Staff(StaffField::CurrentAbility),
-                        "CA",
-                        i32::from(sa.current_ability),
-                        5,
-                        |v| v.to_string(),
-                        is_editor,
-                        cx,
-                    ))
-                    .child(self.entity_stepper(
-                        "stf-pa",
-                        target,
-                        EntityField::Staff(StaffField::PotentialAbility),
-                        "PA",
-                        i32::from(sa.potential_ability),
-                        5,
-                        |v| v.to_string(),
-                        is_editor,
-                        cx,
-                    )),
-            );
-        if is_editor {
-            top_bar = top_bar.child(
-                Button::new("staff-live-max-20")
-                    .xsmall()
-                    .primary()
-                    .disabled(self.busy)
-                    .label(self.t("Max All 20/20 + CA/PA 200", "Tối đa 20/20 + CA/PA 200"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.entity_editor.stage(
-                            target,
-                            EntityField::Staff(StaffField::CurrentAbility),
-                            i32::from(sa.current_ability),
-                            200,
-                        );
-                        this.live.entity_editor.stage(
-                            target,
-                            EntityField::Staff(StaffField::PotentialAbility),
-                            i32::from(sa.potential_ability),
-                            200,
-                        );
-                        for (field, base) in [
-                            (StaffField::Attacking, sa.attacking),
-                            (StaffField::Defending, sa.defending),
-                            (StaffField::Fitness, sa.fitness),
-                            (StaffField::Goalkeepers, sa.goalkeepers),
-                            (StaffField::ManManagement, sa.man_management),
-                            (StaffField::Mental, sa.mental),
-                            (StaffField::PlayerCoaching, sa.player_coaching),
-                            (StaffField::Tactical, sa.tactical),
-                            (StaffField::Technical, sa.technical),
-                            (
-                                StaffField::WorkingWithYoungsters,
-                                sa.working_with_youngsters,
-                            ),
-                            (StaffField::Adaptability, sa.adaptability),
-                            (StaffField::Determination, sa.determination),
-                            (StaffField::JudgingPlayerAbility, sa.judging_player_ability),
-                            (
-                                StaffField::JudgingPlayerPotential,
-                                sa.judging_player_potential,
-                            ),
-                            (StaffField::LevelOfDiscipline, sa.level_of_discipline),
-                            (StaffField::Motivating, sa.motivating),
-                            (StaffField::Physiotherapy, sa.physiotherapy),
-                            (StaffField::TacticalKnowledge, sa.tactical_knowledge),
-                        ] {
-                            this.live.entity_editor.stage(
+                    .justify_between()
+                    .gap_2()
+                    .pb_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
+                            .child(self.t(
+                                "ABILITY & REPUTATION (DIRECT INPUT)",
+                                "NĂNG LỰC & DANH TIẾNG (NHẬP TRỰC TIẾP)",
+                            )),
+                    )
+                    .when(is_editor, |hdr| {
+                        hdr.child(
+                            Button::new("staff-live-max-20")
+                                .xsmall()
+                                .primary()
+                                .disabled(self.busy)
+                                .label(
+                                    self.t("Max All 20/20 + CA/PA 200", "Tối đa 20/20 + CA/PA 200"),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.entity_editor.stage(
+                                        target,
+                                        EntityField::Staff(StaffField::CurrentAbility),
+                                        i32::from(sa.current_ability),
+                                        200,
+                                    );
+                                    this.live.entity_editor.stage(
+                                        target,
+                                        EntityField::Staff(StaffField::PotentialAbility),
+                                        i32::from(sa.potential_ability),
+                                        200,
+                                    );
+                                    for (field, base) in [
+                                        (StaffField::Attacking, sa.attacking),
+                                        (StaffField::Defending, sa.defending),
+                                        (StaffField::Fitness, sa.fitness),
+                                        (StaffField::Goalkeepers, sa.goalkeepers),
+                                        (StaffField::ManManagement, sa.man_management),
+                                        (StaffField::Mental, sa.mental),
+                                        (StaffField::PlayerCoaching, sa.player_coaching),
+                                        (StaffField::Tactical, sa.tactical),
+                                        (StaffField::Technical, sa.technical),
+                                        (
+                                            StaffField::WorkingWithYoungsters,
+                                            sa.working_with_youngsters,
+                                        ),
+                                        (StaffField::Adaptability, sa.adaptability),
+                                        (StaffField::Determination, sa.determination),
+                                        (
+                                            StaffField::JudgingPlayerAbility,
+                                            sa.judging_player_ability,
+                                        ),
+                                        (
+                                            StaffField::JudgingPlayerPotential,
+                                            sa.judging_player_potential,
+                                        ),
+                                        (StaffField::LevelOfDiscipline, sa.level_of_discipline),
+                                        (StaffField::Motivating, sa.motivating),
+                                        (StaffField::Physiotherapy, sa.physiotherapy),
+                                        (StaffField::TacticalKnowledge, sa.tactical_knowledge),
+                                    ] {
+                                        this.live.entity_editor.stage(
+                                            target,
+                                            EntityField::Staff(field),
+                                            i32::from(base),
+                                            20,
+                                        );
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(self.entity_direct_input_row(
+                                "stf-ca",
                                 target,
-                                EntityField::Staff(field),
-                                i32::from(base),
-                                20,
-                            );
-                        }
-                        cx.notify();
-                    })),
+                                EntityField::Staff(StaffField::CurrentAbility),
+                                self.t("Current Ability (CA)", "Năng lực (CA)"),
+                                i32::from(sa.current_ability),
+                                pos_int,
+                                |v| v.to_string(),
+                                self.live.direct_inputs.staff_ca.clone(),
+                                72.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_direct_input_row(
+                                "stf-pa",
+                                target,
+                                EntityField::Staff(StaffField::PotentialAbility),
+                                self.t("Potential Ability (PA)", "Tiềm năng (PA)"),
+                                i32::from(sa.potential_ability),
+                                pos_int,
+                                |v| v.to_string(),
+                                self.live.direct_inputs.staff_pa.clone(),
+                                72.0,
+                                is_editor,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(240.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(self.entity_direct_input_row(
+                                "stf-rep-home",
+                                target,
+                                EntityField::Staff(StaffField::HomeReputation),
+                                self.t("Home Reputation", "Danh tiếng quốc nội"),
+                                i32::from(sa.home_reputation),
+                                pos_int,
+                                |v| v.to_string(),
+                                self.live.direct_inputs.staff_home_rep.clone(),
+                                80.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_direct_input_row(
+                                "stf-rep-cur",
+                                target,
+                                EntityField::Staff(StaffField::CurrentReputation),
+                                self.t("Current Reputation", "Danh tiếng hiện tại"),
+                                i32::from(sa.current_reputation),
+                                pos_int,
+                                |v| v.to_string(),
+                                self.live.direct_inputs.staff_cur_rep.clone(),
+                                80.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_direct_input_row(
+                                "stf-rep-world",
+                                target,
+                                EntityField::Staff(StaffField::WorldReputation),
+                                self.t("World Reputation", "Danh tiếng thế giới"),
+                                i32::from(sa.world_reputation),
+                                pos_int,
+                                |v| v.to_string(),
+                                self.live.direct_inputs.staff_world_rep.clone(),
+                                80.0,
+                                is_editor,
+                                cx,
+                            )),
+                    ),
             );
-        }
 
         div()
             .flex()
