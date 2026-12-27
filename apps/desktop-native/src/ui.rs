@@ -269,11 +269,35 @@ impl Render for AppView {
         self.live.localize_search(self.language, window, cx);
         self.sync_live_queries(cx);
         self.sync_personal_squad_cache(cx);
+        self.ensure_scout_index(cx);
+        let quick_overlay = match &self.live_admission {
+            Some(managerhub_fm_live::Admission::Observed(obs))
+                if self.selection.is_none() && !obs.ticket().expired() =>
+            {
+                self.live_quick_search_overlay(obs, cx)
+            }
+            _ => None,
+        };
         div()
             .id("managerhub-workspace")
+            .relative()
             .tab_group()
-            .on_key_down(|event, window, cx| {
-                if let Some(reverse) = workspace_tab_direction(&event.keystroke) {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let ks = &event.keystroke;
+                if ks.modifiers == gpui::Modifiers::control()
+                    && ks.key.eq_ignore_ascii_case("k")
+                    && matches!(
+                        this.live_admission,
+                        Some(managerhub_fm_live::Admission::Observed(_))
+                    )
+                    && this.selection.is_none()
+                {
+                    this.live.quick_search.toggle(window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if let Some(reverse) = workspace_tab_direction(ks) {
                     if reverse {
                         window.focus_prev(cx);
                     } else {
@@ -281,7 +305,7 @@ impl Render for AppView {
                     }
                     cx.stop_propagation();
                 }
-            })
+            }))
             .size_full()
             .font_family("Be Vietnam Pro")
             .flex()
@@ -335,6 +359,7 @@ impl Render for AppView {
                     .into_any_element()
             })
             .child(self.status(cx))
+            .when_some(quick_overlay, |root, overlay| root.child(overlay))
     }
 }
 

@@ -152,7 +152,18 @@ impl AppView {
                                     | crate::ui::live::LiveObject::Dashboard
                             );
                         let collapsed = self.live.list_collapsed;
-                        bar.when(show_list_toggle, |b| {
+                        bar.child(
+                            Button::new("topbar-quick-search")
+                                .xsmall()
+                                .outline()
+                                .icon(IconName::Search)
+                                .label(self.t("Search (Ctrl+K)", "Tìm nhanh (Ctrl+K)"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.live.quick_search.toggle(window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .when(show_list_toggle, |b| {
                             b.child(
                                 Button::new("live-toggle-list-sidebar")
                                     .xsmall()
