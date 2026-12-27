@@ -744,235 +744,42 @@ impl AppView {
                 );
             if let Some(base_wage) = primary_wage {
                 let cur = self.live.draft_value(p_uid, "weekly_wage", base_wage);
-                let modified = cur != base_wage;
-                card = card.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .py(px(3.))
-                        .border_b_1()
-                        .border_color(cx.theme().border.opacity(0.45))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Weekly Wage (GBP)", "Lương tuần (GBP)")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new("contract-wage-m10k")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("-10K")
-                                        .disabled(cur <= 0)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = (cur - 10_000).clamp(0, 5_000_000);
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "weekly_wage".into(),
-                                                base_wage,
-                                                next,
-                                                0,
-                                                5_000_000,
-                                            );
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("contract-wage-m1k")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("-1K")
-                                        .disabled(cur <= 0)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = (cur - 1_000).clamp(0, 5_000_000);
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "weekly_wage".into(),
-                                                base_wage,
-                                                next,
-                                                0,
-                                                5_000_000,
-                                            );
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .min_w(px(90.))
-                                        .text_center()
-                                        .text_xs()
-                                        .font_weight(if modified {
-                                            FontWeight::BOLD
-                                        } else {
-                                            FontWeight::SEMIBOLD
-                                        })
-                                        .text_color(if modified {
-                                            cx.theme().primary
-                                        } else {
-                                            cx.theme().foreground
-                                        })
-                                        .child(format!("£{cur}/wk")),
-                                )
-                                .child(
-                                    Button::new("contract-wage-p1k")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("+1K")
-                                        .disabled(cur >= 5_000_000)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = (cur + 1_000).clamp(0, 5_000_000);
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "weekly_wage".into(),
-                                                base_wage,
-                                                next,
-                                                0,
-                                                5_000_000,
-                                            );
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    Button::new("contract-wage-p10k")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("+10K")
-                                        .disabled(cur >= 5_000_000)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = (cur + 10_000).clamp(0, 5_000_000);
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "weekly_wage".into(),
-                                                base_wage,
-                                                next,
-                                                0,
-                                                5_000_000,
-                                            );
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(92.))
-                                        .child(Input::new(&self.live.direct_wage_input).xsmall()),
-                                )
-                                .child(
-                                    Button::new("contract-wage-set")
-                                        .xsmall()
-                                        .outline()
-                                        .label(self.t("Set", "Đặt"))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            let raw = this.live.direct_wage_input.read(cx).value();
-                                            let cleaned: String = raw
-                                                .chars()
-                                                .filter(|c| c.is_ascii_digit())
-                                                .collect();
-                                            if let Ok(v) = cleaned.parse::<i32>() {
-                                                this.live.set_draft_value(
-                                                    p_uid,
-                                                    "weekly_wage".into(),
-                                                    base_wage,
-                                                    v.clamp(0, 5_000_000),
-                                                    0,
-                                                    5_000_000,
-                                                );
-                                                this.live.direct_wage_input.update(cx, |s, cx| {
-                                                    s.set_value("", window, cx);
-                                                });
-                                                cx.notify();
-                                            }
-                                        })),
-                                ),
-                        ),
-                );
+                card = card.child(self.player_direct_input_row(
+                    "contract-wage-set",
+                    p_uid,
+                    "weekly_wage",
+                    self.t("Weekly Wage (GBP)", "Lương tuần (GBP)"),
+                    base_wage,
+                    0,
+                    5_000_000,
+                    super::direct_inputs::NumericParseMode::Integer {
+                        allow_negative: false,
+                    },
+                    format!("£{cur}/{}", self.t("wk", "tuần")),
+                    self.live.direct_inputs.weekly_wage.clone(),
+                    124.0,
+                    cx,
+                ));
             }
             if let Some(base_num) = primary_num {
                 let base_i = i32::from(base_num);
                 let cur = self.live.draft_value(p_uid, "squad_number", base_i);
-                let modified = cur != base_i;
-                card = card.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .py(px(3.))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Squad Number", "Số áo")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new("contract-num-dec")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("−")
-                                        .disabled(cur <= 1)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = (cur - 1).clamp(1, 99);
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "squad_number".into(),
-                                                base_i,
-                                                next,
-                                                1,
-                                                99,
-                                            );
-                                            cx.notify();
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .min_w(px(44.))
-                                        .text_center()
-                                        .text_xs()
-                                        .font_weight(if modified {
-                                            FontWeight::BOLD
-                                        } else {
-                                            FontWeight::SEMIBOLD
-                                        })
-                                        .text_color(if modified {
-                                            cx.theme().primary
-                                        } else {
-                                            cx.theme().foreground
-                                        })
-                                        .child(format!("#{cur}")),
-                                )
-                                .child(
-                                    Button::new("contract-num-inc")
-                                        .xsmall()
-                                        .ghost()
-                                        .label("+")
-                                        .disabled(cur >= 99)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let next = (cur + 1).clamp(1, 99);
-                                            this.live.set_draft_value(
-                                                p_uid,
-                                                "squad_number".into(),
-                                                base_i,
-                                                next,
-                                                1,
-                                                99,
-                                            );
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                );
+                card = card.child(self.player_direct_input_row(
+                    "contract-num-set",
+                    p_uid,
+                    "squad_number",
+                    self.t("Squad Number", "Số áo"),
+                    base_i,
+                    1,
+                    99,
+                    super::direct_inputs::NumericParseMode::Integer {
+                        allow_negative: false,
+                    },
+                    format!("#{cur}"),
+                    self.live.direct_inputs.squad_number.clone(),
+                    78.0,
+                    cx,
+                ));
             }
             Some(card)
         } else {

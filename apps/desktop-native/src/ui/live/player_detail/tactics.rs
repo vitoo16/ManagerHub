@@ -14,7 +14,8 @@ impl AppView {
         let p_uid = player.uid();
         let expected_key = analysis::analysis_key(observation);
 
-        // Clean 2-mode switcher so Positions & Roles fits in 1 screen and Development gets its own space.
+        // Clean 2-mode switcher placed on the right panel so the Left Tactical Pitch stays
+        // permanently anchored while switching between Positions & Best Roles and Development Simulator.
         let mode_bar = div()
             .flex()
             .items_center()
@@ -47,32 +48,36 @@ impl AppView {
                 if active { btn.primary() } else { btn.ghost() }
             });
 
-        if self.live.tactics_subtab == TacticsSubTab::Development {
-            return div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(mode_bar)
-                .child(self.live_player_development_tab(observation, player, cx))
-                .into_any_element();
-        }
-
         let Some(positions) = roster.familiarity(p_uid) else {
+            let fallback = if self.live.tactics_subtab == TacticsSubTab::Development {
+                self.live_player_development_tab(observation, player, cx)
+                    .into_any_element()
+            } else {
+                self.live_player_roles_tab(observation, player, None, cx)
+                    .into_any_element()
+            };
             return div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .child(mode_bar)
-                .child(self.live_player_roles_tab(observation, player, None, cx))
+                .child(fallback)
                 .into_any_element();
         };
         let Some(input) = analysis::build_rca_input(roster, player) else {
+            let fallback = if self.live.tactics_subtab == TacticsSubTab::Development {
+                self.live_player_development_tab(observation, player, cx)
+                    .into_any_element()
+            } else {
+                self.live_player_roles_tab(observation, player, None, cx)
+                    .into_any_element()
+            };
             return div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .child(mode_bar)
-                .child(self.live_player_roles_tab(observation, player, None, cx))
+                .child(fallback)
                 .into_any_element();
         };
 
@@ -509,29 +514,32 @@ impl AppView {
             .child(pitch_canvas)
             .child(pos_editor);
 
+        let right_body = match self.live.tactics_subtab {
+            TacticsSubTab::PositionsAndRoles => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.live_player_roles_tab(observation, player, Some(&active_code), cx))
+                .when_some(sw_strip, |col, strip| col.child(strip)),
+            TacticsSubTab::Development => self.live_player_development_tab(observation, player, cx),
+        };
+
         let right_col = div()
             .flex_1()
-            .min_w(px(320.))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(self.live_player_roles_tab(observation, player, Some(&active_code), cx))
-            .when_some(sw_strip, |col, strip| col.child(strip));
-
-        div()
+            .min_w(px(340.))
             .flex()
             .flex_col()
             .gap_3()
             .child(mode_bar)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_4()
-                    .child(left_col)
-                    .child(right_col),
-            )
+            .child(right_body);
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_4()
+            .child(left_col)
+            .child(right_col)
             .into_any_element()
     }
 }

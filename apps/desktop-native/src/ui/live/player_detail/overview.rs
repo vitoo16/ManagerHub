@@ -2,6 +2,7 @@
 //! in ManagerHub's native GPUI Kit design system. Every core player fact (Bio, Positions,
 //! Height/Weight, CA/PA/RCA, 3 Reputations, Contract, Int'l Caps, Strengths) is scannable
 //! at a single glance without scrolling.
+use super::super::direct_inputs::NumericParseMode;
 use super::*;
 
 impl AppView {
@@ -65,98 +66,13 @@ impl AppView {
             })
             .map(|link| link.club().uid());
 
-        // Compact reusable inline stepper row (`label | − value +`)
-        let stepper = |id: &'static str,
-                       key: &'static str,
-                       label: &'static str,
-                       base: i32,
-                       step: i32,
-                       min: i32,
-                       max: i32,
-                       suffix: &'static str,
-                       cx: &mut Context<Self>| {
-            let cur = self.live.draft_value(p_uid, key, base);
-            let modified = cur != base;
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .py(px(2.))
-                .border_b_1()
-                .border_color(cx.theme().border.opacity(0.45))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            Button::new((id, 0usize))
-                                .xsmall()
-                                .ghost()
-                                .label("−")
-                                .disabled(cur <= min)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let next = (cur - step).clamp(min, max);
-                                    this.live.set_draft_value(
-                                        p_uid,
-                                        key.into(),
-                                        base,
-                                        next,
-                                        min,
-                                        max,
-                                    );
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            div()
-                                .min_w(px(58.))
-                                .text_center()
-                                .text_xs()
-                                .font_weight(if modified {
-                                    FontWeight::BOLD
-                                } else {
-                                    FontWeight::SEMIBOLD
-                                })
-                                .text_color(if modified {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().foreground
-                                })
-                                .child(if suffix.is_empty() {
-                                    format!("{cur}")
-                                } else {
-                                    format!("{cur}{suffix}")
-                                }),
-                        )
-                        .child(
-                            Button::new((id, 1usize))
-                                .xsmall()
-                                .ghost()
-                                .label("+")
-                                .disabled(cur >= max)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let next = (cur + step).clamp(min, max);
-                                    this.live.set_draft_value(
-                                        p_uid,
-                                        key.into(),
-                                        base,
-                                        next,
-                                        min,
-                                        max,
-                                    );
-                                    cx.notify();
-                                })),
-                        ),
-                )
+        let pos_int = NumericParseMode::Integer {
+            allow_negative: false,
         };
+        let signed_int = NumericParseMode::Integer {
+            allow_negative: true,
+        };
+        let pct_x100 = NumericParseMode::PercentScaled { scale: 100.0 };
 
         let card_shell = |title: &'static str, cx: &App| {
             div()
@@ -322,27 +238,39 @@ impl AppView {
             ));
 
         if let Some(v) = values.vitals() {
+            let cur_h = self
+                .live
+                .draft_value(p_uid, "height_cm", i32::from(v.height_cm));
+            let cur_w = self
+                .live
+                .draft_value(p_uid, "weight_kg", i32::from(v.weight_kg));
             col1_info = col1_info
-                .child(stepper(
+                .child(self.player_direct_input_row(
                     "live-height",
+                    p_uid,
                     "height_cm",
                     self.t("Height", "Chiều cao"),
                     i32::from(v.height_cm),
-                    1,
                     0,
                     250,
-                    " cm",
+                    pos_int,
+                    format!("{cur_h} cm"),
+                    self.live.direct_inputs.height_cm.clone(),
+                    66.0,
                     cx,
                 ))
-                .child(stepper(
+                .child(self.player_direct_input_row(
                     "live-weight",
+                    p_uid,
                     "weight_kg",
                     self.t("Weight", "Cân nặng"),
                     i32::from(v.weight_kg),
-                    1,
                     0,
                     200,
-                    " kg",
+                    pos_int,
+                    format!("{cur_w} kg"),
+                    self.live.direct_inputs.weight_kg.clone(),
+                    66.0,
                     cx,
                 ));
         }
@@ -406,8 +334,6 @@ impl AppView {
             let base_pa = i32::from(ability.potential_ability);
             let cur_ca = self.live.draft_value(p_uid, "CA", base_ca);
             let cur_pa = self.live.draft_value(p_uid, "PA", base_pa);
-            let ca_mod = cur_ca != base_ca;
-            let pa_mod = cur_pa != base_pa;
             let rem = if cur_pa > 0 {
                 format!("{:+}", cur_pa - cur_ca)
             } else {
@@ -429,120 +355,39 @@ impl AppView {
                     || ("—".to_owned(), String::new()),
                     |(r, m)| (r.to_string(), m),
                 );
-            let step_btn = |id: &'static str,
-                            label: &'static str,
-                            field: &'static str,
-                            base: i32,
-                            next: i32,
-                            cx: &mut Context<Self>| {
-                div()
-                    .id(id)
-                    .px_1()
-                    .py(px(1.))
-                    .rounded_sm()
-                    .cursor_pointer()
-                    .bg(cx.theme().muted)
-                    .hover(|s| s.bg(cx.theme().accent))
-                    .text_xs()
-                    .text_color(cx.theme().foreground)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.live
-                            .set_draft_value(p_uid, field.into(), base, next, 1, 200);
-                        cx.notify();
-                    }))
-                    .child(label)
-            };
 
             let ability_card = card_shell(
                 self.t("ABILITY (CA / PA / RCA)", "NĂNG LỰC (CA / PA / RCA)"),
                 cx,
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .py(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.45))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(self.t("Current Ability", "Năng lực (CA)")),
-                            )
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(if ca_mod {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().foreground
-                                    })
-                                    .child(cur_ca.to_string()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(step_btn("ca-m5", "-5", "CA", base_ca, cur_ca - 5, cx))
-                            .child(step_btn("ca-m1", "−", "CA", base_ca, cur_ca - 1, cx))
-                            .child(step_btn("ca-p1", "+", "CA", base_ca, cur_ca + 1, cx))
-                            .child(step_btn("ca-p5", "+5", "CA", base_ca, cur_ca + 5, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .py(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.45))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(self.t("Potential Ability", "Tiềm năng (PA)")),
-                            )
-                            .child(
-                                div()
-                                    .text_base()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(if pa_mod {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().foreground
-                                    })
-                                    .child(cur_pa.to_string()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(step_btn("pa-m5", "-5", "PA", base_pa, cur_pa - 5, cx))
-                            .child(step_btn("pa-m1", "−", "PA", base_pa, cur_pa - 1, cx))
-                            .child(step_btn("pa-p1", "+", "PA", base_pa, cur_pa + 1, cx))
-                            .child(step_btn("pa-p5", "+5", "PA", base_pa, cur_pa + 5, cx)),
-                    ),
-            )
+            .child(self.player_direct_input_row(
+                "live-ov-ca",
+                p_uid,
+                "CA",
+                self.t("Current Ability (CA)", "Năng lực (CA)"),
+                base_ca,
+                1,
+                200,
+                pos_int,
+                cur_ca.to_string(),
+                self.live.direct_inputs.ca.clone(),
+                68.0,
+                cx,
+            ))
+            .child(self.player_direct_input_row(
+                "live-ov-pa",
+                p_uid,
+                "PA",
+                self.t("Potential Ability (PA)", "Tiềm năng (PA)"),
+                base_pa,
+                1,
+                200,
+                pos_int,
+                cur_pa.to_string(),
+                self.live.direct_inputs.pa.clone(),
+                68.0,
+                cx,
+            ))
             .child(kv_row(
                 self.t("Recommended CA (RCA)", "RCA khuyến nghị"),
                 format!("{rca_num}  {rca_meta}"),
@@ -563,6 +408,7 @@ impl AppView {
                            key: &'static str,
                            label: &'static str,
                            base: i32,
+                           input: Entity<InputState>,
                            cx: &mut Context<Self>| {
                 let cur = self.live.draft_value(p_uid, key, base);
                 let pct = (f32::from(cur.clamp(0, 10_000) as i16) / 10_000.0).clamp(0.0, 1.0);
@@ -570,7 +416,20 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(stepper(id, key, label, base, 100, 0, 10_000, "", cx))
+                    .child(self.player_direct_input_row(
+                        id,
+                        p_uid,
+                        key,
+                        label,
+                        base,
+                        0,
+                        10_000,
+                        pos_int,
+                        cur.to_string(),
+                        input,
+                        76.0,
+                        cx,
+                    ))
                     .child(
                         div()
                             .w_full()
@@ -591,6 +450,7 @@ impl AppView {
                     "current_reputation",
                     self.t("Current Reputation", "Hiện tại"),
                     i32::from(v.current_reputation),
+                    self.live.direct_inputs.cur_rep.clone(),
                     cx,
                 ))
                 .child(rep_row(
@@ -598,6 +458,7 @@ impl AppView {
                     "home_reputation",
                     self.t("Home Reputation", "Quốc nội"),
                     i32::from(v.home_reputation),
+                    self.live.direct_inputs.home_rep.clone(),
                     cx,
                 ))
                 .child(rep_row(
@@ -605,12 +466,13 @@ impl AppView {
                     "world_reputation",
                     self.t("World Reputation", "Thế giới"),
                     i32::from(v.world_reputation),
+                    self.live.direct_inputs.world_rep.clone(),
                     cx,
                 )),
             );
         }
 
-        // Dynamic Status Card (Live-editable Condition %, Match Sharpness %, Morale, Jadedness, Market Value)
+        // Dynamic Status Card (Direct inputs for %, Jadedness, Market Value; −/+ kept ONLY for Morale 1..=20)
         if let Some(d) = values.dynamic() {
             let cur_cond = self
                 .live
@@ -621,7 +483,9 @@ impl AppView {
             let cur_jade = self
                 .live
                 .draft_value(p_uid, "jadedness", i32::from(d.jadedness));
-            let cur_morale = self.live.draft_value(p_uid, "morale", i32::from(d.morale));
+            let base_morale = i32::from(d.morale);
+            let cur_morale = self.live.draft_value(p_uid, "morale", base_morale);
+            let morale_modified = cur_morale != base_morale;
             let cur_val = self
                 .live
                 .draft_value(p_uid, "market_value", d.market_value_gbp);
@@ -645,152 +509,137 @@ impl AppView {
                     self.t("Suspended", "Treo giò")
                 ),
             };
-            let fmt_stepper = |id: &'static str,
-                               key: &'static str,
-                               label: &'static str,
-                               base: i32,
-                               cur: i32,
-                               step: i32,
-                               min: i32,
-                               max: i32,
-                               shown: String,
-                               cx: &mut Context<Self>| {
-                let modified = cur != base;
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .py(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.45))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(label),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new((id, 1usize))
-                                    .xsmall()
-                                    .ghost()
-                                    .disabled(self.busy || cur <= min)
-                                    .label("−")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.set_draft_value(
-                                            p_uid,
-                                            key.into(),
-                                            base,
-                                            cur.saturating_sub(step),
-                                            min,
-                                            max,
-                                        );
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(if modified {
-                                        FontWeight::BOLD
-                                    } else {
-                                        FontWeight::SEMIBOLD
-                                    })
-                                    .text_color(if modified {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().foreground
-                                    })
-                                    .child(shown),
-                            )
-                            .child(
-                                Button::new((id, 2usize))
-                                    .xsmall()
-                                    .ghost()
-                                    .disabled(self.busy || cur >= max)
-                                    .label("+")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.set_draft_value(
-                                            p_uid,
-                                            key.into(),
-                                            base,
-                                            cur.saturating_add(step),
-                                            min,
-                                            max,
-                                        );
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-            };
+            let morale_row = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .py(px(3.))
+                .border_b_1()
+                .border_color(cx.theme().border.opacity(0.45))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t("Morale (1–20)", "Tinh thần (1–20)")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Button::new("live-dyn-morale-dec")
+                                .xsmall()
+                                .ghost()
+                                .disabled(self.busy || cur_morale <= 1)
+                                .label("−")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.set_draft_value(
+                                        p_uid,
+                                        "morale".into(),
+                                        base_morale,
+                                        cur_morale.saturating_sub(1),
+                                        1,
+                                        20,
+                                    );
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(if morale_modified {
+                                    FontWeight::BOLD
+                                } else {
+                                    FontWeight::SEMIBOLD
+                                })
+                                .text_color(if morale_modified {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().foreground
+                                })
+                                .child(format!("{cur_morale}/20 ({morale_label})")),
+                        )
+                        .child(
+                            Button::new("live-dyn-morale-inc")
+                                .xsmall()
+                                .ghost()
+                                .disabled(self.busy || cur_morale >= 20)
+                                .label("+")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.set_draft_value(
+                                        p_uid,
+                                        "morale".into(),
+                                        base_morale,
+                                        cur_morale.saturating_add(1),
+                                        1,
+                                        20,
+                                    );
+                                    cx.notify();
+                                })),
+                        ),
+                );
             col2 = col2.child(
                 card_shell(
                     self.t("CONDITION, MORALE & VALUE", "THỂ LỰC, TINH THẦN & GIÁ TRỊ"),
                     cx,
                 )
-                .child(fmt_stepper(
+                .child(self.player_direct_input_row(
                     "live-dyn-cond",
+                    p_uid,
                     "condition",
                     self.t("Match Condition", "Thể lực thi đấu"),
                     i32::from(d.condition_x100),
-                    cur_cond,
-                    500,
                     0,
                     10_000,
+                    pct_x100,
                     format!("{:.1}%", f32::from(cur_cond as i16) / 100.0),
+                    self.live.direct_inputs.condition.clone(),
+                    72.0,
                     cx,
                 ))
-                .child(fmt_stepper(
+                .child(self.player_direct_input_row(
                     "live-dyn-sharp",
+                    p_uid,
                     "match_sharpness",
                     self.t("Match Sharpness", "Cảm giác bóng"),
                     i32::from(d.match_sharpness_x100),
-                    cur_sharp,
-                    500,
                     0,
                     10_000,
+                    pct_x100,
                     format!("{:.1}%", f32::from(cur_sharp as i16) / 100.0),
+                    self.live.direct_inputs.sharpness.clone(),
+                    72.0,
                     cx,
                 ))
-                .child(fmt_stepper(
-                    "live-dyn-morale",
-                    "morale",
-                    self.t("Morale", "Tinh thần"),
-                    i32::from(d.morale),
-                    cur_morale,
-                    1,
-                    1,
-                    20,
-                    format!("{cur_morale}/20 ({morale_label})"),
-                    cx,
-                ))
-                .child(fmt_stepper(
+                .child(morale_row)
+                .child(self.player_direct_input_row(
                     "live-dyn-jade",
+                    p_uid,
                     "jadedness",
                     self.t("Jadedness", "Độ mệt mỏi"),
                     i32::from(d.jadedness),
-                    cur_jade,
-                    100,
                     -10_000,
                     10_000,
+                    signed_int,
                     cur_jade.to_string(),
+                    self.live.direct_inputs.jadedness.clone(),
+                    78.0,
                     cx,
                 ))
-                .child(fmt_stepper(
+                .child(self.player_direct_input_row(
                     "live-dyn-val",
+                    p_uid,
                     "market_value",
                     self.t("Market Value", "Giá trị thị trường"),
                     d.market_value_gbp,
-                    cur_val,
-                    500_000,
                     0,
                     2_000_000_000,
+                    pos_int,
                     fmt_gbp(cur_val),
+                    self.live.direct_inputs.market_value.clone(),
+                    92.0,
                     cx,
                 ))
                 .when_some(d.asking_price_gbp, |card, ask| {
@@ -887,52 +736,76 @@ impl AppView {
         );
         col3 = col3.child(contract_card);
 
-        // International Record (Editable)
+        // International Record (Direct typed inputs)
         if let Some(v) = values.vitals() {
+            let cur_ic = self
+                .live
+                .draft_value(p_uid, "int_caps", i32::from(v.int_caps));
+            let cur_ig = self
+                .live
+                .draft_value(p_uid, "int_goals", i32::from(v.int_goals));
+            let cur_uc = self
+                .live
+                .draft_value(p_uid, "u21_caps", i32::from(v.u21_caps));
+            let cur_ug = self
+                .live
+                .draft_value(p_uid, "u21_goals", i32::from(v.u21_goals));
             col3 = col3.child(
                 card_shell(self.t("INTERNATIONAL RECORD", "THÀNH TÍCH ĐTQG"), cx)
-                    .child(stepper(
+                    .child(self.player_direct_input_row(
                         "live-int-caps",
+                        p_uid,
                         "int_caps",
                         self.t("Senior Caps", "Trận ĐTQG"),
                         i32::from(v.int_caps),
-                        1,
                         0,
                         255,
-                        "",
+                        pos_int,
+                        cur_ic.to_string(),
+                        self.live.direct_inputs.int_caps.clone(),
+                        66.0,
                         cx,
                     ))
-                    .child(stepper(
+                    .child(self.player_direct_input_row(
                         "live-int-goals",
+                        p_uid,
                         "int_goals",
                         self.t("Senior Goals", "Bàn ĐTQG"),
                         i32::from(v.int_goals),
-                        1,
                         0,
                         255,
-                        "",
+                        pos_int,
+                        cur_ig.to_string(),
+                        self.live.direct_inputs.int_goals.clone(),
+                        66.0,
                         cx,
                     ))
-                    .child(stepper(
+                    .child(self.player_direct_input_row(
                         "live-u21-caps",
+                        p_uid,
                         "u21_caps",
                         self.t("U21 Caps", "Trận U21"),
                         i32::from(v.u21_caps),
-                        1,
                         0,
                         255,
-                        "",
+                        pos_int,
+                        cur_uc.to_string(),
+                        self.live.direct_inputs.u21_caps.clone(),
+                        66.0,
                         cx,
                     ))
-                    .child(stepper(
+                    .child(self.player_direct_input_row(
                         "live-u21-goals",
+                        p_uid,
                         "u21_goals",
                         self.t("U21 Goals", "Bàn U21"),
                         i32::from(v.u21_goals),
-                        1,
                         0,
                         255,
-                        "",
+                        pos_int,
+                        cur_ug.to_string(),
+                        self.live.direct_inputs.u21_goals.clone(),
+                        66.0,
                         cx,
                     )),
             );

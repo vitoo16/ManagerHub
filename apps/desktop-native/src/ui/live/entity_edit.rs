@@ -32,7 +32,7 @@ pub(super) struct EntityEditorState {
     drafts: BTreeMap<(EntityKey, EntityField), (i32, i32)>,
     last_receipt: Option<EntityCompensationReceipt>,
     notice: Option<String>,
-    busy: bool,
+    pub(super) busy: bool,
 }
 
 impl EntityEditorState {

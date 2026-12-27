@@ -14,6 +14,7 @@ mod analysis;
 mod browse;
 mod chrome;
 mod club_modules;
+mod direct_inputs;
 mod entity_edit;
 mod entity_panels;
 mod finder;
@@ -171,10 +172,7 @@ pub(super) struct LiveControls {
     pub(super) nation_search: Entity<InputState>,
     pub(super) comp_search: Entity<InputState>,
     pub(super) team_search: Entity<InputState>,
-    pub(super) direct_ca_input: Entity<InputState>,
-    pub(super) direct_pa_input: Entity<InputState>,
-    pub(super) direct_wage_input: Entity<InputState>,
-    pub(super) direct_club_money_input: Entity<InputState>,
+    direct_inputs: direct_inputs::DirectNumericInputs,
     search_language: Option<Language>,
     staff_offset: usize,
     staff_selected: Option<u32>,
@@ -237,10 +235,7 @@ impl LiveControls {
             nation_search: cx.new(|cx| InputState::new(window, cx)),
             comp_search: cx.new(|cx| InputState::new(window, cx)),
             team_search: cx.new(|cx| InputState::new(window, cx)),
-            direct_ca_input: cx.new(|cx| InputState::new(window, cx)),
-            direct_pa_input: cx.new(|cx| InputState::new(window, cx)),
-            direct_wage_input: cx.new(|cx| InputState::new(window, cx)),
-            direct_club_money_input: cx.new(|cx| InputState::new(window, cx)),
+            direct_inputs: direct_inputs::DirectNumericInputs::new(window, cx),
             search_language: None,
             staff_offset: 0,
             staff_selected: None,
@@ -321,19 +316,12 @@ impl LiveControls {
                 "Search Players, Clubs, Staff, Stadiums, #UID…",
                 "Tìm Cầu thủ, CLB, Nhân sự, Sân VĐ, #UID…",
             ),
-            (&self.direct_ca_input, "CA 1–200", "CA 1–200"),
-            (&self.direct_pa_input, "PA 1–200", "PA 1–200"),
-            (&self.direct_wage_input, "Wage £/wk", "Lương £/tuần"),
-            (
-                &self.direct_club_money_input,
-                "Amount £ (e.g. 250000000)",
-                "Số tiền £ (vd 250000000)",
-            ),
         ] {
             input.update(cx, |state, cx| {
                 state.set_placeholder(language.text(english, vietnamese), window, cx);
             });
         }
+        self.direct_inputs.localize(language, window, cx);
     }
 
     pub(super) fn reset_player(&mut self) {
