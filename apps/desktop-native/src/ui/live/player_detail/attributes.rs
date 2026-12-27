@@ -159,10 +159,69 @@ impl AppView {
                                     ),
                             ),
                     )
-                    .child(div().text_color(cx.theme().muted_foreground).child(self.t(
-                        "Click − / + to edit · Press Ctrl+S to verify & apply to FM2013",
-                        "Bấm − / + để chỉnh · Nhấn Ctrl+S để kiểm tra & ghi vào FM2013",
-                    ))),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w(px(74.))
+                                    .child(Input::new(&self.live.direct_ca_input).xsmall()),
+                            )
+                            .child(
+                                Button::new("attr-ca-set")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Set CA", "Đặt CA"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let raw = this.live.direct_ca_input.read(cx).value();
+                                        if let Ok(v) = raw.trim().parse::<i32>() {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "CA".into(),
+                                                base_ca,
+                                                v.clamp(1, 200),
+                                                1,
+                                                200,
+                                            );
+                                            this.live.direct_ca_input.update(cx, |s, cx| {
+                                                s.set_value("", window, cx);
+                                            });
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .w(px(74.))
+                                    .child(Input::new(&self.live.direct_pa_input).xsmall()),
+                            )
+                            .child(
+                                Button::new("attr-pa-set")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Set PA", "Đặt PA"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let raw = this.live.direct_pa_input.read(cx).value();
+                                        if let Ok(v) = raw.trim().parse::<i32>() {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "PA".into(),
+                                                base_pa,
+                                                v.clamp(1, 200),
+                                                1,
+                                                200,
+                                            );
+                                            this.live.direct_pa_input.update(cx, |s, cx| {
+                                                s.set_value("", window, cx);
+                                            });
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    ),
             );
         }
 
@@ -180,6 +239,16 @@ impl AppView {
                         )
                     })
                     .collect();
+                let cat_items_for_boost: Vec<(String, i32)> = items
+                    .iter()
+                    .map(|(k, _, v)| (k.clone(), i32::from(*v)))
+                    .collect();
+                let cat_id = match category {
+                    AttributeCategory::Technical => "tech",
+                    AttributeCategory::Mental => "ment",
+                    AttributeCategory::Physical => "phys",
+                    AttributeCategory::Goalkeeping => "gk",
+                };
                 let mut card = div()
                     .flex_1()
                     .min_w(px(210.))
@@ -197,10 +266,76 @@ impl AppView {
                             .pb_1()
                             .border_b_1()
                             .border_color(cx.theme().border)
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(cx.theme().primary)
-                            .child(self.live_category_label(category)),
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(self.live_category_label(category)),
+                            )
+                            .child({
+                                let b1 = cat_items_for_boost.clone();
+                                let b16 = cat_items_for_boost.clone();
+                                let b20 = cat_items_for_boost;
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .child(
+                                        Button::new(SharedString::from(format!("cat-p1-{cat_id}")))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("+1")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let edits: Vec<_> = b1
+                                                    .iter()
+                                                    .filter_map(|(k, base)| {
+                                                        let cur =
+                                                            this.live.draft_value(p_uid, k, *base);
+                                                        let next = (cur + 1).clamp(1, 20);
+                                                        (next != *base)
+                                                            .then(|| (k.clone(), *base, next))
+                                                    })
+                                                    .collect();
+                                                this.live.apply_player_quick_preset(p_uid, &edits);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!("cat-16-{cat_id}")))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("16")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let edits: Vec<_> = b16
+                                                    .iter()
+                                                    .filter(|(_, base)| *base != 16)
+                                                    .map(|(k, base)| (k.clone(), *base, 16))
+                                                    .collect();
+                                                this.live.apply_player_quick_preset(p_uid, &edits);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(SharedString::from(format!("cat-20-{cat_id}")))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("20")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let edits: Vec<_> = b20
+                                                    .iter()
+                                                    .filter(|(_, base)| *base != 20)
+                                                    .map(|(k, base)| (k.clone(), *base, 20))
+                                                    .collect();
+                                                this.live.apply_player_quick_preset(p_uid, &edits);
+                                                cx.notify();
+                                            })),
+                                    )
+                            }),
                     );
                 for (key, label, value) in items {
                     card =

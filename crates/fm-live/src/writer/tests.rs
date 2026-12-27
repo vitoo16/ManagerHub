@@ -549,6 +549,15 @@ fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mis
     port.put(contract_obj + 4, &anchor.person.to_le_bytes());
     port.put(contract_obj + 8, &team_obj.to_le_bytes());
     port.put(contract_obj + 16, &15_000i32.to_le_bytes());
+    port.put(
+        contract_obj + 40,
+        &[
+            180u16.to_le_bytes()[0],
+            180u16.to_le_bytes()[1],
+            2013u16.to_le_bytes()[0],
+            2013u16.to_le_bytes()[1],
+        ],
+    ); // 2013-06-30
     port.put(contract_obj + 61, &[10u8]);
 
     let confirmed = ConfirmedPatchSet {
@@ -557,6 +566,7 @@ fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mis
         patches: vec![
             FieldPatch::new(LiveField::WeeklyWage, 15_000, 45_000).unwrap(),
             FieldPatch::new(LiveField::SquadNumber, 10, 7).unwrap(),
+            FieldPatch::new(LiveField::ContractExpiryDate, 20130630, 20180630).unwrap(),
         ],
     };
     let report = execute_confirmed_batch(
@@ -568,7 +578,7 @@ fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mis
     )
     .unwrap();
     assert!(report.is_complete());
-    assert_eq!(report.applied().len(), 2);
+    assert_eq!(report.applied().len(), 3);
     assert_eq!(
         read_decoded_field(&mut port, &LiveField::WeeklyWage, contract_obj + 16).map(|(v, _)| v),
         Some(45_000)
@@ -576,6 +586,11 @@ fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mis
     assert_eq!(
         read_decoded_field(&mut port, &LiveField::SquadNumber, contract_obj + 61).map(|(v, _)| v),
         Some(7)
+    );
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::ContractExpiryDate, contract_obj + 40)
+            .map(|(v, _)| v),
+        Some(20180630)
     );
 
     let receipt = report.compensation_receipt().unwrap();
@@ -595,6 +610,11 @@ fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mis
     assert_eq!(
         read_decoded_field(&mut port, &LiveField::SquadNumber, contract_obj + 61).map(|(v, _)| v),
         Some(10)
+    );
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::ContractExpiryDate, contract_obj + 40)
+            .map(|(v, _)| v),
+        Some(20130630)
     );
 
     // Corrupt contract.person back-pointer → must fail closed without touching bytes.

@@ -1,4 +1,5 @@
 //! Shared rules for live draft previews and fresh checks. No mutation capability.
+use chrono::Datelike;
 use managerhub_domain::rca::RcaPlayerInput;
 use managerhub_fm_live::writer::{HiddenField, LiveField, PersonalityField, ReputationField};
 use managerhub_fm_live::{ContractObservation, EditorValues};
@@ -127,6 +128,14 @@ pub(crate) fn observed_extended(
             ContractObservation::Observed(rows) => {
                 rows.first().and_then(|c| c.squad_number()).map(i32::from)
             }
+            _ => None,
+        },
+        LiveField::ContractExpiryDate => match editor.contracts() {
+            ContractObservation::Observed(rows) => rows
+                .first()
+                .and_then(|c| c.expiry_date())
+                .filter(|d| d.year() > 1900)
+                .map(|d| d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32),
             _ => None,
         },
         LiveField::Attribute(_)

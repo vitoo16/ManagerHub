@@ -223,6 +223,8 @@ pub enum LiveField {
     WeeklyWage,
     /// Primary contract squad number (`1..=99`, `u8` via verified contract vector).
     SquadNumber,
+    /// Primary contract expiry date encoded as `YYYYMMDD` (`19010101..=22001231`, 4-byte SI date at `contract + 40`).
+    ContractExpiryDate,
 }
 
 impl LiveField {
@@ -245,6 +247,7 @@ impl LiveField {
             "asking_price" | "askingPrice" => Ok(Self::AskingPrice),
             "weekly_wage" | "weeklyWage" => Ok(Self::WeeklyWage),
             "squad_number" | "squadNumber" => Ok(Self::SquadNumber),
+            "contract_expiry_date" | "contractExpiryDate" => Ok(Self::ContractExpiryDate),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -293,6 +296,7 @@ impl LiveField {
             Self::AskingPrice => "asking_price".to_owned(),
             Self::WeeklyWage => "weekly_wage".to_owned(),
             Self::SquadNumber => "squad_number".to_owned(),
+            Self::ContractExpiryDate => "contract_expiry_date".to_owned(),
         }
     }
 
@@ -310,6 +314,7 @@ impl LiveField {
             Self::AskingPrice => -1..=2_000_000_000,
             Self::WeeklyWage => 0..=5_000_000,
             Self::SquadNumber => 1..=99,
+            Self::ContractExpiryDate => 19_010_101..=22_001_231,
         }
     }
 }
@@ -338,6 +343,7 @@ impl fmt::Display for LiveField {
             Self::AskingPrice => f.write_str("asking_price"),
             Self::WeeklyWage => f.write_str("weekly_wage"),
             Self::SquadNumber => f.write_str("squad_number"),
+            Self::ContractExpiryDate => f.write_str("contract_expiry_date"),
         }
     }
 }
@@ -599,7 +605,8 @@ impl DraftPatchSet {
                 | LiveField::MarketValue
                 | LiveField::AskingPrice
                 | LiveField::WeeklyWage
-                | LiveField::SquadNumber => {}
+                | LiveField::SquadNumber
+                | LiveField::ContractExpiryDate => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {

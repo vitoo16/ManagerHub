@@ -786,4 +786,102 @@ fn extended_live_writer_verifies_player_dynamic_club_staff_and_stadium_roundtrip
         "PASS Stadium       uid={stad_uid}: Cap {}->{new_cap}, Seat {}->{new_seat}, Pitch {old_pitch}->{new_pitch} (exact restore verified)",
         stad_before.capacity, stad_before.seating_capacity
     );
+
+    // 5. Player Contract (3 verified contract fields: WeeklyWage, SquadNumber, ContractExpiryDate)
+    use chrono::{Datelike, Months};
+    use managerhub_fm_live::ContractObservation;
+    let contract_uid = obs
+        .roster()
+        .players()
+        .iter()
+        .filter(|p| p.club().is_some_and(|c| c.club().uid() == 732))
+        .take(25)
+        .find_map(|p| {
+            let row = read_player(&obs, p.uid());
+            let ContractObservation::Observed(rows) = row.editor_values()?.contracts() else {
+                return None;
+            };
+            let c = rows.first()?;
+            if c.weekly_wage_gbp().is_some()
+                && c.squad_number().is_some()
+                && c.expiry_date().is_some_and(|d| d.year() > 1900)
+            {
+                Some(p.uid())
+            } else {
+                None
+            }
+        })
+        .expect("at least one Watford player with wage, squad number, and expiry date");
+    let c_before_row = read_player(&obs, contract_uid);
+    let ContractObservation::Observed(c_rows_before) =
+        c_before_row.editor_values().unwrap().contracts()
+    else {
+        panic!("expected observed contract");
+    };
+    let c0 = &c_rows_before[0];
+    let old_wage = c0.weekly_wage_gbp().unwrap();
+    let old_num = i32::from(c0.squad_number().unwrap());
+    let old_exp_date = c0.expiry_date().unwrap();
+    let old_exp = old_exp_date.year() * 10_000
+        + old_exp_date.month() as i32 * 100
+        + old_exp_date.day() as i32;
+    let new_wage = old_wage + 500;
+    let new_num = if old_num < 99 {
+        old_num + 1
+    } else {
+        old_num - 1
+    };
+    let new_exp_date = old_exp_date.checked_add_months(Months::new(12)).unwrap();
+    let new_exp = new_exp_date.year() * 10_000
+        + new_exp_date.month() as i32 * 100
+        + new_exp_date.day() as i32;
+
+    let nz_c = NonZeroU32::new(contract_uid).unwrap();
+    let confirmed_c = DraftPatchSet::new(
+        nz_c,
+        vec![
+            FieldPatch::new(LiveField::WeeklyWage, old_wage, new_wage).unwrap(),
+            FieldPatch::new(LiveField::SquadNumber, old_num, new_num).unwrap(),
+            FieldPatch::new(LiveField::ContractExpiryDate, old_exp, new_exp).unwrap(),
+        ],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+    let c_report = obs
+        .apply_patches(&confirmed_c, &cancel)
+        .expect("apply Contract patches");
+    assert!(c_report.is_complete());
+    assert_eq!(c_report.applied().len(), 3);
+
+    let c_after_row = read_player(&obs, contract_uid);
+    let ContractObservation::Observed(c_rows_after) =
+        c_after_row.editor_values().unwrap().contracts()
+    else {
+        panic!("expected observed contract after write");
+    };
+    assert_eq!(c_rows_after[0].weekly_wage_gbp(), Some(new_wage));
+    assert_eq!(c_rows_after[0].squad_number(), Some(new_num as u8));
+    assert_eq!(c_rows_after[0].expiry_date(), Some(new_exp_date));
+
+    let c_receipt = c_report.compensation_receipt().unwrap();
+    let c_undo = obs
+        .compensate_patches(&c_receipt, &cancel)
+        .expect("compensate Contract");
+    assert!(c_undo.is_complete());
+
+    let c_restored_row = read_player(&obs, contract_uid);
+    let ContractObservation::Observed(c_rows_restored) =
+        c_restored_row.editor_values().unwrap().contracts()
+    else {
+        panic!("expected observed contract after undo");
+    };
+    assert_eq!(c_rows_restored[0].weekly_wage_gbp(), Some(old_wage));
+    assert_eq!(c_rows_restored[0].squad_number(), Some(old_num as u8));
+    assert_eq!(c_rows_restored[0].expiry_date(), Some(old_exp_date));
+    println!(
+        "PASS Contract      uid={contract_uid}: Wage {old_wage}->{new_wage}, #{old_num}->#{new_num}, Exp {old_exp_date}->{new_exp_date} (exact restore verified)"
+    );
 }
