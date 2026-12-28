@@ -1,18 +1,18 @@
 //! GPUI rendering for the Live Player Development Simulator right-hand pane.
 //!
-//! Anchored next to the shared Left Tactical Pitch (`tactics.rs`), structured as three scannable
-//! studio cards:
-//! 1. Compact Configuration Card (Role, Duty, Target, Budget, Auto-Allocate & Reset).
-//! 2. Three-Season Outlook Card (4-KPI summary strip, 3 horizontal season cards, compact gap chips).
-//! 3. Target Attributes 2-Column Grid (clean attribute rows with Key star, delta, Lock, and −/+).
+//! Visually synchronized with `render_roles.rs` (`Positions & Best Roles`) beside the shared
+//! Left Tactical Pitch (`tactics.rs`): identical heading, score-sorted `small()` Role pills,
+//! Duty pills + fit badge, and primary-accented Spotlight card containing the Target/Budget
+//! controls + 3-Season Outlook, followed by the 2-column Target Attributes grid.
 
 use super::super::*;
 use super::guide;
-use super::scoring::{build_rca_input, inspect_live_ability};
+use super::scoring::{build_rca_input, concrete_role_duties_for_position, inspect_live_ability};
 use super::state::{
     BENCHMARK_PRESETS, BUDGET_PRESETS, DevAction, FeasibilityWarning, analysis_key,
 };
-use managerhub_domain::{development, roles};
+use managerhub_domain::development;
+use managerhub_domain::roles::RoleTarget;
 
 impl AppView {
     pub(in crate::ui::live) fn live_player_development_tab(
@@ -27,7 +27,7 @@ impl AppView {
             return panel.child(
                 div()
                     .p_3()
-                    .rounded(px(10.))
+                    .rounded(cx.theme().radius)
                     .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border)
@@ -49,210 +49,109 @@ impl AppView {
         let cur_benchmark = dev_view.benchmark;
         let cur_budget = dev_view.budget;
 
-        let pos_roles: Vec<_> = roles::role_choices()
-            .filter(|c| c.positions.iter().any(|p| p == &cur_pos))
-            .collect();
-        let role_duties: Vec<String> = pos_roles
+        let concrete = concrete_role_duties_for_position(&input, &cur_pos);
+        let active_eval = concrete
             .iter()
-            .find(|c| c.id == cur_role)
-            .map(|c| {
-                c.duties
-                    .iter()
-                    .filter(|d| d.as_str() != "automatic")
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+            .find(|r| r.role_id == cur_role && r.duty == cur_duty)
+            .or_else(|| concrete.first());
+        let active_role_title = active_eval
+            .map(|e| self.t(e.role_title, guide::role(e.role_id).0))
+            .unwrap_or_else(|| self.t("Role", "Vai trò"));
+
+        let score_badge = |score: Option<u8>| {
+            let Some(s) = score else {
+                return div()
+                    .flex_none()
+                    .px_2()
+                    .py(px(2.))
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("—");
+            };
+            let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+            let scaled = i64::from((u16::from(s) / 5).clamp(1, 20));
+            let tier_color: Hsla = attribute_tier(scaled, false)
+                .map(|tier| rgb(palette[tier]).into())
+                .unwrap_or(cx.theme().foreground);
+            div()
+                .flex_none()
+                .px_2()
+                .py(px(2.))
+                .rounded_sm()
+                .bg(tier_color.opacity(if self.dark { 0.16 } else { 0.12 }))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(tier_color)
+                .child(format!("{s}/100"))
+        };
 
         // =========================================================================
-        // CARD 1 — COMPACT CONFIGURATION (Role · Duty · Target · Budget · Actions)
+        // TOP HEADER + ROLE PILLS + DUTY PILLS (100% synced with render_roles.rs)
         // =========================================================================
-        let config_card = div()
-            .p_3()
-            .rounded(px(10.))
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border.opacity(0.8))
-            .flex()
-            .flex_col()
-            .gap_2()
-            // Row 1: Position badge + Roles + Duties
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .px_2()
-                            .py(px(2.))
-                            .rounded(px(6.))
-                            .bg(cx
-                                .theme()
-                                .primary
-                                .opacity(if self.dark { 0.18 } else { 0.12 }))
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(cx.theme().primary)
-                            .child(cur_pos.clone()),
-                    )
-                    .child(div().flex().flex_wrap().items_center().gap_1().children(
-                        pos_roles.iter().enumerate().map(|(i, choice)| {
-                            let role_id = choice.id;
-                            let active = cur_role == role_id;
-                            let btn = Button::new(("live-dev-role", i))
-                                .xsmall()
-                                .label(self.t(choice.title, guide::role(choice.id).0))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.dispatch_live_dev_action(
-                                        expected_key,
-                                        uid,
-                                        DevAction::SelectRole(role_id.to_owned()),
-                                        cx,
-                                    );
-                                }));
-                            if active { btn.primary() } else { btn.ghost() }
-                        }),
-                    ))
-                    .when(!role_duties.is_empty(), |row| {
-                        row.child(div().w(px(1.)).h(px(14.)).bg(cx.theme().border))
-                            .child(div().flex().items_center().gap_1().children(
-                                role_duties.iter().enumerate().map(|(i, duty)| {
-                                    let duty_val = duty.clone();
-                                    let active = cur_duty == *duty;
-                                    let btn = Button::new(("live-dev-duty", i))
-                                        .xsmall()
-                                        .label(guide::duty(duty, self.vi()))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.dispatch_live_dev_action(
-                                                expected_key,
-                                                uid,
-                                                DevAction::SelectDuty(duty_val.clone()),
-                                                cx,
-                                            );
-                                        }));
-                                    if active { btn.primary() } else { btn.ghost() }
-                                }),
-                            ))
-                    }),
-            )
-            // Row 2: Target + Budget + Auto-Allocate / Reset
-            .child(
-                div()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border.opacity(0.55))
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(self.t("Target", "Mục tiêu")),
-                                    )
-                                    .children(BENCHMARK_PRESETS.iter().copied().map(|bm| {
-                                        let btn = Button::new(("live-dev-bm", bm as usize))
-                                            .xsmall()
-                                            .label(format!("{bm}"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.dispatch_live_dev_action(
-                                                    expected_key,
-                                                    uid,
-                                                    DevAction::SetBenchmark(bm),
-                                                    cx,
-                                                );
-                                            }));
-                                        if cur_benchmark == bm {
-                                            btn.primary()
-                                        } else {
-                                            btn.ghost()
-                                        }
-                                    })),
-                            )
-                            .child(div().w(px(1.)).h(px(14.)).bg(cx.theme().border))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(self.t("Budget", "Điểm")),
-                                    )
-                                    .children(BUDGET_PRESETS.iter().copied().map(|pts| {
-                                        let btn = Button::new(("live-dev-budget", pts as usize))
-                                            .xsmall()
-                                            .label(format!("+{pts}"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.dispatch_live_dev_action(
-                                                    expected_key,
-                                                    uid,
-                                                    DevAction::SetBudget(pts),
-                                                    cx,
-                                                );
-                                            }));
-                                        if cur_budget == pts {
-                                            btn.primary()
-                                        } else {
-                                            btn.ghost()
-                                        }
-                                    })),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("live-dev-allocate")
-                                    .xsmall()
-                                    .primary()
-                                    .label(self.t("Auto-Allocate", "Tự phân bổ"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch_live_dev_action(
-                                            expected_key,
-                                            uid,
-                                            DevAction::AllocateBudget,
-                                            cx,
-                                        );
-                                    })),
-                            )
-                            .child(
-                                Button::new("live-dev-reset")
-                                    .xsmall()
-                                    .ghost()
-                                    .label(self.t("Reset", "Đặt lại"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch_live_dev_action(
-                                            expected_key,
-                                            uid,
-                                            DevAction::ResetScenario,
-                                            cx,
-                                        );
-                                    })),
-                            ),
-                    ),
-            );
+        panel = panel.child(div().text_sm().font_weight(FontWeight::BOLD).child(format!(
+            "{} · {cur_pos}",
+            self.t("Development Plan", "Kế hoạch phát triển")
+        )));
 
-        panel = panel.child(config_card);
+        let mut seen = std::collections::BTreeSet::new();
+        let mut role_pills = div().flex().flex_wrap().gap_2();
+        let mut duty_pills = div().flex().flex_wrap().items_center().gap_2();
+        for (idx, item) in concrete.iter().enumerate() {
+            let role_selected = item.role_id == cur_role && item.position == cur_pos;
+            if seen.insert((item.position, item.role_id)) {
+                let role = item.role_id;
+                let pos = item.position;
+                let duty = item.duty.clone();
+                let title = self.t(item.role_title, guide::role(role).0);
+                let label = item
+                    .fit_score
+                    .map_or_else(|| title.to_owned(), |score| format!("{title} · {score}"));
+                let btn = Button::new(("live-dev-role", idx))
+                    .small()
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if role_selected {
+                            return;
+                        }
+                        if let Some(target) = RoleTarget::new(pos, role, &duty) {
+                            this.dispatch_live_dev_action(
+                                expected_key,
+                                uid,
+                                DevAction::SelectTarget(target),
+                                cx,
+                            );
+                        }
+                    }));
+                role_pills = role_pills.child(if role_selected {
+                    btn.primary()
+                } else {
+                    btn.outline()
+                });
+            }
+            if role_selected {
+                let duty = item.duty.clone();
+                let duty_active = duty == cur_duty;
+                let btn = Button::new(("live-dev-duty", idx))
+                    .small()
+                    .label(guide::duty(&duty, self.vi()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch_live_dev_action(
+                            expected_key,
+                            uid,
+                            DevAction::SelectDuty(duty.clone()),
+                            cx,
+                        );
+                    }));
+                duty_pills = duty_pills
+                    .child(if duty_active {
+                        btn.primary()
+                    } else {
+                        btn.outline()
+                    })
+                    .child(score_badge(item.fit_score));
+            }
+        }
+        panel = panel.child(role_pills).child(duty_pills);
 
         // Evaluate both 3-season pathway & attribute-target simulation once up front
         let pathway = player.editor_values().and_then(|values| {
@@ -323,17 +222,158 @@ impl AppView {
         };
 
         // =========================================================================
-        // CARD 2 — THREE-SEASON OUTLOOK (KPI Strip + 3 Horizontal Season Cards)
+        // CARD 1 — SPOTLIGHT OUTLOOK CARD (matches role_spotlight border & header)
         // =========================================================================
-        let mut outlook_card = div()
+        let mut spotlight = div()
             .p_3()
-            .rounded(px(10.))
+            .rounded(cx.theme().radius)
             .bg(cx.theme().sidebar)
             .border_1()
-            .border_color(cx.theme().border.opacity(0.8))
+            .border_color(cx.theme().primary.opacity(0.55))
             .flex()
             .flex_col()
-            .gap_3();
+            .gap_3()
+            // Header row: Solid MC badge + Role Title (left) · Auto-Allocate / Reset (right)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py(px(2.))
+                                    .rounded_sm()
+                                    .bg(cx.theme().primary)
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary_foreground)
+                                    .child(cur_pos.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(active_role_title),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("live-dev-allocate")
+                                    .xsmall()
+                                    .primary()
+                                    .label(self.t("Auto-Allocate", "Tự phân bổ"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch_live_dev_action(
+                                            expected_key,
+                                            uid,
+                                            DevAction::AllocateBudget,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("live-dev-reset")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Reset", "Đặt lại"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch_live_dev_action(
+                                            expected_key,
+                                            uid,
+                                            DevAction::ResetScenario,
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    ),
+            )
+            // Target & Budget selector bar (unified outline/primary pills)
+            .child(
+                div()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(cx.theme().border.opacity(0.55))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t("Target", "Mục tiêu")),
+                            )
+                            .children(BENCHMARK_PRESETS.iter().copied().map(|bm| {
+                                let btn = Button::new(("live-dev-bm", bm as usize))
+                                    .xsmall()
+                                    .label(format!("{bm}"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch_live_dev_action(
+                                            expected_key,
+                                            uid,
+                                            DevAction::SetBenchmark(bm),
+                                            cx,
+                                        );
+                                    }));
+                                if cur_benchmark == bm {
+                                    btn.primary()
+                                } else {
+                                    btn.outline()
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t("Budget", "Điểm")),
+                            )
+                            .children(BUDGET_PRESETS.iter().copied().map(|pts| {
+                                let btn = Button::new(("live-dev-budget", pts as usize))
+                                    .xsmall()
+                                    .label(format!("+{pts}"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch_live_dev_action(
+                                            expected_key,
+                                            uid,
+                                            DevAction::SetBudget(pts),
+                                            cx,
+                                        );
+                                    }));
+                                if cur_budget == pts {
+                                    btn.primary()
+                                } else {
+                                    btn.outline()
+                                }
+                            })),
+                    ),
+            );
 
         if let Some(seasons) = pathway
             && let Some(last) = seasons.last()
@@ -348,19 +388,24 @@ impl AppView {
                     || "—".into(),
                     |rp| format!("{} {rp:+}", self.t("Room", "Dư")),
                 );
-            let (fit_val, fit_sub) = eval_result
-                .as_ref()
-                .map(|(res, _)| {
-                    let b = res.before.score.map_or("—".into(), |v| v.to_string());
-                    let a = res.after.score.map_or("—".into(), |v| v.to_string());
-                    let adv = res
-                        .editor
-                        .as_ref()
-                        .and_then(|e| e.advisory_rca_after.map(|r| format!("RCA {r}")))
-                        .unwrap_or_default();
-                    (format!("{b} → {a}/100"), adv)
-                })
-                .unwrap_or_else(|| ("—".into(), String::new()));
+            let (fit_val, fit_sub, fit_gain) = {
+                let before = eval_result
+                    .as_ref()
+                    .and_then(|(res, _)| res.before.score)
+                    .or_else(|| active_eval.and_then(|e| e.fit_score));
+                let after = last
+                    .fit
+                    .or_else(|| eval_result.as_ref().and_then(|(res, _)| res.after.score));
+                let adv = eval_result
+                    .as_ref()
+                    .and_then(|(res, _)| res.editor.as_ref())
+                    .and_then(|e| e.advisory_rca_after.map(|r| format!("RCA {r}")))
+                    .unwrap_or_default();
+                let b_str = before.map_or("—".into(), |v| v.to_string());
+                let a_str = after.map_or("—".into(), |v| v.to_string());
+                let grew = matches!((before, after), (Some(b), Some(a)) if a > b);
+                (format!("{b_str} → {a_str}/100"), adv, grew)
+            };
 
             let kpi_row = div()
                 .flex()
@@ -374,10 +419,10 @@ impl AppView {
                     cx,
                 ))
                 .child(kpi_tile(
-                    self.t("Role Fit", "Độ hợp vai trò"),
+                    self.t("3-Season Fit", "Hợp vai trò (3 mùa)"),
                     fit_val,
                     fit_sub,
-                    false,
+                    fit_gain,
                     cx,
                 ))
                 .child(kpi_tile(
@@ -388,7 +433,6 @@ impl AppView {
                     cx,
                 ));
 
-            // 3 horizontal season cards side-by-side
             let mut prev_ca = ca;
             let season_cards =
                 div()
@@ -480,11 +524,10 @@ impl AppView {
                             })
                     }));
 
-            outlook_card = outlook_card.child(kpi_row).child(season_cards);
+            spotlight = spotlight.child(kpi_row).child(season_cards);
 
-            // Compact inline open-gaps bar (instead of 3 tall full-width rows)
             if !last.gaps.is_empty() {
-                outlook_card = outlook_card.child(
+                spotlight = spotlight.child(
                     div()
                         .pt_2()
                         .border_t_1()
@@ -522,7 +565,6 @@ impl AppView {
                 );
             }
 
-            // Concise single-line caveats/warnings only if relevant
             let mut flags: Vec<&'static str> = Vec::new();
             if seasons.iter().any(|s| s.maintenance) {
                 flags.push(self.t("Age maintenance", "Ưu tiên giữ thể lực theo tuổi"));
@@ -534,7 +576,7 @@ impl AppView {
                 flags.push(self.t("New-position retraining", "Cần thời gian tập vị trí mới"));
             }
             if !flags.is_empty() {
-                outlook_card = outlook_card.child(
+                spotlight = spotlight.child(
                     div()
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
@@ -542,7 +584,7 @@ impl AppView {
                 );
             }
         } else {
-            outlook_card = outlook_card.child(
+            spotlight = spotlight.child(
                 div()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -553,10 +595,10 @@ impl AppView {
             );
         }
 
-        panel = panel.child(outlook_card);
+        panel = panel.child(spotlight);
 
         // =========================================================================
-        // CARD 3 — TARGET ATTRIBUTES (Compact 2-Column Interactive Grid)
+        // CARD 2 — TARGET ATTRIBUTES (Compact 2-Column Interactive Grid)
         // =========================================================================
         if let Some((res, warnings)) = eval_result {
             let warn_chips: Vec<String> = warnings
@@ -734,7 +776,7 @@ impl AppView {
 
             let mut attr_card = div()
                 .p_3()
-                .rounded(px(10.))
+                .rounded(cx.theme().radius)
                 .bg(cx.theme().sidebar)
                 .border_1()
                 .border_color(cx.theme().border.opacity(0.8))
