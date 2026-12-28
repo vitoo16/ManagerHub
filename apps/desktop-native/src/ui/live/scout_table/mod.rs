@@ -41,6 +41,18 @@ impl ScoutPosFilter {
         Self::Fwd,
     ];
 
+    pub(in crate::ui::live) fn from_native_code(code: &str) -> Self {
+        match code {
+            "GK" => Self::Gk,
+            "SW" | "DL" | "DC" | "DR" | "WBL" | "WBR" => Self::Def,
+            "DM" => Self::Dm,
+            "ML" | "MC" | "MR" => Self::Mid,
+            "AML" | "AMC" | "AMR" => Self::Am,
+            "ST" => Self::Fwd,
+            _ => Self::All,
+        }
+    }
+
     pub(super) fn matches(self, mask: u16) -> bool {
         match self {
             Self::All => true,
