@@ -595,6 +595,9 @@ impl AppView {
             ));
         };
         panel = panel.child(self.compare_duty(observation, player, other, cx));
+        if let Some(radar_cmp) = self.live_compare_radar_card(roster, player, other, cx) {
+            panel = panel.child(radar_cmp);
+        }
         let a_snap = inspect_live_ability(roster, player, observation.build());
         let b_snap = inspect_live_ability(roster, other, observation.build());
         panel = panel
