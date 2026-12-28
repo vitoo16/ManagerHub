@@ -6,6 +6,8 @@
 
 mod staff_tab;
 
+pub(in crate::ui::live) use staff_tab::staff_best_specialty;
+
 use super::super::*;
 use staff_tab::count_club_staff;
 

@@ -5,55 +5,6 @@ mod contracts;
 mod season;
 
 impl AppView {
-    pub(super) fn live_rating(
-        &self,
-        label: String,
-        value: u8,
-        allow_zero: bool,
-        cx: &App,
-    ) -> impl IntoElement {
-        let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
-        let tier_color: Hsla = attribute_tier(i64::from(value), allow_zero)
-            .map(|tier| rgb(palette[tier]).into())
-            .unwrap_or(cx.theme().foreground);
-        let badge_bg = tier_color.opacity(if self.dark { 0.18 } else { 0.13 });
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_2()
-            .px_2()
-            .py(px(3.))
-            .rounded_sm()
-            .border_b_1()
-            .border_color(cx.theme().border.opacity(0.55))
-            .hover(|s| s.bg(cx.theme().accent.opacity(0.65)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(30.))
-                    .h(px(22.))
-                    .rounded_sm()
-                    .bg(badge_bg)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(tier_color)
-                    .child(value.to_string()),
-            )
-    }
-
     pub(super) fn live_rating_editable(
         &self,
         uid: u32,

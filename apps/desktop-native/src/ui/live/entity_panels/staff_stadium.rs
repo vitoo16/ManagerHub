@@ -283,6 +283,7 @@ impl AppView {
         &self,
         staff: StaffFacet<'_>,
         is_editor: bool,
+        show_action_bar: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let Some(sa) = staff.ability_and_ratings() else {
@@ -647,7 +648,9 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_3()
-            .child(self.entity_action_bar("staff-coach-act", target, is_editor, cx))
+            .when(show_action_bar, |col| {
+                col.child(self.entity_action_bar("staff-coach-act", target, is_editor, cx))
+            })
             .child(top_bar)
             .child(
                 div()
