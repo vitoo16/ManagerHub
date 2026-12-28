@@ -117,12 +117,13 @@ impl AppView {
                 };
                 rows.first()
             });
+            let valid_dob = facet.birth_date().filter(|d| !contract_date_is_unset(*d));
             entries.push(ClubStaffEntry {
                 uid,
                 name: facet.name().to_owned(),
                 is_human,
                 is_dual: facet.kind() == StaffKind::PlayerStaff,
-                age: facet.calendar_age(game_date),
+                age: valid_dob.and_then(|_| facet.calendar_age(game_date)),
                 ca: sa.map(|a| a.current_ability),
                 pa: sa.map(|a| a.potential_ability),
                 spec_en,
