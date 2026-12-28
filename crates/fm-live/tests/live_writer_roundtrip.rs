@@ -362,11 +362,13 @@ fn extended_live_writer_verifies_player_dynamic_club_staff_and_stadium_roundtrip
     };
 
     let nz_player = NonZeroU32::new(player_uid).unwrap();
-    // Stale guard on PlayerDynamic
-    let wrong_morale = if old_morale > 1 {
+    // Stale guard on PlayerDynamic (keep distinct from both old_morale and new_morale)
+    let wrong_morale = if old_morale >= 19 {
+        old_morale - 2
+    } else if old_morale > 1 {
         old_morale - 1
     } else {
-        old_morale + 1
+        old_morale + 2
     };
     let stale_dyn = DraftPatchSet::new(
         nz_player,
