@@ -107,6 +107,9 @@ impl AppView {
                             this.live.check_matched = true;
                             cx.notify();
                         }
+                        if this.live.freeze.has_active_rules() {
+                            this.enforce_live_freezes(cx);
+                        }
                         true
                     } else if Self::live_refresh_allowed(result) {
                         // In-game date advanced (e.g. user pressed Continue in FM2013) or session aged out:

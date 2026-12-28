@@ -58,6 +58,11 @@ impl AppView {
 
         let mut quick_bar = div().flex().flex_wrap().items_center().gap_1();
         if let Some(c_uid) = active_club_uid {
+            let guard_club_name = active_club
+                .map(|c| c.club().name().to_owned())
+                .unwrap_or_default();
+            let guard_active =
+                self.live.freeze.guard.enabled && self.live.freeze.guard.club_uid == Some(c_uid);
             quick_bar = quick_bar
                 .when(is_editor, |bar| {
                     bar.child(
@@ -74,6 +79,29 @@ impl AppView {
                                 this.heal_and_inspire_whole_squad(c_uid, cx);
                             })),
                     )
+                    .child({
+                        let cname = guard_club_name.clone();
+                        let btn = Button::new("personal-matchday-guard")
+                            .small()
+                            .label(if guard_active {
+                                self.t("Matchday Guard: ON ●", "Tự giữ 100% đội: BẬT ●")
+                            } else {
+                                self.t("Matchday Guard: OFF", "Tự giữ 100% đội: TẮT")
+                            })
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let enabled = this.live.freeze.toggle_guard(c_uid, cname.clone());
+                                cx.notify();
+                                if enabled {
+                                    this.enforce_live_freezes(cx);
+                                }
+                            }));
+                        if guard_active {
+                            btn.primary()
+                        } else {
+                            btn.outline()
+                        }
+                    })
                 })
                 .child(
                     Button::new("personal-jump-club-squad")
@@ -219,7 +247,10 @@ impl AppView {
                         ))
                     }),
             )
-            .child(quick_bar);
+            .child(quick_bar)
+            .when_some(self.live_freeze_status_strip(cx), |hdr, strip| {
+                hdr.child(strip)
+            });
 
         // --- 2. Clean Underline Sub-tab Bar ---
         let sub_tabs = [

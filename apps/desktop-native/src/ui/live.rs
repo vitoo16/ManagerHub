@@ -18,6 +18,7 @@ mod direct_inputs;
 mod entity_edit;
 mod entity_panels;
 mod finder;
+mod freeze;
 mod graph;
 mod personal;
 mod player_detail;
@@ -212,6 +213,7 @@ pub(super) struct LiveControls {
     draft_edits: std::collections::BTreeMap<(u32, String), i32>,
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
     review: preflight::Review,
+    freeze: freeze::FreezeState,
     entity_editor: entity_edit::EntityEditorState,
     apply_notice: Option<String>,
     staff_preset_role: StaffPresetRole,
@@ -275,6 +277,7 @@ impl LiveControls {
             draft_edits: std::collections::BTreeMap::new(),
             draft_text_edits: std::collections::BTreeMap::new(),
             review: preflight::Review::default(),
+            freeze: freeze::FreezeState::default(),
             entity_editor: entity_edit::EntityEditorState::default(),
             apply_notice: None,
             staff_preset_role: StaffPresetRole::Physio,
@@ -468,6 +471,7 @@ impl LiveControls {
         self.draft_offset = 0;
         self.review.cancel();
         self.review = preflight::Review::default();
+        self.freeze.clear();
         self.draft_edits.clear();
         self.draft_text_edits.clear();
         self.apply_notice = None;
