@@ -12,7 +12,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let can_open = !self.busy && !self.pending();
-        let feature_item = |icon: IconName, title: &'static str, desc: &'static str, cx: &App| {
+        let feature_item = |icon: IconName, title: SharedString, desc: &'static str, cx: &App| {
             div()
                 .flex_1()
                 .min_w(px(160.))
@@ -207,7 +207,7 @@ impl AppView {
                             .gap_2()
                             .child(feature_item(
                                 IconName::Heart,
-                                self.t("1-Click Squad Ops", "Thao tác đội hình 1 chạm"),
+                                self.t("1-Click Squad Ops", "Thao tác đội hình 1 chạm").into(),
                                 self.t(
                                     "Heal & inspire your entire squad or individual players live.",
                                     "Hồi 100% thể lực & tinh thần cả đội hình hoặc từng cầu thủ.",
@@ -216,16 +216,21 @@ impl AppView {
                             ))
                             .child(feature_item(
                                 IconName::Settings2,
-                                self.t("142 Verified Fields", "142 trường đã xác minh"),
+                                format!(
+                                    "{} {}",
+                                    managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT,
+                                    self.t("Verified Fields", "trường đã xác minh")
+                                )
+                                .into(),
                                 self.t(
-                                    "Players, contracts, finances, staff coaching, and stadiums.",
-                                    "Cầu thủ, hợp đồng, tài chính CLB, nhân sự và sân vận động.",
+                                    "Players, traits, injuries, contracts, clubs, staff, stadiums, nations & comps.",
+                                    "Cầu thủ, PPM, chấn thương, hợp đồng, CLB, nhân sự, sân VĐ, quốc gia & giải đấu.",
                                 ),
                                 cx,
                             ))
                             .child(feature_item(
                                 IconName::Undo2,
-                                self.t("CAS Safe & Undo", "Đối chiếu CAS & Hoàn tác"),
+                                self.t("CAS Safe & Undo", "Đối chiếu CAS & Hoàn tác").into(),
                                 self.t(
                                     "Every live edit is verified and reversible; FM saves your file.",
                                     "Mọi lần ghi đều đối chiếu & hoàn tác nguyên byte; FM tự lưu.",

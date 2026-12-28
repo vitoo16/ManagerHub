@@ -515,6 +515,10 @@ impl RosterObservation {
                 .count()
     }
 
+    pub fn standalone_staff(&self) -> &[ObservedStaff] {
+        &self.standalone_staff
+    }
+
     /// Paginate retained standalone Staff and dual PlayerStaff records in UID order
     /// via a sorted two-way merge without sorting on every call.
     pub fn browse_staff(&self, query: &str, offset: usize, limit: usize) -> Option<StaffPage<'_>> {

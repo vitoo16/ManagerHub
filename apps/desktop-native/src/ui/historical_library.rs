@@ -149,7 +149,7 @@ impl AppView {
             .child(div().flex().items_center().gap_2()
                 .child(div().flex_1().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Historical Snapshots", "Ảnh chụp lịch sử")))
                 .child(Button::new("history-back").small().label(self.t("Save Library", "Thư viện save")).disabled(self.busy).on_click(cx.listener(|this,_,_,cx|this.history_action(Action::Close,cx)))))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Offline FM2013 observations · caller-declared time · provisional · no actual CA/PA · never the current career.", "Quan sát FM2013 ngoại tuyến · thời gian tự khai báo · tham khảo · không CA/PA thực · không phải career hiện tại.")))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Offline FM2013 snapshots · reference ratings only (no hidden CA/PA) · separate from your active career.", "Bản chụp FM2013 ngoại tuyến · chỉ số tham khảo (không chứa CA/PA ẩn) · tách biệt với career đang chơi.")))
             .child(div().flex().items_center().gap_2()
                 .children([Mode::Realism, Mode::Editor].into_iter().enumerate().map(|(i,m)| Button::new(("history-mode",i)).small()
                     .label(if m==Mode::Realism {"Realism"} else {"Editor"})
@@ -329,8 +329,8 @@ impl AppView {
         if let Some(second) = &pair.second {
             if pair.first.summary().career_label != second.summary().career_label {
                 panel = panel.child(div().text_sm().child(self.t(
-                    "Warning: the caller-declared career labels differ.",
-                    "Lưu ý: nhãn career tự khai báo khác nhau.",
+                    "Note: these two snapshots belong to different career labels.",
+                    "Lưu ý: hai bản chụp này thuộc hai nhãn career khác nhau.",
                 )));
             }
             if let Some(result) = &pair.result {

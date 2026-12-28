@@ -1,4 +1,4 @@
-//! Address-free read-only inspection of one bounded observation. Never an active career.
+//! Live FM2013 workspace state, tab orchestration, and live editor controls.
 use super::*;
 use chrono::{Datelike, NaiveDate};
 #[cfg(test)]
@@ -110,6 +110,7 @@ enum LiveTab {
     #[default]
     Overview,
     Attributes,
+    Traits,
     Tactics,
     Compare,
     Season,
@@ -230,6 +231,7 @@ pub(super) struct LiveControls {
     tab: LiveTab,
     tactics_subtab: TacticsSubTab,
     ppm_filter: ppm::PpmFilter,
+    ppm_search: Entity<InputState>,
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
     pub(in crate::ui) stale: Option<(ObservationTicket, ObservationCheck)>,
@@ -299,6 +301,7 @@ impl LiveControls {
             tab: LiveTab::Overview,
             tactics_subtab: TacticsSubTab::PositionsAndRoles,
             ppm_filter: ppm::PpmFilter::default(),
+            ppm_search: cx.new(|cx| InputState::new(window, cx)),
             watch_cancel: None,
             check_matched: false,
             stale: None,
@@ -333,6 +336,11 @@ impl LiveControls {
                 &self.quick_search.input,
                 "Search Players, Clubs, Staff, Stadiums, #UID…",
                 "Tìm Cầu thủ, CLB, Nhân sự, Sân VĐ, #UID…",
+            ),
+            (
+                &self.ppm_search,
+                "Search player traits (e.g. curls, killer, offside…)",
+                "Tìm thói quen thi đấu (vd: cua long, choc khe, sut xa…)",
             ),
         ] {
             input.update(cx, |state, cx| {

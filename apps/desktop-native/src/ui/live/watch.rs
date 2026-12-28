@@ -257,6 +257,7 @@ impl AppView {
         match tab {
             LiveTab::Overview => self.t("Information", "Thông tin"),
             LiveTab::Attributes => self.t("Attributes", "Chỉ số"),
+            LiveTab::Traits => self.t("Traits (PPM)", "Kỹ năng (PPM)"),
             LiveTab::Tactics => self.t("Positions & Roles", "Vị trí & Vai trò"),
             LiveTab::Compare => self.t("Compare", "So sánh"),
             LiveTab::Season => self.t("Season Stats", "Thống kê mùa"),

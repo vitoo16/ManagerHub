@@ -71,6 +71,20 @@ fn profile(edition: Option<&str>) -> Option<&'static RcaProfile> {
         .get(if edition == "FM26" { "FM2026" } else { edition })
 }
 
+pub(crate) fn fm2013_archetype_weights_and_coeffs(
+    archetype: &str,
+) -> Option<(&'static BTreeMap<String, f64>, f64, f64, f64)> {
+    let m = model();
+    let spec = m.archetypes.get(archetype)?;
+    let coeff = m.fm2013_coefficients.get(archetype)?;
+    Some((
+        &spec.attribute_weights,
+        spec.weaker_foot_weight,
+        coeff.intercept,
+        coeff.slope,
+    ))
+}
+
 fn reference_weight(archetype: &str, key: &str) -> Option<f64> {
     let model = model();
     model.archetypes[archetype]

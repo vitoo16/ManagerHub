@@ -11,7 +11,9 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let st = &self.live.scout_table;
-        let query = st.filter_input.read(cx).value().trim().to_lowercase();
+        let query = managerhub_domain::search_text::fold_search_text(
+            st.filter_input.read(cx).value().trim(),
+        );
         let filtered = st.filtered_indices(&query);
         let total_matches = filtered.len();
         let offset = st
