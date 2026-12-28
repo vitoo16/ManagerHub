@@ -541,6 +541,44 @@ impl AppView {
                                 cx.notify();
                             })),
                     )
+                    .child({
+                        let frozen = self.live.freeze.is_attributes_frozen(p_uid);
+                        let btn = Button::new("player-freeze-attrs")
+                            .disabled(
+                                self.busy
+                                    || roster.mode() != ObservationMode::EditorPreview
+                                    || roster.ratings(p_uid).is_none(),
+                            )
+                            .xsmall()
+                            .label(if frozen {
+                                self.t("Frozen Stats ●", "Đang khóa chỉ số ●")
+                            } else {
+                                self.t("Freeze Stats", "Khóa chỉ số")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_freeze_player_attributes(p_uid, cx);
+                            }));
+                        if frozen { btn.primary() } else { btn.outline() }
+                    })
+                    .child({
+                        let frozen = self.live.freeze.is_fitness_frozen(p_uid);
+                        let btn = Button::new("player-freeze-fitness")
+                            .disabled(
+                                self.busy
+                                    || roster.mode() != ObservationMode::EditorPreview
+                                    || editor.and_then(|v| v.dynamic()).is_none(),
+                            )
+                            .xsmall()
+                            .label(if frozen {
+                                self.t("Frozen Fit 100% ●", "Đang khóa TL 100% ●")
+                            } else {
+                                self.t("Freeze Fit 100%", "Khóa TL 100%")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_freeze_player_fitness(p_uid, cx);
+                            }));
+                        if frozen { btn.primary() } else { btn.outline() }
+                    })
                     .when(roster.staff(p_uid).is_some(), |bar| {
                         bar.child(
                             Button::new("live-open-staff-facet")
