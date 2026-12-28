@@ -345,6 +345,22 @@ impl AppView {
                     cx,
                 ));
             }
+            if let Some(mor) = details
+                .and_then(|d| d.morale)
+                .filter(|&m| (1..=20).contains(&m))
+            {
+                fac_card = fac_card.child(self.entity_stepper(
+                    "club-f-morale",
+                    t,
+                    EntityField::Club(ClubField::Morale),
+                    self.t("Club Morale", "Tinh thần CLB"),
+                    i32::from(mor),
+                    1,
+                    |v| format!("{v}/20"),
+                    is_editor,
+                    cx,
+                ));
+            }
             if let Some(rep) = details.and_then(|d| d.reputation) {
                 fac_card = fac_card.child(self.entity_direct_input_row(
                     "club-f-rep",
@@ -362,16 +378,47 @@ impl AppView {
                     cx,
                 ));
             }
+            let pos_int = NumericParseMode::Integer {
+                allow_negative: false,
+            };
             fac_card = fac_card
-                .child(property(
-                    self.t("Average Attendance", "Khán giả trung bình").into(),
-                    fac.average_attendance.to_string(),
+                .child(self.entity_direct_input_row(
+                    "club-att-avg",
+                    t,
+                    EntityField::Club(ClubField::AverageAttendance),
+                    self.t("Average Attendance", "Khán giả trung bình"),
+                    fac.average_attendance,
+                    pos_int,
+                    |v| v.to_string(),
+                    self.live.direct_inputs.club_avg_att.clone(),
+                    88.0,
+                    is_editor,
                     cx,
                 ))
-                .child(property(
-                    self.t("Min / Max Attendance", "Khán giả thấp / cao nhất")
-                        .into(),
-                    format!("{} / {}", fac.min_attendance, fac.max_attendance),
+                .child(self.entity_direct_input_row(
+                    "club-att-min",
+                    t,
+                    EntityField::Club(ClubField::MinAttendance),
+                    self.t("Min Attendance", "Khán giả thấp nhất"),
+                    fac.min_attendance,
+                    pos_int,
+                    |v| v.to_string(),
+                    self.live.direct_inputs.club_min_att.clone(),
+                    88.0,
+                    is_editor,
+                    cx,
+                ))
+                .child(self.entity_direct_input_row(
+                    "club-att-max",
+                    t,
+                    EntityField::Club(ClubField::MaxAttendance),
+                    self.t("Max Attendance", "Khán giả cao nhất"),
+                    fac.max_attendance,
+                    pos_int,
+                    |v| v.to_string(),
+                    self.live.direct_inputs.club_max_att.clone(),
+                    88.0,
+                    is_editor,
                     cx,
                 ));
         } else {

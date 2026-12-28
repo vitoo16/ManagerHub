@@ -260,11 +260,124 @@ impl AppView {
                     .child(right)
             }
             StaffTab::Coaching => self.live_staff_coaching_editor(staff, editor, cx),
-            StaffTab::Contract => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.live_contract_slots(staff.contracts(), cx)),
+            StaffTab::Contract => {
+                use managerhub_fm_live::writer::entity_writer::{
+                    EntityField, EntityTarget, StaffField,
+                };
+                use std::num::NonZeroU32;
+
+                let mut box_el = div().flex().flex_col().gap_3();
+                if let Some(target) = NonZeroU32::new(staff.uid()).map(EntityTarget::Staff) {
+                    box_el = box_el.child(self.entity_action_bar(
+                        "staff-contract-act",
+                        target,
+                        editor,
+                        cx,
+                    ));
+                    if editor
+                        && let Some(ContractObservation::Observed(rows)) = staff.contracts()
+                        && let Some(first) = rows.first()
+                    {
+                        let mut edit_card = div()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(self.t(
+                                        "STAFF LIVE CONTRACT EDITOR",
+                                        "CHỈNH HỢP ĐỒNG NHÂN SỰ (LIVE)",
+                                    )),
+                            );
+                        if let Some(base_wage) = first.weekly_wage_gbp() {
+                            edit_card = edit_card.child(self.entity_direct_input_row(
+                                "staff-wage-set",
+                                target,
+                                EntityField::Staff(StaffField::ContractWeeklyWage),
+                                self.t("Weekly Wage (GBP)", "Lương tuần (GBP)"),
+                                base_wage,
+                                super::direct_inputs::NumericParseMode::Integer {
+                                    allow_negative: false,
+                                },
+                                super::entity_edit::format_gbp_signed,
+                                self.live.direct_inputs.staff_wage.clone(),
+                                120.0,
+                                editor,
+                                cx,
+                            ));
+                        }
+                        if let Some(exp) =
+                            first.expiry_date().filter(|d| !contract_date_is_unset(*d))
+                        {
+                            let date_i = |d: NaiveDate| {
+                                d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32
+                            };
+                            let base_exp = date_i(exp);
+                            let cur_exp = self.live.entity_editor.current_value(
+                                target,
+                                EntityField::Staff(StaffField::ContractExpiryDate),
+                                base_exp,
+                            );
+                            let fmt_d = |v: i32| {
+                                format!("{:04}-{:02}-{:02}", v / 10_000, (v / 100) % 100, v % 100)
+                            };
+                            edit_card = edit_card.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "{}: {}",
+                                                self.t("Contract Expiry", "Ngày hết hạn"),
+                                                fmt_d(cur_exp)
+                                            )),
+                                    )
+                                    .child(div().flex().gap_1().children(
+                                        [1u32, 3, 5].into_iter().map(|yrs| {
+                                            let next = exp
+                                                .checked_add_months(chrono::Months::new(yrs * 12))
+                                                .map(date_i);
+                                            Button::new(("staff-renew", yrs as usize))
+                                                .xsmall()
+                                                .outline()
+                                                .disabled(next.is_none())
+                                                .label(format!("+{yrs}{}", self.t("y", " năm")))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if let Some(n) = next {
+                                                        this.live.entity_editor.stage(
+                                                            target,
+                                                            EntityField::Staff(
+                                                                StaffField::ContractExpiryDate,
+                                                            ),
+                                                            base_exp,
+                                                            n,
+                                                        );
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                        }),
+                                    )),
+                            );
+                        }
+                        box_el = box_el.child(edit_card);
+                    }
+                }
+                box_el.child(self.live_contract_slots(staff.contracts(), cx))
+            }
             StaffTab::Career => self.staff_unknown(
                 &[
                     self.t("Employment history", "Lịch sử công tác"),

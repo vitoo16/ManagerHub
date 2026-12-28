@@ -32,7 +32,7 @@ pub const SUPPORTED_LIVE_WRITE_BUILD: &str = "13.3.3f359652";
 
 /// Total number of verified, CAS-checked, bit-exact reversible live-writable fields
 /// across all FM2013 entity families (Player, Staff, Club, Stadium, Nation, Competition).
-pub const VERIFIED_LIVE_FIELD_COUNT: usize = 153;
+pub const VERIFIED_LIVE_FIELD_COUNT: usize = 164;
 
 /// Verified FM2013 hidden playing attributes (`anchor.attr + HIDDEN_OFFSETS[i]`, scaled `×5`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -239,6 +239,12 @@ pub enum LiveField {
     PrimaryInjuryExtraDays,
     /// Primary contract `MinimumFeeRelease` clause amount in GBP (`*(contract + 84)` `type == 0`, `+4`, `i32` LE).
     MinimumFeeReleaseClause,
+    /// Player date of birth encoded as `YYYYMMDD` (`19400101..=20101231`, 4-byte SI date at `person + 80`).
+    BirthDate,
+    /// Primary contract squad status (`contract + 57`, `u8`, `0..=11`).
+    ContractSquadStatus,
+    /// Primary contract happiness (`contract + 60`, `i8`, `-100..=100`; `100` = completely happy).
+    ContractHappiness,
 }
 
 impl LiveField {
@@ -267,6 +273,9 @@ impl LiveField {
             "injury_min_days" | "primary_injury_min_days" => Ok(Self::PrimaryInjuryMinDays),
             "injury_extra_days" | "primary_injury_extra_days" => Ok(Self::PrimaryInjuryExtraDays),
             "min_fee_release" | "minimum_fee_release_clause" => Ok(Self::MinimumFeeReleaseClause),
+            "birth_date" | "birthDate" | "dob" => Ok(Self::BirthDate),
+            "squad_status" | "squadStatus" | "team_status" => Ok(Self::ContractSquadStatus),
+            "contract_happiness" | "contractHappiness" => Ok(Self::ContractHappiness),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -321,6 +330,9 @@ impl LiveField {
             Self::PrimaryInjuryMinDays => "injury_min_days".to_owned(),
             Self::PrimaryInjuryExtraDays => "injury_extra_days".to_owned(),
             Self::MinimumFeeReleaseClause => "min_fee_release".to_owned(),
+            Self::BirthDate => "birth_date".to_owned(),
+            Self::ContractSquadStatus => "squad_status".to_owned(),
+            Self::ContractHappiness => "contract_happiness".to_owned(),
         }
     }
 
@@ -342,6 +354,9 @@ impl LiveField {
             Self::PreferredMovesLow | Self::PreferredMovesHigh => i32::MIN..=i32::MAX,
             Self::PrimaryInjuryMinDays | Self::PrimaryInjuryExtraDays => 0..=2_000,
             Self::MinimumFeeReleaseClause => 0..=2_000_000_000,
+            Self::BirthDate => 19_400_101..=20_101_231,
+            Self::ContractSquadStatus => 0..=11,
+            Self::ContractHappiness => -100..=100,
         }
     }
 }
@@ -376,6 +391,9 @@ impl fmt::Display for LiveField {
             Self::PrimaryInjuryMinDays => f.write_str("injury_min_days"),
             Self::PrimaryInjuryExtraDays => f.write_str("injury_extra_days"),
             Self::MinimumFeeReleaseClause => f.write_str("min_fee_release"),
+            Self::BirthDate => f.write_str("birth_date"),
+            Self::ContractSquadStatus => f.write_str("squad_status"),
+            Self::ContractHappiness => f.write_str("contract_happiness"),
         }
     }
 }
@@ -643,7 +661,10 @@ impl DraftPatchSet {
                 | LiveField::PreferredMovesHigh
                 | LiveField::PrimaryInjuryMinDays
                 | LiveField::PrimaryInjuryExtraDays
-                | LiveField::MinimumFeeReleaseClause => {}
+                | LiveField::MinimumFeeReleaseClause
+                | LiveField::BirthDate
+                | LiveField::ContractSquadStatus
+                | LiveField::ContractHappiness => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {

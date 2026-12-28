@@ -66,7 +66,7 @@ fn resolve_personality_block(port: &mut impl LiveMemoryPort, anchor: &ObjectAnch
 }
 
 #[cfg(any(windows, test))]
-fn encode_si_date_yyyymmdd(yyyymmdd: i32) -> Option<[u8; 4]> {
+pub(super) fn encode_si_date_yyyymmdd(yyyymmdd: i32) -> Option<[u8; 4]> {
     let year = yyyymmdd / 10_000;
     let month = u32::try_from((yyyymmdd / 100) % 100).ok()?;
     let day = u32::try_from(yyyymmdd % 100).ok()?;
@@ -82,7 +82,7 @@ fn encode_si_date_yyyymmdd(yyyymmdd: i32) -> Option<[u8; 4]> {
 }
 
 #[cfg(any(windows, test))]
-fn decode_si_date_yyyymmdd(bytes: [u8; 4]) -> Option<i32> {
+pub(super) fn decode_si_date_yyyymmdd(bytes: [u8; 4]) -> Option<i32> {
     let date = decode_date(bytes).ok()?;
     if date.year() <= 1900 {
         return None;
@@ -276,6 +276,13 @@ pub(super) fn resolve_field_address(
         LiveField::MinimumFeeReleaseClause => {
             resolve_min_fee_release_clause(port, anchor).ok_or_else(invalid)
         }
+        LiveField::BirthDate => anchor.person.checked_add(80).ok_or_else(invalid),
+        LiveField::ContractSquadStatus => resolve_primary_contract(port, anchor)
+            .and_then(|c| c.checked_add(57))
+            .ok_or_else(invalid),
+        LiveField::ContractHappiness => resolve_primary_contract(port, anchor)
+            .and_then(|c| c.checked_add(60))
+            .ok_or_else(invalid),
     }
 }
 
@@ -300,10 +307,16 @@ pub(super) fn read_decoded_field(
         | LiveField::IntGoals
         | LiveField::U21Goals
         | LiveField::Morale
-        | LiveField::SquadNumber => {
+        | LiveField::SquadNumber
+        | LiveField::ContractSquadStatus => {
             let mut raw = [0u8; 1];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(raw[0]), RawFieldBytes::U8(raw[0])))
+        }
+        LiveField::ContractHappiness => {
+            let mut raw = [0u8; 1];
+            port.read_bytes(address, &mut raw)
+                .then(|| (i32::from(raw[0] as i8), RawFieldBytes::U8(raw[0])))
         }
         LiveField::CurrentAbility => {
             let mut raw = [0u8; 2];
@@ -341,7 +354,7 @@ pub(super) fn read_decoded_field(
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from_le_bytes(raw), RawFieldBytes::U32(raw)))
         }
-        LiveField::ContractExpiryDate => {
+        LiveField::ContractExpiryDate | LiveField::BirthDate => {
             let mut raw = [0u8; 4];
             if !port.read_bytes(address, &mut raw) {
                 return None;
@@ -374,7 +387,9 @@ pub(super) fn encode_field_value(
         | LiveField::IntGoals
         | LiveField::U21Goals
         | LiveField::Morale
-        | LiveField::SquadNumber => RawFieldBytes::U8(value as u8),
+        | LiveField::SquadNumber
+        | LiveField::ContractSquadStatus => RawFieldBytes::U8(value as u8),
+        LiveField::ContractHappiness => RawFieldBytes::U8((value as i8) as u8),
         LiveField::CurrentAbility => {
             RawFieldBytes::U16(encode_ca_mode3(value as i16, address).to_le_bytes())
         }
@@ -395,7 +410,7 @@ pub(super) fn encode_field_value(
         | LiveField::PreferredMovesLow
         | LiveField::PreferredMovesHigh
         | LiveField::MinimumFeeReleaseClause => RawFieldBytes::U32(value.to_le_bytes()),
-        LiveField::ContractExpiryDate => {
+        LiveField::ContractExpiryDate | LiveField::BirthDate => {
             let raw = encode_si_date_yyyymmdd(value).ok_or_else(|| WriteError::OutOfRange {
                 field: field.clone(),
                 value,

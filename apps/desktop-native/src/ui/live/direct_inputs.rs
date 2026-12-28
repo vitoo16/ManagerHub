@@ -18,6 +18,8 @@ pub(super) enum NumericParseMode {
     /// Human percentage `0..=100` (optional decimal) scaled into FM's internal integer storage
     /// (e.g. `scale = 100.0` for `0..=10_000` Condition/Sharpness; `scale = 2.0` for `0..=200` Pitch).
     PercentScaled { scale: f64 },
+    /// Date input (`YYYY-MM-DD`, `YYYY/MM/DD`, or `YYYYMMDD`) converted to integer `YYYYMMDD`.
+    IsoDateYyyymmdd,
 }
 
 pub(super) fn parse_direct_number(
@@ -78,6 +80,18 @@ pub(super) fn parse_direct_number(
             let scaled = (pct.clamp(0.0, 100.0) * scale).round();
             Some((scaled as i32).clamp(min, max))
         }
+        NumericParseMode::IsoDateYyyymmdd => {
+            let digits: String = trimmed.chars().filter(char::is_ascii_digit).collect();
+            if digits.len() != 8 {
+                return None;
+            }
+            let y: i32 = digits[0..4].parse().ok()?;
+            let m: u32 = digits[4..6].parse().ok()?;
+            let d: u32 = digits[6..8].parse().ok()?;
+            chrono::NaiveDate::from_ymd_opt(y, m, d)?;
+            let yyyymmdd = y * 10_000 + m as i32 * 100 + d as i32;
+            (min..=max).contains(&yyyymmdd).then_some(yyyymmdd)
+        }
     }
 }
 
@@ -101,24 +115,30 @@ pub(super) struct DirectNumericInputs {
     pub(super) weekly_wage: Entity<InputState>,
     pub(super) squad_number: Entity<InputState>,
     pub(super) min_fee_release: Entity<InputState>,
-    // Club Finances & Reputation (6)
+    pub(super) birth_date: Entity<InputState>,
+    // Club Finances, Reputation & Attendance (9)
     pub(super) club_balance: Entity<InputState>,
     pub(super) club_rem_xfer: Entity<InputState>,
     pub(super) club_season_xfer: Entity<InputState>,
     pub(super) club_xfer_pct: Entity<InputState>,
     pub(super) club_wage_budget: Entity<InputState>,
     pub(super) club_rep: Entity<InputState>,
-    // Staff Ability & Reputations (5)
+    pub(super) club_avg_att: Entity<InputState>,
+    pub(super) club_min_att: Entity<InputState>,
+    pub(super) club_max_att: Entity<InputState>,
+    // Staff Ability, Reputations & Contract (6)
     pub(super) staff_ca: Entity<InputState>,
     pub(super) staff_pa: Entity<InputState>,
     pub(super) staff_home_rep: Entity<InputState>,
     pub(super) staff_cur_rep: Entity<InputState>,
     pub(super) staff_world_rep: Entity<InputState>,
-    // Stadium Capacities & Pitch (4)
+    pub(super) staff_wage: Entity<InputState>,
+    // Stadium Capacities, Pitch & Decay (5)
     pub(super) stad_cap: Entity<InputState>,
     pub(super) stad_seat: Entity<InputState>,
     pub(super) stad_exp: Entity<InputState>,
     pub(super) stad_pitch: Entity<InputState>,
+    pub(super) stad_decay: Entity<InputState>,
     // Nation & Competition (3)
     pub(super) nation_youth_rating: Entity<InputState>,
     pub(super) nation_years_nat: Entity<InputState>,
@@ -157,21 +177,27 @@ impl DirectNumericInputs {
             weekly_wage: mk(window, cx),
             squad_number: mk(window, cx),
             min_fee_release: mk(window, cx),
+            birth_date: mk(window, cx),
             club_balance: mk(window, cx),
             club_rem_xfer: mk(window, cx),
             club_season_xfer: mk(window, cx),
             club_xfer_pct: mk(window, cx),
             club_wage_budget: mk(window, cx),
             club_rep: mk(window, cx),
+            club_avg_att: mk(window, cx),
+            club_min_att: mk(window, cx),
+            club_max_att: mk(window, cx),
             staff_ca: mk(window, cx),
             staff_pa: mk(window, cx),
             staff_home_rep: mk(window, cx),
             staff_cur_rep: mk(window, cx),
             staff_world_rep: mk(window, cx),
+            staff_wage: mk(window, cx),
             stad_cap: mk(window, cx),
             stad_seat: mk(window, cx),
             stad_exp: mk(window, cx),
             stad_pitch: mk(window, cx),
+            stad_decay: mk(window, cx),
             nation_youth_rating: mk(window, cx),
             nation_years_nat: mk(window, cx),
             comp_reputation: mk(window, cx),
@@ -185,7 +211,7 @@ impl DirectNumericInputs {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) {
-        let specs: [(&Entity<InputState>, &str, &str); 36] = [
+        let specs: [(&Entity<InputState>, &str, &str); 42] = [
             (&self.ca, "1–200", "1–200"),
             (&self.pa, "1–200", "1–200"),
             (&self.home_rep, "0–10000", "0–10000"),
@@ -204,6 +230,7 @@ impl DirectNumericInputs {
             (&self.weekly_wage, "£/wk (e.g. 25k)", "£/tuần (vd 25k)"),
             (&self.squad_number, "1–99", "1–99"),
             (&self.min_fee_release, "£ (e.g. 20m)", "£ (vd 20m)"),
+            (&self.birth_date, "YYYY-MM-DD", "YYYY-MM-DD"),
             (&self.club_balance, "£ (e.g. 100m)", "£ (vd 100m)"),
             (&self.club_rem_xfer, "£ (e.g. 50m)", "£ (vd 50m)"),
             (&self.club_season_xfer, "£ (e.g. 50m)", "£ (vd 50m)"),
@@ -214,15 +241,20 @@ impl DirectNumericInputs {
                 "£/tuần (vd 500k)",
             ),
             (&self.club_rep, "0–10000", "0–10000"),
+            (&self.club_avg_att, "0–250000", "0–250000"),
+            (&self.club_min_att, "0–250000", "0–250000"),
+            (&self.club_max_att, "0–250000", "0–250000"),
             (&self.staff_ca, "1–200", "1–200"),
             (&self.staff_pa, "1–200", "1–200"),
             (&self.staff_home_rep, "0–10000", "0–10000"),
             (&self.staff_cur_rep, "0–10000", "0–10000"),
             (&self.staff_world_rep, "0–10000", "0–10000"),
+            (&self.staff_wage, "£/wk (e.g. 15k)", "£/tuần (vd 15k)"),
             (&self.stad_cap, "e.g. 60000", "vd 60000"),
             (&self.stad_seat, "e.g. 60000", "vd 60000"),
             (&self.stad_exp, "e.g. 80000", "vd 80000"),
             (&self.stad_pitch, "0–100%", "0–100%"),
+            (&self.stad_decay, "0–100", "0–100"),
             (&self.nation_youth_rating, "1–200", "1–200"),
             (&self.nation_years_nat, "0–50", "0–50"),
             (&self.comp_reputation, "1–200", "1–200"),

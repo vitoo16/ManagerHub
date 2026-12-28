@@ -1264,3 +1264,290 @@ fn live_writer_verifies_nation_competition_and_contract_clause_roundtrip() {
         "PASS Clause        uid={p_uid} ({p_name}): MinFeeRelease £{old_clause} -> £{new_clause} -> £{old_clause}"
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation for Wave 2 fields (DOB, SquadStatus, ContractHappiness, Club Morale/Attendance, Stadium Decay/Extras, Staff Contract)"]
+fn wave2_fields_roundtrip_birth_date_contract_club_stadium_and_staff_contract() {
+    use chrono::Datelike;
+    use managerhub_fm_live::{
+        Admission, ContractObservation, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{
+            DraftPatchSet, FieldPatch, LiveField,
+            entity_writer::{
+                ClubField, EntityField, EntityFieldPatch, EntityPatchBatch, EntityTarget,
+                StadiumField, StaffField,
+            },
+        },
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+    let generation = obs.ticket().generation();
+    let date_i32 =
+        |d: chrono::NaiveDate| d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32;
+
+    // 1. Player BirthDate + ContractSquadStatus + ContractHappiness
+    let mut picked_player = None;
+    for chunk in obs.roster().players().chunks(128) {
+        let uids: Vec<u32> = chunk.iter().map(|p| p.uid()).collect();
+        let proj = obs
+            .prepare_players(&uids, PlayerFields::BIOGRAPHY.with(PlayerFields::CONTRACTS))
+            .unwrap()
+            .read(&cancel)
+            .unwrap();
+        for row in proj.rows() {
+            if let Some(ev) = row.editor_values()
+                && let Some(dob) = ev.birth_date()
+                && (1960..=2000).contains(&dob.year())
+                && let ContractObservation::Observed(rows) = ev.contracts()
+                && let Some(c) = rows.first()
+                && let (Some(st), Some(hap)) = (c.team_status(), c.happiness())
+                && st <= 11
+                && (-100..=100).contains(&hap)
+            {
+                picked_player = Some((
+                    row.uid(),
+                    row.name().to_owned(),
+                    date_i32(dob),
+                    i32::from(st),
+                    i32::from(hap),
+                ));
+                break;
+            }
+        }
+        if picked_player.is_some() {
+            break;
+        }
+    }
+    let (p_uid, p_name, old_dob, old_st, old_hap) =
+        picked_player.expect("player with DOB + SquadStatus + Happiness");
+    let new_dob = old_dob - 10_000; // 1 year older
+    let new_st = if old_st == 1 { 2 } else { 1 };
+    let new_hap = if old_hap < 90 {
+        old_hap + 5
+    } else {
+        old_hap - 5
+    };
+
+    let confirmed = DraftPatchSet::new(
+        NonZeroU32::new(p_uid).unwrap(),
+        vec![
+            FieldPatch::new(LiveField::BirthDate, old_dob, new_dob).unwrap(),
+            FieldPatch::new(LiveField::ContractSquadStatus, old_st, new_st).unwrap(),
+            FieldPatch::new(LiveField::ContractHappiness, old_hap, new_hap).unwrap(),
+        ],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+    let rep = obs
+        .apply_patches(&confirmed, &cancel)
+        .expect("apply wave2 player");
+    assert!(rep.is_complete());
+    assert_eq!(rep.applied().len(), 3);
+    let read_p = || {
+        let proj = obs
+            .prepare_players(
+                &[p_uid],
+                PlayerFields::BIOGRAPHY.with(PlayerFields::CONTRACTS),
+            )
+            .unwrap()
+            .read(&cancel)
+            .unwrap();
+        let ev = proj.rows()[0].editor_values().unwrap();
+        let dob = date_i32(ev.birth_date().unwrap());
+        let ContractObservation::Observed(rows) = ev.contracts() else {
+            panic!("contract");
+        };
+        (
+            dob,
+            i32::from(rows[0].team_status().unwrap()),
+            i32::from(rows[0].happiness().unwrap()),
+        )
+    };
+    assert_eq!(read_p(), (new_dob, new_st, new_hap));
+    let undo = obs
+        .compensate_patches(&rep.compensation_receipt().unwrap(), &cancel)
+        .expect("undo wave2 player");
+    assert!(undo.is_complete());
+    assert_eq!(read_p(), (old_dob, old_st, old_hap));
+    println!(
+        "PASS Player Wave2  uid={p_uid} ({p_name}): DOB {old_dob}->{new_dob}->{old_dob}, SquadStatus {old_st}->{new_st}->{old_st}, Happiness {old_hap}->{new_hap}->{old_hap}"
+    );
+
+    // 2. Club Morale + Average/Min/Max Attendance
+    let club = obs
+        .roster()
+        .clubs()
+        .rows()
+        .iter()
+        .find(|c| {
+            c.details().is_some_and(|d| {
+                d.morale.is_some_and(|m| (1..=20).contains(&m)) && d.facilities.is_some()
+            })
+        })
+        .expect("club with morale + attendance");
+    let c_uid = club.club().uid();
+    let c_name = club.club().name().to_owned();
+    let cd = club.details().unwrap();
+    let old_mor = i32::from(cd.morale.unwrap());
+    let fac = cd.facilities.unwrap();
+    let new_mor = if old_mor < 20 {
+        old_mor + 1
+    } else {
+        old_mor - 1
+    };
+    let new_avg = (fac.average_attendance + 100).min(250_000);
+    let new_min = (fac.min_attendance + 50).min(250_000);
+    let new_max = (fac.max_attendance + 200).min(250_000);
+    let c_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Club(NonZeroU32::new(c_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(EntityField::Club(ClubField::Morale), old_mor, new_mor).unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::AverageAttendance),
+                fac.average_attendance,
+                new_avg,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::MinAttendance),
+                fac.min_attendance,
+                new_min,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::MaxAttendance),
+                fac.max_attendance,
+                new_max,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let c_rep = obs
+        .apply_entity_patches(&c_batch, &cancel)
+        .expect("apply wave2 club");
+    assert_eq!(c_rep.fields_applied, 4);
+    let c_undo = obs
+        .compensate_entity_patches(&c_rep.receipt, &cancel)
+        .expect("undo wave2 club");
+    assert_eq!(c_undo.fields_applied, 4);
+    println!(
+        "PASS Club Wave2    uid={c_uid} ({c_name}): Morale {old_mor}->{new_mor}->{old_mor}, Attendance {}/{}->{}/{} restored",
+        fac.average_attendance, fac.max_attendance, new_avg, new_max
+    );
+
+    // 3. Stadium Decay + Extras (Under-Soil Heating / Retractable Roof / Covered bitmask)
+    let stad = obs
+        .roster()
+        .stadiums()
+        .iter()
+        .find(|s| s.details().is_some_and(|d| d.decay <= 100))
+        .expect("stadium with decay & extras");
+    let st_uid = stad.uid();
+    let st_name = stad.name().to_owned();
+    let sd = stad.details().unwrap();
+    let old_decay = i32::from(sd.decay);
+    let new_decay = if old_decay < 100 {
+        old_decay + 1
+    } else {
+        old_decay - 1
+    };
+    let old_extras = i32::from(sd.extras);
+    let new_extras = old_extras ^ 0x02; // toggle Under-Soil Heating bit
+    let st_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Stadium(NonZeroU32::new(st_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Stadium(StadiumField::Decay),
+                old_decay,
+                new_decay,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Stadium(StadiumField::Extras),
+                old_extras,
+                new_extras,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let st_rep = obs
+        .apply_entity_patches(&st_batch, &cancel)
+        .expect("apply wave2 stadium");
+    assert_eq!(st_rep.fields_applied, 2);
+    let st_undo = obs
+        .compensate_entity_patches(&st_rep.receipt, &cancel)
+        .expect("undo wave2 stadium");
+    assert_eq!(st_undo.fields_applied, 2);
+    println!(
+        "PASS Stadium Wave2 uid={st_uid} ({st_name}): Decay {old_decay}->{new_decay}->{old_decay}, Extras 0x{old_extras:02X}->0x{new_extras:02X}->0x{old_extras:02X}"
+    );
+
+    // 4. Staff Contract WeeklyWage + ExpiryDate
+    let staff = obs
+        .roster()
+        .standalone_staff()
+        .iter()
+        .find_map(|s| {
+            let facet = obs.roster().staff(s.uid())?;
+            let Some(ContractObservation::Observed(rows)) = facet.contracts() else {
+                return None;
+            };
+            let c = rows.first()?;
+            let wage = c.weekly_wage_gbp()?;
+            let exp = c
+                .expiry_date()
+                .filter(|d| d.year() > 1900 && d.year() < 2190)?;
+            Some((s.uid(), s.name().to_owned(), wage, date_i32(exp)))
+        })
+        .expect("standalone staff with valid contract wage & expiry");
+    let (s_uid, s_name, old_wage, old_exp) = staff;
+    let new_wage = old_wage + 250;
+    let new_exp = old_exp + 10_000; // +1 year
+    let s_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Staff(NonZeroU32::new(s_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::ContractWeeklyWage),
+                old_wage,
+                new_wage,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::ContractExpiryDate),
+                old_exp,
+                new_exp,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let s_rep = obs
+        .apply_entity_patches(&s_batch, &cancel)
+        .expect("apply wave2 staff contract");
+    assert_eq!(s_rep.fields_applied, 2);
+    let s_undo = obs
+        .compensate_entity_patches(&s_rep.receipt, &cancel)
+        .expect("undo wave2 staff contract");
+    assert_eq!(s_undo.fields_applied, 2);
+    println!(
+        "PASS Staff Contract uid={s_uid} ({s_name}): Wage £{old_wage}->£{new_wage}->£{old_wage}, Expiry {old_exp}->{new_exp}->{old_exp}"
+    );
+}

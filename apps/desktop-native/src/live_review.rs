@@ -167,6 +167,22 @@ pub(crate) fn observed_extended(
             }
             _ => None,
         },
+        LiveField::BirthDate => editor
+            .birth_date()
+            .filter(|d| (1940..=2010).contains(&d.year()))
+            .map(|d| d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32),
+        LiveField::ContractSquadStatus => match editor.contracts() {
+            ContractObservation::Observed(rows) => {
+                rows.first().and_then(|c| c.team_status()).map(i32::from)
+            }
+            _ => None,
+        },
+        LiveField::ContractHappiness => match editor.contracts() {
+            ContractObservation::Observed(rows) => {
+                rows.first().and_then(|c| c.happiness()).map(i32::from)
+            }
+            _ => None,
+        },
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

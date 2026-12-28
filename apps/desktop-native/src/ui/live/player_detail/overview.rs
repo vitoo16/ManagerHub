@@ -181,6 +181,36 @@ impl AppView {
                 true,
                 cx,
             ))
+            .when_some(
+                values
+                    .birth_date()
+                    .filter(|d| (1940..=2010).contains(&d.year())),
+                |card, dob| {
+                    let base_dob =
+                        dob.year() * 10_000 + dob.month() as i32 * 100 + dob.day() as i32;
+                    let cur_dob = self.live.draft_value(p_uid, "birth_date", base_dob);
+                    let fmt_d = format!(
+                        "{:04}-{:02}-{:02}",
+                        cur_dob / 10_000,
+                        (cur_dob / 100) % 100,
+                        cur_dob % 100
+                    );
+                    card.child(self.player_direct_input_row(
+                        "live-dob-set",
+                        p_uid,
+                        "birth_date",
+                        self.t("Edit DOB", "Đổi ngày sinh"),
+                        base_dob,
+                        19_400_101,
+                        20_101_231,
+                        NumericParseMode::IsoDateYyyymmdd,
+                        fmt_d,
+                        self.live.direct_inputs.birth_date.clone(),
+                        96.0,
+                        cx,
+                    ))
+                },
+            )
             .child(kv_row(
                 self.t("Nationality", "Quốc tịch"),
                 values
