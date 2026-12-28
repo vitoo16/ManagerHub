@@ -13,6 +13,7 @@ pub(in crate::ui::live) enum PersonalTab {
     #[default]
     MySquad,
     Manager,
+    GrowthTracker,
     Shortcuts,
 }
 
@@ -264,10 +265,15 @@ impl AppView {
                 self.t("Manager Profile & Ratings", "Hồ sơ & Chỉ số HLV"),
             ),
             (
+                PersonalTab::GrowthTracker,
+                self.t("Growth Tracker", "Tăng trưởng Mùa"),
+            ),
+            (
                 PersonalTab::Shortcuts,
                 self.t("Career & Quick Links", "Sự nghiệp & Lối tắt"),
             ),
         ];
+        let active_club_uid_for_tab = active_club_uid;
         let sub_bar = div()
             .flex()
             .flex_wrap()
@@ -281,6 +287,11 @@ impl AppView {
                     .label(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.live.personal_tab = tab;
+                        if tab == PersonalTab::GrowthTracker
+                            && let Some(c_uid) = active_club_uid_for_tab
+                        {
+                            this.live.growth.ensure_loaded(c_uid);
+                        }
                         cx.notify();
                     }));
                 profiles::section_button(btn, active, cx)
@@ -298,6 +309,9 @@ impl AppView {
                     is_editor,
                     cx,
                 )
+                .into_any_element(),
+            PersonalTab::GrowthTracker => self
+                .live_personal_growth_panel(observation, active_club, cx)
                 .into_any_element(),
             PersonalTab::Shortcuts => self
                 .live_personal_shortcuts_panel(observation, active_club, manager_nation, cx)
