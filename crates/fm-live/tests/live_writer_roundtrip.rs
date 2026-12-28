@@ -885,3 +885,78 @@ fn extended_live_writer_verifies_player_dynamic_club_staff_and_stadium_roundtrip
         "PASS Contract      uid={contract_uid}: Wage {old_wage}->{new_wage}, #{old_num}->#{new_num}, Exp {old_exp_date}->{new_exp_date} (exact restore verified)"
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation for Player Preferred Moves (PPM)"]
+fn live_writer_verifies_player_preferred_moves_bitmask_roundtrip() {
+    use managerhub_fm_live::{
+        Admission, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{DraftPatchSet, FieldPatch, LiveField},
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected one running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+
+    let target_uid = obs
+        .roster()
+        .players()
+        .first()
+        .expect("at least one player")
+        .uid();
+    let read_ppm = || {
+        let proj = obs
+            .prepare_players(&[target_uid], PlayerFields::ABILITY)
+            .expect("prepare")
+            .read(&cancel)
+            .expect("read");
+        proj.rows()[0]
+            .editor_values()
+            .unwrap()
+            .vitals()
+            .unwrap()
+            .preferred_moves
+    };
+
+    let before = read_ppm();
+    // Toggle bit 10 (Places shots, low word) and bit 43 (Tries long range passes, high word).
+    let expected_after = before ^ (1u64 << 10) ^ (1u64 << 43);
+    let old_lo = (before as u32) as i32;
+    let old_hi = ((before >> 32) as u32) as i32;
+    let new_lo = (expected_after as u32) as i32;
+    let new_hi = ((expected_after >> 32) as u32) as i32;
+
+    let confirmed = DraftPatchSet::new(
+        NonZeroU32::new(target_uid).unwrap(),
+        vec![
+            FieldPatch::new(LiveField::PreferredMovesLow, old_lo, new_lo).unwrap(),
+            FieldPatch::new(LiveField::PreferredMovesHigh, old_hi, new_hi).unwrap(),
+        ],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+
+    let report = obs.apply_patches(&confirmed, &cancel).expect("apply PPM");
+    assert!(
+        report.is_complete(),
+        "PPM apply failed: {:?}",
+        report.failure()
+    );
+    assert_eq!(read_ppm(), expected_after, "PPM readback mismatch");
+
+    let receipt = report.compensation_receipt().unwrap();
+    let undo = obs.compensate_patches(&receipt, &cancel).expect("undo PPM");
+    assert!(undo.is_complete(), "PPM undo failed: {:?}", undo.failure());
+    assert_eq!(read_ppm(), before, "PPM bit-exact undo mismatch");
+    println!(
+        "PASS PPM           uid={target_uid}: 0x{before:016X} -> 0x{expected_after:016X} -> 0x{before:016X}"
+    );
+}

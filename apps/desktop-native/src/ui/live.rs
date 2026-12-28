@@ -25,6 +25,7 @@ mod personal;
 mod player_clone;
 mod player_detail;
 mod player_view;
+mod ppm;
 mod preflight;
 mod presets;
 mod profiles;
@@ -226,6 +227,7 @@ pub(super) struct LiveControls {
     analysis: analysis::LiveAnalysisState,
     tab: LiveTab,
     tactics_subtab: TacticsSubTab,
+    ppm_filter: ppm::PpmFilter,
     watch_cancel: Option<Arc<AtomicBool>>,
     check_matched: bool,
     pub(in crate::ui) stale: Option<(ObservationTicket, ObservationCheck)>,
@@ -293,6 +295,7 @@ impl LiveControls {
             analysis: analysis::LiveAnalysisState::default(),
             tab: LiveTab::Overview,
             tactics_subtab: TacticsSubTab::PositionsAndRoles,
+            ppm_filter: ppm::PpmFilter::default(),
             watch_cancel: None,
             check_matched: false,
             stale: None,

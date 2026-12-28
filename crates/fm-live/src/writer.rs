@@ -225,6 +225,10 @@ pub enum LiveField {
     SquadNumber,
     /// Primary contract expiry date encoded as `YYYYMMDD` (`19010101..=22001231`, 4-byte SI date at `contract + 40`).
     ContractExpiryDate,
+    /// Player Preferred Moves bitmask low 32 bits (`bits 0..=31`, `person + 276`, 4-byte LE).
+    PreferredMovesLow,
+    /// Player Preferred Moves bitmask high 32 bits (`bits 32..=63`, `person + 280`, 4-byte LE).
+    PreferredMovesHigh,
 }
 
 impl LiveField {
@@ -248,6 +252,8 @@ impl LiveField {
             "weekly_wage" | "weeklyWage" => Ok(Self::WeeklyWage),
             "squad_number" | "squadNumber" => Ok(Self::SquadNumber),
             "contract_expiry_date" | "contractExpiryDate" => Ok(Self::ContractExpiryDate),
+            "ppm_low" | "preferred_moves_low" => Ok(Self::PreferredMovesLow),
+            "ppm_high" | "preferred_moves_high" => Ok(Self::PreferredMovesHigh),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -297,6 +303,8 @@ impl LiveField {
             Self::WeeklyWage => "weekly_wage".to_owned(),
             Self::SquadNumber => "squad_number".to_owned(),
             Self::ContractExpiryDate => "contract_expiry_date".to_owned(),
+            Self::PreferredMovesLow => "ppm_low".to_owned(),
+            Self::PreferredMovesHigh => "ppm_high".to_owned(),
         }
     }
 
@@ -315,6 +323,7 @@ impl LiveField {
             Self::WeeklyWage => 0..=5_000_000,
             Self::SquadNumber => 1..=99,
             Self::ContractExpiryDate => 19_010_101..=22_001_231,
+            Self::PreferredMovesLow | Self::PreferredMovesHigh => i32::MIN..=i32::MAX,
         }
     }
 }
@@ -344,6 +353,8 @@ impl fmt::Display for LiveField {
             Self::WeeklyWage => f.write_str("weekly_wage"),
             Self::SquadNumber => f.write_str("squad_number"),
             Self::ContractExpiryDate => f.write_str("contract_expiry_date"),
+            Self::PreferredMovesLow => f.write_str("ppm_low"),
+            Self::PreferredMovesHigh => f.write_str("ppm_high"),
         }
     }
 }
@@ -606,7 +617,9 @@ impl DraftPatchSet {
                 | LiveField::AskingPrice
                 | LiveField::WeeklyWage
                 | LiveField::SquadNumber
-                | LiveField::ContractExpiryDate => {}
+                | LiveField::ContractExpiryDate
+                | LiveField::PreferredMovesLow
+                | LiveField::PreferredMovesHigh => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {

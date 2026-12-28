@@ -664,6 +664,7 @@ fn editor_preview_decodes_ca_pa_hidden_personality_and_vitals_with_public_isolat
             int_goals: 14,
             u21_caps: 11,
             u21_goals: 3,
+            preferred_moves: 0,
         })
     );
 }

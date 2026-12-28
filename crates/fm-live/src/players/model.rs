@@ -289,6 +289,25 @@ pub struct PlayerVitals {
     pub int_goals: u8,
     pub u21_caps: u8,
     pub u21_goals: u8,
+    /// Exact FM2013 64-bit Preferred Moves (PPM) bitmask at `person + 276`.
+    pub preferred_moves: u64,
+}
+
+impl PlayerVitals {
+    /// Low 32 bits (`bits 0..=31`) encoded as signed `i32` for `LiveField::PreferredMovesLow`.
+    pub const fn preferred_moves_low(self) -> i32 {
+        (self.preferred_moves as u32) as i32
+    }
+
+    /// High 32 bits (`bits 32..=63`) encoded as signed `i32` for `LiveField::PreferredMovesHigh`.
+    pub const fn preferred_moves_high(self) -> i32 {
+        ((self.preferred_moves >> 32) as u32) as i32
+    }
+
+    /// Reconstruct full 64-bit PPM bitmask from low/high `i32` halves.
+    pub const fn combine_preferred_moves(low: i32, high: i32) -> u64 {
+        ((low as u32) as u64) | (((high as u32) as u64) << 32)
+    }
 }
 
 /// Fields are provisional, not an inferred manager-visible scouting profile.

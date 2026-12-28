@@ -138,6 +138,8 @@ pub(crate) fn observed_extended(
                 .map(|d| d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32),
             _ => None,
         },
+        LiveField::PreferredMovesLow => Some(editor.vitals()?.preferred_moves_low()),
+        LiveField::PreferredMovesHigh => Some(editor.vitals()?.preferred_moves_high()),
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

@@ -9,9 +9,9 @@ use crate::incarnation::decode_date;
 #[cfg(any(windows, test))]
 use crate::players::decode::{
     CA_OFFSET, CAPS_OFFSET, HEIGHT_OFFSET, HIDDEN_OFFSETS, PA_OFFSET, PERSONALITY_BLOCK_OFFSET,
-    PERSONALITY_PTR_OFFSET, REPUTATION_CURRENT_OFFSET, REPUTATION_HOME_OFFSET,
-    REPUTATION_WORLD_OFFSET, WEIGHT_OFFSET, decode_ca_mode3, decode_pa_mode3, encode_ca_mode3,
-    encode_pa_mode3, pointer,
+    PERSONALITY_PTR_OFFSET, PREFERRED_MOVES_OFFSET, REPUTATION_CURRENT_OFFSET,
+    REPUTATION_HOME_OFFSET, REPUTATION_WORLD_OFFSET, WEIGHT_OFFSET, decode_ca_mode3,
+    decode_pa_mode3, encode_ca_mode3, encode_pa_mode3, pointer,
 };
 #[cfg(any(windows, test))]
 use crate::players::{AttributeDefinition, PositionDefinition};
@@ -196,6 +196,14 @@ pub(super) fn resolve_field_address(
         LiveField::ContractExpiryDate => resolve_primary_contract(port, anchor)
             .and_then(|c| c.checked_add(40))
             .ok_or_else(invalid),
+        LiveField::PreferredMovesLow => anchor
+            .person
+            .checked_add(PREFERRED_MOVES_OFFSET)
+            .ok_or_else(invalid),
+        LiveField::PreferredMovesHigh => anchor
+            .person
+            .checked_add(PREFERRED_MOVES_OFFSET + 4)
+            .ok_or_else(invalid),
     }
 }
 
@@ -249,7 +257,11 @@ pub(super) fn read_decoded_field(
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(i16::from_le_bytes(raw)), RawFieldBytes::U16(raw)))
         }
-        LiveField::MarketValue | LiveField::AskingPrice | LiveField::WeeklyWage => {
+        LiveField::MarketValue
+        | LiveField::AskingPrice
+        | LiveField::WeeklyWage
+        | LiveField::PreferredMovesLow
+        | LiveField::PreferredMovesHigh => {
             let mut raw = [0u8; 4];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from_le_bytes(raw), RawFieldBytes::U32(raw)))
@@ -300,9 +312,11 @@ pub(super) fn encode_field_value(
         | LiveField::Condition
         | LiveField::MatchSharpness
         | LiveField::Jadedness => RawFieldBytes::U16((value as i16).to_le_bytes()),
-        LiveField::MarketValue | LiveField::AskingPrice | LiveField::WeeklyWage => {
-            RawFieldBytes::U32(value.to_le_bytes())
-        }
+        LiveField::MarketValue
+        | LiveField::AskingPrice
+        | LiveField::WeeklyWage
+        | LiveField::PreferredMovesLow
+        | LiveField::PreferredMovesHigh => RawFieldBytes::U32(value.to_le_bytes()),
         LiveField::ContractExpiryDate => {
             let raw = encode_si_date_yyyymmdd(value).ok_or_else(|| WriteError::OutOfRange {
                 field: field.clone(),
