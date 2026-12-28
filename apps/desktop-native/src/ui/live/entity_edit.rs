@@ -167,6 +167,18 @@ impl AppView {
         if patches.is_empty() {
             return;
         }
+        let patch_summary: String = {
+            let mut parts: Vec<String> = patches
+                .iter()
+                .take(4)
+                .map(|p| format!("{} {}→{}", p.field(), p.expected_old(), p.proposed_new()))
+                .collect();
+            if patches.len() > 4 {
+                parts.push(format!("+{} more", patches.len() - 4));
+            }
+            parts.join(", ")
+        };
+        let target_name = super::audit_log::resolve_entity_display_name(obs.roster(), target);
         let generation = obs.ticket().generation();
         let batch = match EntityPatchBatch::confirm(generation, target, patches, true) {
             Ok(b) => b,
@@ -200,6 +212,11 @@ impl AppView {
                         Ok(report) => {
                             this.live.entity_editor.discard_target(target);
                             let n = report.fields_applied;
+                            this.live.audit_log.push_entity(
+                                target_name.clone(),
+                                patch_summary.clone(),
+                                report.receipt.clone(),
+                            );
                             this.live.entity_editor.last_receipt = Some(report.receipt);
                             this.live.entity_editor.notice = Some(format!(
                                 "{} ({n}). {}",

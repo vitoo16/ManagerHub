@@ -111,7 +111,21 @@ impl AppView {
                 match result {
                     Ok(report) => {
                         let applied_count = report.applied().len();
-                        this.live.review.last_applied = report.compensation_receipt();
+                        let receipt = report.compensation_receipt();
+                        if let Some(ref r) = receipt {
+                            let target_name = this
+                                .live_admission
+                                .as_ref()
+                                .and_then(|adm| match adm {
+                                    Admission::Observed(o) => {
+                                        o.roster().player(uid).map(|p| p.name().to_owned())
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or_else(|| format!("Player #{uid}"));
+                            this.live.audit_log.push_player(target_name, r.clone());
+                        }
+                        this.live.review.last_applied = receipt;
                         if report.is_complete() {
                             this.live.clear_player_drafts(uid);
                             this.live.queries.clear();
