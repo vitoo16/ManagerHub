@@ -118,12 +118,20 @@ pub(super) struct DirectNumericInputs {
     pub(super) stad_seat: Entity<InputState>,
     pub(super) stad_exp: Entity<InputState>,
     pub(super) stad_pitch: Entity<InputState>,
+    _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl DirectNumericInputs {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
-        let mk = |window: &mut Window, cx: &mut Context<AppView>| {
-            cx.new(|cx| InputState::new(window, cx))
+        let mut subs = Vec::with_capacity(32);
+        let mut mk = |window: &mut Window, cx: &mut Context<AppView>| {
+            let entity = cx.new(|cx| InputState::new(window, cx));
+            subs.push(cx.subscribe(&entity, |_this, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }));
+            entity
         };
         Self {
             ca: mk(window, cx),
@@ -158,6 +166,7 @@ impl DirectNumericInputs {
             stad_seat: mk(window, cx),
             stad_exp: mk(window, cx),
             stad_pitch: mk(window, cx),
+            _subscriptions: subs,
         }
     }
 
@@ -234,6 +243,7 @@ impl AppView {
     ) -> Div {
         let cur = self.live.draft_value(p_uid, key, base);
         let modified = cur != base;
+        let parsed_preview = parse_direct_number(input.read(cx).value().as_ref(), mode, min, max);
         let input_enter = input.clone();
         let input_click = input.clone();
         div()
@@ -299,16 +309,14 @@ impl AppView {
                             ))
                             .child(Input::new(&input).xsmall()),
                     )
-                    .child(
-                        Button::new(id)
-                            .xsmall()
-                            .outline()
-                            .disabled(self.busy)
-                            .label("✓")
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let raw = input_click.read(cx).value();
-                                if let Some(val) = parse_direct_number(raw.as_ref(), mode, min, max)
-                                {
+                    .when_some(parsed_preview, |row, val| {
+                        row.child(
+                            Button::new(id)
+                                .xsmall()
+                                .primary()
+                                .disabled(self.busy)
+                                .label("✓")
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     this.live.set_draft_value(
                                         p_uid,
                                         key.into(),
@@ -321,9 +329,9 @@ impl AppView {
                                         s.set_value("", window, cx);
                                     });
                                     cx.notify();
-                                }
-                            })),
-                    ),
+                                })),
+                        )
+                    }),
             )
     }
 
@@ -347,6 +355,7 @@ impl AppView {
         let mode = NumericParseMode::Integer {
             allow_negative: min < 0,
         };
+        let parsed_preview = parse_direct_number(input.read(cx).value().as_ref(), mode, min, max);
         let input_enter = input.clone();
         let input_click = input.clone();
         div()
@@ -394,24 +403,23 @@ impl AppView {
                     ))
                     .child(Input::new(&input).xsmall()),
             )
-            .child(
-                Button::new(id)
-                    .xsmall()
-                    .outline()
-                    .disabled(self.busy)
-                    .label("✓")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let raw = input_click.read(cx).value();
-                        if let Some(val) = parse_direct_number(raw.as_ref(), mode, min, max) {
+            .when_some(parsed_preview, |row, val| {
+                row.child(
+                    Button::new(id)
+                        .xsmall()
+                        .primary()
+                        .disabled(self.busy)
+                        .label("✓")
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             this.live
                                 .set_draft_value(p_uid, key.into(), base, val, min, max);
                             input_click.update(cx, |s, cx| {
                                 s.set_value("", window, cx);
                             });
                             cx.notify();
-                        }
-                    })),
-            )
+                        })),
+                )
+            })
     }
 
     /// Direct typed numeric row for Club, Staff, and Stadium live fields (`Label | Current | [Input] [✓]`).
@@ -466,6 +474,7 @@ impl AppView {
         if !is_editor {
             return row.child(val_el);
         }
+        let parsed_preview = parse_direct_number(input.read(cx).value().as_ref(), mode, min, max);
         let input_enter = input.clone();
         let input_click = input.clone();
         row.child(
@@ -496,23 +505,22 @@ impl AppView {
                         ))
                         .child(Input::new(&input).xsmall()),
                 )
-                .child(
-                    Button::new(id)
-                        .xsmall()
-                        .outline()
-                        .disabled(busy)
-                        .label("✓")
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let raw = input_click.read(cx).value();
-                            if let Some(val) = parse_direct_number(raw.as_ref(), mode, min, max) {
+                .when_some(parsed_preview, |row, val| {
+                    row.child(
+                        Button::new(id)
+                            .xsmall()
+                            .primary()
+                            .disabled(busy)
+                            .label("✓")
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 this.live.entity_editor.stage(target, field, base, val);
                                 input_click.update(cx, |s, cx| {
                                     s.set_value("", window, cx);
                                 });
                                 cx.notify();
-                            }
-                        })),
-                ),
+                            })),
+                    )
+                }),
         )
     }
 }

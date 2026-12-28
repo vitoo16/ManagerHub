@@ -705,15 +705,42 @@ impl AppView {
                         .when(
                             draft_count > 0 && !can_confirm && !self.live.review.pending(),
                             |bar| {
-                                bar.child(
+                                let quick_on = self.live.review.quick_apply;
+                                bar.child({
+                                    let toggle = Button::new("dock-toggle-quick-apply")
+                                        .small()
+                                        .label(if quick_on {
+                                            self.t("Quick Apply: ON", "Ghi nhanh: BẬT")
+                                        } else {
+                                            self.t("Quick Apply: OFF", "Ghi nhanh: TẮT")
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.live.review.quick_apply =
+                                                !this.live.review.quick_apply;
+                                            cx.notify();
+                                        }));
+                                    if quick_on {
+                                        toggle.outline()
+                                    } else {
+                                        toggle.ghost()
+                                    }
+                                })
+                                .child(
                                     Button::new("dock-check-apply")
                                         .small()
                                         .primary()
                                         .icon(IconName::Check)
-                                        .label(self.t(
-                                            "Review & Apply (Ctrl+S)",
-                                            "Kiểm tra & Ghi FM (Ctrl+S)",
-                                        ))
+                                        .label(if quick_on {
+                                            self.t(
+                                                "Quick Apply to FM (Ctrl+S)",
+                                                "Ghi thẳng vào FM (Ctrl+S)",
+                                            )
+                                        } else {
+                                            self.t(
+                                                "Review & Apply (Ctrl+S)",
+                                                "Kiểm tra & Ghi FM (Ctrl+S)",
+                                            )
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.check_live_apply(cx);
                                         })),
