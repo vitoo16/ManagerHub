@@ -315,6 +315,10 @@ impl AppView {
                     this.live.object = object;
                     this.live.compact_detail = false;
                     this.live.recruitment.request = None;
+                    if object == LiveObject::Assistant {
+                        this.ensure_assistant_report(cx);
+                        this.ensure_scout_index(cx);
+                    }
                     if (object == LiveObject::Player && this.live.tab == LiveTab::Season)
                         || (object == LiveObject::Club && this.live.club_tab == ClubTab::Season)
                         || (object == LiveObject::Staff && this.live.staff_tab == StaffTab::Season)
@@ -414,6 +418,14 @@ impl AppView {
                         cx,
                     ))
                     .child(nav_item(
+                        8,
+                        LiveObject::Assistant,
+                        IconName::Star,
+                        self.t("Assistant", "Trợ lý HLV"),
+                        None,
+                        cx,
+                    ))
+                    .child(nav_item(
                         9,
                         LiveObject::Dashboard,
                         IconName::LayoutDashboard,
@@ -475,74 +487,6 @@ impl AppView {
                         LiveObject::Competition,
                         IconName::ChartPie,
                         self.t("Competitions", "Giải đấu"),
-                        None,
-                        cx,
-                    ))
-                    .child(nav_section(self.t("SCOUTING", "TUYỂN TRẠCH"), cx))
-                    .child({
-                        let active = self.live.object == LiveObject::Player
-                            && self.live.player_view_mode
-                                == scout_table::PlayerViewMode::ScoutTable;
-                        let fg = if active {
-                            cx.theme().primary
-                        } else {
-                            cx.theme().foreground.opacity(0.88)
-                        };
-                        let bg = if active {
-                            cx.theme()
-                                .primary
-                                .opacity(if self.dark { 0.14 } else { 0.11 })
-                        } else {
-                            Hsla::transparent_black()
-                        };
-                        let hover_bg = if active {
-                            cx.theme()
-                                .primary
-                                .opacity(if self.dark { 0.18 } else { 0.15 })
-                        } else {
-                            cx.theme().accent
-                        };
-                        div()
-                            .id("live-nav-wonderkids")
-                            .w_full()
-                            .px_2()
-                            .py(px(6.))
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .bg(bg)
-                            .hover(move |s| s.bg(hover_bg))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.busy {
-                                    return;
-                                }
-                                this.live.object = LiveObject::Player;
-                                this.live.player_view_mode =
-                                    scout_table::PlayerViewMode::ScoutTable;
-                                this.ensure_scout_index(cx);
-                                cx.notify();
-                            }))
-                            .child(Icon::new(IconName::Star).size(px(15.)).text_color(fg))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
-                                    .text_color(fg)
-                                    .child(self.t("Wonderkid Scout", "Lọc Thần đồng")),
-                            )
-                    })
-                    .child(nav_item(
-                        8,
-                        LiveObject::Recruitment,
-                        IconName::Search,
-                        self.t("Recruitment", "Tìm thay thế"),
                         None,
                         cx,
                     )),

@@ -219,7 +219,7 @@ pub(super) fn club_set_piece_summary(
     set_pieces_for_xi(roster, solution, |uid| roster.player(uid))
 }
 
-pub(super) fn set_pieces_for_xi<'a>(
+pub(in crate::ui::live) fn set_pieces_for_xi<'a>(
     roster: &RosterObservation,
     solution: &Solution,
     player: impl Fn(u32) -> Option<&'a CandidatePlayer>,

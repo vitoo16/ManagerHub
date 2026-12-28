@@ -452,7 +452,9 @@ impl AppView {
                                             {
                                                 this.live.stats.cancel();
                                                 this.live.recruitment.select_brief(brief);
-                                                this.live.object = LiveObject::Recruitment;
+                                                this.live.assistant.tab =
+                                                    assistant::AssistantTab::Targets;
+                                                this.live.object = LiveObject::Assistant;
                                                 this.live.compact_detail = false;
                                                 cx.notify();
                                             }
@@ -567,7 +569,8 @@ impl AppView {
                             && this.live.selected == Some(uid)
                             && this.live.recruitment.has_return_path(obs.ticket(), uid)
                         {
-                            this.live.object = LiveObject::Recruitment;
+                            this.live.assistant.tab = assistant::AssistantTab::Targets;
+                            this.live.object = LiveObject::Assistant;
                             this.live.compact_detail = false;
                             cx.notify();
                         }

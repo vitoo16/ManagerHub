@@ -305,7 +305,7 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
                 analysis: Some(AnalysisRequest::Club(club_uid, kind)),
             });
         }
-        LiveObject::Recruitment if editor => {
+        LiveObject::Assistant if editor => {
             return Some(ProjectionRequest {
                 uids,
                 fields: PlayerFields::IDENTITY,
@@ -334,6 +334,7 @@ impl AppView {
         }
         self.sync_live_search(cx);
         self.sync_live_projection(cx);
+        self.ensure_assistant_report(cx);
     }
 
     pub(in crate::ui) fn open_unique_player(&mut self, cx: &mut Context<Self>) {

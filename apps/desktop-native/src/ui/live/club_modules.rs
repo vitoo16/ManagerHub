@@ -5,5 +5,5 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
-pub(super) use squad::native_pos_to_exact_squad_slot;
+pub(super) use squad::{SetPieceRoutineSummary, native_pos_to_exact_squad_slot, set_pieces_for_xi};
 pub(super) use summary::{ClubAnalysis, ClubAnalyticalResult, read_club_summary};

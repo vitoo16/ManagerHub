@@ -216,6 +216,8 @@ impl AppView {
                         ));
                     }
                 }
+                this.live.assistant.invalidate();
+                this.ensure_assistant_report(cx);
                 this.sync_personal_squad_cache(cx);
                 cx.notify();
             });
@@ -409,6 +411,8 @@ impl AppView {
                         ));
                     }
                 }
+                this.live.assistant.invalidate();
+                this.ensure_assistant_report(cx);
                 this.sync_personal_squad_cache(cx);
                 cx.notify();
             });

@@ -429,18 +429,18 @@ impl AppView {
                 cx,
             ))
             .child(tile(
-                "shortcut-recruitment",
+                "shortcut-assistant",
                 self.t(
-                    "Recruitment & Scouting Hub ↗",
-                    "Tuyển trạch & Thay thế vị trí ↗",
+                    "Assistant Manager Hub ↗",
+                    "Trợ lý HLV & Nâng cấp đội bóng ↗",
                 ),
                 self.t(
-                    "Rank targets by tactical role & club filter",
-                    "Xếp hạng mục tiêu theo vai trò chiến thuật & lọc CLB",
+                    "Priority upgrades, Best XI depth, transfer targets & staff audit",
+                    "Vị trí cần nâng cấp, chiều sâu XI, gợi ý chuyển nhượng & ban huấn luyện",
                 )
                 .into(),
                 Box::new(|this, _| {
-                    this.live.object = LiveObject::Recruitment;
+                    this.live.object = LiveObject::Assistant;
                 }),
                 cx,
             ))

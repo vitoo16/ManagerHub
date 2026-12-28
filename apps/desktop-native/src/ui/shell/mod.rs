@@ -150,7 +150,7 @@ impl AppView {
                             && !matches!(
                                 self.live.object,
                                 crate::ui::live::LiveObject::Personal
-                                    | crate::ui::live::LiveObject::Recruitment
+                                    | crate::ui::live::LiveObject::Assistant
                                     | crate::ui::live::LiveObject::Dashboard
                             );
                         let collapsed = self.live.list_collapsed;
