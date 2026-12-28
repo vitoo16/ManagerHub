@@ -297,7 +297,108 @@ impl AppView {
                                 self.t("Expiry Date", "Ngày hết hạn").into(),
                                 contract_date_text(contract.expiry_date(), self.missing_live()),
                                 cx,
-                            )),
+                            ))
+                            .when(!contract.clauses().is_empty(), |card| {
+                                let fmt_gbp = super::entity_edit::format_gbp_signed;
+                                let mut cl_box = div()
+                                    .mt_1()
+                                    .pt_1()
+                                    .border_t_1()
+                                    .border_color(cx.theme().border.opacity(0.6))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(
+                                                self.t("CONTRACT CLAUSES", "ĐIỀU KHOẢN HỢP ĐỒNG"),
+                                            ),
+                                    );
+                                for cl in contract.clauses() {
+                                    let (label, val_txt) = match cl.clause_type {
+                                        0 => (
+                                            self.t(
+                                                "Minimum Fee Release Clause",
+                                                "Phí giải phóng hợp đồng",
+                                            ),
+                                            fmt_gbp(cl.value),
+                                        ),
+                                        1 => (
+                                            self.t(
+                                                "Relegation Release Clause",
+                                                "Phí giải phóng khi xuống hạng",
+                                            ),
+                                            fmt_gbp(cl.value),
+                                        ),
+                                        2 => (
+                                            self.t(
+                                                "Non-Promotion Release Clause",
+                                                "Phí giải phóng khi không thăng hạng",
+                                            ),
+                                            fmt_gbp(cl.value),
+                                        ),
+                                        3 => (
+                                            self.t("Yearly Wage Rise", "Tăng lương hàng năm"),
+                                            format!("+{}%", cl.value),
+                                        ),
+                                        4 => (
+                                            self.t(
+                                                "Promotion Wage Rise",
+                                                "Tăng lương khi thăng hạng",
+                                            ),
+                                            format!("+{}%", cl.value),
+                                        ),
+                                        5 => (
+                                            self.t(
+                                                "Relegation Wage Drop",
+                                                "Giảm lương khi xuống hạng",
+                                            ),
+                                            format!("-{}%", cl.value),
+                                        ),
+                                        8 => (
+                                            self.t("Sell-On Fee %", "Hoa hồng bán lại"),
+                                            format!("{}%", cl.value),
+                                        ),
+                                        9 => (
+                                            self.t(
+                                                "Sell-On Profit %",
+                                                "Hoa hồng lợi nhuận bán lại",
+                                            ),
+                                            format!("{}%", cl.value),
+                                        ),
+                                        16 => (
+                                            self.t(
+                                                "Min Fee Release (Foreign)",
+                                                "Phí giải phóng (CLB ngoại)",
+                                            ),
+                                            fmt_gbp(cl.value),
+                                        ),
+                                        17 => (
+                                            self.t(
+                                                "Min Fee Release (Higher Div)",
+                                                "Phí giải phóng (Hạng trên)",
+                                            ),
+                                            fmt_gbp(cl.value),
+                                        ),
+                                        38 => (
+                                            self.t(
+                                                "Leaving at End of Contract",
+                                                "Rời CLB khi hết hợp đồng",
+                                            ),
+                                            self.t("Active", "Đang áp dụng").to_owned(),
+                                        ),
+                                        other => (
+                                            self.t("Contract Clause", "Điều khoản hợp đồng"),
+                                            format!("#{other}: {}", cl.value),
+                                        ),
+                                    };
+                                    cl_box = cl_box.child(property(label.into(), val_txt, cx));
+                                }
+                                card.child(cl_box)
+                            }),
                     );
                 }
                 panel = panel.child(
@@ -305,8 +406,8 @@ impl AppView {
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(self.t(
-                            "Read live from FM2013 (weekly wage in GBP). Bonus/clause details are not yet supported in Live mode.",
-                            "Đọc trực tiếp từ FM2013 (lương tính theo GBP/tuần). Chi tiết điều khoản & tiền thưởng chưa hỗ trợ trong chế độ Live.",
+                            "Read live from FM2013 (weekly wage & release clauses in GBP).",
+                            "Đọc trực tiếp từ FM2013 (lương tuần và phí giải phóng hợp đồng tính theo GBP).",
                         )),
                 );
             }
@@ -716,75 +817,96 @@ impl AppView {
         });
         let primary_wage = primary_contract.and_then(|c| c.weekly_wage_gbp());
         let primary_num = primary_contract.and_then(|c| c.squad_number());
+        let primary_release = primary_contract.and_then(|c| c.minimum_fee_release_gbp());
         let primary_expiry_i32 = primary_contract
             .and_then(|c| c.expiry_date())
             .filter(|d| !contract_date_is_unset(*d))
             .map(date_to_i32);
-        let live_contract_editor = if primary_wage.is_some() || primary_num.is_some() {
-            let mut card = div()
-                .p_3()
-                .rounded(px(10.))
-                .bg(cx.theme().sidebar)
-                .border_1()
-                .border_color(cx.theme().border.opacity(0.75))
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div().flex().items_center().justify_between().child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(cx.theme().primary)
-                            .child(self.t(
-                                "LIVE CONTRACT EDITOR (CTRL+S TO APPLY)",
-                                "CHỈNH HỢP ĐỒNG TRỰC TIẾP (CTRL+S ĐỂ GHI)",
-                            )),
-                    ),
-                );
-            if let Some(base_wage) = primary_wage {
-                let cur = self.live.draft_value(p_uid, "weekly_wage", base_wage);
-                card = card.child(self.player_direct_input_row(
-                    "contract-wage-set",
-                    p_uid,
-                    "weekly_wage",
-                    self.t("Weekly Wage (GBP)", "Lương tuần (GBP)"),
-                    base_wage,
-                    0,
-                    5_000_000,
-                    super::direct_inputs::NumericParseMode::Integer {
-                        allow_negative: false,
-                    },
-                    format!("£{cur}/{}", self.t("wk", "tuần")),
-                    self.live.direct_inputs.weekly_wage.clone(),
-                    124.0,
-                    cx,
-                ));
-            }
-            if let Some(base_num) = primary_num {
-                let base_i = i32::from(base_num);
-                let cur = self.live.draft_value(p_uid, "squad_number", base_i);
-                card = card.child(self.player_direct_input_row(
-                    "contract-num-set",
-                    p_uid,
-                    "squad_number",
-                    self.t("Squad Number", "Số áo"),
-                    base_i,
-                    1,
-                    99,
-                    super::direct_inputs::NumericParseMode::Integer {
-                        allow_negative: false,
-                    },
-                    format!("#{cur}"),
-                    self.live.direct_inputs.squad_number.clone(),
-                    78.0,
-                    cx,
-                ));
-            }
-            Some(card)
-        } else {
-            None
-        };
+        let live_contract_editor =
+            if primary_wage.is_some() || primary_num.is_some() || primary_release.is_some() {
+                let mut card = div()
+                    .p_3()
+                    .rounded(px(10.))
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border.opacity(0.75))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div().flex().items_center().justify_between().child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(cx.theme().primary)
+                                .child(self.t(
+                                    "LIVE CONTRACT EDITOR (CTRL+S TO APPLY)",
+                                    "CHỈNH HỢP ĐỒNG TRỰC TIẾP (CTRL+S ĐỂ GHI)",
+                                )),
+                        ),
+                    );
+                if let Some(base_wage) = primary_wage {
+                    let cur = self.live.draft_value(p_uid, "weekly_wage", base_wage);
+                    card = card.child(self.player_direct_input_row(
+                        "contract-wage-set",
+                        p_uid,
+                        "weekly_wage",
+                        self.t("Weekly Wage (GBP)", "Lương tuần (GBP)"),
+                        base_wage,
+                        0,
+                        5_000_000,
+                        super::direct_inputs::NumericParseMode::Integer {
+                            allow_negative: false,
+                        },
+                        format!("£{cur}/{}", self.t("wk", "tuần")),
+                        self.live.direct_inputs.weekly_wage.clone(),
+                        124.0,
+                        cx,
+                    ));
+                }
+                if let Some(base_num) = primary_num {
+                    let base_i = i32::from(base_num);
+                    let cur = self.live.draft_value(p_uid, "squad_number", base_i);
+                    card = card.child(self.player_direct_input_row(
+                        "contract-num-set",
+                        p_uid,
+                        "squad_number",
+                        self.t("Squad Number", "Số áo"),
+                        base_i,
+                        1,
+                        99,
+                        super::direct_inputs::NumericParseMode::Integer {
+                            allow_negative: false,
+                        },
+                        format!("#{cur}"),
+                        self.live.direct_inputs.squad_number.clone(),
+                        78.0,
+                        cx,
+                    ));
+                }
+                if let Some(base_rel) = primary_release {
+                    let cur = self.live.draft_value(p_uid, "min_fee_release", base_rel);
+                    card = card.child(self.player_direct_input_row(
+                        "contract-release-set",
+                        p_uid,
+                        "min_fee_release",
+                        self.t("Min Fee Release Clause (GBP)", "Phí giải phóng HĐ (GBP)"),
+                        base_rel,
+                        0,
+                        2_000_000_000,
+                        super::direct_inputs::NumericParseMode::Integer {
+                            allow_negative: false,
+                        },
+                        super::entity_edit::format_gbp_signed(cur),
+                        self.live.direct_inputs.min_fee_release.clone(),
+                        124.0,
+                        cx,
+                    ));
+                }
+                Some(card)
+            } else {
+                None
+            };
         div()
             .flex()
             .flex_col()
@@ -919,15 +1041,6 @@ impl AppView {
             ))
             .child(
                 self.live_contract_slots(player.editor_values().map(|value| value.contracts()), cx),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t(
-                        "Detailed contract bonuses, release clauses, and squad status are not yet decoded in Live mode.",
-                        "Các điều khoản thưởng, phí phá vỡ hợp đồng và vai trò đội hình hiện chưa đọc ở chế độ Live.",
-                    )),
             )
     }
 }

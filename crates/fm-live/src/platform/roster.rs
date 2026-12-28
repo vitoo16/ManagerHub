@@ -589,9 +589,18 @@ pub(super) fn scan(
                             result.diagnostics.nation.duplicates += 1;
                         } else if nation_records.remove(&uid).is_some() {
                             nation_duplicates.insert(uid);
+                            entity_anchors.nations.remove(&uid);
                             result.diagnostics.nation.duplicates += 2;
                         } else {
                             nation_records.insert(uid, nation);
+                            entity_anchors.nations.insert(
+                                uid,
+                                crate::entities::NationAnchor {
+                                    object,
+                                    marker: value,
+                                    uid,
+                                },
+                            );
                         }
                     } else {
                         result.diagnostics.nation.rejected += 1;
@@ -627,9 +636,18 @@ pub(super) fn scan(
                             result.diagnostics.competition.duplicates += 1;
                         } else if comp_records.remove(&uid).is_some() {
                             comp_duplicates.insert(uid);
+                            entity_anchors.competitions.remove(&uid);
                             result.diagnostics.competition.duplicates += 2;
                         } else {
                             comp_records.insert(uid, comp);
+                            entity_anchors.competitions.insert(
+                                uid,
+                                crate::entities::CompetitionAnchor {
+                                    object,
+                                    marker: value,
+                                    uid,
+                                },
+                            );
                         }
                     } else {
                         result.diagnostics.competition.rejected += 1;

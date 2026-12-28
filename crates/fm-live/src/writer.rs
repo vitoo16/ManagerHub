@@ -233,6 +233,8 @@ pub enum LiveField {
     PrimaryInjuryMinDays,
     /// Primary active injury extra remaining days (`*(base + 236) -> pi0 + 10`, `i16` LE, `0..=2_000`).
     PrimaryInjuryExtraDays,
+    /// Primary contract `MinimumFeeRelease` clause amount in GBP (`*(contract + 84)` `type == 0`, `+4`, `i32` LE).
+    MinimumFeeReleaseClause,
 }
 
 impl LiveField {
@@ -260,6 +262,7 @@ impl LiveField {
             "ppm_high" | "preferred_moves_high" => Ok(Self::PreferredMovesHigh),
             "injury_min_days" | "primary_injury_min_days" => Ok(Self::PrimaryInjuryMinDays),
             "injury_extra_days" | "primary_injury_extra_days" => Ok(Self::PrimaryInjuryExtraDays),
+            "min_fee_release" | "minimum_fee_release_clause" => Ok(Self::MinimumFeeReleaseClause),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -313,6 +316,7 @@ impl LiveField {
             Self::PreferredMovesHigh => "ppm_high".to_owned(),
             Self::PrimaryInjuryMinDays => "injury_min_days".to_owned(),
             Self::PrimaryInjuryExtraDays => "injury_extra_days".to_owned(),
+            Self::MinimumFeeReleaseClause => "min_fee_release".to_owned(),
         }
     }
 
@@ -333,6 +337,7 @@ impl LiveField {
             Self::ContractExpiryDate => 19_010_101..=22_001_231,
             Self::PreferredMovesLow | Self::PreferredMovesHigh => i32::MIN..=i32::MAX,
             Self::PrimaryInjuryMinDays | Self::PrimaryInjuryExtraDays => 0..=2_000,
+            Self::MinimumFeeReleaseClause => 0..=2_000_000_000,
         }
     }
 }
@@ -366,6 +371,7 @@ impl fmt::Display for LiveField {
             Self::PreferredMovesHigh => f.write_str("ppm_high"),
             Self::PrimaryInjuryMinDays => f.write_str("injury_min_days"),
             Self::PrimaryInjuryExtraDays => f.write_str("injury_extra_days"),
+            Self::MinimumFeeReleaseClause => f.write_str("min_fee_release"),
         }
     }
 }
@@ -632,7 +638,8 @@ impl DraftPatchSet {
                 | LiveField::PreferredMovesLow
                 | LiveField::PreferredMovesHigh
                 | LiveField::PrimaryInjuryMinDays
-                | LiveField::PrimaryInjuryExtraDays => {}
+                | LiveField::PrimaryInjuryExtraDays
+                | LiveField::MinimumFeeReleaseClause => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {

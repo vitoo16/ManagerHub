@@ -340,6 +340,59 @@ struct ContractFields {
     job_type: Option<u8>,
     team_status: Option<u8>,
     happiness: Option<i8>,
+    clauses: Vec<ContractClause>,
+}
+
+fn decode_contract_clauses(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    contract_addr: u32,
+) -> Vec<ContractClause> {
+    let Some(slot) = contract_addr.checked_add(84) else {
+        return Vec::new();
+    };
+    let Some(begin) = word(read, slot).and_then(pointer) else {
+        return Vec::new();
+    };
+    let Some(end) = slot
+        .checked_add(4)
+        .and_then(|s| word(read, s))
+        .and_then(pointer)
+    else {
+        return Vec::new();
+    };
+    let Some(bytes) = end.checked_sub(begin) else {
+        return Vec::new();
+    };
+    if bytes == 0 || !bytes.is_multiple_of(12) || bytes / 12 > 16 {
+        return Vec::new();
+    }
+    let count = bytes / 12;
+    let mut out = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let Some(entry_addr) = begin.checked_add(i * 12) else {
+            continue;
+        };
+        let mut r1 = [0u8; 12];
+        let mut r2 = [0u8; 12];
+        if !read(entry_addr, &mut r1) || !read(entry_addr, &mut r2) || r1 != r2 {
+            continue;
+        }
+        let value = i32::from_le_bytes([r1[4], r1[5], r1[6], r1[7]]);
+        if !(-1..=2_000_000_000).contains(&value) {
+            continue;
+        }
+        out.push(ContractClause {
+            clause_type: r1[8],
+            value,
+            extra: r1[9],
+        });
+    }
+    if word(read, slot) != Some(begin)
+        || slot.checked_add(4).and_then(|s| word(read, s)) != Some(end)
+    {
+        return Vec::new();
+    }
+    out
 }
 
 fn contract_fields(
@@ -372,6 +425,7 @@ fn contract_fields(
                 (1..=99).contains(&num).then_some(num as u8),
             )
         });
+    let clauses = decode_contract_clauses(read, address);
     Some(ContractFields {
         person,
         team,
@@ -382,6 +436,7 @@ fn contract_fields(
         job_type,
         team_status,
         happiness,
+        clauses,
     })
 }
 
@@ -415,6 +470,7 @@ fn observed_contracts_at(
             job_type: before.job_type,
             team_status: before.team_status,
             happiness: before.happiness,
+            clauses: before.clauses,
         });
     }
     if vector != contract_vector_at(read, slot)? {
@@ -557,6 +613,7 @@ pub(crate) fn nation_record(
     let name_slot = object.checked_add(32)?;
     let header = pointer(word(read, name_slot)?)?;
     let name = header_name(read, header, 128)?;
+    let details = crate::entities::decode_nation_details(read, object);
     if word(read, object)? != marker
         || word(read, object.checked_add(20)?)? != uid
         || word(read, object.checked_add(28)?)? != uid
@@ -565,7 +622,7 @@ pub(crate) fn nation_record(
     {
         return None;
     }
-    Some(ObservedNation { uid, name })
+    Some(ObservedNation { uid, name, details })
 }
 
 pub(crate) fn competition_record(
@@ -597,6 +654,7 @@ pub(crate) fn competition_record(
         (n_uid > 0 && n_uid <= i32::MAX as u32 && word(read, ptr.checked_add(28)?)? == n_uid)
             .then_some(n_uid)
     });
+    let details = crate::entities::decode_competition_details(read, object);
     if word(read, object)? != marker
         || word(read, object.checked_add(20)?)? != uid
         || word(read, object.checked_add(28)?)? != uid
@@ -608,6 +666,7 @@ pub(crate) fn competition_record(
         name,
         short_name,
         nation_uid,
+        details,
     })
 }
 

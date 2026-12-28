@@ -1073,3 +1073,194 @@ fn live_writer_verifies_safe_injury_recovery_roundtrip() {
         restored.extra_days
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation for Nation, Competition, and Contract Clause"]
+fn live_writer_verifies_nation_competition_and_contract_clause_roundtrip() {
+    use managerhub_fm_live::{
+        Admission, ContractObservation, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{
+            DraftPatchSet, FieldPatch, LiveField,
+            entity_writer::{
+                CompetitionField, EntityField, EntityFieldPatch, EntityPatchBatch, EntityTarget,
+                NationField,
+            },
+        },
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected one running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+    let generation = obs.ticket().generation();
+
+    // 1. Nation live write + readback + bit-exact undo
+    let nation = obs
+        .roster()
+        .nations()
+        .iter()
+        .find(|n| {
+            n.details().is_some_and(|d| {
+                d.youth_rating > 0 && d.economy > 0 && d.years_to_gain_nationality >= 0
+            })
+        })
+        .expect("at least one nation with details");
+    let n_uid = nation.uid();
+    let n_name = nation.name().to_owned();
+    let nd = nation.details().unwrap();
+    let step = |v: i32, max: i32| if v < max { v + 1 } else { v - 1 };
+    let new_yr = step(i32::from(nd.youth_rating), 200);
+    let new_eco = step(i32::from(nd.economy), 20);
+    let new_yrs = step(i32::from(nd.years_to_gain_nationality), 50);
+    let new_imp = step(i32::from(nd.game_importance), 4);
+    let n_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Nation(NonZeroU32::new(n_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::YouthRating),
+                i32::from(nd.youth_rating),
+                new_yr,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::Economy),
+                i32::from(nd.economy),
+                new_eco,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::YearsToGainNationality),
+                i32::from(nd.years_to_gain_nationality),
+                new_yrs,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::GameImportance),
+                i32::from(nd.game_importance),
+                new_imp,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let n_report = obs
+        .apply_entity_patches(&n_batch, &cancel)
+        .expect("apply Nation");
+    assert_eq!(n_report.fields_applied, 4);
+    let n_undo = obs
+        .compensate_entity_patches(&n_report.receipt, &cancel)
+        .expect("undo Nation");
+    assert_eq!(n_undo.fields_applied, 4);
+    println!(
+        "PASS Nation        uid={n_uid} ({n_name}): Youth {}->{new_yr}, Eco {}->{new_eco}, Yrs {}->{new_yrs}, Imp {}->{new_imp} (exact restore verified)",
+        nd.youth_rating, nd.economy, nd.years_to_gain_nationality, nd.game_importance
+    );
+
+    // 2. Competition live write + readback + bit-exact undo (mode-3 Reputation)
+    let comp = obs
+        .roster()
+        .competitions()
+        .iter()
+        .find(|c| {
+            c.details()
+                .is_some_and(|d| (1..=200).contains(&d.reputation))
+        })
+        .expect("at least one competition with reputation");
+    let c_uid = comp.uid();
+    let c_name = comp.name().to_owned();
+    let old_rep = i32::from(comp.details().unwrap().reputation);
+    let new_rep = step(old_rep, 200);
+    let c_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Competition(NonZeroU32::new(c_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Competition(CompetitionField::Reputation),
+                old_rep,
+                new_rep,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let c_report = obs
+        .apply_entity_patches(&c_batch, &cancel)
+        .expect("apply Competition");
+    assert_eq!(c_report.fields_applied, 1);
+    let c_undo = obs
+        .compensate_entity_patches(&c_report.receipt, &cancel)
+        .expect("undo Competition");
+    assert_eq!(c_undo.fields_applied, 1);
+    println!(
+        "PASS Competition   uid={c_uid} ({c_name}): Rep {old_rep}->{new_rep}->{old_rep} (mode-3 exact restore verified)"
+    );
+
+    // 3. Contract MinimumFeeRelease clause live write + readback + bit-exact undo
+    let mut found_clause = None;
+    for chunk in obs.roster().players().chunks(256) {
+        let uids: Vec<u32> = chunk.iter().map(|p| p.uid()).collect();
+        let proj = obs
+            .prepare_players(&uids, PlayerFields::CONTRACTS)
+            .expect("prepare contracts")
+            .read(&cancel)
+            .expect("read contracts");
+        for row in proj.rows() {
+            if let Some(ev) = row.editor_values()
+                && let ContractObservation::Observed(rows) = ev.contracts()
+                && let Some(val) = rows.first().and_then(|c| c.minimum_fee_release_gbp())
+                && val > 0
+            {
+                found_clause = Some((row.uid(), row.name().to_owned(), val));
+                break;
+            }
+        }
+        if found_clause.is_some() {
+            break;
+        }
+    }
+    let (p_uid, p_name, old_clause) =
+        found_clause.expect("at least one player with MinimumFeeRelease clause");
+    let new_clause = old_clause + 500_000;
+    let confirmed_cl = DraftPatchSet::new(
+        NonZeroU32::new(p_uid).unwrap(),
+        vec![FieldPatch::new(LiveField::MinimumFeeReleaseClause, old_clause, new_clause).unwrap()],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+    let cl_report = obs
+        .apply_patches(&confirmed_cl, &cancel)
+        .expect("apply clause");
+    assert!(cl_report.is_complete());
+    let read_clause = || {
+        let proj = obs
+            .prepare_players(&[p_uid], PlayerFields::CONTRACTS)
+            .unwrap()
+            .read(&cancel)
+            .unwrap();
+        let ContractObservation::Observed(rows) =
+            proj.rows()[0].editor_values().unwrap().contracts()
+        else {
+            panic!("expected observed contract");
+        };
+        rows[0].minimum_fee_release_gbp().unwrap()
+    };
+    assert_eq!(read_clause(), new_clause);
+    let cl_undo = obs
+        .compensate_patches(&cl_report.compensation_receipt().unwrap(), &cancel)
+        .expect("undo clause");
+    assert!(cl_undo.is_complete());
+    assert_eq!(read_clause(), old_clause);
+    println!(
+        "PASS Clause        uid={p_uid} ({p_name}): MinFeeRelease £{old_clause} -> £{new_clause} -> £{old_clause}"
+    );
+}

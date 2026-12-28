@@ -85,6 +85,7 @@ impl AppView {
             "injury_extra_days" => self
                 .t("Injury Max Days", "Chấn thương (ngày tối đa)")
                 .into(),
+            "min_fee_release" => self.t("Min Fee Release Clause", "Phí giải phóng HĐ").into(),
             k if k.starts_with("pos:") => k[4..].to_owned(),
             k => self.live_attribute_label(k, k),
         }

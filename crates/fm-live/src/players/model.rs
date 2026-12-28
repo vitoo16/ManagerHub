@@ -200,6 +200,20 @@ pub enum ContractObservation {
     Observed(Vec<ObservedContract>),
 }
 
+/// One verified inline 12-byte contract clause entry from `*(contract + 84)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContractClause {
+    /// FM2013 `ClausuleType` (`0 = MinimumFeeRelease`, `1 = RelegationRelease`,
+    /// `2 = NonPromotionRelease`, `3 = YearlyWageRisePct`, `4 = PromotionWageRisePct`,
+    /// `5 = RelegationWageDropPct`, `8 = SellOnFeePct`, `9 = SellOnProfitPct`,
+    /// `16 = MinFeeForeignClubs`, `17 = MinFeeHigherDivision`, `38 = WillLeaveAtEnd`).
+    pub clause_type: u8,
+    /// Clause monetary amount (GBP) or percentage (`entry + 4`, `i32` LE).
+    pub value: i32,
+    /// Optional goals/games threshold (`entry + 9`, `u8`).
+    pub extra: u8,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ObservedContract {
     pub(super) club: Option<LinkedObject>,
@@ -210,6 +224,7 @@ pub struct ObservedContract {
     pub(super) job_type: Option<u8>,
     pub(super) team_status: Option<u8>,
     pub(super) happiness: Option<i8>,
+    pub(super) clauses: Vec<ContractClause>,
 }
 
 impl ObservedContract {
@@ -237,6 +252,16 @@ impl ObservedContract {
     }
     pub fn happiness(&self) -> Option<i8> {
         self.happiness
+    }
+    pub fn clauses(&self) -> &[ContractClause] {
+        &self.clauses
+    }
+    /// Primary `MinimumFeeRelease` clause value in GBP (`clause_type == 0`), if present.
+    pub fn minimum_fee_release_gbp(&self) -> Option<i32> {
+        self.clauses
+            .iter()
+            .find(|c| c.clause_type == 0)
+            .map(|c| c.value)
     }
 }
 
@@ -532,6 +557,7 @@ pub struct StadiumPage<'a> {
 pub struct ObservedNation {
     pub(super) uid: u32,
     pub(super) name: String,
+    pub(super) details: Option<crate::NationDetails>,
 }
 
 impl ObservedNation {
@@ -540,6 +566,9 @@ impl ObservedNation {
     }
     pub fn name(&self) -> &str {
         &self.name
+    }
+    pub fn details(&self) -> Option<crate::NationDetails> {
+        self.details
     }
 }
 
@@ -555,6 +584,7 @@ pub struct ObservedCompetition {
     pub(super) name: String,
     pub(super) short_name: Option<String>,
     pub(super) nation_uid: Option<u32>,
+    pub(super) details: Option<crate::CompetitionDetails>,
 }
 
 impl ObservedCompetition {
@@ -569,6 +599,9 @@ impl ObservedCompetition {
     }
     pub fn nation_uid(&self) -> Option<u32> {
         self.nation_uid
+    }
+    pub fn details(&self) -> Option<crate::CompetitionDetails> {
+        self.details
     }
 }
 

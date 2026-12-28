@@ -161,6 +161,34 @@ pub struct StadiumDetails {
     pub extras: u8,
 }
 
+/// Extended live Nation record decoded from native `NATION` (`13.3.3f359652`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NationDetails {
+    /// Nation Youth Rating (`1..=200`, `object + 1350`, `u8`).
+    pub youth_rating: u8,
+    /// Development status (`1..=3`, `object + 1364`, `u8`: 1=Developed, 2=Developing, 3=Third World).
+    pub development: u8,
+    /// Game importance (`1..=4`, `object + 1366`, `u8`: 1=Very Important..4=Completely Useless).
+    pub game_importance: u8,
+    /// Economy factor (`1..=20`, `object + 1368`, `u8`).
+    pub economy: u8,
+    /// Years required to gain nationality (`0..=50`, `object + 1370`, `i8`).
+    pub years_to_gain_nationality: i8,
+    /// FIFA world ranking position (`object + 576`, `u8`).
+    pub fifa_position: u8,
+    /// FIFA ranking points (`object + 578`, `i16` LE).
+    pub fifa_score: i16,
+}
+
+/// Extended live Competition record decoded from native `COMP` (`13.3.3f359652`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompetitionDetails {
+    /// Competition reputation (`1..=200`, mode-3 `PA`-encoded `u16` at `object + 60`).
+    pub reputation: i16,
+    /// Previous competition reputation (`0..=200`, `object + 62`, `u8`).
+    pub previous_reputation: u8,
+}
+
 impl StadiumDetails {
     pub fn has_retractable_roof(self) -> bool {
         self.extras & 0x01 != 0
@@ -256,6 +284,24 @@ pub(crate) struct StadiumAnchor {
     pub uid: u32,
 }
 
+/// Private native memory anchor for a verified live Nation.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NationAnchor {
+    pub object: u32,
+    pub marker: u32,
+    pub uid: u32,
+}
+
+/// Private native memory anchor for a verified live Competition.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompetitionAnchor {
+    pub object: u32,
+    pub marker: u32,
+    pub uid: u32,
+}
+
 /// Private collection of verified live entity anchors retained inside [`crate::Observation`].
 #[cfg(any(windows, test))]
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -263,6 +309,8 @@ pub(crate) struct EntityAnchors {
     pub clubs: std::collections::BTreeMap<u32, ClubAnchor>,
     pub staff: std::collections::BTreeMap<u32, StaffAnchor>,
     pub stadiums: std::collections::BTreeMap<u32, StadiumAnchor>,
+    pub nations: std::collections::BTreeMap<u32, NationAnchor>,
+    pub competitions: std::collections::BTreeMap<u32, CompetitionAnchor>,
 }
 
 #[cfg(any(windows, test))]
@@ -743,6 +791,85 @@ pub(crate) fn decode_stadium_details(
         pitch_type,
         decay,
         extras,
+    })
+}
+
+/// Decode live Nation youth rating, game importance, economy, nationality years, and FIFA rank.
+#[cfg(any(windows, test))]
+pub(crate) fn decode_nation_details(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    object: u32,
+) -> Option<NationDetails> {
+    let mut y1 = [0u8; 1];
+    let mut y2 = [0u8; 1];
+    let yr_addr = object.checked_add(1350)?;
+    if !read(yr_addr, &mut y1) || !read(yr_addr, &mut y2) || y1 != y2 {
+        return None;
+    }
+    let youth_rating = y1[0];
+    if youth_rating == 0 || youth_rating > 200 {
+        return None;
+    }
+
+    let mut d1 = [0u8; 7]; // +1364..+1371 (dev=0, imp=2, eco=4, yrs=6)
+    let mut d2 = [0u8; 7];
+    let d_addr = object.checked_add(1364)?;
+    if !read(d_addr, &mut d1) || !read(d_addr, &mut d2) || d1 != d2 {
+        return None;
+    }
+    let development = d1[0];
+    let game_importance = d1[2];
+    let economy = d1[4];
+    let years_to_gain_nationality = d1[6] as i8;
+    if !(1..=3).contains(&development)
+        || !(1..=4).contains(&game_importance)
+        || economy > 20
+        || !(-1..=50).contains(&years_to_gain_nationality)
+    {
+        return None;
+    }
+
+    let mut f1 = [0u8; 4]; // +576..+580 (pos=0, score=2..4)
+    let mut f2 = [0u8; 4];
+    let (fifa_position, fifa_score) = object
+        .checked_add(576)
+        .filter(|&a| read(a, &mut f1) && read(a, &mut f2) && f1 == f2)
+        .map_or((0, 0), |_| {
+            (f1[0], i16::from_le_bytes([f1[2], f1[3]]).clamp(0, 10_000))
+        });
+
+    Some(NationDetails {
+        youth_rating,
+        development,
+        game_importance,
+        economy,
+        years_to_gain_nationality,
+        fifa_position,
+        fifa_score,
+    })
+}
+
+/// Decode live Competition reputation (`+60` mode-3 `PA` codec) and previous reputation (`+62`).
+#[cfg(any(windows, test))]
+pub(crate) fn decode_competition_details(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    object: u32,
+) -> Option<CompetitionDetails> {
+    let addr = object.checked_add(60)?;
+    let mut b1 = [0u8; 3];
+    let mut b2 = [0u8; 3];
+    if !read(addr, &mut b1) || !read(addr, &mut b2) || b1 != b2 {
+        return None;
+    }
+    let raw_rep = u16::from_le_bytes([b1[0], b1[1]]);
+    let reputation = crate::players::decode::decode_pa_mode3(raw_rep, addr);
+    let previous_reputation = b1[2];
+    if !(0..=200).contains(&reputation) || previous_reputation > 200 {
+        return None;
+    }
+    Some(CompetitionDetails {
+        reputation,
+        previous_reputation,
     })
 }
 

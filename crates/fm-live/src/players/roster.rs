@@ -920,6 +920,7 @@ impl ObservedContract {
             job_type: None,
             team_status: None,
             happiness: None,
+            clauses: Vec::new(),
         }
     }
 }

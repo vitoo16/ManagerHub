@@ -148,6 +148,12 @@ pub(crate) fn observed_extended(
             .active_injuries()
             .first()
             .map(|inj| i32::from(inj.extra_days)),
+        LiveField::MinimumFeeReleaseClause => match editor.contracts() {
+            ContractObservation::Observed(rows) => {
+                rows.first().and_then(|c| c.minimum_fee_release_gbp())
+            }
+            _ => None,
+        },
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

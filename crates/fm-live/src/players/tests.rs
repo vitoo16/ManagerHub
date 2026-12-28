@@ -918,12 +918,14 @@ fn unicode_search_and_pagination_match_reference_semantics() {
         nations: vec![ObservedNation {
             uid: 100,
             name: "Việt Nam".into(),
+            details: None,
         }],
         competitions: vec![ObservedCompetition {
             uid: 200,
             name: "Campeonato Brasileiro".into(),
             short_name: Some("Série A".into()),
             nation_uid: Some(100),
+            details: None,
         }],
         teams: vec![
             ObservedTeam {

@@ -150,6 +150,44 @@ fn resolve_primary_injury(port: &mut impl LiveMemoryPort, anchor: &ObjectAnchor)
     Some(pi0)
 }
 
+/// Resolves and double-verifies the in-place `value` (`+4`) address of the first existing
+/// `MinimumFeeRelease` (`clause_type == 0`) entry in `*(primary_contract + 84)`.
+/// Never mutates C++ vector pointers/size; fails closed if no release clause exists.
+#[cfg(any(windows, test))]
+fn resolve_min_fee_release_clause(
+    port: &mut impl LiveMemoryPort,
+    anchor: &ObjectAnchor,
+) -> Option<u32> {
+    let contract = resolve_primary_contract(port, anchor)?;
+    let slot = contract.checked_add(84)?;
+    let begin = pointer(read_u32_word(port, slot)?)?;
+    let end = read_u32_word(port, slot.checked_add(4)?)?;
+    let bytes = end.checked_sub(begin)?;
+    if bytes == 0 || bytes % 12 != 0 || bytes / 12 > 16 {
+        return None;
+    }
+    let count = bytes / 12;
+    let mut matched_entry = None;
+    for i in 0..count {
+        let entry = begin.checked_add(i * 12)?;
+        let mut r1 = [0u8; 12];
+        let mut r2 = [0u8; 12];
+        if !port.read_bytes(entry, &mut r1) || !port.read_bytes(entry, &mut r2) || r1 != r2 {
+            return None;
+        }
+        if r1[8] == 0 {
+            matched_entry = Some(entry);
+            break;
+        }
+    }
+    let entry = matched_entry?;
+    // Revalidate vector header stability
+    if read_u32_word(port, slot)? != begin || read_u32_word(port, slot.checked_add(4)?)? != end {
+        return None;
+    }
+    entry.checked_add(4)
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn resolve_field_address(
     port: &mut impl LiveMemoryPort,
@@ -235,6 +273,9 @@ pub(super) fn resolve_field_address(
         LiveField::PrimaryInjuryExtraDays => resolve_primary_injury(port, anchor)
             .and_then(|pi| pi.checked_add(10))
             .ok_or_else(invalid),
+        LiveField::MinimumFeeReleaseClause => {
+            resolve_min_fee_release_clause(port, anchor).ok_or_else(invalid)
+        }
     }
 }
 
@@ -294,7 +335,8 @@ pub(super) fn read_decoded_field(
         | LiveField::AskingPrice
         | LiveField::WeeklyWage
         | LiveField::PreferredMovesLow
-        | LiveField::PreferredMovesHigh => {
+        | LiveField::PreferredMovesHigh
+        | LiveField::MinimumFeeReleaseClause => {
             let mut raw = [0u8; 4];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from_le_bytes(raw), RawFieldBytes::U32(raw)))
@@ -351,7 +393,8 @@ pub(super) fn encode_field_value(
         | LiveField::AskingPrice
         | LiveField::WeeklyWage
         | LiveField::PreferredMovesLow
-        | LiveField::PreferredMovesHigh => RawFieldBytes::U32(value.to_le_bytes()),
+        | LiveField::PreferredMovesHigh
+        | LiveField::MinimumFeeReleaseClause => RawFieldBytes::U32(value.to_le_bytes()),
         LiveField::ContractExpiryDate => {
             let raw = encode_si_date_yyyymmdd(value).ok_or_else(|| WriteError::OutOfRange {
                 field: field.clone(),

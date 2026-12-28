@@ -28,8 +28,8 @@ mod projection;
 pub mod writer;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use entities::{
-    ActiveInjury, ClubDetails, ClubFacilities, ClubFinance, PlayerDynamic, StadiumDetails,
-    StaffAbilityAndRatings,
+    ActiveInjury, ClubDetails, ClubFacilities, ClubFinance, CompetitionDetails, NationDetails,
+    PlayerDynamic, StadiumDetails, StaffAbilityAndRatings,
 };
 #[cfg(any(windows, test))]
 pub(crate) use incarnation::*;
@@ -37,13 +37,13 @@ pub(crate) use incarnation::*;
 pub use players::SyntheticPlayerFixture;
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
-    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, FamilyCoverage,
-    FamilyDiagnostics, GraphDiagnostics, HiddenAttributes, LinkedObject, NationPage, ObjectFamily,
-    ObservedCompetition, ObservedContract, ObservedNation, ObservedStadium, ObservedStaff,
-    ObservedTeam, PersonalityAttributes, PlayerFields, PlayerOrder, PlayerPage, PlayerSearch,
-    PlayerSearchResult, PlayerSeasonStats, PlayerUidLookup, PlayerVitals, PositionDefinition,
-    RosterObservation, ScanStop, SeasonStatLine, StadiumPage, StaffEditorValues, StaffFacet,
-    StaffKind, StaffPage, TeamPage,
+    ClubLink, ClubRelation, CompetitionPage, ContractClause, ContractObservation, EditorValues,
+    FamilyCoverage, FamilyDiagnostics, GraphDiagnostics, HiddenAttributes, LinkedObject,
+    NationPage, ObjectFamily, ObservedCompetition, ObservedContract, ObservedNation,
+    ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes, PlayerFields, PlayerOrder,
+    PlayerPage, PlayerSearch, PlayerSearchResult, PlayerSeasonStats, PlayerUidLookup, PlayerVitals,
+    PositionDefinition, RosterObservation, ScanStop, SeasonStatLine, StadiumPage,
+    StaffEditorValues, StaffFacet, StaffKind, StaffPage, TeamPage,
 };
 #[cfg(any(windows, test))]
 pub(crate) use projection::fold_bounded_player_batches;
@@ -399,6 +399,18 @@ impl Observation {
                 .get(&uid.get())
                 .copied()
                 .map(ResolvedEntityAnchor::Stadium),
+            EntityTarget::Nation(uid) => self
+                .entity_anchors
+                .nations
+                .get(&uid.get())
+                .copied()
+                .map(ResolvedEntityAnchor::Nation),
+            EntityTarget::Competition(uid) => self
+                .entity_anchors
+                .competitions
+                .get(&uid.get())
+                .copied()
+                .map(ResolvedEntityAnchor::Competition),
         }
     }
 
