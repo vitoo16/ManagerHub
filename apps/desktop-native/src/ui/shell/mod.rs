@@ -165,7 +165,7 @@ impl AppView {
                                 .icon(IconName::Search)
                                 .label(self.t("Search (Ctrl+K)", "Tìm nhanh (Ctrl+K)"))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.live.quick_search.toggle(window, cx);
+                                    this.live.toggle_quick_search(window, cx);
                                     cx.notify();
                                 })),
                         )
@@ -179,7 +179,7 @@ impl AppView {
                                     self.t("History", "Lịch sử").to_owned()
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.live.audit_log.toggle();
+                                    this.live.toggle_audit_drawer();
                                     cx.notify();
                                 }));
                             if undo_count > 0 || self.live.audit_log.open {
