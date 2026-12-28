@@ -186,6 +186,22 @@ impl AppView {
                                 btn.ghost()
                             }
                         })
+                        .child({
+                            let hud_on = self.live.matchday_hud;
+                            let btn = Button::new("topbar-matchday-hud")
+                                .xsmall()
+                                .icon(IconName::Heart)
+                                .label(if hud_on {
+                                    self.t("Exit HUD", "Thoát HUD")
+                                } else {
+                                    self.t("Matchday HUD", "HUD Trận đấu")
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.toggle_matchday_hud();
+                                    cx.notify();
+                                }));
+                            if hud_on { btn.primary() } else { btn.outline() }
+                        })
                         .when(show_list_toggle, |b| {
                             b.child(
                                 Button::new("live-toggle-list-sidebar")
