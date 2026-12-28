@@ -29,6 +29,7 @@ mod presets;
 mod profiles;
 mod queries;
 mod quick_search;
+mod radar;
 mod recruitment;
 mod scout_table;
 mod squad_ops;

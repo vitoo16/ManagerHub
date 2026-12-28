@@ -5,6 +5,7 @@ pub mod draft_presets;
 pub mod drafts;
 
 pub mod development;
+pub mod radar;
 pub mod rca;
 pub mod recruitment;
 pub mod set_piece;

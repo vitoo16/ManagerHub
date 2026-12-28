@@ -811,6 +811,11 @@ impl AppView {
             );
         }
 
+        // 8-Axis Attribute Radar Card (GPUI native vector canvas)
+        if let Some(radar_card) = self.live_player_radar_card(roster, player, cx) {
+            col3 = col3.child(radar_card);
+        }
+
         // Strengths & Weaknesses pills
         if let Some((strengths, weaknesses)) = sw {
             let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
