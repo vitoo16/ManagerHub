@@ -152,6 +152,10 @@ impl AppView {
                                     | crate::ui::live::LiveObject::Dashboard
                             );
                         let collapsed = self.live.list_collapsed;
+                        let undo_count = self
+                            .live
+                            .audit_log
+                            .active_count_for_generation(ticket.generation());
                         bar.child(
                             Button::new("topbar-quick-search")
                                 .xsmall()
@@ -163,6 +167,25 @@ impl AppView {
                                     cx.notify();
                                 })),
                         )
+                        .child({
+                            let btn = Button::new("topbar-audit-history")
+                                .xsmall()
+                                .icon(IconName::Undo2)
+                                .label(if undo_count > 0 {
+                                    format!("{} ({undo_count})", self.t("History", "Lịch sử"))
+                                } else {
+                                    self.t("History", "Lịch sử").to_owned()
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.audit_log.toggle();
+                                    cx.notify();
+                                }));
+                            if undo_count > 0 || self.live.audit_log.open {
+                                btn.outline()
+                            } else {
+                                btn.ghost()
+                            }
+                        })
                         .when(show_list_toggle, |b| {
                             b.child(
                                 Button::new("live-toggle-list-sidebar")

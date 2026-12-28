@@ -420,6 +420,15 @@ impl EntityCompensationReceipt {
     pub fn is_empty(&self) -> bool {
         self.applied.is_empty()
     }
+
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn empty_for_test(generation: u64, target: EntityTarget) -> Self {
+        Self {
+            generation,
+            target,
+            applied: Vec::new(),
+        }
+    }
 }
 
 /// Outcome of an [`EntityPatchBatch`] apply or compensation transaction.

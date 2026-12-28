@@ -11,9 +11,11 @@ use managerhub_fm_live::{
 use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
+mod audit_log;
 mod browse;
 mod chrome;
 mod club_modules;
+mod custom_presets;
 mod direct_inputs;
 mod entity_edit;
 mod entity_panels;
@@ -198,6 +200,8 @@ pub(super) struct LiveControls {
     player_view_mode: scout_table::PlayerViewMode,
     scout_table: scout_table::ScoutTableState,
     pub(in crate::ui) quick_search: quick_search::QuickSearchState,
+    pub(in crate::ui) audit_log: audit_log::LiveAuditState,
+    pub(in crate::ui) custom_presets: custom_presets::CustomPresetState,
     personal_tab: personal::PersonalTab,
     pub(in crate::ui) personal_manager_index: usize,
     personal_club_override: Option<u32>,
@@ -268,6 +272,8 @@ impl LiveControls {
             player_view_mode: scout_table::PlayerViewMode::Profile,
             scout_table: scout_table::ScoutTableState::new(window, cx),
             quick_search: quick_search::QuickSearchState::new(window, cx),
+            audit_log: audit_log::LiveAuditState::default(),
+            custom_presets: custom_presets::CustomPresetState::new(window, cx),
             personal_tab: personal::PersonalTab::MySquad,
             personal_manager_index: 0,
             personal_club_override: None,
@@ -341,6 +347,16 @@ impl LiveControls {
                 &self.ppm_search,
                 "Search player traits (e.g. curls, killer, offside…)",
                 "Tìm thói quen thi đấu (vd: cua long, choc khe, sut xa…)",
+            ),
+            (
+                &self.custom_presets.name_input,
+                "Preset name (e.g. Pressing Striker)…",
+                "Tên preset (vd: Tiền đạo Pressing)…",
+            ),
+            (
+                &self.custom_presets.import_input,
+                "Paste preset JSON to import…",
+                "Dán chuỗi JSON preset để nhập…",
             ),
         ] {
             input.update(cx, |state, cx| {
@@ -485,6 +501,8 @@ impl LiveControls {
     fn reset(&mut self) {
         self.reset_player();
         self.entity_editor.reset();
+        self.audit_log.clear();
+        self.custom_presets.close();
         self.open_tabs.clear();
         self.squad_cache.clear();
         self.squad_cache_key = None;

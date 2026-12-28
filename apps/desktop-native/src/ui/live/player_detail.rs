@@ -570,6 +570,18 @@ impl AppView {
                                 cx.notify();
                             })),
                     )
+                    .child(
+                        Button::new("player-custom-presets")
+                            .disabled(roster.mode() != ObservationMode::EditorPreview)
+                            .xsmall()
+                            .outline()
+                            .icon(IconName::BookOpen)
+                            .label(self.t("Custom Presets", "Preset JSON"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.custom_presets.open_panel();
+                                cx.notify();
+                            })),
+                    )
                     .child({
                         let frozen = self.live.freeze.is_attributes_frozen(p_uid);
                         let btn = Button::new("player-freeze-attrs")
