@@ -28,7 +28,8 @@ mod projection;
 pub mod writer;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use entities::{
-    ClubDetails, ClubFacilities, ClubFinance, PlayerDynamic, StadiumDetails, StaffAbilityAndRatings,
+    ActiveInjury, ClubDetails, ClubFacilities, ClubFinance, PlayerDynamic, StadiumDetails,
+    StaffAbilityAndRatings,
 };
 #[cfg(any(windows, test))]
 pub(crate) use incarnation::*;

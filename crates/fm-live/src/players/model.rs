@@ -322,6 +322,7 @@ pub struct EditorValues {
     pub(super) personality: Option<PersonalityAttributes>,
     pub(super) vitals: Option<PlayerVitals>,
     pub(super) dynamic: Option<crate::PlayerDynamic>,
+    pub(super) active_injuries: Vec<crate::ActiveInjury>,
     pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
     pub(super) birth_date: Option<NaiveDate>,
     pub(super) primary_nation: Option<LinkedObject>,
@@ -350,6 +351,7 @@ impl EditorValues {
             && self.personality == other.personality
             && self.vitals == other.vitals
             && self.dynamic == other.dynamic
+            && self.active_injuries == other.active_injuries
     }
 
     pub fn ability(&self) -> Option<AbilitySummary> {
@@ -366,6 +368,9 @@ impl EditorValues {
     }
     pub fn dynamic(&self) -> Option<crate::PlayerDynamic> {
         self.dynamic
+    }
+    pub fn active_injuries(&self) -> &[crate::ActiveInjury] {
+        &self.active_injuries
     }
     pub fn staff_data(&self) -> Option<crate::StaffAbilityAndRatings> {
         self.staff_data

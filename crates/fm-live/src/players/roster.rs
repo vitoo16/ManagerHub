@@ -980,6 +980,7 @@ impl RosterObservation {
                         personality: None,
                         vitals: None,
                         dynamic: None,
+                        active_injuries: Vec::new(),
                         staff_data: None,
                         birth_date: f.birth_date,
                         primary_nation: None,

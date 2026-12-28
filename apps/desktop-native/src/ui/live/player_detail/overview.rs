@@ -655,7 +655,146 @@ impl AppView {
                     status_text,
                     d.injury_count > 0 || d.ban_count > 0,
                     cx,
-                )),
+                ))
+                .when_some(values.active_injuries().first(), |card, first_inj| {
+                    let base_min = i32::from(first_inj.minimum_days);
+                    let base_ext = i32::from(first_inj.extra_days);
+                    let cur_min = self.live.draft_value(p_uid, "injury_min_days", base_min);
+                    let cur_ext = self.live.draft_value(p_uid, "injury_extra_days", base_ext);
+                    let inj_name = {
+                        let mut chars = first_inj.name.chars();
+                        match chars.next() {
+                            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                            None => self.t("Active Injury", "Chấn thương hiện tại").to_owned(),
+                        }
+                    };
+                    let treatment = if first_inj.treated_by_specialist() {
+                        self.t("Specialist", "Chuyên gia")
+                    } else if first_inj.treated_by_injection() {
+                        self.t("Injection", "Tiêm giảm đau")
+                    } else if first_inj.treated_by_isolation() {
+                        self.t("Isolation", "Cách ly")
+                    } else {
+                        self.t("Physio", "Bác sĩ CLB")
+                    };
+                    let already_cleared = cur_min == 0 && cur_ext == 0;
+                    let heal_edits_base = (
+                        base_min,
+                        base_ext,
+                        i32::from(d.condition_x100),
+                        i32::from(d.match_sharpness_x100),
+                        i32::from(d.jadedness),
+                        i32::from(d.morale),
+                    );
+                    let danger = cx.theme().danger;
+                    card.child(
+                        div()
+                            .mt_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .bg(danger.opacity(if self.dark { 0.16 } else { 0.09 }))
+                            .border_1()
+                            .border_color(danger.opacity(0.45))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(danger)
+                                            .child(inj_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "{cur_min}–{cur_ext} {} · {treatment}",
+                                                self.t("days", "ngày")
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(if already_cleared {
+                                                self.t(
+                                                    "Staged 0 days — clears safely on next game day.",
+                                                    "Đã đặt 0 ngày — tự khỏi an toàn vào ngày game tới.",
+                                                )
+                                            } else {
+                                                self.t(
+                                                    "Safe in-place heal (no vector mutation).",
+                                                    "Hồi phục an toàn tại chỗ (không sửa vector).",
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("live-safe-heal-injury")
+                                            .xsmall()
+                                            .primary()
+                                            .disabled(self.busy || already_cleared)
+                                            .label(self.t("Heal Injury (Safe)", "Chữa chấn thương"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let (
+                                                    b_min,
+                                                    b_ext,
+                                                    b_cond,
+                                                    b_sharp,
+                                                    b_jade,
+                                                    b_mor,
+                                                ) = heal_edits_base;
+                                                let mut edits = Vec::new();
+                                                if b_min != 0 {
+                                                    edits.push(("injury_min_days".into(), b_min, 0));
+                                                }
+                                                if b_ext != 0 {
+                                                    edits.push((
+                                                        "injury_extra_days".into(),
+                                                        b_ext,
+                                                        0,
+                                                    ));
+                                                }
+                                                if b_cond != 10_000 {
+                                                    edits.push(("condition".into(), b_cond, 10_000));
+                                                }
+                                                if b_sharp != 10_000 {
+                                                    edits.push((
+                                                        "match_sharpness".into(),
+                                                        b_sharp,
+                                                        10_000,
+                                                    ));
+                                                }
+                                                if b_jade != 0 {
+                                                    edits.push(("jadedness".into(), b_jade, 0));
+                                                }
+                                                if b_mor != 20 {
+                                                    edits.push(("morale".into(), b_mor, 20));
+                                                }
+                                                this.live.apply_player_quick_preset(p_uid, &edits);
+                                                if this.live.review.quick_apply {
+                                                    this.check_live_apply(cx);
+                                                }
+                                                cx.notify();
+                                            })),
+                                    ),
+                            ),
+                    )
+                }),
             );
         }
 
