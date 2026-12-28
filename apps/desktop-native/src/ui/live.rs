@@ -22,6 +22,7 @@ mod freeze;
 mod graph;
 mod mass_live;
 mod personal;
+mod player_clone;
 mod player_detail;
 mod player_view;
 mod preflight;
@@ -218,6 +219,7 @@ pub(super) struct LiveControls {
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
     review: preflight::Review,
     freeze: freeze::FreezeState,
+    cloned_template: Option<player_clone::PlayerTemplate>,
     entity_editor: entity_edit::EntityEditorState,
     apply_notice: Option<String>,
     staff_preset_role: StaffPresetRole,
@@ -284,6 +286,7 @@ impl LiveControls {
             draft_text_edits: std::collections::BTreeMap::new(),
             review: preflight::Review::default(),
             freeze: freeze::FreezeState::default(),
+            cloned_template: None,
             entity_editor: entity_edit::EntityEditorState::default(),
             apply_notice: None,
             staff_preset_role: StaffPresetRole::Physio,
@@ -479,6 +482,7 @@ impl LiveControls {
         self.review.cancel();
         self.review = preflight::Review::default();
         self.freeze.clear();
+        self.cloned_template = None;
         self.draft_edits.clear();
         self.draft_text_edits.clear();
         self.apply_notice = None;

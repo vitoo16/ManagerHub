@@ -374,6 +374,92 @@ impl AppView {
                 cx,
             ));
             if summary.unavailable_players == 0 && !sol.lineup.is_empty() {
+                let club_budget = club
+                    .details()
+                    .and_then(|d| d.finance)
+                    .map(|f| f.remaining_transfer_budget_gbp)
+                    .filter(|&b| b > 0);
+                let mut weakest: Vec<(usize, &str, u8)> = sol
+                    .lineup
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| (i, a.slot.position.as_str(), a.role_score))
+                    .collect();
+                weakest.sort_by_key(|&(_, _, score)| score);
+                let weak_slots: std::collections::BTreeSet<usize> =
+                    weakest.iter().take(2).map(|&(i, _, _)| i).collect();
+
+                if !weakest.is_empty() {
+                    panel = panel.child(
+                        div()
+                            .p_2()
+                            .rounded(px(8.))
+                            .bg(cx
+                                .theme()
+                                .primary
+                                .opacity(if self.dark { 0.12 } else { 0.08 }))
+                            .border_1()
+                            .border_color(cx.theme().primary.opacity(0.45))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(self.t(
+                                        "SMART UPGRADE TARGETS (WEAKEST XI SLOTS)",
+                                        "GỢI Ý NÂNG CẤP (VỊ TRÍ YẾU NHẤT ĐỘI HÌNH)",
+                                    )),
+                            )
+                            .child(div().flex().flex_wrap().gap_1().children(
+                                weakest.iter().take(2).enumerate().map(
+                                    |(w_idx, &(_, pos, cur_score))| {
+                                        let pos_str = pos.to_owned();
+                                        Button::new(("club-find-upgrade-top", w_idx))
+                                            .xsmall()
+                                            .primary()
+                                            .label(format!(
+                                                "{} {pos} ({cur_score}/100) ↗",
+                                                self.t("Find Upgrade", "Tìm thay thế")
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.live.scout_table.clear_filters();
+                                                this.live.scout_table.pos_filter =
+                                                    scout_table::ScoutPosFilter::from_native_code(
+                                                        &pos_str,
+                                                    );
+                                                this.live.scout_table.min_fit =
+                                                    Some(cur_score.saturating_add(3).clamp(55, 78));
+                                                this.live.scout_table.max_value_gbp = club_budget;
+                                                this.live.scout_table.sort =
+                                                    scout_table::ScoutSort::FitDesc;
+                                                this.live.object = LiveObject::Player;
+                                                this.live.player_view_mode =
+                                                    scout_table::PlayerViewMode::ScoutTable;
+                                                this.live.apply_notice = Some(format!(
+                                                    "{} {pos_str} (Fit ≥ {}){}",
+                                                    this.t(
+                                                        "Scout Table filtered for",
+                                                        "Đã lọc Scout Table tìm"
+                                                    ),
+                                                    cur_score.saturating_add(3).clamp(55, 78),
+                                                    club_budget.map_or_else(String::new, |b| {
+                                                        format!(" · ≤£{:.1}M", f64::from(b) / 1e6)
+                                                    })
+                                                ));
+                                                this.ensure_scout_index(cx);
+                                                cx.notify();
+                                            }))
+                                    },
+                                ),
+                            )),
+                    );
+                }
+
                 panel = panel.children(sol.lineup.iter().enumerate().map(|(idx, a)| {
                     let uid = a.player_id.parse::<u32>().ok();
                     let label = format!("{} ({})", a.slot.label(), a.slot.position);
@@ -383,12 +469,33 @@ impl AppView {
                         a.role_score,
                         a.coverage * 100.
                     );
+                    let is_weak = weak_slots.contains(&idx);
                     if let Some(puid) = uid {
                         div()
                             .flex()
                             .justify_between()
                             .items_center()
-                            .child(div().text_sm().child(label))
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_sm()
+                                    .child(label)
+                                    .when(is_weak, |r| {
+                                        r.child(
+                                            div()
+                                                .px_1()
+                                                .rounded_sm()
+                                                .bg(rgb(0xf59e0b).opacity(0.2))
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(rgb(0xf59e0b))
+                                                .child(self.t("Upgrade", "Nên nâng")),
+                                        )
+                                    }),
+                            )
                             .child(
                                 Button::new(("club-xi-player", idx))
                                     .xsmall()

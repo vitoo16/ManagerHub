@@ -598,6 +598,83 @@ impl AppView {
                             btn.outline()
                         }
                     })
+                    .child(
+                        Button::new("player-copy-template")
+                            .disabled(
+                                roster.mode() != ObservationMode::EditorPreview
+                                    || roster.ratings(p_uid).is_none(),
+                            )
+                            .xsmall()
+                            .outline()
+                            .label(self.t("Copy Template", "Chép mẫu"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.copy_player_template(p_uid, cx);
+                            })),
+                    )
+                    .when_some(
+                        self.live
+                            .cloned_template
+                            .as_ref()
+                            .filter(|t| {
+                                t.source_uid != p_uid
+                                    && roster.mode() == ObservationMode::EditorPreview
+                            })
+                            .map(|t| t.source_name.clone()),
+                        |bar, src_name| {
+                            bar.child(
+                                Button::new("player-paste-attrs")
+                                    .xsmall()
+                                    .primary()
+                                    .label(format!(
+                                        "{} ({src_name})",
+                                        self.t("Paste Stats", "Dán chỉ số")
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.paste_player_template(
+                                            p_uid,
+                                            player_clone::CloneScope::Attributes,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("player-paste-pers")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Paste Mind", "Dán tính cách"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.paste_player_template(
+                                            p_uid,
+                                            player_clone::CloneScope::PersonalityAndHidden,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("player-paste-full")
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Paste Full", "Dán toàn bộ"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.paste_player_template(
+                                            p_uid,
+                                            player_clone::CloneScope::Full,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("player-clear-template")
+                                    .xsmall()
+                                    .ghost()
+                                    .label("×")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.cloned_template = None;
+                                        cx.notify();
+                                    })),
+                            )
+                        },
+                    )
                     .when(roster.staff(p_uid).is_some(), |bar| {
                         bar.child(
                             Button::new("live-open-staff-facet")
