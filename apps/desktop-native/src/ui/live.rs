@@ -20,6 +20,7 @@ mod entity_panels;
 mod finder;
 mod freeze;
 mod graph;
+mod growth_tracker;
 mod mass_live;
 mod personal;
 mod player_clone;
@@ -220,6 +221,7 @@ pub(super) struct LiveControls {
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
     review: preflight::Review,
     freeze: freeze::FreezeState,
+    growth: growth_tracker::GrowthTrackerState,
     cloned_template: Option<player_clone::PlayerTemplate>,
     entity_editor: entity_edit::EntityEditorState,
     apply_notice: Option<String>,
@@ -288,6 +290,7 @@ impl LiveControls {
             draft_text_edits: std::collections::BTreeMap::new(),
             review: preflight::Review::default(),
             freeze: freeze::FreezeState::default(),
+            growth: growth_tracker::GrowthTrackerState::default(),
             cloned_template: None,
             entity_editor: entity_edit::EntityEditorState::default(),
             apply_notice: None,
