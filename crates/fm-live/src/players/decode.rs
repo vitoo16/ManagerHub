@@ -649,6 +649,7 @@ pub(crate) const PA_OFFSET: u32 = 338;
 pub(crate) const WEIGHT_OFFSET: u32 = 340;
 pub(crate) const HEIGHT_OFFSET: u32 = 342;
 pub(crate) const CAPS_OFFSET: u32 = 328;
+pub(crate) const PREFERRED_MOVES_OFFSET: u32 = 276;
 pub(crate) const PERSONALITY_PTR_OFFSET: u32 = 112;
 pub(crate) const PERSONALITY_BLOCK_OFFSET: u32 = 32;
 
@@ -720,6 +721,15 @@ fn ability_and_vitals(
         let mut c2 = [0u8; 4];
         (read(caps_addr, &mut c1) && read(caps_addr, &mut c2) && c1 == c2).then_some(c1)
     });
+    let preferred_moves = person
+        .checked_add(PREFERRED_MOVES_OFFSET)
+        .and_then(|ppm_addr| {
+            let mut p1 = [0u8; 8];
+            let mut p2 = [0u8; 8];
+            (read(ppm_addr, &mut p1) && read(ppm_addr, &mut p2) && p1 == p2)
+                .then(|| u64::from_le_bytes(p1))
+        })
+        .unwrap_or(0);
     let vitals = caps.and_then(|c| {
         let reps_ok = (0..=10_000).contains(&home_reputation)
             && (0..=10_000).contains(&current_reputation)
@@ -735,6 +745,7 @@ fn ability_and_vitals(
             u21_caps: c[1],
             int_goals: c[2],
             u21_goals: c[3],
+            preferred_moves,
         })
     });
     (ability, vitals)

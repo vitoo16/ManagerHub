@@ -73,6 +73,12 @@ impl AppView {
             "weekly_wage" => self.t("Weekly Wage", "Lương tuần").into(),
             "squad_number" => self.t("Squad Number", "Số áo").into(),
             "contract_expiry_date" => self.t("Contract Expiry", "Hạn hợp đồng").into(),
+            "ppm_low" => self
+                .t("Preferred Moves (1–32)", "Thói quen PPM (1–32)")
+                .into(),
+            "ppm_high" => self
+                .t("Preferred Moves (33–64)", "Thói quen PPM (33–64)")
+                .into(),
             k if k.starts_with("pos:") => k[4..].to_owned(),
             k => self.live_attribute_label(k, k),
         }

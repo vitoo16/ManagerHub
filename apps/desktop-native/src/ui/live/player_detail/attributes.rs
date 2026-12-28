@@ -373,6 +373,9 @@ impl AppView {
                 secondary_row = secondary_row.child(card);
             }
             panel = panel.child(secondary_row);
+            if let Some(vitals) = editor.and_then(|v| v.vitals()) {
+                panel = panel.child(self.live_player_ppm_card(p_uid, vitals.preferred_moves, cx));
+            }
         } else {
             panel = panel.child(self.t(
                 "Exact ratings are not included in Realism mode.",
