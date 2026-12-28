@@ -93,6 +93,136 @@ impl AppView {
         self.run_live_heal_batch(vec![uid], false, cx);
     }
 
+    /// 1-click Live Heal & Inspire for a selected list of players (bounded to 80 players).
+    pub(super) fn heal_players_batch_live(&mut self, mut uids: Vec<u32>, cx: &mut Context<Self>) {
+        uids.truncate(MAX_SQUAD_BATCH_PLAYERS);
+        if uids.is_empty() {
+            return;
+        }
+        self.run_live_heal_batch(uids, true, cx);
+    }
+
+    /// 1-click Live Contract Renewal (+N years) for a selected list of players with Batch Undo.
+    pub(super) fn renew_players_contracts_live(
+        &mut self,
+        mut uids: Vec<u32>,
+        years: i32,
+        cx: &mut Context<Self>,
+    ) {
+        uids.truncate(MAX_SQUAD_BATCH_PLAYERS);
+        if self.busy || uids.is_empty() {
+            return;
+        }
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if obs.ticket().expired() || obs.roster().mode() != ObservationMode::EditorPreview {
+            return;
+        }
+        let obs_clone = (**obs).clone();
+        self.busy = true;
+        self.live.apply_notice = Some(format!(
+            "{} (+{years}y)…",
+            self.t(
+                "Extending selected contracts live in FM2013",
+                "Đang gia hạn hợp đồng trực tiếp trong FM2013"
+            )
+        ));
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let cancel = AtomicBool::new(false);
+                    let proj = obs_clone
+                        .prepare_players(&uids, PlayerFields::ALL)
+                        .ok_or_else(|| "Observation expired or unavailable".to_owned())?
+                        .read(&cancel)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let mut receipts: Vec<CompensationReceipt> = Vec::new();
+                    let mut skipped = 0usize;
+                    let mut failed = 0usize;
+                    for row in proj.rows() {
+                        let Some(expiry) = row.editor_values().and_then(|ev| {
+                            let ContractObservation::Observed(rows) = ev.contracts() else {
+                                return None;
+                            };
+                            rows.first().and_then(|c| c.expiry_date())
+                        }) else {
+                            skipped += 1;
+                            continue;
+                        };
+                        let Some((old_i32, new_i32)) = compute_extended_expiry_i32(expiry, years)
+                        else {
+                            skipped += 1;
+                            continue;
+                        };
+                        let Some(nz_uid) = NonZeroU32::new(row.uid()) else {
+                            continue;
+                        };
+                        let applied =
+                            FieldPatch::new(LiveField::ContractExpiryDate, old_i32, new_i32)
+                                .and_then(|p| DraftPatchSet::new(nz_uid, vec![p]))
+                                .and_then(|d| d.review_against(&obs_clone))
+                                .and_then(|r| r.confirm(true))
+                                .and_then(|c| obs_clone.apply_patches(&c, &cancel));
+                        match applied {
+                            Ok(report) if report.is_complete() => {
+                                if let Some(receipt) = report.compensation_receipt() {
+                                    receipts.push(receipt);
+                                }
+                            }
+                            _ => failed += 1,
+                        }
+                    }
+                    Ok::<(Vec<CompensationReceipt>, usize, usize), String>((
+                        receipts, skipped, failed,
+                    ))
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.live.squad_cache_key = None;
+                this.live.queries.clear();
+                match outcome {
+                    Ok((receipts, skipped, failed)) => {
+                        let count = receipts.len();
+                        if !receipts.is_empty() {
+                            this.live.batch_receipts = receipts;
+                        }
+                        this.live.apply_notice = Some(if failed == 0 {
+                            format!(
+                                "{} {count} {} (+{years}y, {skipped} {}).",
+                                this.t("Extended contracts for", "Đã gia hạn hợp đồng cho"),
+                                this.t(
+                                    "player(s) live in FM2013",
+                                    "cầu thủ trực tiếp trong FM2013"
+                                ),
+                                this.t("skipped", "bỏ qua")
+                            )
+                        } else {
+                            format!(
+                                "{} {count}, {} {failed}.",
+                                this.t("Renewed live:", "Đã gia hạn:"),
+                                this.t("failed:", "lỗi:")
+                            )
+                        });
+                    }
+                    Err(err) => {
+                        this.live.apply_notice = Some(format!(
+                            "{}: {err}",
+                            this.t("Bulk contract renewal failed", "Gia hạn hàng loạt thất bại")
+                        ));
+                    }
+                }
+                this.sync_personal_squad_cache(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 1-click Live Heal & Inspire for the entire active club squad (bounded to 80 players).
     pub(super) fn heal_and_inspire_whole_squad(&mut self, club_uid: u32, cx: &mut Context<Self>) {
         let Some(Admission::Observed(obs)) = &self.live_admission else {
@@ -324,5 +454,42 @@ impl AppView {
             });
         })
         .detach();
+    }
+}
+
+/// Computes `(old_yyyymmdd, new_yyyymmdd)` for extending a valid FM2013 contract expiry date
+/// by `years`, rejecting 1900 sentinel dates and handling leap days safely.
+pub(super) fn compute_extended_expiry_i32(expiry: NaiveDate, years: i32) -> Option<(i32, i32)> {
+    if contract_date_is_unset(expiry) || years <= 0 {
+        return None;
+    }
+    let months = u32::try_from(years).ok()?.checked_mul(12)?;
+    let next = expiry.checked_add_months(chrono::Months::new(months))?;
+    let to_i32 = |d: NaiveDate| d.year() * 10_000 + d.month() as i32 * 100 + d.day() as i32;
+    Some((to_i32(expiry), to_i32(next)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_extended_expiry_i32;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn extends_valid_contract_dates_and_rejects_1900_sentinel() {
+        let sentinel = NaiveDate::from_ymd_opt(1900, 1, 1).unwrap();
+        assert_eq!(compute_extended_expiry_i32(sentinel, 3), None);
+
+        let d = NaiveDate::from_ymd_opt(2013, 6, 30).unwrap();
+        assert_eq!(
+            compute_extended_expiry_i32(d, 3),
+            Some((20_130_630, 20_160_630))
+        );
+
+        // Leap day clamped safely to Feb 28 on non-leap target year
+        let leap = NaiveDate::from_ymd_opt(2012, 2, 29).unwrap();
+        assert_eq!(
+            compute_extended_expiry_i32(leap, 3),
+            Some((20_120_229, 20_150_228))
+        );
     }
 }

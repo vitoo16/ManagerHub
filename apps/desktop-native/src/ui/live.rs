@@ -195,6 +195,7 @@ pub(super) struct LiveControls {
     pub(in crate::ui) personal_manager_index: usize,
     personal_club_override: Option<u32>,
     personal_squad_offset: usize,
+    personal_squad_selected: std::collections::BTreeSet<u32>,
     pub(in crate::ui) list_collapsed: bool,
     compact_detail: bool,
     squad_cache: std::collections::BTreeMap<u32, CandidatePlayer>,
@@ -259,6 +260,7 @@ impl LiveControls {
             personal_manager_index: 0,
             personal_club_override: None,
             personal_squad_offset: 0,
+            personal_squad_selected: std::collections::BTreeSet::new(),
             list_collapsed: false,
             compact_detail: false,
             squad_cache: std::collections::BTreeMap::new(),
@@ -487,6 +489,7 @@ impl LiveControls {
         self.personal_manager_index = 0;
         self.personal_club_override = None;
         self.personal_squad_offset = 0;
+        self.personal_squad_selected.clear();
         self.list_collapsed = false;
         self.object = LiveObject::Player;
         self.compact_detail = false;
