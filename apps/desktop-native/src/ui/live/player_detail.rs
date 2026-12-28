@@ -579,6 +579,25 @@ impl AppView {
                             }));
                         if frozen { btn.primary() } else { btn.outline() }
                     })
+                    .child({
+                        let starred = self.live.scout_table.is_shortlisted(p_uid);
+                        let btn = Button::new("player-toggle-shortlist")
+                            .xsmall()
+                            .label(if starred {
+                                self.t("★ Shortlisted", "★ Trong mục tiêu")
+                            } else {
+                                self.t("☆ Shortlist", "☆ Lưu mục tiêu")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.scout_table.toggle_shortlist(p_uid);
+                                cx.notify();
+                            }));
+                        if starred {
+                            btn.primary()
+                        } else {
+                            btn.outline()
+                        }
+                    })
                     .when(roster.staff(p_uid).is_some(), |bar| {
                         bar.child(
                             Button::new("live-open-staff-facet")
