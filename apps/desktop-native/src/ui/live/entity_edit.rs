@@ -14,6 +14,8 @@ enum EntityKey {
     Club(u32),
     Staff(u32),
     Stadium(u32),
+    Nation(u32),
+    Competition(u32),
 }
 
 impl From<EntityTarget> for EntityKey {
@@ -22,6 +24,8 @@ impl From<EntityTarget> for EntityKey {
             EntityTarget::Club(id) => Self::Club(id.get()),
             EntityTarget::Staff(id) => Self::Staff(id.get()),
             EntityTarget::Stadium(id) => Self::Stadium(id.get()),
+            EntityTarget::Nation(id) => Self::Nation(id.get()),
+            EntityTarget::Competition(id) => Self::Competition(id.get()),
         }
     }
 }

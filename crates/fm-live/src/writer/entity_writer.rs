@@ -10,11 +10,14 @@ use super::{PersonalityField, RawFieldBytes};
 use crate::LiveError;
 #[cfg(any(windows, test))]
 use crate::entities::{
-    ClubAnchor, StadiumAnchor, StaffAnchor, decode_balance_mode3, decode_stadium_cap_mode3,
-    decode_team_rep_mode3, encode_balance_mode3, encode_stadium_cap_mode3, encode_team_rep_mode3,
+    ClubAnchor, CompetitionAnchor, NationAnchor, StadiumAnchor, StaffAnchor, decode_balance_mode3,
+    decode_stadium_cap_mode3, decode_team_rep_mode3, encode_balance_mode3,
+    encode_stadium_cap_mode3, encode_team_rep_mode3,
 };
 #[cfg(any(windows, test))]
-use crate::players::decode::{PERSONALITY_BLOCK_OFFSET, PERSONALITY_PTR_OFFSET, pointer};
+use crate::players::decode::{
+    PERSONALITY_BLOCK_OFFSET, PERSONALITY_PTR_OFFSET, decode_pa_mode3, encode_pa_mode3, pointer,
+};
 use std::{collections::BTreeSet, fmt, num::NonZeroU32};
 
 /// Verified FM2013 live Club fields (11 fields: Finances, Facilities, Reputation).
@@ -141,12 +144,48 @@ impl StadiumField {
     }
 }
 
-/// Unified typed field across Club, Staff, and Stadium live writers.
+/// Verified FM2013 live Nation fields (Youth Rating, Game Importance, Economy, Nationality Years).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NationField {
+    YouthRating,
+    GameImportance,
+    Economy,
+    YearsToGainNationality,
+}
+
+impl NationField {
+    pub const fn valid_range(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            Self::YouthRating => 1..=200,
+            Self::GameImportance => 1..=4,
+            Self::Economy => 1..=20,
+            Self::YearsToGainNationality => 0..=50,
+        }
+    }
+}
+
+/// Verified FM2013 live Competition fields (Reputation `1..=200`, mode-3 encoded at `+60`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CompetitionField {
+    Reputation,
+}
+
+impl CompetitionField {
+    pub const fn valid_range(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            Self::Reputation => 1..=200,
+        }
+    }
+}
+
+/// Unified typed field across Club, Staff, Stadium, Nation, and Competition live writers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EntityField {
     Club(ClubField),
     Staff(StaffField),
     Stadium(StadiumField),
+    Nation(NationField),
+    Competition(CompetitionField),
 }
 
 impl EntityField {
@@ -155,6 +194,8 @@ impl EntityField {
             Self::Club(f) => f.valid_range(),
             Self::Staff(f) => f.valid_range(),
             Self::Stadium(f) => f.valid_range(),
+            Self::Nation(f) => f.valid_range(),
+            Self::Competition(f) => f.valid_range(),
         }
     }
 }
@@ -165,6 +206,8 @@ impl fmt::Display for EntityField {
             Self::Club(c) => write!(f, "Club::{c:?}"),
             Self::Staff(s) => write!(f, "Staff::{s:?}"),
             Self::Stadium(st) => write!(f, "Stadium::{st:?}"),
+            Self::Nation(n) => write!(f, "Nation::{n:?}"),
+            Self::Competition(c) => write!(f, "Competition::{c:?}"),
         }
     }
 }
@@ -175,12 +218,18 @@ pub enum EntityTarget {
     Club(NonZeroU32),
     Staff(NonZeroU32),
     Stadium(NonZeroU32),
+    Nation(NonZeroU32),
+    Competition(NonZeroU32),
 }
 
 impl EntityTarget {
     pub fn uid(self) -> u32 {
         match self {
-            Self::Club(id) | Self::Staff(id) | Self::Stadium(id) => id.get(),
+            Self::Club(id)
+            | Self::Staff(id)
+            | Self::Stadium(id)
+            | Self::Nation(id)
+            | Self::Competition(id) => id.get(),
         }
     }
 }
@@ -298,6 +347,8 @@ impl EntityPatchBatch {
                 (EntityTarget::Club(_), EntityField::Club(_))
                     | (EntityTarget::Staff(_), EntityField::Staff(_))
                     | (EntityTarget::Stadium(_), EntityField::Stadium(_))
+                    | (EntityTarget::Nation(_), EntityField::Nation(_))
+                    | (EntityTarget::Competition(_), EntityField::Competition(_))
             );
             if !matches_target {
                 return Err(EntityWriteError::TargetFieldMismatch(p.field));
@@ -386,6 +437,8 @@ pub(crate) enum ResolvedEntityAnchor {
     Club(ClubAnchor),
     Staff(StaffAnchor),
     Stadium(StadiumAnchor),
+    Nation(NationAnchor),
+    Competition(CompetitionAnchor),
 }
 
 /// Abstract memory transport for entity writes (implemented for Win32 and unit tests).
@@ -516,6 +569,21 @@ fn resolve_entity_field_address(
             };
             st.object.checked_add(off).ok_or_else(inv)
         }
+        (ResolvedEntityAnchor::Nation(n), EntityField::Nation(nf)) => {
+            let off: u32 = match nf {
+                NationField::YouthRating => 1350,
+                NationField::GameImportance => 1366,
+                NationField::Economy => 1368,
+                NationField::YearsToGainNationality => 1370,
+            };
+            n.object.checked_add(off).ok_or_else(inv)
+        }
+        (ResolvedEntityAnchor::Competition(c), EntityField::Competition(cf)) => {
+            let off: u32 = match cf {
+                CompetitionField::Reputation => 60,
+            };
+            c.object.checked_add(off).ok_or_else(inv)
+        }
         _ => Err(EntityWriteError::TargetFieldMismatch(field)),
     }
 }
@@ -611,6 +679,27 @@ fn read_entity_field(
                 )
             })
         }
+        EntityField::Nation(
+            NationField::YouthRating | NationField::GameImportance | NationField::Economy,
+        ) => {
+            let mut b = [0u8; 1];
+            port.read_bytes(addr, &mut b)
+                .then(|| (i32::from(b[0]), RawFieldBytes::U8(b[0])))
+        }
+        EntityField::Nation(NationField::YearsToGainNationality) => {
+            let mut b = [0u8; 1];
+            port.read_bytes(addr, &mut b)
+                .then(|| (i32::from(b[0] as i8), RawFieldBytes::U8(b[0])))
+        }
+        EntityField::Competition(CompetitionField::Reputation) => {
+            let mut b = [0u8; 2];
+            port.read_bytes(addr, &mut b).then(|| {
+                (
+                    i32::from(decode_pa_mode3(u16::from_le_bytes(b), addr)),
+                    RawFieldBytes::U16(b),
+                )
+            })
+        }
     }
 }
 
@@ -662,6 +751,15 @@ fn encode_entity_field(
             | StadiumField::SeatingCapacity
             | StadiumField::ExpansionCapacity,
         ) => RawFieldBytes::U32(encode_stadium_cap_mode3(value, addr).to_le_bytes()),
+        EntityField::Nation(
+            NationField::YouthRating | NationField::GameImportance | NationField::Economy,
+        ) => RawFieldBytes::U8(value as u8),
+        EntityField::Nation(NationField::YearsToGainNationality) => {
+            RawFieldBytes::U8((value as i8) as u8)
+        }
+        EntityField::Competition(CompetitionField::Reputation) => {
+            RawFieldBytes::U16(encode_pa_mode3(value as i16, addr).to_le_bytes())
+        }
     })
 }
 

@@ -100,6 +100,7 @@ pub(super) struct DirectNumericInputs {
     pub(super) market_value: Entity<InputState>,
     pub(super) weekly_wage: Entity<InputState>,
     pub(super) squad_number: Entity<InputState>,
+    pub(super) min_fee_release: Entity<InputState>,
     // Club Finances & Reputation (6)
     pub(super) club_balance: Entity<InputState>,
     pub(super) club_rem_xfer: Entity<InputState>,
@@ -118,12 +119,16 @@ pub(super) struct DirectNumericInputs {
     pub(super) stad_seat: Entity<InputState>,
     pub(super) stad_exp: Entity<InputState>,
     pub(super) stad_pitch: Entity<InputState>,
+    // Nation & Competition (3)
+    pub(super) nation_youth_rating: Entity<InputState>,
+    pub(super) nation_years_nat: Entity<InputState>,
+    pub(super) comp_reputation: Entity<InputState>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl DirectNumericInputs {
     pub(super) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
-        let mut subs = Vec::with_capacity(32);
+        let mut subs = Vec::with_capacity(36);
         let mut mk = |window: &mut Window, cx: &mut Context<AppView>| {
             let entity = cx.new(|cx| InputState::new(window, cx));
             subs.push(cx.subscribe(&entity, |_this, _, event, cx| {
@@ -151,6 +156,7 @@ impl DirectNumericInputs {
             market_value: mk(window, cx),
             weekly_wage: mk(window, cx),
             squad_number: mk(window, cx),
+            min_fee_release: mk(window, cx),
             club_balance: mk(window, cx),
             club_rem_xfer: mk(window, cx),
             club_season_xfer: mk(window, cx),
@@ -166,6 +172,9 @@ impl DirectNumericInputs {
             stad_seat: mk(window, cx),
             stad_exp: mk(window, cx),
             stad_pitch: mk(window, cx),
+            nation_youth_rating: mk(window, cx),
+            nation_years_nat: mk(window, cx),
+            comp_reputation: mk(window, cx),
             _subscriptions: subs,
         }
     }
@@ -176,7 +185,7 @@ impl DirectNumericInputs {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) {
-        let specs: [(&Entity<InputState>, &str, &str); 32] = [
+        let specs: [(&Entity<InputState>, &str, &str); 36] = [
             (&self.ca, "1–200", "1–200"),
             (&self.pa, "1–200", "1–200"),
             (&self.home_rep, "0–10000", "0–10000"),
@@ -194,6 +203,7 @@ impl DirectNumericInputs {
             (&self.market_value, "£ (e.g. 5m)", "£ (vd 5m)"),
             (&self.weekly_wage, "£/wk (e.g. 25k)", "£/tuần (vd 25k)"),
             (&self.squad_number, "1–99", "1–99"),
+            (&self.min_fee_release, "£ (e.g. 20m)", "£ (vd 20m)"),
             (&self.club_balance, "£ (e.g. 100m)", "£ (vd 100m)"),
             (&self.club_rem_xfer, "£ (e.g. 50m)", "£ (vd 50m)"),
             (&self.club_season_xfer, "£ (e.g. 50m)", "£ (vd 50m)"),
@@ -213,6 +223,9 @@ impl DirectNumericInputs {
             (&self.stad_seat, "e.g. 60000", "vd 60000"),
             (&self.stad_exp, "e.g. 80000", "vd 80000"),
             (&self.stad_pitch, "0–100%", "0–100%"),
+            (&self.nation_youth_rating, "1–200", "1–200"),
+            (&self.nation_years_nat, "0–50", "0–50"),
+            (&self.comp_reputation, "1–200", "1–200"),
         ];
         for (input, en, vi) in specs {
             input.update(cx, |state, cx| {

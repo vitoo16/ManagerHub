@@ -245,6 +245,16 @@ fn verify_entity_anchor(process: &OwnedHandle, anchor: ResolvedEntityAnchor) -> 
                     .and_then(|a| read_word(process, a))
                     == Some(st.uid)
         }
+        ResolvedEntityAnchor::Nation(n) => {
+            read_word(process, n.object) == Some(n.marker)
+                && n.object.checked_add(20).and_then(|a| read_word(process, a)) == Some(n.uid)
+                && n.object.checked_add(28).and_then(|a| read_word(process, a)) == Some(n.uid)
+        }
+        ResolvedEntityAnchor::Competition(c) => {
+            read_word(process, c.object) == Some(c.marker)
+                && c.object.checked_add(20).and_then(|a| read_word(process, a)) == Some(c.uid)
+                && c.object.checked_add(28).and_then(|a| read_word(process, a)) == Some(c.uid)
+        }
     }
 }
 

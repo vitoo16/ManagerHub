@@ -1,5 +1,10 @@
-//! Observed Nation, Competition, and Team explorers (single-pass read-only graph).
+//! Observed Nation, Competition, and Team explorers with live Nation & Competition editors.
+use super::direct_inputs::NumericParseMode;
 use super::*;
+use managerhub_fm_live::writer::entity_writer::{
+    CompetitionField, EntityField, EntityTarget, NationField,
+};
+use std::num::NonZeroU32;
 
 impl AppView {
     pub(super) fn live_nations(
@@ -181,6 +186,121 @@ impl AppView {
                             );
                         }
                     }
+                    let nation_editor_card =
+                        if let (Some(nd), Some(nz)) = (nation.details(), NonZeroU32::new(uid)) {
+                            let target = EntityTarget::Nation(nz);
+                            let is_editor = roster.mode() == ObservationMode::EditorPreview;
+                            let pos_int = NumericParseMode::Integer {
+                                allow_negative: false,
+                            };
+                            let dev_label = match nd.development {
+                                1 => self.t("Developed", "Phát triển"),
+                                2 => self.t("Developing", "Đang phát triển"),
+                                _ => self.t("Emerging", "Mới nổi"),
+                            };
+                            let yrs_unit = self.t("yrs", "năm");
+                            let imp_labels = [
+                                self.t("Very Important", "Rất quan trọng"),
+                                self.t("Important", "Quan trọng"),
+                                self.t("Unimportant", "Ít quan trọng"),
+                                self.t("Minimal", "Rất thấp"),
+                            ];
+                            let card = div()
+                                .p_3()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .pb_1()
+                                        .border_b_1()
+                                        .border_color(cx.theme().border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(cx.theme().primary)
+                                                .child(self.t(
+                                                    "NATION PROFILE & LIVE EDITOR",
+                                                    "HỒ SƠ QUỐC GIA & CHỈNH TRỰC TIẾP",
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(format!(
+                                                    "FIFA #{} ({} pts) · {dev_label}",
+                                                    nd.fifa_position, nd.fifa_score
+                                                )),
+                                        ),
+                                )
+                                .child(self.entity_direct_input_row(
+                                    "nation-youth-rating",
+                                    target,
+                                    EntityField::Nation(NationField::YouthRating),
+                                    self.t("Youth Rating (1–200)", "Chỉ số đào tạo trẻ (1–200)"),
+                                    i32::from(nd.youth_rating),
+                                    pos_int,
+                                    |v| format!("{v}/200"),
+                                    self.live.direct_inputs.nation_youth_rating.clone(),
+                                    82.0,
+                                    is_editor,
+                                    cx,
+                                ))
+                                .child(self.entity_stepper(
+                                    "nation-economy",
+                                    target,
+                                    EntityField::Nation(NationField::Economy),
+                                    self.t("Economy (1–20)", "Kinh tế (1–20)"),
+                                    i32::from(nd.economy.max(1)),
+                                    1,
+                                    |v| format!("{v}/20"),
+                                    is_editor,
+                                    cx,
+                                ))
+                                .child(self.entity_stepper(
+                                    "nation-importance",
+                                    target,
+                                    EntityField::Nation(NationField::GameImportance),
+                                    self.t("Game Importance (1–4)", "Tầm quan trọng bóng đá (1–4)"),
+                                    i32::from(nd.game_importance),
+                                    1,
+                                    move |v| {
+                                        let idx = (v.clamp(1, 4) - 1) as usize;
+                                        format!("{v} ({})", imp_labels[idx])
+                                    },
+                                    is_editor,
+                                    cx,
+                                ))
+                                .child(self.entity_direct_input_row(
+                                    "nation-years-nat",
+                                    target,
+                                    EntityField::Nation(NationField::YearsToGainNationality),
+                                    self.t(
+                                        "Years to Gain Nationality (0–50)",
+                                        "Số năm nhập tịch (0–50)",
+                                    ),
+                                    i32::from(nd.years_to_gain_nationality.max(0)),
+                                    pos_int,
+                                    move |v| format!("{v} {yrs_unit}"),
+                                    self.live.direct_inputs.nation_years_nat.clone(),
+                                    72.0,
+                                    is_editor,
+                                    cx,
+                                ))
+                                .child(self.entity_action_bar("nation", target, is_editor, cx));
+                            Some(card)
+                        } else {
+                            None
+                        };
                     div()
                         .id(("nation-detail", uid as usize))
                         .flex_1()
@@ -206,6 +326,7 @@ impl AppView {
                                         .child(format!("UID #{uid}")),
                                 ),
                         )
+                        .when_some(nation_editor_card, |root, card| root.child(card))
                         .child(comp_list)
                         .into_any_element()
                 },
@@ -334,40 +455,35 @@ impl AppView {
                                 .into()
                         });
                     let mut detail = div()
+                        .id(("comp-detail", uid as usize))
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
+                        .overflow_y_scroll()
+                        .pb_4()
                         .flex()
                         .flex_col()
                         .gap_3()
                         .child(
-                            div()
-                                .text_xl()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(comp.name().to_owned()),
-                        )
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "UID {uid} · {}",
-                                    self.t("Provisional · Read-only", "Tạm thời · Chỉ đọc")
-                                )),
-                        )
-                        .child(property("UID".into(), uid.to_string(), cx))
-                        .child(property(
-                            self.t("Short name", "Tên ngắn").into(),
-                            comp.short_name()
-                                .map(str::to_owned)
-                                .unwrap_or_else(|| self.missing_live().into()),
-                            cx,
-                        ))
-                        .child(property(
-                            self.t("Nation", "Quốc gia").into(),
-                            nation_label,
-                            cx,
-                        ));
+                            profiles::identity_surface(cx)
+                                .child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(comp.name().to_owned()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "UID #{uid} · {nation_label}{}",
+                                            comp.short_name()
+                                                .map(|s| format!(" · {s}"))
+                                                .unwrap_or_default()
+                                        )),
+                                ),
+                        );
                     if let Some(n_uid) = comp.nation_uid()
                         && roster.nation(n_uid).is_some()
                     {
@@ -376,7 +492,7 @@ impl AppView {
                                 Button::new("live-comp-open-nation")
                                     .small()
                                     .outline()
-                                    .label(self.t("Open nation", "Mở quốc gia"))
+                                    .label(self.t("Open Nation ↗", "Mở quốc gia ↗"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.live.open_nation(n_uid);
                                         cx.notify();
@@ -384,17 +500,67 @@ impl AppView {
                             ),
                         );
                     }
-                    detail
-                        .child(property(
-                            self.t(
-                                "Reputation / Level / Standings",
-                                "Danh tiếng / Hạng / Bảng xếp hạng",
+                    if let (Some(cd), Some(nz)) = (comp.details(), NonZeroU32::new(uid)) {
+                        let target = EntityTarget::Competition(nz);
+                        let can_edit = roster.mode() == ObservationMode::EditorPreview
+                            && (1..=200).contains(&cd.reputation);
+                        let rep_card = div()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .border_b_1()
+                                    .border_color(cx.theme().border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(self.t(
+                                                "COMPETITION REPUTATION · LIVE EDITOR",
+                                                "DANH TIẾNG GIẢI ĐẤU · CHỈNH TRỰC TIẾP",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "{}: {}/200",
+                                                self.t("Previous", "Mùa trước"),
+                                                cd.previous_reputation
+                                            )),
+                                    ),
                             )
-                            .into(),
-                            self.missing_live().into(),
-                            cx,
-                        ))
-                        .into_any_element()
+                            .child(self.entity_direct_input_row(
+                                "comp-reputation",
+                                target,
+                                EntityField::Competition(CompetitionField::Reputation),
+                                self.t("Reputation (1–200)", "Danh tiếng giải đấu (1–200)"),
+                                i32::from(cd.reputation),
+                                NumericParseMode::Integer {
+                                    allow_negative: false,
+                                },
+                                |v| format!("{v}/200"),
+                                self.live.direct_inputs.comp_reputation.clone(),
+                                82.0,
+                                can_edit,
+                                cx,
+                            ))
+                            .child(self.entity_action_bar("comp", target, can_edit, cx));
+                        detail = detail.child(rep_card);
+                    }
+                    detail.into_any_element()
                 },
             );
         self.live_split(list, detail, compact, cx)

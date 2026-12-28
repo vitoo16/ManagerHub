@@ -14,11 +14,11 @@ mod tests;
 
 pub use model::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
-    ClubLink, ClubRelation, CompetitionPage, ContractObservation, EditorValues, HiddenAttributes,
-    LinkedObject, NationPage, ObservedCompetition, ObservedContract, ObservedNation,
-    ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes, PlayerFields,
-    PlayerSeasonStats, PlayerVitals, PositionDefinition, ScanStop, SeasonStatLine, StadiumPage,
-    StaffEditorValues, StaffKind, TeamPage,
+    ClubLink, ClubRelation, CompetitionPage, ContractClause, ContractObservation, EditorValues,
+    HiddenAttributes, LinkedObject, NationPage, ObservedCompetition, ObservedContract,
+    ObservedNation, ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes,
+    PlayerFields, PlayerSeasonStats, PlayerVitals, PositionDefinition, ScanStop, SeasonStatLine,
+    StadiumPage, StaffEditorValues, StaffKind, TeamPage,
 };
 #[cfg(feature = "test-fixtures")]
 pub use roster::SyntheticPlayerFixture;
