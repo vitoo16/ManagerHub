@@ -255,95 +255,194 @@ impl AppView {
         let primary_wage = primary_contract.and_then(|c| c.weekly_wage_gbp());
         let primary_num = primary_contract.and_then(|c| c.squad_number());
         let primary_release = primary_contract.and_then(|c| c.minimum_fee_release_gbp());
+        let primary_status = primary_contract
+            .and_then(|c| c.team_status())
+            .filter(|&s| s <= 11);
+        let primary_happiness = primary_contract
+            .and_then(|c| c.happiness())
+            .filter(|h| (-100..=100).contains(h));
         let primary_expiry_i32 = primary_contract
             .and_then(|c| c.expiry_date())
             .filter(|d| !contract_date_is_unset(*d))
             .map(date_to_i32);
-        let live_contract_editor =
-            if primary_wage.is_some() || primary_num.is_some() || primary_release.is_some() {
-                let mut card = div()
-                    .p_3()
-                    .rounded(px(10.))
-                    .bg(cx.theme().sidebar)
-                    .border_1()
-                    .border_color(cx.theme().border.opacity(0.75))
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div().flex().items_center().justify_between().child(
+        let live_contract_editor = if primary_wage.is_some()
+            || primary_num.is_some()
+            || primary_release.is_some()
+            || primary_status.is_some()
+            || primary_happiness.is_some()
+        {
+            let mut card = div()
+                .p_3()
+                .rounded(px(10.))
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border.opacity(0.75))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div().flex().items_center().justify_between().child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
+                            .child(self.t(
+                                "LIVE CONTRACT EDITOR (CTRL+S TO APPLY)",
+                                "CHỈNH HỢP ĐỒNG TRỰC TIẾP (CTRL+S ĐỂ GHI)",
+                            )),
+                    ),
+                );
+            if let Some(base_wage) = primary_wage {
+                let cur = self.live.draft_value(p_uid, "weekly_wage", base_wage);
+                card = card.child(self.player_direct_input_row(
+                    "contract-wage-set",
+                    p_uid,
+                    "weekly_wage",
+                    self.t("Weekly Wage (GBP)", "Lương tuần (GBP)"),
+                    base_wage,
+                    0,
+                    5_000_000,
+                    super::super::direct_inputs::NumericParseMode::Integer {
+                        allow_negative: false,
+                    },
+                    format!("£{cur}/{}", self.t("wk", "tuần")),
+                    self.live.direct_inputs.weekly_wage.clone(),
+                    124.0,
+                    cx,
+                ));
+            }
+            if let Some(base_num) = primary_num {
+                let base_i = i32::from(base_num);
+                let cur = self.live.draft_value(p_uid, "squad_number", base_i);
+                card = card.child(self.player_direct_input_row(
+                    "contract-num-set",
+                    p_uid,
+                    "squad_number",
+                    self.t("Squad Number", "Số áo"),
+                    base_i,
+                    1,
+                    99,
+                    super::super::direct_inputs::NumericParseMode::Integer {
+                        allow_negative: false,
+                    },
+                    format!("#{cur}"),
+                    self.live.direct_inputs.squad_number.clone(),
+                    78.0,
+                    cx,
+                ));
+            }
+            if let Some(base_rel) = primary_release {
+                let cur = self.live.draft_value(p_uid, "min_fee_release", base_rel);
+                card = card.child(self.player_direct_input_row(
+                    "contract-release-set",
+                    p_uid,
+                    "min_fee_release",
+                    self.t("Min Fee Release Clause (GBP)", "Phí giải phóng HĐ (GBP)"),
+                    base_rel,
+                    0,
+                    2_000_000_000,
+                    super::super::direct_inputs::NumericParseMode::Integer {
+                        allow_negative: false,
+                    },
+                    super::super::entity_edit::format_gbp_signed(cur),
+                    self.live.direct_inputs.min_fee_release.clone(),
+                    124.0,
+                    cx,
+                ));
+            }
+            if let Some(base_st) = primary_status {
+                let base_i = i32::from(base_st);
+                let cur = self.live.draft_value(p_uid, "squad_status", base_i);
+                let statuses: [(i32, &str, &str); 7] = [
+                    (0, "Key Player", "Trụ cột"),
+                    (1, "First Team", "Đá chính"),
+                    (2, "Rotation", "Xoay tua"),
+                    (3, "Backup", "Dự bị"),
+                    (4, "Hot Prospect", "Tài năng trẻ"),
+                    (5, "Youngster", "Cầu thủ trẻ"),
+                    (6, "Not Needed", "Không cần dùng"),
+                ];
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .pt_1()
+                        .child(
                             div()
                                 .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(cx.theme().primary)
-                                .child(self.t(
-                                    "LIVE CONTRACT EDITOR (CTRL+S TO APPLY)",
-                                    "CHỈNH HỢP ĐỒNG TRỰC TIẾP (CTRL+S ĐỂ GHI)",
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.t("Squad Status", "Vai trò trong đội")),
+                        )
+                        .child(div().flex().flex_wrap().gap_1().children(
+                            statuses.into_iter().map(|(val, en, vi_l)| {
+                                let btn = Button::new(("contract-squad-st", val as usize))
+                                    .xsmall()
+                                    .label(self.t(en, vi_l))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.set_draft_value(
+                                            p_uid,
+                                            "squad_status".into(),
+                                            base_i,
+                                            val,
+                                            0,
+                                            11,
+                                        );
+                                        cx.notify();
+                                    }));
+                                if cur == val {
+                                    btn.primary()
+                                } else {
+                                    btn.outline()
+                                }
+                            }),
+                        )),
+                );
+            }
+            if let Some(base_hap) = primary_happiness {
+                let base_i = i32::from(base_hap);
+                let cur = self.live.draft_value(p_uid, "contract_happiness", base_i);
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .pt_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "{}: {cur} / 100",
+                                    self.t("Contract Happiness", "Mức hài lòng hợp đồng")
                                 )),
+                        )
+                        .child(
+                            Button::new("contract-clear-unhappiness")
+                                .xsmall()
+                                .primary()
+                                .disabled(cur >= 100)
+                                .label(self.t("Make Happy (100)", "Hết bất mãn (100)"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.set_draft_value(
+                                        p_uid,
+                                        "contract_happiness".into(),
+                                        base_i,
+                                        100,
+                                        -100,
+                                        100,
+                                    );
+                                    cx.notify();
+                                })),
                         ),
-                    );
-                if let Some(base_wage) = primary_wage {
-                    let cur = self.live.draft_value(p_uid, "weekly_wage", base_wage);
-                    card = card.child(self.player_direct_input_row(
-                        "contract-wage-set",
-                        p_uid,
-                        "weekly_wage",
-                        self.t("Weekly Wage (GBP)", "Lương tuần (GBP)"),
-                        base_wage,
-                        0,
-                        5_000_000,
-                        super::super::direct_inputs::NumericParseMode::Integer {
-                            allow_negative: false,
-                        },
-                        format!("£{cur}/{}", self.t("wk", "tuần")),
-                        self.live.direct_inputs.weekly_wage.clone(),
-                        124.0,
-                        cx,
-                    ));
-                }
-                if let Some(base_num) = primary_num {
-                    let base_i = i32::from(base_num);
-                    let cur = self.live.draft_value(p_uid, "squad_number", base_i);
-                    card = card.child(self.player_direct_input_row(
-                        "contract-num-set",
-                        p_uid,
-                        "squad_number",
-                        self.t("Squad Number", "Số áo"),
-                        base_i,
-                        1,
-                        99,
-                        super::super::direct_inputs::NumericParseMode::Integer {
-                            allow_negative: false,
-                        },
-                        format!("#{cur}"),
-                        self.live.direct_inputs.squad_number.clone(),
-                        78.0,
-                        cx,
-                    ));
-                }
-                if let Some(base_rel) = primary_release {
-                    let cur = self.live.draft_value(p_uid, "min_fee_release", base_rel);
-                    card = card.child(self.player_direct_input_row(
-                        "contract-release-set",
-                        p_uid,
-                        "min_fee_release",
-                        self.t("Min Fee Release Clause (GBP)", "Phí giải phóng HĐ (GBP)"),
-                        base_rel,
-                        0,
-                        2_000_000_000,
-                        super::super::direct_inputs::NumericParseMode::Integer {
-                            allow_negative: false,
-                        },
-                        super::super::entity_edit::format_gbp_signed(cur),
-                        self.live.direct_inputs.min_fee_release.clone(),
-                        124.0,
-                        cx,
-                    ));
-                }
-                Some(card)
-            } else {
-                None
-            };
+                );
+            }
+            Some(card)
+        } else {
+            None
+        };
         div()
             .flex()
             .flex_col()

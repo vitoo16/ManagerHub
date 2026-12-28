@@ -190,16 +190,16 @@ impl AppView {
                     cx,
                 ));
             }
-            let features: Vec<&str> = [
-                sd.has_undersoil_heating()
-                    .then_some(self.t("Undersoil Heating", "Sưởi mặt cỏ")),
-                sd.has_retractable_roof()
-                    .then_some(self.t("Retractable Roof", "Mái vòm di động")),
-                sd.is_covered().then_some(self.t("Covered", "Có mái che")),
-            ]
-            .into_iter()
-            .flatten()
-            .collect();
+            let cur_extras = self.live.entity_editor.current_value(
+                t,
+                EntityField::Stadium(StadiumField::Extras),
+                i32::from(sd.extras),
+            );
+            let extra_toggles: [(u8, &str, &str); 3] = [
+                (0x02, "Under-Soil Heating", "Sưởi mặt cỏ"),
+                (0x01, "Retractable Roof", "Mái vòm di động"),
+                (0x04, "Covered", "Mái che"),
+            ];
             info_card = info_card
                 .child(self.entity_direct_input_row(
                     "st-pitch",
@@ -214,6 +214,19 @@ impl AppView {
                     is_editor,
                     cx,
                 ))
+                .child(self.entity_direct_input_row(
+                    "st-decay",
+                    t,
+                    EntityField::Stadium(StadiumField::Decay),
+                    self.t("Stadium Decay (0 = New)", "Độ xuống cấp (0 = Mới)"),
+                    i32::from(sd.decay.min(100)),
+                    pos_int,
+                    |v| format!("{v}/100"),
+                    self.live.direct_inputs.stad_decay.clone(),
+                    76.0,
+                    is_editor,
+                    cx,
+                ))
                 .child(property(
                     self.t("Built Date", "Năm xây dựng").into(),
                     sd.build_date
@@ -222,15 +235,46 @@ impl AppView {
                         .unwrap_or_else(|| self.missing_live().into()),
                     cx,
                 ))
-                .child(property(
-                    self.t("Facilities", "Tiện nghi").into(),
-                    if features.is_empty() {
-                        self.t("Standard", "Tiêu chuẩn").into()
-                    } else {
-                        features.join(" · ")
-                    },
-                    cx,
-                ));
+                .child(
+                    div()
+                        .pt_1()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.t(
+                                    "Stadium Extras (Live Toggle)",
+                                    "Tiện nghi sân (Bật/tắt Live)",
+                                )),
+                        )
+                        .child(div().flex().flex_wrap().gap_1().children(
+                            extra_toggles.into_iter().map(|(bit, en, vi_l)| {
+                                let on = (cur_extras as u8 & bit) != 0;
+                                let btn = Button::new(("st-extra-bit", bit as usize))
+                                    .xsmall()
+                                    .disabled(!is_editor || self.busy)
+                                    .label(format!(
+                                        "{} {}",
+                                        if on { "✓" } else { "+" },
+                                        self.t(en, vi_l)
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let next = (cur_extras as u8 ^ bit) as i32;
+                                        this.live.entity_editor.stage(
+                                            t,
+                                            EntityField::Stadium(StadiumField::Extras),
+                                            i32::from(sd.extras),
+                                            next,
+                                        );
+                                        cx.notify();
+                                    }));
+                                if on { btn.primary() } else { btn.outline() }
+                            }),
+                        )),
+                );
         }
         outer.child(grid.child(cap_card).child(info_card))
     }

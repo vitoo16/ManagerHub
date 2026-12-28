@@ -6,6 +6,8 @@
 //! 3. Immediate readback verification after each write.
 //! 4. Opaque [`EntityCompensationReceipt`] preserving exact pre-write raw bytes for bit-exact Undo.
 
+#[cfg(any(windows, test))]
+use super::codec::{decode_si_date_yyyymmdd, encode_si_date_yyyymmdd};
 use super::{PersonalityField, RawFieldBytes};
 use crate::LiveError;
 #[cfg(any(windows, test))]
@@ -20,7 +22,7 @@ use crate::players::decode::{
 };
 use std::{collections::BTreeSet, fmt, num::NonZeroU32};
 
-/// Verified FM2013 live Club fields (11 fields: Finances, Facilities, Reputation).
+/// Verified FM2013 live Club fields (15 fields: Finances, Facilities, Reputation, Morale, Attendance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ClubField {
     BalanceGbp,
@@ -34,6 +36,10 @@ pub enum ClubField {
     JuniorCoaching,
     CorporateFacilities,
     Reputation,
+    Morale,
+    AverageAttendance,
+    MinAttendance,
+    MaxAttendance,
 }
 
 impl ClubField {
@@ -47,13 +53,15 @@ impl ClubField {
             | Self::YouthFacilities
             | Self::YouthRecruitment
             | Self::JuniorCoaching
-            | Self::CorporateFacilities => 1..=20,
+            | Self::CorporateFacilities
+            | Self::Morale => 1..=20,
             Self::Reputation => 0..=10_000,
+            Self::AverageAttendance | Self::MinAttendance | Self::MaxAttendance => 0..=250_000,
         }
     }
 }
 
-/// Verified FM2013 live Staff fields (31 fields: CA/PA, 3 Reps, 18 NON_PLAYING_DATA, 8 Personality).
+/// Verified FM2013 live Staff fields (33 fields: CA/PA, 3 Reps, 18 NON_PLAYING_DATA, 8 Personality, 2 Contract).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StaffField {
     CurrentAbility,
@@ -83,6 +91,9 @@ pub enum StaffField {
     TacticalKnowledge,
     // Personality (8)
     Personality(PersonalityField),
+    // Primary Contract (2)
+    ContractWeeklyWage,
+    ContractExpiryDate,
 }
 
 impl StaffField {
@@ -90,6 +101,8 @@ impl StaffField {
         match self {
             Self::CurrentAbility | Self::PotentialAbility => 1..=200,
             Self::HomeReputation | Self::CurrentReputation | Self::WorldReputation => 0..=10_000,
+            Self::ContractWeeklyWage => 0..=5_000_000,
+            Self::ContractExpiryDate => 19_010_101..=22_001_231,
             _ => 1..=20,
         }
     }
@@ -125,7 +138,7 @@ impl StaffField {
     }
 }
 
-/// Verified FM2013 live Stadium fields (4 fields: Capacity, Seating, Expansion, Pitch Condition).
+/// Verified FM2013 live Stadium fields (6 fields: Capacity, Seating, Expansion, Pitch Condition, Decay, Extras).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StadiumField {
     Capacity,
@@ -133,6 +146,10 @@ pub enum StadiumField {
     ExpansionCapacity,
     /// Pitch condition in `0..=200` (`200` = `100%`).
     PitchCondition,
+    /// Stadium decay counter (`0..=100`, `0` = brand new).
+    Decay,
+    /// Facilities bitmask (`0x01` Retractable Roof, `0x02` Under-Soil Heating, `0x04` Covered).
+    Extras,
 }
 
 impl StadiumField {
@@ -140,6 +157,8 @@ impl StadiumField {
         match self {
             Self::Capacity | Self::SeatingCapacity | Self::ExpansionCapacity => 0..=500_000,
             Self::PitchCondition => 0..=200,
+            Self::Decay => 0..=100,
+            Self::Extras => 0..=255,
         }
     }
 }
@@ -513,6 +532,10 @@ fn resolve_entity_field_address(
                 .first_team_ptr
                 .and_then(|t| t.checked_add(340))
                 .ok_or_else(inv),
+            ClubField::Morale => c.club_ptr.checked_add(623).ok_or_else(inv),
+            ClubField::AverageAttendance => c.club_ptr.checked_add(228).ok_or_else(inv),
+            ClubField::MinAttendance => c.club_ptr.checked_add(232).ok_or_else(inv),
+            ClubField::MaxAttendance => c.club_ptr.checked_add(236).ok_or_else(inv),
         },
         (ResolvedEntityAnchor::Staff(s), EntityField::Staff(sf)) => match sf {
             StaffField::HomeReputation => s.staff_base.checked_add(76).ok_or_else(inv),
@@ -520,6 +543,37 @@ fn resolve_entity_field_address(
             StaffField::WorldReputation => s.staff_base.checked_add(80).ok_or_else(inv),
             StaffField::CurrentAbility => s.staff_base.checked_add(82).ok_or_else(inv),
             StaffField::PotentialAbility => s.staff_base.checked_add(84).ok_or_else(inv),
+            StaffField::ContractWeeklyWage | StaffField::ContractExpiryDate => {
+                let slot = s.person.checked_add(156).ok_or_else(inv)?;
+                let begin = read_u32(port, slot).and_then(pointer).ok_or_else(inv)?;
+                let end = read_u32(port, slot.checked_add(4).ok_or_else(inv)?).ok_or_else(inv)?;
+                let bytes = end.checked_sub(begin).ok_or_else(inv)?;
+                if bytes == 0 || bytes % 4 != 0 || bytes / 4 > 8 {
+                    return Err(inv());
+                }
+                let contract = read_u32(port, begin).and_then(pointer).ok_or_else(inv)?;
+                let c_person =
+                    read_u32(port, contract.checked_add(4).ok_or_else(inv)?).ok_or_else(inv)?;
+                let c_team = read_u32(port, contract.checked_add(8).ok_or_else(inv)?)
+                    .and_then(pointer)
+                    .ok_or_else(inv)?;
+                if c_person != s.person || c_team == 0 {
+                    return Err(inv());
+                }
+                // Double-read stability check
+                if read_u32(port, slot) != Some(begin)
+                    || read_u32(port, begin) != Some(contract)
+                    || read_u32(port, contract.checked_add(4).ok_or_else(inv)?) != Some(s.person)
+                {
+                    return Err(inv());
+                }
+                let off = if sf == StaffField::ContractWeeklyWage {
+                    16
+                } else {
+                    40
+                };
+                contract.checked_add(off).ok_or_else(inv)
+            }
             StaffField::Personality(pf) => {
                 let slot = s
                     .person
@@ -575,6 +629,8 @@ fn resolve_entity_field_address(
                 StadiumField::SeatingCapacity => 144,
                 StadiumField::ExpansionCapacity => 156,
                 StadiumField::PitchCondition => 224,
+                StadiumField::Decay => 176,
+                StadiumField::Extras => 222,
             };
             st.object.checked_add(off).ok_or_else(inv)
         }
@@ -616,11 +672,22 @@ fn read_entity_field(
         EntityField::Club(
             ClubField::RemainingTransferBudget
             | ClubField::SeasonTransferBudget
-            | ClubField::WeeklyWageBudget,
-        ) => {
+            | ClubField::WeeklyWageBudget
+            | ClubField::AverageAttendance
+            | ClubField::MinAttendance
+            | ClubField::MaxAttendance,
+        )
+        | EntityField::Staff(StaffField::ContractWeeklyWage) => {
             let mut b = [0u8; 4];
             port.read_bytes(addr, &mut b)
                 .then(|| (i32::from_le_bytes(b), RawFieldBytes::U32(b)))
+        }
+        EntityField::Staff(StaffField::ContractExpiryDate) => {
+            let mut b = [0u8; 4];
+            if !port.read_bytes(addr, &mut b) {
+                return None;
+            }
+            decode_si_date_yyyymmdd(b).map(|v| (v, RawFieldBytes::U32(b)))
         }
         EntityField::Club(ClubField::TransferRevenuePct) => {
             let mut b = [0u8; 1];
@@ -632,9 +699,12 @@ fn read_entity_field(
             | ClubField::YouthFacilities
             | ClubField::YouthRecruitment
             | ClubField::JuniorCoaching
-            | ClubField::CorporateFacilities,
+            | ClubField::CorporateFacilities
+            | ClubField::Morale,
         )
-        | EntityField::Stadium(StadiumField::PitchCondition) => {
+        | EntityField::Stadium(
+            StadiumField::PitchCondition | StadiumField::Decay | StadiumField::Extras,
+        ) => {
             let mut b = [0u8; 1];
             port.read_bytes(addr, &mut b)
                 .then(|| (i32::from(b[0]), RawFieldBytes::U8(b[0])))
@@ -728,17 +798,31 @@ fn encode_entity_field(
         EntityField::Club(
             ClubField::RemainingTransferBudget
             | ClubField::SeasonTransferBudget
-            | ClubField::WeeklyWageBudget,
-        ) => RawFieldBytes::U32(value.to_le_bytes()),
+            | ClubField::WeeklyWageBudget
+            | ClubField::AverageAttendance
+            | ClubField::MinAttendance
+            | ClubField::MaxAttendance,
+        )
+        | EntityField::Staff(StaffField::ContractWeeklyWage) => {
+            RawFieldBytes::U32(value.to_le_bytes())
+        }
+        EntityField::Staff(StaffField::ContractExpiryDate) => {
+            let raw = encode_si_date_yyyymmdd(value)
+                .ok_or(EntityWriteError::OutOfRange { field, value })?;
+            RawFieldBytes::U32(raw)
+        }
         EntityField::Club(ClubField::TransferRevenuePct) => RawFieldBytes::U8((value as i8) as u8),
         EntityField::Club(
             ClubField::TrainingFacilities
             | ClubField::YouthFacilities
             | ClubField::YouthRecruitment
             | ClubField::JuniorCoaching
-            | ClubField::CorporateFacilities,
+            | ClubField::CorporateFacilities
+            | ClubField::Morale,
         )
-        | EntityField::Stadium(StadiumField::PitchCondition) => RawFieldBytes::U8(value as u8),
+        | EntityField::Stadium(
+            StadiumField::PitchCondition | StadiumField::Decay | StadiumField::Extras,
+        ) => RawFieldBytes::U8(value as u8),
         EntityField::Club(ClubField::Reputation) => {
             RawFieldBytes::U16(encode_team_rep_mode3(value as i16, addr).to_le_bytes())
         }
