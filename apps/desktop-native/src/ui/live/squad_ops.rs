@@ -4,22 +4,132 @@
 //! - 1-click Heal Single Player directly from the squad table
 //! - 1-click bit-exact Batch Undo restoring every modified player's original raw bytes.
 use super::*;
+use crate::live_review::model_key;
 use managerhub_fm_live::{
-    PlayerFields,
-    writer::{CompensationReceipt, DraftPatchSet, FieldPatch, LiveField},
+    PlayerFields, StaffAbilityAndRatings,
+    writer::{
+        CompensationReceipt, DraftPatchSet, FieldPatch, LiveField, PersonalityField,
+        entity_writer::{
+            EntityField, EntityFieldPatch, EntityPatchBatch, EntityTarget, StaffField,
+        },
+    },
 };
-use std::num::NonZeroU32;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 const MAX_SQUAD_BATCH_PLAYERS: usize = 80;
+const MAX_SQUAD_CACHE_PLAYERS: usize = 100;
+const MAX_STAFF_BATCH: usize = 50;
+
+/// Supported bulk live operations for Staff (used in both Club → Staff and Global Staff Filter Table).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::ui::live) enum StaffBulkOp {
+    PeakCaToPa,
+    ModelProfessional,
+    Renew3Y,
+}
+
+/// Computes realistic live Staff patches to raise `CA` to `PA` and proportionally boost
+/// the staff member's core specialty attributes (respecting their existing archetype).
+pub(in crate::ui::live) fn build_staff_peak_patches(
+    sa: &StaffAbilityAndRatings,
+) -> Vec<EntityFieldPatch> {
+    let ca = i32::from(sa.current_ability);
+    let pa = i32::from(sa.potential_ability);
+    if !(1..=200).contains(&ca) || !(1..=200).contains(&pa) || ca >= pa {
+        return Vec::new();
+    }
+    let mut patches = Vec::new();
+    if let Ok(p) = EntityFieldPatch::new(EntityField::Staff(StaffField::CurrentAbility), ca, pa) {
+        patches.push(p);
+    }
+    // Proportional headroom scaling across the staff's strongest specialty ratings.
+    // ~10 CA points ≈ +1 rating point across core attributes, capped at +6 per attribute and max 20.
+    let gap = pa - ca;
+    let boost = ((gap + 7) / 10).clamp(1, 6);
+    let mut ratings: [(StaffField, u8); 18] = [
+        (StaffField::Attacking, sa.attacking),
+        (StaffField::Defending, sa.defending),
+        (StaffField::Fitness, sa.fitness),
+        (StaffField::Goalkeepers, sa.goalkeepers),
+        (StaffField::ManManagement, sa.man_management),
+        (StaffField::Mental, sa.mental),
+        (StaffField::PlayerCoaching, sa.player_coaching),
+        (StaffField::Tactical, sa.tactical),
+        (StaffField::Technical, sa.technical),
+        (
+            StaffField::WorkingWithYoungsters,
+            sa.working_with_youngsters,
+        ),
+        (StaffField::Adaptability, sa.adaptability),
+        (StaffField::Determination, sa.determination),
+        (StaffField::JudgingPlayerAbility, sa.judging_player_ability),
+        (
+            StaffField::JudgingPlayerPotential,
+            sa.judging_player_potential,
+        ),
+        (StaffField::LevelOfDiscipline, sa.level_of_discipline),
+        (StaffField::Motivating, sa.motivating),
+        (StaffField::Physiotherapy, sa.physiotherapy),
+        (StaffField::TacticalKnowledge, sa.tactical_knowledge),
+    ];
+    ratings.sort_by_key(|a| std::cmp::Reverse(a.1));
+    for (idx, (field, cur)) in ratings.into_iter().enumerate() {
+        // Focus growth on core strengths (top 7 attributes or any already >= 12) so a Physio
+        // stays a Physio and a GK Coach stays a GK Coach.
+        if cur == 0 || cur >= 20 || (idx >= 7 && cur < 12) {
+            continue;
+        }
+        let target = (i32::from(cur) + boost).min(20);
+        if target > i32::from(cur)
+            && let Ok(p) = EntityFieldPatch::new(EntityField::Staff(field), i32::from(cur), target)
+        {
+            patches.push(p);
+        }
+    }
+    patches
+}
+
+/// Computes live `Model Professional` personality patches for a Staff member.
+pub(in crate::ui::live) fn build_staff_model_pro_patches(
+    p: &managerhub_fm_live::PersonalityAttributes,
+) -> Vec<EntityFieldPatch> {
+    let targets = [
+        (PersonalityField::Professionalism, p.professionalism, 20),
+        (PersonalityField::Pressure, p.pressure, 20),
+        (PersonalityField::Ambition, p.ambition, 18),
+        (PersonalityField::Loyalty, p.loyalty, 18),
+        (PersonalityField::Sportsmanship, p.sportsmanship, 18),
+        (PersonalityField::Temperament, p.temperament, 18),
+        (PersonalityField::Controversy, p.controversy, 1),
+    ];
+    targets
+        .into_iter()
+        .filter_map(|(pf, cur, target)| {
+            if i32::from(cur) == target {
+                return None;
+            }
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::Personality(pf)),
+                i32::from(cur),
+                target,
+            )
+            .ok()
+        })
+        .collect()
+}
 
 impl AppView {
-    /// Lazily fetches `PlayerFields::ALL` for the visible My Squad page (~25 players, ~20ms)
-    /// so the squad table shows real Condition %, Sharpness %, Morale, CA/PA, Value, and Squad #.
+    /// Lazily fetches `PlayerFields::ALL` + Best Role for the ENTIRE active club squad
+    /// (up to 100 players, ~35ms) identically for BOTH `Personal → My Squad` AND any club
+    /// opened in `Clubs → Squad`, enabling whole-squad `GK ↔ ST` sorting, Best Role display,
+    /// Condition/Sharpness/Morale, CA/PA, Value, and 1-click Live Heal.
     pub(in crate::ui) fn sync_personal_squad_cache(&mut self, cx: &mut Context<Self>) {
-        let needs_squad = self.live.matchday_hud
+        let on_club_squad =
+            self.live.object == LiveObject::Club && self.live.club_tab == ClubTab::LinkedPlayers;
+        let on_personal_squad = self.live.matchday_hud
             || (self.live.object == LiveObject::Personal
                 && self.live.personal_tab == personal::PersonalTab::MySquad);
-        if !needs_squad || self.live.squad_cache_loading {
+        if (!on_club_squad && !on_personal_squad) || self.live.squad_cache_loading {
             return;
         }
         let Some(Admission::Observed(obs)) = &self.live_admission else {
@@ -29,60 +139,245 @@ impl AppView {
             return;
         }
         let roster = obs.roster();
-        let humans = roster.human_managers();
-        let active_idx = self
-            .live
-            .personal_manager_index
-            .min(humans.len().saturating_sub(1));
-        let detected_club_uid = humans
-            .get(active_idx)
-            .and_then(|h| h.club())
-            .map(|c| c.club().uid());
-        let Some(club_uid) = self
-            .live
-            .personal_club_override
-            .or(detected_club_uid)
-            .filter(|&uid| roster.clubs().club(uid).is_some())
-        else {
+        let club_uid = if on_club_squad {
+            self.live
+                .club_selected
+                .filter(|&uid| roster.clubs().club(uid).is_some())
+        } else {
+            let humans = roster.human_managers();
+            let active_idx = self
+                .live
+                .personal_manager_index
+                .min(humans.len().saturating_sub(1));
+            let detected_club_uid = humans
+                .get(active_idx)
+                .and_then(|h| h.club())
+                .map(|c| c.club().uid());
+            self.live
+                .personal_club_override
+                .or(detected_club_uid)
+                .filter(|&uid| roster.clubs().club(uid).is_some())
+        };
+        let Some(club_uid) = club_uid else {
             return;
         };
-        let key = (
-            obs.ticket().generation(),
-            club_uid,
-            self.live.personal_squad_offset,
-        );
+        let key = (obs.ticket().generation(), club_uid);
         if self.live.squad_cache_key == Some(key) {
             return;
         }
-        let Some(page) =
-            roster.club_players(club_uid, self.live.personal_squad_offset, LIVE_PAGE_SIZE)
-        else {
+        let Some(club) = roster.clubs().club(club_uid) else {
             return;
         };
-        let uids: Vec<u32> = page.rows.iter().map(|p| p.uid()).collect();
+        let uids: Vec<u32> = club
+            .player_uids()
+            .iter()
+            .copied()
+            .take(MAX_SQUAD_CACHE_PLAYERS)
+            .collect();
         if uids.is_empty() {
+            self.live.squad_cache.clear();
+            self.live.squad_roles.clear();
             self.live.squad_cache_key = Some(key);
             return;
         }
         let Some(query) = obs.prepare_players(&uids, PlayerFields::ALL) else {
             return;
         };
+        let obs_clone = (**obs).clone();
         self.live.squad_cache_loading = true;
         cx.spawn(async move |this, cx| {
             let cancel = AtomicBool::new(false);
             let result = cx
-                .background_spawn(async move { query.read(&cancel) })
+                .background_spawn(async move {
+                    let proj = query.read(&cancel)?;
+                    let roster = obs_clone.roster();
+                    let mut roles_map = BTreeMap::new();
+                    for row in proj.rows() {
+                        let best_pos = roster
+                            .familiarity_for(row)
+                            .and_then(|iter| iter.max_by_key(|(_, v)| *v))
+                            .map(|(d, _)| d.native_code().to_owned());
+                        if let Some(pos) = best_pos {
+                            let mut attr_map: BTreeMap<&str, u8> = BTreeMap::new();
+                            if let Some(ratings) = roster.ratings_for(row) {
+                                for (def, val) in ratings {
+                                    attr_map.insert(model_key(def.key()), val);
+                                }
+                            }
+                            let (_, duty_label, _) =
+                                scout_table::best_role_for_position(&pos, &attr_map);
+                            if !duty_label.is_empty() {
+                                roles_map.insert(row.uid(), duty_label);
+                            }
+                        }
+                    }
+                    Ok::<(managerhub_fm_live::PlayerProjection, BTreeMap<u32, String>), LiveError>(
+                        (proj, roles_map),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.live.squad_cache_loading = false;
-                if let Ok(proj) = result {
+                if let Ok((proj, roles_map)) = result {
                     this.live.squad_cache.clear();
                     for row in proj.rows() {
                         this.live.squad_cache.insert(row.uid(), row.clone());
                     }
+                    this.live.squad_roles = roles_map;
                     this.live.squad_cache_key = Some(key);
                     cx.notify();
                 }
+            });
+        })
+        .detach();
+    }
+
+    /// Applies a live CAS-verified bulk operation (`Peak CA=PA`, `Model Professional`, `Renew +3Y`)
+    /// to up to 50 selected Staff records and pushes each receipt into the session `History` stack.
+    pub(in crate::ui::live) fn apply_bulk_staff_live_op(
+        &mut self,
+        mut staff_uids: Vec<u32>,
+        op: StaffBulkOp,
+        cx: &mut Context<Self>,
+    ) {
+        staff_uids.truncate(MAX_STAFF_BATCH);
+        if self.busy || self.live.entity_editor.busy || staff_uids.is_empty() {
+            return;
+        }
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if obs.ticket().expired() || obs.roster().mode() != ObservationMode::EditorPreview {
+            return;
+        }
+        let obs_clone = (**obs).clone();
+        let generation = obs.ticket().generation();
+        self.busy = true;
+        self.live.apply_notice = Some(
+            match op {
+                StaffBulkOp::PeakCaToPa => self.t(
+                    "Applying Staff Peak CA = PA live to FM2013…",
+                    "Đang nâng CA = PA cho nhân sự trực tiếp vào FM2013…",
+                ),
+                StaffBulkOp::ModelProfessional => self.t(
+                    "Applying Model Professional personality to Staff live…",
+                    "Đang áp dụng tính cách Chuyên nghiệp mẫu mực cho nhân sự…",
+                ),
+                StaffBulkOp::Renew3Y => self.t(
+                    "Extending Staff contracts +3 years live in FM2013…",
+                    "Đang gia hạn hợp đồng nhân sự +3 năm trực tiếp trong FM2013…",
+                ),
+            }
+            .to_owned(),
+        );
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let cancel = AtomicBool::new(false);
+                    let roster = obs_clone.roster();
+                    let mut applied_entries: Vec<(
+                        String,
+                        String,
+                        managerhub_fm_live::writer::entity_writer::EntityCompensationReceipt,
+                    )> = Vec::new();
+                    let mut skipped = 0usize;
+                    let mut failed = 0usize;
+
+                    for uid in staff_uids {
+                        let Some(nz_uid) = NonZeroU32::new(uid) else {
+                            skipped += 1;
+                            continue;
+                        };
+                        let Some(facet) = roster.staff(uid) else {
+                            skipped += 1;
+                            continue;
+                        };
+                        let patches = match op {
+                            StaffBulkOp::PeakCaToPa => facet
+                                .ability_and_ratings()
+                                .map(|sa| build_staff_peak_patches(&sa))
+                                .unwrap_or_default(),
+                            StaffBulkOp::ModelProfessional => facet
+                                .personality()
+                                .map(|p| build_staff_model_pro_patches(&p))
+                                .unwrap_or_default(),
+                            StaffBulkOp::Renew3Y => {
+                                let expiry = facet.contracts().and_then(|c| {
+                                    let ContractObservation::Observed(rows) = c else {
+                                        return None;
+                                    };
+                                    rows.first().and_then(|r| r.expiry_date())
+                                });
+                                expiry
+                                    .and_then(|d| compute_extended_expiry_i32(d, 3))
+                                    .and_then(|(old_v, new_v)| {
+                                        EntityFieldPatch::new(
+                                            EntityField::Staff(StaffField::ContractExpiryDate),
+                                            old_v,
+                                            new_v,
+                                        )
+                                        .ok()
+                                    })
+                                    .into_iter()
+                                    .collect()
+                            }
+                        };
+                        if patches.is_empty() {
+                            skipped += 1;
+                            continue;
+                        }
+                        let summary = match op {
+                            StaffBulkOp::PeakCaToPa => {
+                                format!("Peak CA=PA ({} fields)", patches.len())
+                            }
+                            StaffBulkOp::ModelProfessional => {
+                                format!("Model Professional ({} fields)", patches.len())
+                            }
+                            StaffBulkOp::Renew3Y => "Contract +3Y".to_owned(),
+                        };
+                        let target = EntityTarget::Staff(nz_uid);
+                        let name = facet.name().to_owned();
+                        match EntityPatchBatch::confirm(generation, target, patches, true)
+                            .and_then(|b| obs_clone.apply_entity_patches(&b, &cancel))
+                        {
+                            Ok(report) => applied_entries.push((name, summary, report.receipt)),
+                            Err(_) => failed += 1,
+                        }
+                    }
+                    (applied_entries, skipped, failed)
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                let (entries, skipped, failed) = outcome;
+                let applied = entries.len();
+                for (name, summary, receipt) in entries {
+                    this.live.audit_log.push_entity(name, summary, receipt);
+                }
+                this.live.apply_notice = Some(if failed == 0 {
+                    format!(
+                        "{} {applied} {} ({skipped} {}).",
+                        this.t("Updated", "Đã ghi live cho"),
+                        this.t(
+                            "staff live in FM2013 (Undo ready in History)",
+                            "nhân sự vào FM2013 (Có thể hoàn tác trong Lịch sử)"
+                        ),
+                        this.t("already optimal/skipped", "đã tối ưu/bỏ qua")
+                    )
+                } else {
+                    format!(
+                        "{} {applied}, {} {failed}, {} {skipped}.",
+                        this.t("Updated staff live:", "Đã ghi nhân sự:"),
+                        this.t("failed:", "lỗi:"),
+                        this.t("skipped:", "bỏ qua:")
+                    )
+                });
+                this.live.assistant.invalidate();
+                this.ensure_assistant_report(cx);
+                cx.notify();
             });
         })
         .detach();
@@ -498,8 +793,9 @@ pub(super) fn compute_extended_expiry_i32(expiry: NaiveDate, years: i32) -> Opti
 
 #[cfg(test)]
 mod tests {
-    use super::compute_extended_expiry_i32;
+    use super::{build_staff_peak_patches, compute_extended_expiry_i32};
     use chrono::NaiveDate;
+    use managerhub_fm_live::StaffAbilityAndRatings;
 
     #[test]
     fn extends_valid_contract_dates_and_rejects_1900_sentinel() {
@@ -517,6 +813,46 @@ mod tests {
         assert_eq!(
             compute_extended_expiry_i32(leap, 3),
             Some((20_120_229, 20_150_228))
+        );
+    }
+
+    #[test]
+    fn staff_peak_patches_raise_ca_and_specialty_ratings() {
+        let sa = StaffAbilityAndRatings {
+            current_ability: 120,
+            potential_ability: 160,
+            home_reputation: 4000,
+            current_reputation: 4000,
+            world_reputation: 3000,
+            attacking: 15,
+            defending: 7,
+            fitness: 8,
+            goalkeepers: 3,
+            man_management: 13,
+            mental: 14,
+            player_coaching: 14,
+            tactical: 15,
+            technical: 16,
+            working_with_youngsters: 13,
+            adaptability: 11,
+            determination: 14,
+            judging_player_ability: 10,
+            judging_player_potential: 10,
+            level_of_discipline: 12,
+            motivating: 13,
+            physiotherapy: 2,
+            tactical_knowledge: 14,
+        };
+        let patches = build_staff_peak_patches(&sa);
+        assert!(!patches.is_empty());
+        // First patch raises CA 120 -> 160
+        assert_eq!(patches[0].expected_old(), 120);
+        assert_eq!(patches[0].proposed_new(), 160);
+        // Should not touch low unrelated attributes like Physiotherapy (2) or Goalkeepers (3)
+        assert!(
+            patches
+                .iter()
+                .all(|p| p.expected_old() >= 12 || p.proposed_new() == 160)
         );
     }
 }

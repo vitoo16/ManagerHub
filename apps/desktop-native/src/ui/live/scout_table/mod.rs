@@ -8,6 +8,8 @@ mod index;
 mod render;
 mod render_filters;
 
+pub(in crate::ui::live) use index::best_role_for_position;
+
 use super::*;
 use filters::{
     AttributeRule, ContractHorizon, DynamicFilterInputs, FilterSubPicker, PosMatchMode,

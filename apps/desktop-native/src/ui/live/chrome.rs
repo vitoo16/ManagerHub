@@ -267,13 +267,28 @@ impl AppView {
                 .child(title)
         };
 
+        let active_human = roster.human_managers().get(
+            self.live
+                .personal_manager_index
+                .min(roster.human_managers().len().saturating_sub(1)),
+        );
+        let detected_club_uid = active_human.and_then(|h| h.club()).map(|c| c.club().uid());
+        let my_club_uid = self
+            .live
+            .personal_club_override
+            .or(detected_club_uid)
+            .filter(|&uid| roster.clubs().club(uid).is_some());
+
         let nav_item = |idx: usize,
                         object: LiveObject,
                         icon: IconName,
                         label: &'static str,
                         badge: Option<String>,
                         cx: &mut Context<Self>| {
-            let active = self.live.object == object;
+            let active = self.live.object == object
+                && !(object == LiveObject::Club
+                    && my_club_uid.is_some()
+                    && self.live.club_selected == my_club_uid);
             let fg = if active {
                 cx.theme().primary
             } else {
@@ -371,14 +386,103 @@ impl AppView {
                 })
         };
 
-        let active_human = roster.human_managers().get(
-            self.live
-                .personal_manager_index
-                .min(roster.human_managers().len().saturating_sub(1)),
-        );
-        let my_club_badge = active_human
-            .and_then(|h| h.club())
-            .map(|c| c.club().name().to_owned());
+        let my_club_badge = my_club_uid
+            .and_then(|uid| roster.clubs().club(uid))
+            .map(|c| {
+                let s = c.club().name();
+                if s.chars().count() > 10 {
+                    format!("{}…", s.chars().take(9).collect::<String>())
+                } else {
+                    s.to_owned()
+                }
+            });
+
+        let my_club_quick_item = my_club_uid.map(|c_uid| {
+            let active =
+                self.live.object == LiveObject::Club && self.live.club_selected == Some(c_uid);
+            let fg = if active {
+                cx.theme().primary
+            } else {
+                cx.theme().foreground.opacity(0.88)
+            };
+            let bg = if active {
+                cx.theme()
+                    .primary
+                    .opacity(if self.dark { 0.14 } else { 0.11 })
+            } else {
+                Hsla::transparent_black()
+            };
+            let hover_bg = if active {
+                cx.theme()
+                    .primary
+                    .opacity(if self.dark { 0.18 } else { 0.15 })
+            } else {
+                cx.theme().accent
+            };
+            div()
+                .id("live-nav-my-club")
+                .w_full()
+                .px_2()
+                .py(px(6.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .bg(bg)
+                .hover(move |s| s.bg(hover_bg))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.busy {
+                        return;
+                    }
+                    this.live.open_club(c_uid);
+                    this.live.compact_detail = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .flex_1()
+                        .child(Icon::new(IconName::Building2).size(px(15.)).text_color(fg))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(fg)
+                                .child(self.t("My Club", "CLB của tôi")),
+                        ),
+                )
+                .when_some(my_club_badge.clone(), |row, b| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .px(px(5.))
+                            .py(px(1.))
+                            .rounded_sm()
+                            .bg(if active {
+                                cx.theme().primary.opacity(0.18)
+                            } else {
+                                cx.theme().muted
+                            })
+                            .text_xs()
+                            .text_color(if active {
+                                cx.theme().primary
+                            } else {
+                                cx.theme().muted_foreground
+                            })
+                            .child(b),
+                    )
+                })
+        });
 
         div()
             .id("live-nav-rail")
@@ -403,18 +507,13 @@ impl AppView {
                     .flex_col()
                     .gap(px(2.))
                     .child(nav_section(self.t("MY CAREER", "SỰ NGHIỆP"), cx))
+                    .when_some(my_club_quick_item, |col, item| col.child(item))
                     .child(nav_item(
                         0,
                         LiveObject::Personal,
                         IconName::CircleUser,
-                        self.t("Personal & Squad", "Cá nhân & Đội hình"),
-                        my_club_badge.map(|s| {
-                            if s.chars().count() > 9 {
-                                format!("{}…", s.chars().take(8).collect::<String>())
-                            } else {
-                                s
-                            }
-                        }),
+                        self.t("Manager & Career", "HLV & Sự nghiệp"),
+                        None,
                         cx,
                     ))
                     .child(nav_item(
