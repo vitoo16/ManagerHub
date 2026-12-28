@@ -1,10 +1,10 @@
-//! Observed Staff browser & live 33-field Staff Editor (standalone ACTUAL_NON_PLAYER +
-//! dual PlayerStaff), with full parity to Players:
-//! - Inline `Filters (N)` + Quick Staff Filter presets switching to `staff_table`
-//! - Live Quick Presets Hero Bar (`Peak CA = PA`, `Model Professional`, `Renew +3Y`)
-//! - Live CAS-verified 8-Role Presets (`presets_tab.rs`), 18 Coaching/Scouting/Medical fields,
-//!   CA/PA, 3 Reps, 8 Personality steppers, and Contract Wage/Expiry editing with bit-exact Undo.
+//! Observed Staff browser & clean 4-tab live 33-field Staff Workspace:
+//! 1. `Overview` — 3-column FMRTE Studio layout (Profile & Contract | CA/PA & Top 5 Specialties | Live Personality)
+//! 2. `Attributes & Presets` — Inline 8-Role Live Presets + CA/PA/Reps + balanced 3-col grid (10 Coaching | 8 Mental/Scouting/Medical | 8 Personality)
+//! 3. `Contract` — Side-by-side Live Wage/Expiry editor + Contract slots
+//! 4. `Season Stats` — Observed public season statistics.
 
+mod overview_tab;
 mod presets_tab;
 
 use super::*;
@@ -25,46 +25,15 @@ use std::num::NonZeroU32;
 impl AppView {
     fn live_staff_tab_label(&self, tab: StaffTab) -> &'static str {
         match tab {
-            StaffTab::Overview => self.t("Information", "Thông tin"),
-            StaffTab::Coaching => self.t("Coaching & CA/PA", "Huấn luyện & CA/PA"),
+            StaffTab::Overview => self.t("Overview", "Tổng quan"),
+            StaffTab::Coaching => self.t("Attributes & Presets", "Chỉ số & Preset"),
             StaffTab::Contract => self.t("Contract", "Hợp đồng"),
-            StaffTab::Career => self.t("Career", "Sự nghiệp"),
             StaffTab::Season => self.t("Season Stats", "Thống kê mùa"),
-            StaffTab::Tactics => self.t("Personality & Tactics", "Tính cách & Chiến thuật"),
-            StaffTab::Editor => self.t("Live Presets", "Preset Live"),
         }
-    }
-
-    fn staff_unknown(&self, labels: &[&'static str], cx: &App) -> Div {
-        div()
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t(
-                        "Not decoded in FM2013 live memory for this record.",
-                        "Nhóm dữ liệu này chưa được giải mã từ bộ nhớ Live FM2013.",
-                    )),
-            )
-            .children(
-                labels
-                    .iter()
-                    .map(|label| property((*label).into(), self.missing_live().into(), cx)),
-            )
     }
 
     fn live_staff_personality_card(
         &self,
-        id_prefix: &'static str,
         target: Option<EntityTarget>,
         personality: Option<managerhub_fm_live::PersonalityAttributes>,
         is_editor: bool,
@@ -72,7 +41,7 @@ impl AppView {
     ) -> Div {
         let mut card = div()
             .flex_1()
-            .min_w(px(250.))
+            .min_w(px(260.))
             .p_3()
             .rounded(cx.theme().radius)
             .bg(cx.theme().sidebar)
@@ -80,87 +49,69 @@ impl AppView {
             .border_color(cx.theme().border)
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(2.))
             .child(
                 div()
                     .pb_1()
+                    .mb(px(2.))
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(cx.theme().primary)
-                    .child(self.t("PERSONALITY (LIVE 1–20)", "TÍNH CÁCH (CHỈNH LIVE 1–20)")),
+                    .child(self.t("PERSONALITY (LIVE 1–20)", "TÍNH CÁCH (LIVE 1–20)")),
             );
         if let (Some(p), Some(t)) = (personality, target) {
-            let rows = [
+            for (id_key, pf, label, value) in [
                 (
-                    "adp",
+                    "stf-ov-p-adp",
                     PersonalityField::Adaptability,
                     self.t("Adaptability", "Thích nghi"),
                     p.adaptability,
                 ),
                 (
-                    "amb",
+                    "stf-ov-p-amb",
                     PersonalityField::Ambition,
                     self.t("Ambition", "Tham vọng"),
                     p.ambition,
                 ),
                 (
-                    "loy",
+                    "stf-ov-p-loy",
                     PersonalityField::Loyalty,
                     self.t("Loyalty", "Trung thành"),
                     p.loyalty,
                 ),
                 (
-                    "pre",
+                    "stf-ov-p-pre",
                     PersonalityField::Pressure,
                     self.t("Pressure", "Chịu áp lực"),
                     p.pressure,
                 ),
                 (
-                    "pro",
+                    "stf-ov-p-pro",
                     PersonalityField::Professionalism,
                     self.t("Professionalism", "Chuyên nghiệp"),
                     p.professionalism,
                 ),
                 (
-                    "spo",
+                    "stf-ov-p-spo",
                     PersonalityField::Sportsmanship,
                     self.t("Sportsmanship", "Tinh thần thể thao"),
                     p.sportsmanship,
                 ),
                 (
-                    "tmp",
+                    "stf-ov-p-tmp",
                     PersonalityField::Temperament,
                     self.t("Temperament", "Kiềm chế"),
                     p.temperament,
                 ),
                 (
-                    "con",
+                    "stf-ov-p-con",
                     PersonalityField::Controversy,
                     self.t("Controversy", "Gây tranh cãi"),
                     p.controversy,
                 ),
-            ];
-            for (suffix, pf, label, value) in rows {
-                let id_key: &'static str = match (id_prefix, suffix) {
-                    ("ov", "adp") => "stf-ov-p-adp",
-                    ("ov", "amb") => "stf-ov-p-amb",
-                    ("ov", "loy") => "stf-ov-p-loy",
-                    ("ov", "pre") => "stf-ov-p-pre",
-                    ("ov", "pro") => "stf-ov-p-pro",
-                    ("ov", "spo") => "stf-ov-p-spo",
-                    ("ov", "tmp") => "stf-ov-p-tmp",
-                    ("ov", "con") => "stf-ov-p-con",
-                    (_, "adp") => "stf-tc-p-adp",
-                    (_, "amb") => "stf-tc-p-amb",
-                    (_, "loy") => "stf-tc-p-loy",
-                    (_, "pre") => "stf-tc-p-pre",
-                    (_, "pro") => "stf-tc-p-pro",
-                    (_, "spo") => "stf-tc-p-spo",
-                    (_, "tmp") => "stf-tc-p-tmp",
-                    _ => "stf-tc-p-con",
-                };
+            ] {
                 card = card.child(self.entity_stepper(
                     id_key,
                     t,
@@ -202,33 +153,43 @@ impl AppView {
         let target = NonZeroU32::new(uid).map(EntityTarget::Staff);
         let roster = observation.roster();
         let editor = roster.mode() == ObservationMode::EditorPreview;
-        let selected_tab = if self.live.staff_tab == StaffTab::Editor && !editor {
-            StaffTab::Overview
-        } else {
-            self.live.staff_tab
-        };
-        let club_text = staff
-            .club()
-            .map(|link| format!("{} · UID {}", link.club().name(), link.club().uid()))
-            .unwrap_or_else(|| self.t("Free Agent", "Tự do").into());
+        let selected_tab = self.live.staff_tab;
         let is_dual = staff.kind() == StaffKind::PlayerStaff;
         let sa_opt = staff.ability_and_ratings();
         let pers_opt = staff.personality();
-        let first_expiry = staff
-            .contracts()
-            .and_then(|c| {
-                let ContractObservation::Observed(rows) = c else {
-                    return None;
-                };
-                rows.first().and_then(|r| r.expiry_date())
-            })
+        let first_contract = staff.contracts().and_then(|c| {
+            let ContractObservation::Observed(rows) = c else {
+                return None;
+            };
+            rows.first()
+        });
+        let first_expiry = first_contract
+            .and_then(|r| r.expiry_date())
             .filter(|d| !contract_date_is_unset(*d));
+        let first_wage = first_contract.and_then(|r| r.weekly_wage_gbp());
 
         let content = match selected_tab {
-            StaffTab::Overview => {
-                let mut left = div()
+            StaffTab::Overview => self.live_staff_overview_tab(
+                observation,
+                staff,
+                target,
+                sa_opt,
+                pers_opt,
+                first_wage,
+                first_expiry,
+                editor,
+                cx,
+            ),
+            StaffTab::Coaching => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(self.live_staff_role_preset_strip(target, sa_opt, editor, cx))
+                .child(self.live_staff_coaching_editor(staff, editor, false, true, cx)),
+            StaffTab::Contract => {
+                let mut left_edit = div()
                     .flex_1()
-                    .min_w(px(250.))
+                    .min_w(px(280.))
                     .p_3()
                     .rounded(cx.theme().radius)
                     .bg(cx.theme().sidebar)
@@ -245,151 +206,17 @@ impl AppView {
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(cx.theme().primary)
-                            .child(self.t("STAFF INFORMATION", "THÔNG TIN NHÂN SỰ")),
-                    )
-                    .child(property(
-                        self.t("Role Type", "Loại hồ sơ").into(),
-                        if is_dual {
-                            self.t("Player & Staff", "Cầu thủ kiêm Nhân sự").into()
-                        } else {
-                            self.t("Staff", "Nhân sự").into()
-                        },
-                        cx,
-                    ))
-                    .child(property(self.t("Club", "Câu lạc bộ").into(), club_text, cx))
-                    .child(property("UID".into(), uid.to_string(), cx));
-                if editor {
-                    let valid_dob = staff.birth_date().filter(|d| !contract_date_is_unset(*d));
-                    let age_dob = match (
-                        valid_dob
-                            .and_then(|_| staff.calendar_age(observation.candidate_game_date())),
-                        valid_dob,
-                    ) {
-                        (Some(a), Some(d)) => format!("{a} {} ({d})", self.t("yo", "tuổi")),
-                        (Some(a), None) => format!("{a} {}", self.t("yo", "tuổi")),
-                        (None, Some(d)) => d.to_string(),
-                        (None, None) => self.missing_live().to_owned(),
-                    };
-                    left = left
-                        .child(property(
-                            self.t("Age / Birth Date", "Tuổi / Ngày sinh").into(),
-                            age_dob,
-                            cx,
-                        ))
-                        .child(property(
-                            self.t("Nationality", "Quốc tịch").into(),
-                            staff
-                                .primary_nation()
-                                .map(|n| n.name().to_owned())
-                                .unwrap_or_else(|| self.missing_live().into()),
-                            cx,
-                        ));
-                    if let Some(sa) = sa_opt {
-                        left = left
-                            .child(property(
-                                self.t("Staff CA / PA", "Năng lực / Tiềm năng (CA / PA)")
-                                    .into(),
-                                format!("{} / {}", sa.current_ability, sa.potential_ability),
-                                cx,
-                            ))
-                            .child(property(
-                                self.t(
-                                    "Reputation (Home / Cur / World)",
-                                    "Danh tiếng (Nội / Hiện / TG)",
-                                )
-                                .into(),
-                                format!(
-                                    "{} / {} / {}",
-                                    sa.home_reputation, sa.current_reputation, sa.world_reputation
-                                ),
-                                cx,
-                            ));
-                    }
-                }
-                let mut actions = div().pt_1().flex().flex_wrap().gap_2();
-                actions = actions.child(
-                    Button::new("staff-ov-edit-coaching")
-                        .xsmall()
-                        .primary()
-                        .label(self.t("Edit CA/PA & Coaching →", "Chỉnh CA/PA & Chỉ số →"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.staff_tab = StaffTab::Coaching;
-                            cx.notify();
-                        })),
-                );
-                if is_dual {
-                    actions = actions.child(
-                        Button::new("staff-open-player")
-                            .xsmall()
-                            .outline()
-                            .label(self.t("Player Profile ↗", "Hồ sơ Cầu thủ ↗"))
-                            .disabled(self.busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.open_player(uid);
-                                cx.notify();
-                            })),
+                            .child(self.t(
+                                "STAFF LIVE CONTRACT EDITOR",
+                                "CHỈNH HỢP ĐỒNG NHÂN SỰ (LIVE)",
+                            )),
                     );
-                }
-                if let Some(link) = staff.club() {
-                    let club_uid = link.club().uid();
-                    if roster
-                        .clubs()
-                        .club(club_uid)
-                        .is_some_and(|club| club.club() == link.club())
-                    {
-                        actions = actions.child(
-                            Button::new("staff-open-linked-club")
-                                .xsmall()
-                                .outline()
-                                .label(self.t("Open Club ↗", "Mở CLB ↗"))
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.open_club(club_uid);
-                                    cx.notify();
-                                })),
-                        );
-                    }
-                }
-                left = left.child(actions);
-
-                let right = self.live_staff_personality_card("ov", target, pers_opt, editor, cx);
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_3()
-                    .child(left)
-                    .child(right)
-            }
-            StaffTab::Coaching => self.live_staff_coaching_editor(staff, editor, false, cx),
-            StaffTab::Contract => {
-                let mut box_el = div().flex().flex_col().gap_3();
                 if let Some(t) = target
                     && editor
-                    && let Some(ContractObservation::Observed(rows)) = staff.contracts()
-                    && let Some(first) = rows.first()
+                    && first_contract.is_some()
                 {
-                    let mut edit_card = div()
-                        .p_3()
-                        .rounded(cx.theme().radius)
-                        .bg(cx.theme().sidebar)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(cx.theme().primary)
-                                .child(self.t(
-                                    "STAFF LIVE CONTRACT EDITOR",
-                                    "CHỈNH HỢP ĐỒNG NHÂN SỰ (LIVE)",
-                                )),
-                        );
-                    if let Some(base_wage) = first.weekly_wage_gbp() {
-                        edit_card = edit_card.child(self.entity_direct_input_row(
+                    if let Some(base_wage) = first_wage {
+                        left_edit = left_edit.child(self.entity_direct_input_row(
                             "staff-wage-set",
                             t,
                             EntityField::Staff(StaffField::ContractWeeklyWage),
@@ -418,13 +245,14 @@ impl AppView {
                         let fmt_d = |v: i32| {
                             format!("{:04}-{:02}-{:02}", v / 10_000, (v / 100) % 100, v % 100)
                         };
-                        edit_card = edit_card.child(
+                        left_edit = left_edit.child(
                             div()
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
                                 .justify_between()
                                 .gap_2()
+                                .pt_1()
                                 .child(
                                     div()
                                         .text_xs()
@@ -462,35 +290,30 @@ impl AppView {
                                 )),
                         );
                     }
-                    box_el = box_el.child(edit_card);
+                } else {
+                    left_edit = left_edit.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "No active club contract observed for this staff member.",
+                                "Nhân sự này hiện không có hợp đồng CLB đang hiệu lực.",
+                            )),
+                    );
                 }
-                box_el.child(self.live_contract_slots(staff.contracts(), cx))
+                let right_slots = div()
+                    .flex_1()
+                    .min_w(px(280.))
+                    .child(self.live_contract_slots(staff.contracts(), cx));
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_3()
+                    .child(left_edit)
+                    .child(right_slots)
             }
-            StaffTab::Career => self.staff_unknown(
-                &[
-                    self.t("Employment history", "Lịch sử công tác"),
-                    self.t("Appointments / roles", "Chức vụ / vai trò"),
-                    self.t("Honours / awards", "Danh hiệu / giải thưởng"),
-                    self.t("Career record", "Thành tích sự nghiệp"),
-                ],
-                cx,
-            ),
             StaffTab::Season => self.live_season_stats(StatKind::Staff, cx),
-            StaffTab::Tactics => div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(self.live_staff_personality_card("tc", target, pers_opt, editor, cx))
-                .child(self.staff_unknown(
-                    &[
-                        self.t("Preferred formation", "Sơ đồ ưa thích"),
-                        self.t("Playing style", "Phong cách thi đấu"),
-                        self.t("Tactical tendencies", "Xu hướng chiến thuật"),
-                        self.t("Training preferences", "Ưu tiên huấn luyện"),
-                    ],
-                    cx,
-                )),
-            StaffTab::Editor => self.live_staff_presets_tab(target, sa_opt, cx),
         };
 
         // Header Live Quick Presets Strip (100% parity with Player Header)
@@ -582,6 +405,7 @@ impl AppView {
         let ca_pa_meta = sa_opt
             .map(|sa| format!(" · CA {}/{}", sa.current_ability, sa.potential_ability))
             .unwrap_or_default();
+        let club_badge = staff.club().map(|l| l.club().name().to_owned());
         let header = div()
             .min_w_0()
             .flex()
@@ -601,6 +425,19 @@ impl AppView {
                                     .font_weight(FontWeight::BOLD)
                                     .child(staff.name().to_owned()),
                             )
+                            .when_some(club_badge, |r, cname| {
+                                r.child(
+                                    div()
+                                        .px_2()
+                                        .py(px(1.))
+                                        .rounded_sm()
+                                        .bg(cx.theme().muted)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(cx.theme().foreground)
+                                        .child(cname),
+                                )
+                            })
                             .child(
                                 div()
                                     .text_xs()
@@ -626,13 +463,9 @@ impl AppView {
                         StaffTab::Overview,
                         StaffTab::Coaching,
                         StaffTab::Contract,
-                        StaffTab::Tactics,
-                        StaffTab::Editor,
-                        StaffTab::Career,
                         StaffTab::Season,
                     ]
                     .into_iter()
-                    .filter(|tab| *tab != StaffTab::Editor || editor)
                     .enumerate()
                     .map(|(i, tab)| {
                         let button = Button::new(("live-staff-tab", i))

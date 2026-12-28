@@ -307,7 +307,7 @@ impl AppView {
                     }
                     if is_staff {
                         this.live.open_staff(uid);
-                        this.live.staff_tab = StaffTab::Editor;
+                        this.live.staff_tab = StaffTab::Coaching;
                     } else {
                         this.live.open_player(uid);
                         this.live.tab = LiveTab::Overview;

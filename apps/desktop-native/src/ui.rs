@@ -270,18 +270,20 @@ impl Render for AppView {
         self.sync_live_queries(cx);
         self.sync_personal_squad_cache(cx);
         self.ensure_scout_index(cx);
-        let (quick_overlay, audit_overlay, presets_overlay) = match &self.live_admission {
-            Some(managerhub_fm_live::Admission::Observed(obs))
-                if self.selection.is_none() && !obs.ticket().expired() =>
-            {
-                (
-                    self.live_quick_search_overlay(obs, cx),
-                    self.live_audit_log_overlay(obs, cx),
-                    self.live_custom_presets_overlay(obs, cx),
-                )
-            }
-            _ => (None, None, None),
-        };
+        let (quick_overlay, audit_overlay, presets_overlay, tab_menu_overlay) =
+            match &self.live_admission {
+                Some(managerhub_fm_live::Admission::Observed(obs))
+                    if self.selection.is_none() && !obs.ticket().expired() =>
+                {
+                    (
+                        self.live_quick_search_overlay(obs, cx),
+                        self.live_audit_log_overlay(obs, cx),
+                        self.live_custom_presets_overlay(obs, cx),
+                        self.live_tab_context_menu_overlay(obs, window, cx),
+                    )
+                }
+                _ => (None, None, None, None),
+            };
         div()
             .id("managerhub-workspace")
             .relative()
@@ -375,6 +377,7 @@ impl Render for AppView {
             .when_some(audit_overlay, |root, overlay| root.child(overlay))
             .when_some(presets_overlay, |root, overlay| root.child(overlay))
             .when_some(quick_overlay, |root, overlay| root.child(overlay))
+            .when_some(tab_menu_overlay, |root, overlay| root.child(overlay))
     }
 }
 

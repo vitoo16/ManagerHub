@@ -283,10 +283,12 @@ fn request_for(controls: &LiveControls, observation: &Observation) -> Option<Pro
             }
             uids.push(uid);
             match controls.staff_tab {
-                StaffTab::Overview => PlayerFields::BIOGRAPHY,
-                StaffTab::Contract | StaffTab::Editor => PlayerFields::CONTRACTS,
-                StaffTab::Tactics => PlayerFields::PERSONALITY,
-                _ => return None,
+                StaffTab::Overview => PlayerFields::BIOGRAPHY
+                    .with(PlayerFields::PERSONALITY)
+                    .with(PlayerFields::CONTRACTS),
+                StaffTab::Coaching => PlayerFields::PERSONALITY,
+                StaffTab::Contract => PlayerFields::CONTRACTS,
+                StaffTab::Season => return None,
             }
         }
         LiveObject::Club => {

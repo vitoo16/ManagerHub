@@ -157,10 +157,7 @@ enum StaffTab {
     Overview,
     Coaching,
     Contract,
-    Career,
     Season,
-    Tactics,
-    Editor,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -170,12 +167,20 @@ enum TacticsSubTab {
     Development,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OpenTab {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::ui) enum OpenTab {
     Player(u32),
     Staff(u32),
     Club(u32),
     Stadium(u32),
+}
+
+impl OpenTab {
+    pub(super) fn uid(self) -> u32 {
+        match self {
+            Self::Player(id) | Self::Staff(id) | Self::Club(id) | Self::Stadium(id) => id,
+        }
+    }
 }
 
 pub(super) struct LiveControls {
@@ -233,6 +238,7 @@ pub(super) struct LiveControls {
     offset: usize,
     selected: Option<u32>,
     open_tabs: Vec<OpenTab>,
+    pub(in crate::ui) tab_context_menu: Option<(OpenTab, f32, f32)>,
     draft_edits: std::collections::BTreeMap<(u32, String), i32>,
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
     review: preflight::Review,
@@ -312,6 +318,7 @@ impl LiveControls {
             offset: 0,
             selected: None,
             open_tabs: Vec::new(),
+            tab_context_menu: None,
             draft_edits: std::collections::BTreeMap::new(),
             draft_text_edits: std::collections::BTreeMap::new(),
             review: preflight::Review::default(),
@@ -458,10 +465,14 @@ impl LiveControls {
         self.quick_search.close();
         self.audit_log.close();
         self.custom_presets.close();
+        self.tab_context_menu = None;
     }
 
     pub(in crate::ui) fn has_open_overlay(&self) -> bool {
-        self.quick_search.open || self.audit_log.open || self.custom_presets.open
+        self.quick_search.open
+            || self.audit_log.open
+            || self.custom_presets.open
+            || self.tab_context_menu.is_some()
     }
 
     pub(in crate::ui) fn toggle_quick_search(
@@ -508,6 +519,7 @@ impl LiveControls {
         self.scout_table.invalidate();
         self.assistant.invalidate();
         self.quick_search.close();
+        self.tab_context_menu = None;
         self.review.cancel();
         self.batch_receipts.clear();
     }
@@ -571,6 +583,7 @@ impl LiveControls {
         self.custom_presets.close();
         self.matchday_hud = false;
         self.open_tabs.clear();
+        self.tab_context_menu = None;
         self.squad_cache.clear();
         self.squad_roles.clear();
         self.squad_cache_key = None;
@@ -621,6 +634,7 @@ impl LiveControls {
     }
 
     fn activate_tab(&mut self, tab: OpenTab) {
+        self.tab_context_menu = None;
         self.queries.cancel_pending_open();
         if self.active_profile() == Some(tab) {
             self.compact_detail = true;
@@ -635,6 +649,7 @@ impl LiveControls {
     }
 
     fn close_tab(&mut self, tab: OpenTab) {
+        self.tab_context_menu = None;
         self.queries.cancel_pending_open();
         self.open_tabs.retain(|&t| t != tab);
         let was_active = self.active_profile() == Some(tab);
@@ -647,6 +662,53 @@ impl LiveControls {
                 self.compact_detail = false;
             }
         }
+    }
+
+    pub(super) fn close_other_tabs(&mut self, keep: OpenTab) {
+        self.tab_context_menu = None;
+        self.queries.cancel_pending_open();
+        let removed: Vec<OpenTab> = self
+            .open_tabs
+            .iter()
+            .copied()
+            .filter(|&t| t != keep)
+            .collect();
+        self.open_tabs.retain(|&t| t == keep);
+        for tab in removed {
+            self.release_profile(tab);
+        }
+        if self.active_profile() != Some(keep) {
+            self.activate_tab(keep);
+        }
+    }
+
+    pub(super) fn close_tabs_to_right(&mut self, anchor: OpenTab) {
+        self.tab_context_menu = None;
+        self.queries.cancel_pending_open();
+        let Some(pos) = self.open_tabs.iter().position(|&t| t == anchor) else {
+            return;
+        };
+        let removed: Vec<OpenTab> = self.open_tabs.drain((pos + 1)..).collect();
+        let active = self.active_profile();
+        let active_removed = active.is_some_and(|a| removed.contains(&a));
+        for tab in removed {
+            self.release_profile(tab);
+        }
+        if active_removed {
+            self.stats.cancel();
+            self.activate_tab(anchor);
+        }
+    }
+
+    pub(super) fn close_all_tabs(&mut self) {
+        self.tab_context_menu = None;
+        self.queries.cancel_pending_open();
+        let removed = std::mem::take(&mut self.open_tabs);
+        for tab in removed {
+            self.release_profile(tab);
+        }
+        self.stats.cancel();
+        self.compact_detail = false;
     }
 
     fn release_profile(&mut self, tab: OpenTab) {
