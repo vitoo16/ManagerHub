@@ -79,6 +79,12 @@ impl AppView {
             "ppm_high" => self
                 .t("Preferred Moves (33–64)", "Thói quen PPM (33–64)")
                 .into(),
+            "injury_min_days" => self
+                .t("Injury Min Days", "Chấn thương (ngày tối thiểu)")
+                .into(),
+            "injury_extra_days" => self
+                .t("Injury Max Days", "Chấn thương (ngày tối đa)")
+                .into(),
             k if k.starts_with("pos:") => k[4..].to_owned(),
             k => self.live_attribute_label(k, k),
         }

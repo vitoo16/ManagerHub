@@ -125,6 +125,31 @@ fn resolve_primary_contract(port: &mut impl LiveMemoryPort, anchor: &ObjectAncho
     Some(contract)
 }
 
+/// Resolves and double-verifies the primary active `PlayerInjury` pointer
+/// (`*(anchor.base + 236) -> *(inj_box + 0)`). Never mutates C++ vector headers.
+#[cfg(any(windows, test))]
+fn resolve_primary_injury(port: &mut impl LiveMemoryPort, anchor: &ObjectAnchor) -> Option<u32> {
+    let box_slot = anchor.base.checked_add(236)?;
+    let inj_box = pointer(read_u32_word(port, box_slot)?)?;
+    let begin = pointer(read_u32_word(port, inj_box)?)?;
+    let end = read_u32_word(port, inj_box.checked_add(4)?)?;
+    let bytes = end.checked_sub(begin)?;
+    if bytes == 0 || bytes % 4 != 0 || bytes / 4 > 16 {
+        return None;
+    }
+    let pi0 = pointer(read_u32_word(port, begin)?)?;
+    let _def = pointer(read_u32_word(port, pi0)?)?;
+    // Double-read stability guard across the full pointer chain
+    if read_u32_word(port, box_slot)? != inj_box
+        || read_u32_word(port, inj_box)? != begin
+        || read_u32_word(port, inj_box.checked_add(4)?)? != end
+        || read_u32_word(port, begin)? != pi0
+    {
+        return None;
+    }
+    Some(pi0)
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn resolve_field_address(
     port: &mut impl LiveMemoryPort,
@@ -204,6 +229,12 @@ pub(super) fn resolve_field_address(
             .person
             .checked_add(PREFERRED_MOVES_OFFSET + 4)
             .ok_or_else(invalid),
+        LiveField::PrimaryInjuryMinDays => resolve_primary_injury(port, anchor)
+            .and_then(|pi| pi.checked_add(8))
+            .ok_or_else(invalid),
+        LiveField::PrimaryInjuryExtraDays => resolve_primary_injury(port, anchor)
+            .and_then(|pi| pi.checked_add(10))
+            .ok_or_else(invalid),
     }
 }
 
@@ -252,7 +283,9 @@ pub(super) fn read_decoded_field(
         | LiveField::HeightCm
         | LiveField::Condition
         | LiveField::MatchSharpness
-        | LiveField::Jadedness => {
+        | LiveField::Jadedness
+        | LiveField::PrimaryInjuryMinDays
+        | LiveField::PrimaryInjuryExtraDays => {
             let mut raw = [0u8; 2];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(i16::from_le_bytes(raw)), RawFieldBytes::U16(raw)))
@@ -311,7 +344,9 @@ pub(super) fn encode_field_value(
         | LiveField::HeightCm
         | LiveField::Condition
         | LiveField::MatchSharpness
-        | LiveField::Jadedness => RawFieldBytes::U16((value as i16).to_le_bytes()),
+        | LiveField::Jadedness
+        | LiveField::PrimaryInjuryMinDays
+        | LiveField::PrimaryInjuryExtraDays => RawFieldBytes::U16((value as i16).to_le_bytes()),
         LiveField::MarketValue
         | LiveField::AskingPrice
         | LiveField::WeeklyWage

@@ -313,6 +313,29 @@ impl AppView {
                         {
                             patches.push(p);
                         }
+                        if let Some(inj) = row
+                            .editor_values()
+                            .and_then(|ev| ev.active_injuries().first())
+                        {
+                            if inj.minimum_days > 0
+                                && let Ok(p) = FieldPatch::new(
+                                    LiveField::PrimaryInjuryMinDays,
+                                    i32::from(inj.minimum_days),
+                                    0,
+                                )
+                            {
+                                patches.push(p);
+                            }
+                            if inj.extra_days > 0
+                                && let Ok(p) = FieldPatch::new(
+                                    LiveField::PrimaryInjuryExtraDays,
+                                    i32::from(inj.extra_days),
+                                    0,
+                                )
+                            {
+                                patches.push(p);
+                            }
+                        }
                         if patches.is_empty() {
                             already_peak += 1;
                             continue;

@@ -430,6 +430,7 @@ fn staff_facet_is_dual_only_bounded_and_mode_gated() {
         personality: None,
         vitals: None,
         dynamic: None,
+        active_injuries: Vec::new(),
         staff_data: None,
         birth_date: NaiveDate::from_ymd_opt(1980, 1, 1),
         primary_nation: Some(LinkedObject {

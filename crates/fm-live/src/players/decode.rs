@@ -1012,10 +1012,13 @@ pub(crate) fn candidate_profiled(
         } else {
             (None, None)
         };
-        let dynamic = if fields.contains(PlayerFields::ABILITY) {
-            crate::entities::decode_player_dynamic(read, base)
+        let (dynamic, active_injuries) = if fields.contains(PlayerFields::ABILITY) {
+            (
+                crate::entities::decode_player_dynamic(read, base),
+                crate::entities::decode_player_injuries(read, base),
+            )
         } else {
-            None
+            (None, Vec::new())
         };
         let staff_data = if kind == CandidateKind::PlayerStaff
             && (fields.contains(PlayerFields::ABILITY)
@@ -1050,6 +1053,7 @@ pub(crate) fn candidate_profiled(
                 .flatten(),
             vitals,
             dynamic,
+            active_injuries,
             staff_data,
             birth_date: biography
                 .then(|| birth_date(read, person, &profile.biography))

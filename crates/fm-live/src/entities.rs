@@ -10,6 +10,41 @@ use crate::ObservationMode;
 use crate::players::{header_name, pointer, word};
 use chrono::NaiveDate;
 
+/// Live active injury entry decoded from `*(base + 236)` -> `*(inj_box + 0)` vector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveInjury {
+    /// Human-readable injury name from `*(injury_def + 32)` (e.g., `"broken ribs"`).
+    pub name: String,
+    /// Minimum remaining recovery days (`pi + 8`, `i16` LE).
+    pub minimum_days: i16,
+    /// Upper-bound remaining recovery days (`pi + 10`, `i16` LE).
+    pub extra_days: i16,
+    /// Treatment flags (`pi + 15`: `1=Physio, 2=Specialist, 4=Injection, 8=Isolation`).
+    pub treatment: u8,
+}
+
+impl ActiveInjury {
+    pub const fn is_recovered(&self) -> bool {
+        self.minimum_days <= 0 && self.extra_days <= 0
+    }
+
+    pub const fn treated_by_physio(&self) -> bool {
+        self.treatment & 0x01 != 0
+    }
+
+    pub const fn treated_by_specialist(&self) -> bool {
+        self.treatment & 0x02 != 0
+    }
+
+    pub const fn treated_by_injection(&self) -> bool {
+        self.treatment & 0x04 != 0
+    }
+
+    pub const fn treated_by_isolation(&self) -> bool {
+        self.treatment & 0x08 != 0
+    }
+}
+
 /// Live runtime condition, sharpness, morale, market value, and active injury/ban counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerDynamic {
@@ -301,14 +336,13 @@ pub(crate) fn decode_player_dynamic(
     }
 
     // Injury container pointer at base + 236 (optional — null means 0 injuries/bans)
+    // Verified on live FM2013 13.3.3f359652: active injuries vector at inj_ptr + 0,
+    // active bans vector at inj_ptr + 40.
     let (injury_count, ban_count) = match word(read, base.checked_add(236)?).and_then(pointer) {
         Some(inj_ptr) => {
-            let injuries = inj_ptr
-                .checked_add(4)
-                .and_then(|slot| vec_ptr_count(read, slot, 32))
-                .unwrap_or(0);
+            let injuries = vec_ptr_count(read, inj_ptr, 16).unwrap_or(0);
             let bans = inj_ptr
-                .checked_add(16)
+                .checked_add(40)
                 .and_then(|slot| vec_ptr_count(read, slot, 32))
                 .unwrap_or(0);
             (injuries, bans)
@@ -326,6 +360,79 @@ pub(crate) fn decode_player_dynamic(
         injury_count,
         ban_count,
     })
+}
+
+/// Decode live active injuries from `*(base + 236)` -> `*(inj_box + 0)` vector (`PlayerInjury` entries).
+/// Never mutates memory; fails closed to an empty Vec on torn or invalid pointers.
+#[cfg(any(windows, test))]
+pub(crate) fn decode_player_injuries(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    base: u32,
+) -> Vec<ActiveInjury> {
+    let Some(inj_ptr) = base
+        .checked_add(236)
+        .and_then(|slot| word(read, slot))
+        .and_then(pointer)
+    else {
+        return Vec::new();
+    };
+    let Some(begin) = word(read, inj_ptr).and_then(pointer) else {
+        return Vec::new();
+    };
+    let Some(end) = inj_ptr
+        .checked_add(4)
+        .and_then(|s| word(read, s))
+        .and_then(pointer)
+    else {
+        return Vec::new();
+    };
+    let Some(bytes) = end.checked_sub(begin) else {
+        return Vec::new();
+    };
+    if bytes == 0 || !bytes.is_multiple_of(4) || bytes / 4 > 16 {
+        return Vec::new();
+    }
+    let count = bytes / 4;
+    let mut out = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let Some(pi) = begin
+            .checked_add(i * 4)
+            .and_then(|slot| word(read, slot))
+            .and_then(pointer)
+        else {
+            continue;
+        };
+        let mut r1 = [0u8; 20];
+        let mut r2 = [0u8; 20];
+        if !read(pi, &mut r1) || !read(pi, &mut r2) || r1 != r2 {
+            continue;
+        }
+        let min_days = i16::from_le_bytes([r1[8], r1[9]]);
+        let extra_days = i16::from_le_bytes([r1[10], r1[11]]);
+        if !(0..=2_000).contains(&min_days) || !(0..=2_000).contains(&extra_days) {
+            continue;
+        }
+        let def_ptr = u32::from_le_bytes([r1[0], r1[1], r1[2], r1[3]]);
+        let name = pointer(def_ptr)
+            .and_then(|d| d.checked_add(32))
+            .and_then(|slot| word(read, slot))
+            .and_then(pointer)
+            .and_then(|hdr| header_name(read, hdr, 128))
+            .unwrap_or_else(|| "Injury".to_owned());
+        out.push(ActiveInjury {
+            name,
+            minimum_days: min_days,
+            extra_days,
+            treatment: r1[15],
+        });
+    }
+    // Revalidate vector header stability
+    if word(read, inj_ptr) != Some(begin)
+        || inj_ptr.checked_add(4).and_then(|s| word(read, s)) != Some(end)
+    {
+        return Vec::new();
+    }
+    out
 }
 
 /// Decode Staff CA/PA, reputations (`+76..+85`) and 18 `NON_PLAYING_DATA` attributes via `*(staff_base + 8)`.

@@ -140,6 +140,14 @@ pub(crate) fn observed_extended(
         },
         LiveField::PreferredMovesLow => Some(editor.vitals()?.preferred_moves_low()),
         LiveField::PreferredMovesHigh => Some(editor.vitals()?.preferred_moves_high()),
+        LiveField::PrimaryInjuryMinDays => editor
+            .active_injuries()
+            .first()
+            .map(|inj| i32::from(inj.minimum_days)),
+        LiveField::PrimaryInjuryExtraDays => editor
+            .active_injuries()
+            .first()
+            .map(|inj| i32::from(inj.extra_days)),
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

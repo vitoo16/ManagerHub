@@ -960,3 +960,116 @@ fn live_writer_verifies_player_preferred_moves_bitmask_roundtrip() {
         "PASS PPM           uid={target_uid}: 0x{before:016X} -> 0x{expected_after:016X} -> 0x{before:016X}"
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation for Safe Injury Recovery"]
+fn live_writer_verifies_safe_injury_recovery_roundtrip() {
+    use managerhub_fm_live::{
+        Admission, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{DraftPatchSet, FieldPatch, LiveField},
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected one running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+
+    // Locate the first currently injured player in the live career.
+    let mut found = None;
+    for chunk in obs.roster().players().chunks(256) {
+        let uids: Vec<u32> = chunk.iter().map(|p| p.uid()).collect();
+        let proj = obs
+            .prepare_players(&uids, PlayerFields::ABILITY)
+            .expect("prepare chunk")
+            .read(&cancel)
+            .expect("read chunk");
+        for row in proj.rows() {
+            if let Some(ev) = row.editor_values()
+                && let Some(inj) = ev.active_injuries().first()
+                && (inj.minimum_days > 0 || inj.extra_days > 0)
+            {
+                found = Some((row.uid(), row.name().to_owned(), inj.clone()));
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+    }
+    let (uid, name, before) = found.expect("at least one injured player in live career");
+    let read_injury = || {
+        let proj = obs
+            .prepare_players(&[uid], PlayerFields::ABILITY)
+            .expect("prepare")
+            .read(&cancel)
+            .expect("read");
+        proj.rows()[0].editor_values().unwrap().active_injuries()[0].clone()
+    };
+
+    let mut patches = Vec::new();
+    if before.minimum_days > 0 {
+        patches.push(
+            FieldPatch::new(
+                LiveField::PrimaryInjuryMinDays,
+                i32::from(before.minimum_days),
+                0,
+            )
+            .unwrap(),
+        );
+    }
+    if before.extra_days > 0 {
+        patches.push(
+            FieldPatch::new(
+                LiveField::PrimaryInjuryExtraDays,
+                i32::from(before.extra_days),
+                0,
+            )
+            .unwrap(),
+        );
+    }
+    let confirmed = DraftPatchSet::new(NonZeroU32::new(uid).unwrap(), patches)
+        .unwrap()
+        .review_against(&obs)
+        .unwrap()
+        .confirm(true)
+        .unwrap();
+
+    let report = obs
+        .apply_patches(&confirmed, &cancel)
+        .expect("apply safe injury heal");
+    assert!(
+        report.is_complete(),
+        "injury heal failed: {:?}",
+        report.failure()
+    );
+
+    let after = read_injury();
+    assert_eq!(after.name, before.name);
+    assert_eq!(after.minimum_days, 0);
+    assert_eq!(after.extra_days, 0);
+
+    let receipt = report.compensation_receipt().unwrap();
+    let undo = obs
+        .compensate_patches(&receipt, &cancel)
+        .expect("undo injury heal");
+    assert!(
+        undo.is_complete(),
+        "injury undo failed: {:?}",
+        undo.failure()
+    );
+
+    let restored = read_injury();
+    assert_eq!(restored, before, "injury bit-exact undo mismatch");
+    println!(
+        "PASS InjuryHeal    uid={uid} ({name}, \"{}\"): {}-{}d -> 0-0d -> {}-{}d",
+        before.name,
+        before.minimum_days,
+        before.extra_days,
+        restored.minimum_days,
+        restored.extra_days
+    );
+}

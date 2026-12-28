@@ -229,6 +229,10 @@ pub enum LiveField {
     PreferredMovesLow,
     /// Player Preferred Moves bitmask high 32 bits (`bits 32..=63`, `person + 280`, 4-byte LE).
     PreferredMovesHigh,
+    /// Primary active injury minimum remaining days (`*(base + 236) -> pi0 + 8`, `i16` LE, `0..=2_000`).
+    PrimaryInjuryMinDays,
+    /// Primary active injury extra remaining days (`*(base + 236) -> pi0 + 10`, `i16` LE, `0..=2_000`).
+    PrimaryInjuryExtraDays,
 }
 
 impl LiveField {
@@ -254,6 +258,8 @@ impl LiveField {
             "contract_expiry_date" | "contractExpiryDate" => Ok(Self::ContractExpiryDate),
             "ppm_low" | "preferred_moves_low" => Ok(Self::PreferredMovesLow),
             "ppm_high" | "preferred_moves_high" => Ok(Self::PreferredMovesHigh),
+            "injury_min_days" | "primary_injury_min_days" => Ok(Self::PrimaryInjuryMinDays),
+            "injury_extra_days" | "primary_injury_extra_days" => Ok(Self::PrimaryInjuryExtraDays),
             other => {
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
@@ -305,6 +311,8 @@ impl LiveField {
             Self::ContractExpiryDate => "contract_expiry_date".to_owned(),
             Self::PreferredMovesLow => "ppm_low".to_owned(),
             Self::PreferredMovesHigh => "ppm_high".to_owned(),
+            Self::PrimaryInjuryMinDays => "injury_min_days".to_owned(),
+            Self::PrimaryInjuryExtraDays => "injury_extra_days".to_owned(),
         }
     }
 
@@ -324,6 +332,7 @@ impl LiveField {
             Self::SquadNumber => 1..=99,
             Self::ContractExpiryDate => 19_010_101..=22_001_231,
             Self::PreferredMovesLow | Self::PreferredMovesHigh => i32::MIN..=i32::MAX,
+            Self::PrimaryInjuryMinDays | Self::PrimaryInjuryExtraDays => 0..=2_000,
         }
     }
 }
@@ -355,6 +364,8 @@ impl fmt::Display for LiveField {
             Self::ContractExpiryDate => f.write_str("contract_expiry_date"),
             Self::PreferredMovesLow => f.write_str("ppm_low"),
             Self::PreferredMovesHigh => f.write_str("ppm_high"),
+            Self::PrimaryInjuryMinDays => f.write_str("injury_min_days"),
+            Self::PrimaryInjuryExtraDays => f.write_str("injury_extra_days"),
         }
     }
 }
@@ -619,7 +630,9 @@ impl DraftPatchSet {
                 | LiveField::SquadNumber
                 | LiveField::ContractExpiryDate
                 | LiveField::PreferredMovesLow
-                | LiveField::PreferredMovesHigh => {}
+                | LiveField::PreferredMovesHigh
+                | LiveField::PrimaryInjuryMinDays
+                | LiveField::PrimaryInjuryExtraDays => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {
