@@ -24,6 +24,7 @@ mod freeze;
 mod graph;
 mod growth_tracker;
 mod mass_live;
+mod matchday_hud;
 mod personal;
 mod player_clone;
 mod player_detail;
@@ -208,6 +209,7 @@ pub(super) struct LiveControls {
     personal_squad_offset: usize,
     personal_squad_selected: std::collections::BTreeSet<u32>,
     pub(in crate::ui) list_collapsed: bool,
+    pub(in crate::ui) matchday_hud: bool,
     compact_detail: bool,
     squad_cache: std::collections::BTreeMap<u32, CandidatePlayer>,
     squad_cache_key: Option<(u64, u32, usize)>,
@@ -280,6 +282,7 @@ impl LiveControls {
             personal_squad_offset: 0,
             personal_squad_selected: std::collections::BTreeSet::new(),
             list_collapsed: false,
+            matchday_hud: false,
             compact_detail: false,
             squad_cache: std::collections::BTreeMap::new(),
             squad_cache_key: None,
@@ -429,6 +432,11 @@ impl LiveControls {
             || self.entity_editor.has_drafts()
     }
 
+    pub(in crate::ui) fn toggle_matchday_hud(&mut self) {
+        self.matchday_hud = !self.matchday_hud;
+        self.squad_cache_key = None;
+    }
+
     /// Soft refresh when FM2013 advances its in-game date or user clicks Refresh:
     /// clears stale caches and stops the old watcher while PRESERVING open tabs,
     /// active screen, selected player/club/staff/stadium, and manager context.
@@ -503,6 +511,7 @@ impl LiveControls {
         self.entity_editor.reset();
         self.audit_log.clear();
         self.custom_presets.close();
+        self.matchday_hud = false;
         self.open_tabs.clear();
         self.squad_cache.clear();
         self.squad_cache_key = None;

@@ -16,10 +16,10 @@ impl AppView {
     /// Lazily fetches `PlayerFields::ALL` for the visible My Squad page (~25 players, ~20ms)
     /// so the squad table shows real Condition %, Sharpness %, Morale, CA/PA, Value, and Squad #.
     pub(in crate::ui) fn sync_personal_squad_cache(&mut self, cx: &mut Context<Self>) {
-        if self.live.object != LiveObject::Personal
-            || self.live.personal_tab != personal::PersonalTab::MySquad
-            || self.live.squad_cache_loading
-        {
+        let needs_squad = self.live.matchday_hud
+            || (self.live.object == LiveObject::Personal
+                && self.live.personal_tab == personal::PersonalTab::MySquad);
+        if !needs_squad || self.live.squad_cache_loading {
             return;
         }
         let Some(Admission::Observed(obs)) = &self.live_admission else {
