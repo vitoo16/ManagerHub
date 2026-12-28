@@ -15,14 +15,14 @@ pub(in crate::ui::live) enum PpmFilter {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum PpmPolarity {
+pub(in crate::ui::live) enum PpmPolarity {
     Positive,
     Style,
     Negative,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PpmCategory {
+pub(in crate::ui::live) enum PpmCategory {
     Finishing,
     Technical,
     Movement,
@@ -90,7 +90,7 @@ impl PpmCategory {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct PpmDef {
+pub(in crate::ui::live) struct PpmDef {
     pub bit: u8,
     pub category: PpmCategory,
     pub polarity: PpmPolarity,
@@ -110,7 +110,7 @@ pub(super) const PPM_CONFLICT_PAIRS: &[(u8, u8)] = &[
 ];
 
 /// All 51 official FM2013 Preferred Moves (zero-indexed bits in `u64` at `person + 276`).
-pub(super) const PPM_CATALOG: &[PpmDef] = &[
+pub(in crate::ui::live) const PPM_CATALOG: &[PpmDef] = &[
     // 1. Finishing & Shooting (9)
     PpmDef {
         bit: 10,
@@ -508,7 +508,7 @@ pub(super) fn active_ppm_conflicts(mask: u64) -> Vec<(&'static PpmDef, &'static 
 }
 
 /// Pure helper: diacritic-insensitive match against EN/VI trait title and category title.
-pub(super) fn ppm_matches_query(def: &PpmDef, needle_folded: &str) -> bool {
+pub(in crate::ui::live) fn ppm_matches_query(def: &PpmDef, needle_folded: &str) -> bool {
     if needle_folded.is_empty() {
         return true;
     }

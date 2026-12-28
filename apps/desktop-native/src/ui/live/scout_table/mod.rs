@@ -3,10 +3,17 @@
 //! - Best Role Fit (`/100`), Bargain Score (`0..=100`), Pro Mentality & Foot filters (`mod.rs`)
 //! - Starred Shortlist (`★`), Multi-Select Mass Edit, and Formula-Safe CSV Export (`render.rs`).
 
+pub(in crate::ui::live) mod filters;
 mod index;
 mod render;
+mod render_filters;
 
 use super::*;
+use filters::{
+    AttributeRule, ContractHorizon, DynamicFilterInputs, FilterSubPicker, PosMatchMode,
+    parse_opt_i16, parse_opt_i32, parse_opt_u8,
+};
+use gpui_kit::component::input::InputEvent;
 use std::collections::BTreeSet;
 
 pub(super) const SCOUT_PAGE_SIZE: usize = 40;
@@ -18,7 +25,7 @@ pub(in crate::ui::live) enum PlayerViewMode {
     ScoutTable,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::ui::live) enum ScoutPosFilter {
     #[default]
     All,
@@ -31,16 +38,6 @@ pub(in crate::ui::live) enum ScoutPosFilter {
 }
 
 impl ScoutPosFilter {
-    pub(super) const ALL: [Self; 7] = [
-        Self::All,
-        Self::Gk,
-        Self::Def,
-        Self::Dm,
-        Self::Mid,
-        Self::Am,
-        Self::Fwd,
-    ];
-
     pub(in crate::ui::live) fn from_native_code(code: &str) -> Self {
         match code {
             "GK" => Self::Gk,
@@ -84,6 +81,8 @@ pub(in crate::ui::live) enum ScoutSort {
     CaDesc,
     FitDesc,
     BargainDesc,
+    PosAsc,
+    PosDesc,
     AgeAsc,
     ValueDesc,
     GoalsDesc,
@@ -100,8 +99,11 @@ pub(in crate::ui::live) struct ScoutRow {
     pub(in crate::ui::live) club: String,
     pub(super) club_lower: String,
     pub(in crate::ui::live) best_pos: String,
+    pub(in crate::ui::live) best_pos_rank: u8,
     pub(in crate::ui::live) pos_mask: u16,
+    pub(in crate::ui::live) pos_natural_mask: u16,
     pub(in crate::ui::live) best_role_label: String,
+    pub(in crate::ui::live) best_role_duty: String,
     pub(in crate::ui::live) best_fit: Option<u8>,
     pub(in crate::ui::live) bargain_score: u8,
     pub(in crate::ui::live) pro_mentality: bool,
@@ -110,25 +112,47 @@ pub(in crate::ui::live) struct ScoutRow {
     pub(in crate::ui::live) ca: Option<i16>,
     pub(in crate::ui::live) pa: Option<i16>,
     pub(in crate::ui::live) value_gbp: Option<i32>,
+    pub(in crate::ui::live) weekly_wage_gbp: Option<i32>,
     pub(in crate::ui::live) cond_pct: Option<u8>,
     pub(in crate::ui::live) goals: u16,
     pub(in crate::ui::live) assists: u16,
     pub(in crate::ui::live) avg_x100: Option<u16>,
     pub(in crate::ui::live) expiring_within_12m: bool,
+    pub(in crate::ui::live) contract_months_left: Option<i32>,
+    pub(in crate::ui::live) is_free_agent: bool,
+    pub(in crate::ui::live) squad_status: Option<u8>,
+    pub(in crate::ui::live) attrs: [u8; 49],
+    pub(in crate::ui::live) ppm_mask: u64,
 }
 
 pub(in crate::ui::live) struct ScoutTableState {
     pub(in crate::ui::live) filter_input: Entity<InputState>,
+    inputs: DynamicFilterInputs,
+    _input_subs: Vec<Subscription>,
+    filters_expanded: bool,
+    sub_picker: FilterSubPicker,
     pub(in crate::ui::live) pos_filter: ScoutPosFilter,
+    selected_pos_mask: u16,
+    pos_mode: PosMatchMode,
     pub(in crate::ui::live) foot_filter: FootFilter,
+    min_age: Option<u8>,
     pub(in crate::ui::live) max_age: Option<u8>,
     pub(in crate::ui::live) min_pa: Option<i16>,
+    max_pa: Option<i16>,
     pub(in crate::ui::live) min_ca: Option<i16>,
+    max_ca: Option<i16>,
     pub(in crate::ui::live) min_fit: Option<u8>,
+    min_value_gbp: Option<i32>,
     pub(in crate::ui::live) max_value_gbp: Option<i32>,
+    max_wage_gbp: Option<i32>,
     pub(in crate::ui::live) min_goals: Option<u16>,
     pub(in crate::ui::live) exclude_club_uid: Option<u32>,
     pub(in crate::ui::live) expiring_only: bool,
+    contract_horizon: ContractHorizon,
+    squad_status_filter: Option<u8>,
+    attr_rules: Vec<AttributeRule>,
+    required_ppm_mask: u64,
+    excluded_ppm_mask: u64,
     pub(in crate::ui::live) pro_only: bool,
     pub(in crate::ui::live) shortlist_only: bool,
     pub(in crate::ui::live) sort: ScoutSort,
@@ -147,18 +171,81 @@ pub(in crate::ui::live) struct ScoutTableState {
 
 impl ScoutTableState {
     pub(in crate::ui::live) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let inputs = DynamicFilterInputs::new(window, cx);
+        let mut subs = Vec::new();
+        macro_rules! bind_input {
+            ($entity:expr, $apply:expr) => {
+                subs.push(cx.subscribe(
+                    &$entity,
+                    move |this: &mut AppView, entity, ev: &InputEvent, cx| {
+                        if matches!(ev, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                            let raw = entity.read(cx).value().to_string();
+                            ($apply)(&mut this.live.scout_table, &raw);
+                            this.live.scout_table.offset = 0;
+                            cx.notify();
+                        }
+                    },
+                ));
+            };
+        }
+        bind_input!(inputs.min_age, |st: &mut ScoutTableState, raw: &str| {
+            st.min_age = parse_opt_u8(raw, 60);
+        });
+        bind_input!(inputs.max_age, |st: &mut ScoutTableState, raw: &str| {
+            st.max_age = parse_opt_u8(raw, 60);
+        });
+        bind_input!(inputs.min_ca, |st: &mut ScoutTableState, raw: &str| {
+            st.min_ca = parse_opt_i16(raw, 200);
+        });
+        bind_input!(inputs.max_ca, |st: &mut ScoutTableState, raw: &str| {
+            st.max_ca = parse_opt_i16(raw, 200);
+        });
+        bind_input!(inputs.min_pa, |st: &mut ScoutTableState, raw: &str| {
+            st.min_pa = parse_opt_i16(raw, 200);
+        });
+        bind_input!(inputs.max_pa, |st: &mut ScoutTableState, raw: &str| {
+            st.max_pa = parse_opt_i16(raw, 200);
+        });
+        bind_input!(inputs.min_val, |st: &mut ScoutTableState, raw: &str| {
+            st.min_value_gbp = parse_opt_i32(raw);
+        });
+        bind_input!(inputs.max_val, |st: &mut ScoutTableState, raw: &str| {
+            st.max_value_gbp = parse_opt_i32(raw);
+        });
+        bind_input!(inputs.max_wage, |st: &mut ScoutTableState, raw: &str| {
+            st.max_wage_gbp = parse_opt_i32(raw);
+        });
+        bind_input!(inputs.min_fit, |st: &mut ScoutTableState, raw: &str| {
+            st.min_fit = parse_opt_u8(raw, 100);
+        });
         Self {
             filter_input: cx.new(|cx| InputState::new(window, cx)),
+            inputs,
+            _input_subs: subs,
+            filters_expanded: true,
+            sub_picker: FilterSubPicker::None,
             pos_filter: ScoutPosFilter::All,
+            selected_pos_mask: 0,
+            pos_mode: PosMatchMode::Accomplished,
             foot_filter: FootFilter::Any,
+            min_age: None,
             max_age: None,
             min_pa: None,
+            max_pa: None,
             min_ca: None,
+            max_ca: None,
             min_fit: None,
+            min_value_gbp: None,
             max_value_gbp: None,
+            max_wage_gbp: None,
             min_goals: None,
             exclude_club_uid: None,
             expiring_only: false,
+            contract_horizon: ContractHorizon::Any,
+            squad_status_filter: None,
+            attr_rules: Vec::new(),
+            required_ppm_mask: 0,
+            excluded_ppm_mask: 0,
             pro_only: false,
             shortlist_only: false,
             sort: ScoutSort::PaDesc,
@@ -209,31 +296,101 @@ impl ScoutTableState {
 
     pub(in crate::ui::live) fn clear_filters(&mut self) {
         self.pos_filter = ScoutPosFilter::All;
+        self.selected_pos_mask = 0;
+        self.pos_mode = PosMatchMode::Accomplished;
         self.foot_filter = FootFilter::Any;
+        self.min_age = None;
         self.max_age = None;
         self.min_pa = None;
+        self.max_pa = None;
         self.min_ca = None;
+        self.max_ca = None;
         self.min_fit = None;
+        self.min_value_gbp = None;
         self.max_value_gbp = None;
+        self.max_wage_gbp = None;
         self.min_goals = None;
         self.exclude_club_uid = None;
         self.expiring_only = false;
+        self.contract_horizon = ContractHorizon::Any;
+        self.squad_status_filter = None;
+        self.attr_rules.clear();
+        self.required_ppm_mask = 0;
+        self.excluded_ppm_mask = 0;
         self.pro_only = false;
         self.shortlist_only = false;
         self.offset = 0;
     }
 
+    pub(super) fn sync_inputs_from_fields(&self, window: &mut Window, cx: &mut Context<AppView>) {
+        self.inputs.clear_all(window, cx);
+        if let Some(v) = self.min_age {
+            self.inputs
+                .min_age
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.max_age {
+            self.inputs
+                .max_age
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.min_ca {
+            self.inputs
+                .min_ca
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.max_ca {
+            self.inputs
+                .max_ca
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.min_pa {
+            self.inputs
+                .min_pa
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.max_pa {
+            self.inputs
+                .max_pa
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.min_value_gbp {
+            self.inputs
+                .min_val
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.max_value_gbp {
+            self.inputs
+                .max_val
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.max_wage_gbp {
+            self.inputs
+                .max_wage
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+        if let Some(v) = self.min_fit {
+            self.inputs
+                .min_fit
+                .update(cx, |s, cx| s.set_value(v.to_string(), window, cx));
+        }
+    }
+
     pub(in crate::ui::live) fn active_filter_count(&self) -> usize {
-        usize::from(self.pos_filter != ScoutPosFilter::All)
+        usize::from(self.pos_filter != ScoutPosFilter::All || self.selected_pos_mask != 0)
             + usize::from(self.foot_filter != FootFilter::Any)
-            + usize::from(self.max_age.is_some())
-            + usize::from(self.min_pa.is_some())
-            + usize::from(self.min_ca.is_some())
+            + usize::from(self.min_age.is_some() || self.max_age.is_some())
+            + usize::from(self.min_pa.is_some() || self.max_pa.is_some())
+            + usize::from(self.min_ca.is_some() || self.max_ca.is_some())
             + usize::from(self.min_fit.is_some())
-            + usize::from(self.max_value_gbp.is_some())
+            + usize::from(self.min_value_gbp.is_some() || self.max_value_gbp.is_some())
+            + usize::from(self.max_wage_gbp.is_some())
             + usize::from(self.min_goals.is_some())
             + usize::from(self.exclude_club_uid.is_some())
-            + usize::from(self.expiring_only)
+            + usize::from(self.expiring_only || self.contract_horizon != ContractHorizon::Any)
+            + usize::from(self.squad_status_filter.is_some())
+            + self.attr_rules.len()
+            + (self.required_ppm_mask.count_ones() + self.excluded_ppm_mask.count_ones()) as usize
             + usize::from(self.pro_only)
             + usize::from(self.shortlist_only)
     }
@@ -243,13 +400,27 @@ impl ScoutTableState {
             && !row.name_lower.contains(query_lower)
             && !row.club_lower.contains(query_lower)
             && !row.best_role_label.to_lowercase().contains(query_lower)
+            && !row.best_role_duty.to_lowercase().contains(query_lower)
         {
             return false;
         }
-        if !self.pos_filter.matches(row.pos_mask) {
+        if self.selected_pos_mask != 0 {
+            let mask = match self.pos_mode {
+                PosMatchMode::Accomplished => row.pos_mask,
+                PosMatchMode::Natural => row.pos_natural_mask,
+            };
+            if mask & self.selected_pos_mask == 0 {
+                return false;
+            }
+        } else if !self.pos_filter.matches(row.pos_mask) {
             return false;
         }
         if self.foot_filter != FootFilter::Any && row.foot != self.foot_filter {
+            return false;
+        }
+        if let Some(min_age) = self.min_age
+            && row.age.is_none_or(|a| a < min_age)
+        {
             return false;
         }
         if let Some(max_age) = self.max_age
@@ -262,8 +433,18 @@ impl ScoutTableState {
         {
             return false;
         }
+        if let Some(max_pa) = self.max_pa
+            && row.pa.is_none_or(|p| p > max_pa)
+        {
+            return false;
+        }
         if let Some(min_ca) = self.min_ca
             && row.ca.is_none_or(|c| c < min_ca)
+        {
+            return false;
+        }
+        if let Some(max_ca) = self.max_ca
+            && row.ca.is_none_or(|c| c > max_ca)
         {
             return false;
         }
@@ -272,8 +453,18 @@ impl ScoutTableState {
         {
             return false;
         }
+        if let Some(min_val) = self.min_value_gbp
+            && row.value_gbp.is_none_or(|v| v < min_val)
+        {
+            return false;
+        }
         if let Some(max_val) = self.max_value_gbp
             && row.value_gbp.is_none_or(|v| v > max_val)
+        {
+            return false;
+        }
+        if let Some(max_w) = self.max_wage_gbp
+            && row.weekly_wage_gbp.is_some_and(|w| w > max_w)
         {
             return false;
         }
@@ -293,7 +484,53 @@ impl ScoutTableState {
         {
             return false;
         }
-        !(self.expiring_only && !row.expiring_within_12m)
+        if let Some(req_ss) = self.squad_status_filter
+            && row.squad_status != Some(req_ss)
+        {
+            return false;
+        }
+        if self.required_ppm_mask != 0
+            && (row.ppm_mask & self.required_ppm_mask) != self.required_ppm_mask
+        {
+            return false;
+        }
+        if self.excluded_ppm_mask != 0 && (row.ppm_mask & self.excluded_ppm_mask) != 0 {
+            return false;
+        }
+        for rule in &self.attr_rules {
+            let val = row.attrs[rule.attr_idx];
+            if val < rule.min || val > rule.max {
+                return false;
+            }
+        }
+        match self.contract_horizon {
+            ContractHorizon::FreeAgent => {
+                if !row.is_free_agent {
+                    return false;
+                }
+            }
+            ContractHorizon::Expiring6m => {
+                if !row.is_free_agent && !row.contract_months_left.is_some_and(|m| m <= 6) {
+                    return false;
+                }
+            }
+            ContractHorizon::Expiring12m => {
+                if !row.expiring_within_12m {
+                    return false;
+                }
+            }
+            ContractHorizon::Expiring24m => {
+                if !row.is_free_agent && !row.contract_months_left.is_some_and(|m| m <= 24) {
+                    return false;
+                }
+            }
+            ContractHorizon::Any => {
+                if self.expiring_only && !row.expiring_within_12m {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     pub(super) fn filtered_indices(&self, query_lower: &str) -> Vec<usize> {
@@ -328,6 +565,20 @@ impl ScoutTableState {
                     .bargain_score
                     .cmp(&rows[a].bargain_score)
                     .then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::PosAsc => indices.sort_by(|&a, &b| {
+                rows[a]
+                    .best_pos_rank
+                    .cmp(&rows[b].best_pos_rank)
+                    .then_with(|| rows[b].best_fit.cmp(&rows[a].best_fit))
+                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
+            }),
+            ScoutSort::PosDesc => indices.sort_by(|&a, &b| {
+                rows[b]
+                    .best_pos_rank
+                    .cmp(&rows[a].best_pos_rank)
+                    .then_with(|| rows[b].best_fit.cmp(&rows[a].best_fit))
+                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
             }),
             ScoutSort::AgeAsc => indices.sort_by(|&a, &b| {
                 rows[a]

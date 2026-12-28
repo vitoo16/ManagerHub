@@ -2,7 +2,8 @@
 //! Bargain Score, Starred Shortlist ★, CSV Export, and Mass Edit multi-select).
 
 use super::super::*;
-use super::{FootFilter, PlayerViewMode, SCOUT_PAGE_SIZE, ScoutPosFilter, ScoutSort};
+use super::filters::ContractHorizon;
+use super::{PlayerViewMode, SCOUT_PAGE_SIZE, ScoutSort};
 
 impl AppView {
     pub(in crate::ui::live) fn live_scout_table_view(
@@ -56,11 +57,12 @@ impl AppView {
                             .icon(IconName::Star)
                             .outline()
                             .label(self.t("Wonderkids (U21 · PA≥155)", "Thần đồng (U21 · PA≥155)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.live.scout_table.clear_filters();
                                 this.live.scout_table.max_age = Some(21);
                                 this.live.scout_table.min_pa = Some(155);
                                 this.live.scout_table.sort = ScoutSort::PaDesc;
+                                this.live.scout_table.sync_inputs_from_fields(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -69,12 +71,13 @@ impl AppView {
                             .xsmall()
                             .outline()
                             .label(self.t("Hidden Bargains", "Món hời ẩn"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.live.scout_table.clear_filters();
                                 this.live.scout_table.max_age = Some(24);
                                 this.live.scout_table.min_pa = Some(145);
                                 this.live.scout_table.max_value_gbp = Some(5_000_000);
                                 this.live.scout_table.sort = ScoutSort::BargainDesc;
+                                this.live.scout_table.sync_inputs_from_fields(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -83,10 +86,11 @@ impl AppView {
                             .xsmall()
                             .outline()
                             .label(self.t("World Class (CA≥160)", "Đẳng cấp (CA≥160)"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.live.scout_table.clear_filters();
                                 this.live.scout_table.min_ca = Some(160);
                                 this.live.scout_table.sort = ScoutSort::FitDesc;
+                                this.live.scout_table.sync_inputs_from_fields(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -95,10 +99,12 @@ impl AppView {
                             .xsmall()
                             .outline()
                             .label(self.t("Expiring / Free", "Sắp hết HĐ / Tự do"))
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, window, cx| {
                                 this.live.scout_table.clear_filters();
-                                this.live.scout_table.expiring_only = true;
+                                this.live.scout_table.contract_horizon =
+                                    ContractHorizon::Expiring12m;
                                 this.live.scout_table.sort = ScoutSort::PaDesc;
+                                this.live.scout_table.sync_inputs_from_fields(window, cx);
                                 cx.notify();
                             })),
                     )
@@ -125,6 +131,7 @@ impl AppView {
                             .label(self.t("Reset", "Đặt lại"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.live.scout_table.clear_filters();
+                                this.live.scout_table.inputs.clear_all(window, cx);
                                 this.live.scout_table.filter_input.update(cx, |input, cx| {
                                     input.set_value("", window, cx);
                                 });
@@ -195,161 +202,8 @@ impl AppView {
                     }),
             );
 
-        // 2. Interactive Multi-Criteria Filter Strip
-        let pos_label = |p: ScoutPosFilter| match p {
-            ScoutPosFilter::All => self.t("All", "Tất cả"),
-            ScoutPosFilter::Gk => "GK",
-            ScoutPosFilter::Def => "DEF",
-            ScoutPosFilter::Dm => "DM",
-            ScoutPosFilter::Mid => "MID",
-            ScoutPosFilter::Am => "AM",
-            ScoutPosFilter::Fwd => "ST",
-        };
-        let filter_bar =
-            div()
-                .p_2()
-                .rounded(px(8.))
-                .bg(cx.theme().sidebar)
-                .border_1()
-                .border_color(cx.theme().border.opacity(0.75))
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(px(200.))
-                        .child(Input::new(&st.filter_input).small()),
-                )
-                .child(div().flex().items_center().gap(px(2.)).children(
-                    ScoutPosFilter::ALL.into_iter().enumerate().map(|(i, p)| {
-                        let active = st.pos_filter == p;
-                        let btn = Button::new(("scout-pos", i))
-                            .xsmall()
-                            .label(pos_label(p))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.scout_table.pos_filter = p;
-                                this.live.scout_table.offset = 0;
-                                cx.notify();
-                            }));
-                        if active { btn.primary() } else { btn.ghost() }
-                    }),
-                ))
-                .child(
-                    div().flex().items_center().gap(px(2.)).children(
-                        [
-                            (None, self.t("Age", "Tuổi")),
-                            (Some(19u8), "≤19"),
-                            (Some(21), "≤21"),
-                            (Some(24), "≤24"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (val, lbl))| {
-                            let active = st.max_age == val;
-                            let btn = Button::new(("scout-age", i)).xsmall().label(lbl).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.live.scout_table.max_age = val;
-                                    this.live.scout_table.offset = 0;
-                                    cx.notify();
-                                }),
-                            );
-                            if active { btn.primary() } else { btn.ghost() }
-                        }),
-                    ),
-                )
-                .child(
-                    div().flex().items_center().gap(px(2.)).children(
-                        [
-                            (None, "PA"),
-                            (Some(140i16), "≥140"),
-                            (Some(155), "≥155"),
-                            (Some(170), "≥170"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (val, lbl))| {
-                            let active = st.min_pa == val;
-                            let btn = Button::new(("scout-pa", i)).xsmall().label(lbl).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.live.scout_table.min_pa = val;
-                                    this.live.scout_table.offset = 0;
-                                    cx.notify();
-                                }),
-                            );
-                            if active { btn.primary() } else { btn.ghost() }
-                        }),
-                    ),
-                )
-                .child(
-                    div().flex().items_center().gap(px(2.)).children(
-                        [
-                            (None, self.t("Price", "Giá")),
-                            (Some(1_000_000i32), "≤1M"),
-                            (Some(5_000_000), "≤5M"),
-                            (Some(20_000_000), "≤20M"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, (val, lbl))| {
-                            let active = st.max_value_gbp == val;
-                            let btn = Button::new(("scout-val", i)).xsmall().label(lbl).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    this.live.scout_table.max_value_gbp = val;
-                                    this.live.scout_table.offset = 0;
-                                    cx.notify();
-                                }),
-                            );
-                            if active { btn.primary() } else { btn.ghost() }
-                        }),
-                    ),
-                )
-                .child({
-                    let active = st.min_fit == Some(70);
-                    let btn = Button::new("scout-fit-70")
-                        .xsmall()
-                        .label("Fit≥70")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.scout_table.min_fit =
-                                if this.live.scout_table.min_fit == Some(70) {
-                                    None
-                                } else {
-                                    Some(70)
-                                };
-                            this.live.scout_table.offset = 0;
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                })
-                .child({
-                    let active = st.pro_only;
-                    let btn = Button::new("scout-pro-only")
-                        .xsmall()
-                        .label(self.t("Pro Mind", "Chuyên nghiệp"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.scout_table.pro_only = !this.live.scout_table.pro_only;
-                            this.live.scout_table.offset = 0;
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                })
-                .child({
-                    let active = st.foot_filter == FootFilter::Both;
-                    let btn = Button::new("scout-both-feet")
-                        .xsmall()
-                        .label(self.t("2-Footed", "2 chân"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.scout_table.foot_filter =
-                                if this.live.scout_table.foot_filter == FootFilter::Both {
-                                    FootFilter::Any
-                                } else {
-                                    FootFilter::Both
-                                };
-                            this.live.scout_table.offset = 0;
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                });
+        // 2. Dynamic Custom Filter Builder (replacing hardcoded thresholds)
+        let filter_bar = self.render_dynamic_filter_panel(cx);
 
         // 3. Selection & Mass Edit Bar
         let page_uids: Vec<u32> = filtered[offset..end]
@@ -514,14 +368,53 @@ impl AppView {
                 false,
                 cx,
             ))
+            .child({
+                let pos_asc = st.sort == ScoutSort::PosAsc;
+                let pos_desc = st.sort == ScoutSort::PosDesc;
+                let lbl = if pos_asc {
+                    format!("{} ↑", self.t("Pos", "VT"))
+                } else if pos_desc {
+                    format!("{} ↓", self.t("Pos", "VT"))
+                } else {
+                    self.t("Pos", "VT").to_owned()
+                };
+                div()
+                    .id("sort-pos")
+                    .w(px(46.))
+                    .flex_none()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(if pos_asc || pos_desc {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    })
+                    .text_color(if pos_asc || pos_desc {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .hover(|s| s.text_color(cx.theme().foreground))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live.scout_table.sort =
+                            if this.live.scout_table.sort == ScoutSort::PosAsc {
+                                ScoutSort::PosDesc
+                            } else {
+                                ScoutSort::PosAsc
+                            };
+                        this.live.scout_table.offset = 0;
+                        cx.notify();
+                    }))
+                    .child(lbl)
+            })
             .child(
                 div()
-                    .w(px(40.))
+                    .w(px(128.))
                     .flex_none()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(cx.theme().muted_foreground)
-                    .child(self.t("Pos", "VT")),
+                    .child(self.t("Best Role", "Vai trò tốt nhất")),
             )
             .child(sort_btn(
                 "sort-fit",
@@ -732,11 +625,23 @@ impl AppView {
                         )
                         .child(
                             div()
-                                .w(px(40.))
+                                .w(px(46.))
                                 .flex_none()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(cx.theme().primary)
                                 .child(row.best_pos.clone()),
+                        )
+                        .child(
+                            div()
+                                .w(px(128.))
+                                .flex_none()
+                                .truncate()
+                                .text_color(cx.theme().foreground.opacity(0.85))
+                                .child(if row.best_role_duty.is_empty() {
+                                    "—".to_owned()
+                                } else {
+                                    row.best_role_duty.clone()
+                                }),
                         )
                         .child(
                             div()

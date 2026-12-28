@@ -1,13 +1,10 @@
 //! Dedicated FM2013 Player Traits (Preferred Moves / PPM) workspace tab (`LiveTab::Traits`).
 
 mod catalog;
-pub(super) use catalog::PpmFilter;
+pub(super) use catalog::{PPM_CATALOG, PpmDef, PpmFilter, PpmPolarity, ppm_matches_query};
 
 use super::*;
-use catalog::{
-    PPM_CATALOG, PpmCategory, PpmDef, PpmPolarity, active_ppm_conflicts, clear_known_ppm_bits,
-    ppm_matches_query, toggle_ppm_bit,
-};
+use catalog::{PpmCategory, active_ppm_conflicts, clear_known_ppm_bits, toggle_ppm_bit};
 use managerhub_domain::search_text::fold_search_text;
 use managerhub_fm_live::PlayerVitals;
 
