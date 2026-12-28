@@ -244,7 +244,7 @@ impl AppView {
 
         // Full 31-field Staff Coaching + CA/PA + 3 Reputations Live Editor right below!
         if let Some(f) = facet.copied() {
-            panel = panel.child(self.live_staff_coaching_editor(f, is_editor, true, cx));
+            panel = panel.child(self.live_staff_coaching_editor(f, is_editor, true, false, cx));
         }
         panel = panel.child(
             div()

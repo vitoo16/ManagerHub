@@ -1,6 +1,11 @@
-//! Shared profile surfaces and one-row navigation for the live workspace.
+//! Shared profile surfaces, sleek IDE-grade Object Tab Bar (with high-contrast entity badges,
+//! clear 24×24px close button, middle-click close, and right-click context menu).
+
 use super::*;
+use gpui::{ClipboardItem, MouseButton, MouseDownEvent};
 use managerhub_fm_live::RosterObservation;
+use managerhub_fm_live::writer::entity_writer::EntityTarget;
+use std::num::NonZeroU32;
 
 pub(super) fn identity_surface(cx: &App) -> Div {
     div()
@@ -99,12 +104,75 @@ impl LiveControls {
 }
 
 fn tab_window(count: usize, active: Option<usize>, compact: bool) -> std::ops::Range<usize> {
-    let capacity = if compact { 3 } else { 5 };
+    let capacity = if compact { 4 } else { 7 };
     let start = active.unwrap_or(0) / capacity * capacity;
     start..(start + capacity).min(count)
 }
 
+fn tab_badge_color(tab: OpenTab) -> Hsla {
+    match tab {
+        OpenTab::Player(_) => rgb(0x10B981).into(),  // Emerald
+        OpenTab::Staff(_) => rgb(0x38BDF8).into(),   // Sky
+        OpenTab::Club(_) => rgb(0xF59E0B).into(),    // Amber
+        OpenTab::Stadium(_) => rgb(0xA78BFA).into(), // Violet
+    }
+}
+
 impl AppView {
+    fn resolve_tab_meta(
+        &self,
+        roster: &RosterObservation,
+        tab: OpenTab,
+    ) -> (&'static str, u32, String, String, usize) {
+        let entity_drafts = |target: Option<EntityTarget>| {
+            target.map_or(0, |t| self.live.entity_editor.count_for(t))
+        };
+        let (kind, uid, name, sub, drafts) = match tab {
+            OpenTab::Player(id) => (
+                self.t("P", "CT"),
+                id,
+                roster.player(id).map(|p| p.name().to_owned()),
+                roster
+                    .player(id)
+                    .and_then(|p| p.club().map(|link| link.club().name().to_owned())),
+                self.live.player_draft_count(id),
+            ),
+            OpenTab::Staff(id) => (
+                self.t("S", "NS"),
+                id,
+                roster.staff(id).map(|s| s.name().to_owned()),
+                roster
+                    .staff(id)
+                    .and_then(|s| s.club().map(|link| link.club().name().to_owned())),
+                entity_drafts(NonZeroU32::new(id).map(EntityTarget::Staff)),
+            ),
+            OpenTab::Club(id) => (
+                self.t("C", "CLB"),
+                id,
+                roster.clubs().club(id).map(|c| c.club().name().to_owned()),
+                roster
+                    .clubs()
+                    .club(id)
+                    .map(|c| format!("{} {}", c.observed_links(), self.t("players", "cầu thủ"))),
+                entity_drafts(NonZeroU32::new(id).map(EntityTarget::Club)),
+            ),
+            OpenTab::Stadium(id) => (
+                self.t("ST", "SVĐ"),
+                id,
+                roster.stadium(id).map(|s| s.name().to_owned()),
+                roster
+                    .stadium(id)
+                    .and_then(|s| s.details().map(|d| format!("{} cap", d.capacity))),
+                entity_drafts(NonZeroU32::new(id).map(EntityTarget::Stadium)),
+            ),
+        };
+        let title = name
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("#{uid}"));
+        let subtitle = sub.unwrap_or_else(|| format!("#{uid}"));
+        (kind, uid, title, subtitle, drafts)
+    }
+
     pub(super) fn profile_strip(
         &self,
         roster: &RosterObservation,
@@ -115,14 +183,28 @@ impl AppView {
         let current = self.live.active_profile();
         let index = tabs.iter().position(|tab| Some(*tab) == current);
         let range = tab_window(tabs.len(), index, compact);
-        let mut row = div().flex().min_w_0().items_center().gap_1().pb_1();
+        let tab_width = if compact { px(152.) } else { px(198.) };
+
+        let mut bar = div()
+            .w_full()
+            .min_w_0()
+            .pb(px(6.))
+            .border_b_1()
+            .border_color(cx.theme().border.opacity(0.75))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2();
+
+        let mut left_tabs = div().flex_1().min_w_0().flex().items_center().gap(px(6.));
+
         if range.len() < tabs.len() {
             let prev = tabs[range.start.checked_sub(1).unwrap_or(tabs.len() - 1)];
             let next = tabs[range.end % tabs.len()];
             let step = |id: &'static str, label: &'static str, tab, cx: &mut Context<Self>| {
                 Button::new(id)
-                    .small()
-                    .ghost()
+                    .xsmall()
+                    .outline()
                     .label(label)
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -130,7 +212,7 @@ impl AppView {
                         cx.notify();
                     }))
             };
-            row = row
+            left_tabs = left_tabs
                 .child(step("profiles-prev", "‹", prev, cx))
                 .child(
                     div()
@@ -140,135 +222,433 @@ impl AppView {
                 )
                 .child(step("profiles-next", "›", next, cx));
         }
+
         for i in range {
             let tab = tabs[i];
             let active = Some(tab) == current;
-            let (kind, uid, name, drafts) = match tab {
-                OpenTab::Player(id) => (
-                    self.t("P", "CT"),
-                    id,
-                    roster.player(id).map(|p| p.name().to_owned()),
-                    self.live.player_draft_count(id),
-                ),
-                OpenTab::Staff(id) => (
-                    self.t("S", "NS"),
-                    id,
-                    roster.staff(id).map(|s| s.name().to_owned()),
-                    self.live.player_draft_count(id),
-                ),
-                OpenTab::Club(id) => (
-                    self.t("C", "CLB"),
-                    id,
-                    roster.clubs().club(id).map(|c| c.club().name().to_owned()),
-                    0,
-                ),
-                OpenTab::Stadium(id) => (
-                    self.t("ST", "SVĐ"),
-                    id,
-                    roster.stadium(id).map(|s| s.name().to_owned()),
-                    0,
-                ),
-            };
-            let title = name
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| format!("#{uid}"));
-            let subtitle = if compact {
-                None
+            let (kind, _uid, title, subtitle, drafts) = self.resolve_tab_meta(roster, tab);
+            let badge_color = tab_badge_color(tab);
+
+            let tab_bg = if active {
+                if self.dark {
+                    cx.theme().accent
+                } else {
+                    cx.theme().background
+                }
             } else {
-                let club = match tab {
-                    OpenTab::Player(id) => roster
-                        .player(id)
-                        .and_then(|p| p.club().map(|link| link.club().name().to_owned())),
-                    _ => None,
-                };
-                Some(club.unwrap_or_else(|| format!("UID #{uid}")))
+                cx.theme()
+                    .sidebar
+                    .opacity(if self.dark { 0.72 } else { 0.85 })
             };
-            let ink = if active {
-                cx.theme().primary
+            let tab_hover_bg = if active {
+                tab_bg
             } else {
-                cx.theme().foreground
+                cx.theme().accent.opacity(0.65)
             };
-            row = row.child(
+            let border_col = if active {
+                cx.theme().border
+            } else {
+                cx.theme().border.opacity(0.55)
+            };
+
+            let close_btn = div()
+                .id(("close-global-tab", i))
+                .flex_none()
+                .w(px(24.))
+                .h(px(24.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .bg(if active {
+                    cx.theme().muted.opacity(0.65)
+                } else {
+                    cx.theme().muted.opacity(0.28)
+                })
+                .hover(|s| {
+                    s.bg(cx
+                        .theme()
+                        .danger
+                        .opacity(if self.dark { 0.28 } else { 0.16 }))
+                        .text_color(cx.theme().danger)
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(if active {
+                    cx.theme().foreground.opacity(0.85)
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if !this.busy {
+                        this.live.close_tab(tab);
+                        cx.notify();
+                    }
+                }))
+                .child(Icon::new(IconName::Close).size(px(12.)));
+
+            left_tabs = left_tabs.child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .id(("global-open-tab", i))
+                    .w(tab_width)
+                    .flex_none()
+                    .h(px(40.))
+                    .px(px(8.))
+                    .rounded(px(8.))
+                    .bg(tab_bg)
+                    .border_1()
+                    .border_color(border_col)
+                    .when(active, |el| {
+                        el.border_t_2().border_color(cx.theme().primary)
+                    })
+                    .hover(move |s| s.bg(tab_hover_bg))
+                    .cursor_pointer()
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(if active { ink } else { cx.theme().border })
-                    .bg(if active {
-                        cx.theme().accent
-                    } else {
-                        cx.theme().sidebar
-                    })
+                    .justify_between()
+                    .gap(px(6.))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if !this.busy {
+                                this.live.close_tab(tab);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.live.close_all_overlays();
+                            this.live.tab_context_menu = Some((
+                                tab,
+                                f32::from(event.position.x),
+                                f32::from(event.position.y),
+                            ));
+                            cx.notify();
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.busy {
+                            this.live.activate_tab(tab);
+                            cx.notify();
+                        }
+                    }))
                     .child(
                         div()
-                            .id(("global-open-tab", i))
-                            .min_w_0()
                             .flex_1()
+                            .min_w_0()
                             .flex()
                             .items_center()
-                            .gap_1()
-                            .pl_2()
-                            .py_1()
-                            .cursor_pointer()
-                            .text_xs()
-                            .text_color(ink)
-                            .hover(|s| s.bg(cx.theme().muted))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if !this.busy {
-                                    this.live.activate_tab(tab);
-                                    cx.notify();
-                                }
-                            }))
-                            .child(div().flex_none().font_weight(FontWeight::BOLD).child(kind))
+                            .gap(px(7.))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .px(px(5.))
+                                    .py(px(2.))
+                                    .rounded(px(4.))
+                                    .bg(badge_color.opacity(if self.dark { 0.22 } else { 0.14 }))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(badge_color)
+                                    .child(kind),
+                            )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .child(div().truncate().child(title))
-                                    .when_some(subtitle, |el, sub| {
-                                        el.child(
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .text_xs()
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .text_color(if active {
+                                                        cx.theme().foreground
+                                                    } else {
+                                                        cx.theme().foreground.opacity(0.84)
+                                                    })
+                                                    .child(title),
+                                            )
+                                            .when(drafts > 0, |r| {
+                                                r.child(
+                                                    div()
+                                                        .flex_none()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(cx.theme().primary)
+                                                        .child(format!("*{drafts}")),
+                                                )
+                                            }),
+                                    )
+                                    .when(!compact, |col| {
+                                        col.child(
                                             div()
                                                 .truncate()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(sub),
+                                                .text_xs()
+                                                .text_color(
+                                                    cx.theme().muted_foreground.opacity(0.85),
+                                                )
+                                                .child(subtitle),
                                         )
                                     }),
-                            )
-                            .when(drafts > 0, |chip| {
-                                chip.child(
-                                    div()
-                                        .flex_none()
-                                        .text_color(cx.theme().primary)
-                                        .child(format!("*{drafts}")),
-                                )
-                            }),
+                            ),
                     )
-                    .child(
-                        Button::new(("close-global-tab", i))
-                            .xsmall()
-                            .ghost()
-                            .label("×")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.live.close_tab(tab);
-                                cx.notify();
-                            })),
-                    ),
+                    .child(close_btn),
             );
         }
-        row
+
+        bar = bar.child(left_tabs);
+        if tabs.len() >= 2 {
+            bar = bar.child(
+                Button::new("close-all-open-tabs")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Close)
+                    .label(self.t("Close all", "Đóng tất cả"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live.close_all_tabs();
+                        cx.notify();
+                    })),
+            );
+        }
+        bar
+    }
+
+    /// Floating right-click context menu for any tab in the Object Tab Bar.
+    pub(in crate::ui) fn live_tab_context_menu_overlay(
+        &self,
+        observation: &Observation,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (tab, raw_x, raw_y) = self.live.tab_context_menu?;
+        let tabs = &self.live.open_tabs;
+        let idx = tabs.iter().position(|&t| t == tab)?;
+        let roster = observation.roster();
+        let (_kind, uid, title, _sub, _drafts) = self.resolve_tab_meta(roster, tab);
+        let is_active = self.live.active_profile() == Some(tab);
+        let has_others = tabs.len() > 1;
+        let has_right = idx + 1 < tabs.len();
+
+        let vp = window.viewport_size();
+        let vw = f32::from(vp.width);
+        let vh = f32::from(vp.height);
+        let menu_w = 228.0_f32;
+        let menu_h = 248.0_f32;
+        let left = raw_x.clamp(8.0, (vw - menu_w - 8.0).max(8.0));
+        let top = raw_y.clamp(8.0, (vh - menu_h - 8.0).max(8.0));
+
+        type MenuAction = Box<dyn Fn(&mut AppView, &mut Context<AppView>)>;
+        let menu_item = |id: &'static str,
+                         icon: IconName,
+                         label: String,
+                         enabled: bool,
+                         danger: bool,
+                         on_click: MenuAction,
+                         cx: &mut Context<Self>| {
+            let fg = if !enabled {
+                cx.theme().muted_foreground.opacity(0.45)
+            } else if danger {
+                cx.theme().danger
+            } else {
+                cx.theme().foreground
+            };
+            let hover_bg = if danger {
+                cx.theme().danger.opacity(0.14)
+            } else {
+                cx.theme().accent
+            };
+            div()
+                .id(id)
+                .w_full()
+                .px_2()
+                .py(px(6.))
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(fg)
+                .when(enabled, |el| {
+                    el.cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            on_click(this, cx);
+                            cx.notify();
+                        }))
+                })
+                .child(Icon::new(icon).size(px(13.)).text_color(fg))
+                .child(div().truncate().child(label))
+        };
+
+        let mut menu = div()
+            .id("tab-context-menu-card")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(menu_w))
+            .p(px(6.))
+            .rounded(px(10.))
+            .bg(cx.theme().sidebar)
+            .border_1()
+            .border_color(cx.theme().border)
+            .shadow_lg()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .px_2()
+                    .py(px(4.))
+                    .mb(px(2.))
+                    .border_b_1()
+                    .border_color(cx.theme().border.opacity(0.75))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().foreground)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!("#{uid}")),
+                    ),
+            );
+
+        if !is_active {
+            menu = menu.child(menu_item(
+                "tab-ctx-open",
+                IconName::ArrowRight,
+                self.t("Open Tab", "Mở tab này").to_owned(),
+                !self.busy,
+                false,
+                Box::new(move |this, _| this.live.activate_tab(tab)),
+                cx,
+            ));
+        }
+
+        menu = menu
+            .child(menu_item(
+                "tab-ctx-close",
+                IconName::Close,
+                self.t("Close Tab", "Đóng tab này").to_owned(),
+                !self.busy,
+                false,
+                Box::new(move |this, _| this.live.close_tab(tab)),
+                cx,
+            ))
+            .child(menu_item(
+                "tab-ctx-close-others",
+                IconName::Close,
+                self.t("Close Other Tabs", "Đóng các tab khác").to_owned(),
+                !self.busy && has_others,
+                false,
+                Box::new(move |this, _| this.live.close_other_tabs(tab)),
+                cx,
+            ))
+            .child(menu_item(
+                "tab-ctx-close-right",
+                IconName::ArrowRight,
+                self.t("Close Tabs to the Right", "Đóng các tab bên phải")
+                    .to_owned(),
+                !self.busy && has_right,
+                false,
+                Box::new(move |this, _| this.live.close_tabs_to_right(tab)),
+                cx,
+            ))
+            .child(menu_item(
+                "tab-ctx-close-all",
+                IconName::Close,
+                self.t("Close All Tabs", "Đóng tất cả tab").to_owned(),
+                !self.busy,
+                true,
+                Box::new(|this, _| this.live.close_all_tabs()),
+                cx,
+            ))
+            .child(
+                div()
+                    .my(px(2.))
+                    .h(px(1.))
+                    .bg(cx.theme().border.opacity(0.65)),
+            )
+            .child(menu_item(
+                "tab-ctx-copy-uid",
+                IconName::Copy,
+                format!("{} (#{uid})", self.t("Copy UID", "Sao chép UID")),
+                true,
+                false,
+                Box::new(move |this, cx| {
+                    let uid_str = tab.uid().to_string();
+                    cx.write_to_clipboard(ClipboardItem::new_string(uid_str.clone()));
+                    this.live.tab_context_menu = None;
+                    this.live.apply_notice = Some(format!(
+                        "{}: #{uid_str}",
+                        this.t("Copied UID to clipboard", "Đã sao chép UID vào bộ nhớ tạm")
+                    ));
+                }),
+                cx,
+            ));
+
+        Some(
+            div()
+                .id("tab-context-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.live.tab_context_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        this.live.tab_context_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(menu)
+                .into_any_element(),
+        )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::tab_window;
+    use super::{OpenTab, tab_window};
 
     #[test]
     fn active_profile_is_visible_at_both_widths() {
@@ -277,12 +657,20 @@ mod tests {
                 for i in 0..count {
                     let range = tab_window(count, Some(i), compact);
                     assert!(range.contains(&i));
-                    assert!(range.len() <= if compact { 3 } else { 5 });
+                    assert!(range.len() <= if compact { 4 } else { 7 });
                     assert!(range.end <= count);
                 }
             }
         }
-        assert_eq!(tab_window(10, None, true), 0..3);
-        assert_eq!(tab_window(10, Some(9), true), 9..10);
+        assert_eq!(tab_window(10, None, true), 0..4);
+        assert_eq!(tab_window(10, Some(9), true), 8..10);
+    }
+
+    #[test]
+    fn open_tab_uid_extracts_underlying_id() {
+        assert_eq!(OpenTab::Player(66).uid(), 66);
+        assert_eq!(OpenTab::Staff(2020287).uid(), 2020287);
+        assert_eq!(OpenTab::Club(732).uid(), 732);
+        assert_eq!(OpenTab::Stadium(606).uid(), 606);
     }
 }

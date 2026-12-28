@@ -3,8 +3,9 @@
 
 use super::super::direct_inputs::NumericParseMode;
 use super::super::*;
-use managerhub_fm_live::writer::entity_writer::{
-    EntityField, EntityTarget, StadiumField, StaffField,
+use managerhub_fm_live::writer::{
+    PersonalityField,
+    entity_writer::{EntityField, EntityTarget, StadiumField, StaffField},
 };
 use managerhub_fm_live::{ObservedStadium, RosterObservation, StaffFacet};
 use std::num::NonZeroU32;
@@ -284,6 +285,7 @@ impl AppView {
         staff: StaffFacet<'_>,
         is_editor: bool,
         show_action_bar: bool,
+        include_personality: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let Some(sa) = staff.ability_and_ratings() else {
@@ -644,6 +646,201 @@ impl AppView {
                     ),
             );
 
+        let grid = if include_personality {
+            // Balanced 3-Column Studio Grid: Coaching (10) | Mental, Scouting & Medical (8) | Personality (8)
+            let mut mental_and_scout = div()
+                .flex_1()
+                .min_w(px(240.))
+                .p_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .pb_1()
+                        .mb(px(2.))
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(cx.theme().primary)
+                        .child(self.t("MENTAL & TACTICAL (5)", "TINH THẦN & CHIẾN THUẬT (5)")),
+                );
+            for &(id, field, label, val) in mental_fields {
+                mental_and_scout = mental_and_scout.child(self.entity_stepper(
+                    id,
+                    target,
+                    EntityField::Staff(field),
+                    label,
+                    i32::from(val),
+                    1,
+                    |v| v.to_string(),
+                    is_editor,
+                    cx,
+                ));
+            }
+            mental_and_scout = mental_and_scout.child(
+                div()
+                    .pt_2()
+                    .pb_1()
+                    .mb(px(2.))
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(cx.theme().primary)
+                    .child(self.t("SCOUTING & MEDICAL (3)", "TUYỂN TRẠCH & Y TẾ (3)")),
+            );
+            for &(id, field, label, val) in scouting_fields {
+                mental_and_scout = mental_and_scout.child(self.entity_stepper(
+                    id,
+                    target,
+                    EntityField::Staff(field),
+                    label,
+                    i32::from(val),
+                    1,
+                    |v| v.to_string(),
+                    is_editor,
+                    cx,
+                ));
+            }
+
+            let mut pers_col = div()
+                .flex_1()
+                .min_w(px(240.))
+                .p_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .pb_1()
+                        .mb(px(2.))
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(cx.theme().primary)
+                        .child(self.t("PERSONALITY (8)", "TÍNH CÁCH (8)")),
+                );
+            if let Some(p) = staff.personality() {
+                for (id, pf, label, val) in [
+                    (
+                        "stf-ed-p-adp",
+                        PersonalityField::Adaptability,
+                        self.t("Adaptability", "Thích nghi"),
+                        p.adaptability,
+                    ),
+                    (
+                        "stf-ed-p-amb",
+                        PersonalityField::Ambition,
+                        self.t("Ambition", "Tham vọng"),
+                        p.ambition,
+                    ),
+                    (
+                        "stf-ed-p-loy",
+                        PersonalityField::Loyalty,
+                        self.t("Loyalty", "Trung thành"),
+                        p.loyalty,
+                    ),
+                    (
+                        "stf-ed-p-pre",
+                        PersonalityField::Pressure,
+                        self.t("Pressure", "Chịu áp lực"),
+                        p.pressure,
+                    ),
+                    (
+                        "stf-ed-p-pro",
+                        PersonalityField::Professionalism,
+                        self.t("Professionalism", "Chuyên nghiệp"),
+                        p.professionalism,
+                    ),
+                    (
+                        "stf-ed-p-spo",
+                        PersonalityField::Sportsmanship,
+                        self.t("Sportsmanship", "Tinh thần thể thao"),
+                        p.sportsmanship,
+                    ),
+                    (
+                        "stf-ed-p-tmp",
+                        PersonalityField::Temperament,
+                        self.t("Temperament", "Kiềm chế"),
+                        p.temperament,
+                    ),
+                    (
+                        "stf-ed-p-con",
+                        PersonalityField::Controversy,
+                        self.t("Controversy", "Gây tranh cãi"),
+                        p.controversy,
+                    ),
+                ] {
+                    pers_col = pers_col.child(self.entity_stepper(
+                        id,
+                        target,
+                        EntityField::Staff(StaffField::Personality(pf)),
+                        label,
+                        i32::from(val),
+                        1,
+                        |v| v.to_string(),
+                        is_editor,
+                        cx,
+                    ));
+                }
+            } else {
+                pers_col = pers_col.child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t(
+                            "Personality unavailable for this record.",
+                            "Không có dữ liệu tính cách.",
+                        )),
+                );
+            }
+
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap_3()
+                .child(build_group(
+                    self.t("COACHING (10)", "HUẤN LUYỆN (10)"),
+                    coaching_fields,
+                    cx,
+                ))
+                .child(mental_and_scout)
+                .child(pers_col)
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap_3()
+                .child(build_group(
+                    self.t("COACHING (10)", "HUẤN LUYỆN (10)"),
+                    coaching_fields,
+                    cx,
+                ))
+                .child(build_group(
+                    self.t("MENTAL & TACTICAL (5)", "TINH THẦN & CHIẾN THUẬT (5)"),
+                    mental_fields,
+                    cx,
+                ))
+                .child(build_group(
+                    self.t("SCOUTING & MEDICAL (3)", "TUYỂN TRẠCH & Y TẾ (3)"),
+                    scouting_fields,
+                    cx,
+                ))
+        };
+
         div()
             .flex()
             .flex_col()
@@ -652,27 +849,6 @@ impl AppView {
                 col.child(self.entity_action_bar("staff-coach-act", target, is_editor, cx))
             })
             .child(top_bar)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap_3()
-                    .child(build_group(
-                        self.t("COACHING (10)", "HUẤN LUYỆN (10)"),
-                        coaching_fields,
-                        cx,
-                    ))
-                    .child(build_group(
-                        self.t("MENTAL & TACTICAL (5)", "TINH THẦN & CHIẾN THUẬT (5)"),
-                        mental_fields,
-                        cx,
-                    ))
-                    .child(build_group(
-                        self.t("SCOUTING & MEDICAL (3)", "TUYỂN TRẠCH & Y TẾ (3)"),
-                        scouting_fields,
-                        cx,
-                    )),
-            )
+            .child(grid)
     }
 }

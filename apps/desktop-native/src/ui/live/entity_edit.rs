@@ -411,66 +411,140 @@ impl AppView {
         let min = *range.start();
         let max = *range.end();
         let busy = self.busy || self.live.entity_editor.busy;
+        let is_rating_20 = min == 1 && max == 20;
+        let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
+        let tier_color: Hsla = if is_rating_20 {
+            attribute_tier(i64::from(cur), false)
+                .map(|tier| rgb(palette[tier]).into())
+                .unwrap_or(cx.theme().foreground)
+        } else if modified {
+            cx.theme().primary
+        } else {
+            cx.theme().foreground
+        };
+        let badge_bg = tier_color.opacity(if self.dark { 0.18 } else { 0.13 });
+        let delta = cur - base;
+
         let mut row = div()
             .flex()
             .items_center()
             .justify_between()
-            .gap_2()
-            .py(px(2.))
+            .gap_1()
+            .px_2()
+            .py(px(3.))
+            .rounded_sm()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.45))
+            .hover(|s| s.bg(cx.theme().accent.opacity(0.55)))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .font_weight(if modified {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if modified {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().muted_foreground
+                    })
                     .child(label),
             );
-        let val_el = div()
-            .text_xs()
-            .font_weight(if modified {
-                FontWeight::BOLD
-            } else {
-                FontWeight::SEMIBOLD
-            })
-            .text_color(if modified {
-                cx.theme().primary
-            } else {
-                cx.theme().foreground
-            })
-            .child(display_fn(cur));
+        let val_el = if is_rating_20 {
+            div()
+                .flex_none()
+                .w(px(30.))
+                .h(px(22.))
+                .rounded_sm()
+                .bg(badge_bg)
+                .when(modified, |b| b.border_1().border_color(cx.theme().primary))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(tier_color)
+                .child(display_fn(cur))
+        } else {
+            div()
+                .text_xs()
+                .font_weight(if modified {
+                    FontWeight::BOLD
+                } else {
+                    FontWeight::SEMIBOLD
+                })
+                .text_color(tier_color)
+                .child(display_fn(cur))
+        };
         if !is_editor {
             return row.child(val_el);
         }
+        let step_btn = |btn_id: (&'static str, usize),
+                        sym: &'static str,
+                        disabled: bool,
+                        next: i32,
+                        cx: &mut Context<Self>| {
+            div()
+                .id(btn_id)
+                .w(px(20.))
+                .h(px(20.))
+                .rounded_sm()
+                .bg(cx.theme().muted)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_xs()
+                .text_color(if disabled {
+                    cx.theme().muted_foreground.opacity(0.38)
+                } else {
+                    cx.theme().foreground
+                })
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .hover(|s| s.bg(cx.theme().accent))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.live.entity_editor.stage(target, field, base, next);
+                            cx.notify();
+                        }))
+                })
+                .child(sym)
+        };
+        let dec_next = cur.saturating_sub(step).clamp(min, max);
+        let inc_next = cur.saturating_add(step).clamp(min, max);
         row = row.child(
             div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap_1()
-                .child(
-                    Button::new((id, 1usize))
-                        .xsmall()
-                        .ghost()
-                        .disabled(busy || cur <= min)
-                        .label("−")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let next = cur.saturating_sub(step).clamp(min, max);
-                            this.live.entity_editor.stage(target, field, base, next);
-                            cx.notify();
-                        })),
-                )
+                .when(modified, |r| {
+                    r.child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(cx.theme().primary)
+                            .child(format!("{delta:+}")),
+                    )
+                })
+                .child(step_btn(
+                    (id, 1usize),
+                    "−",
+                    busy || cur <= min,
+                    dec_next,
+                    cx,
+                ))
                 .child(val_el)
-                .child(
-                    Button::new((id, 2usize))
-                        .xsmall()
-                        .ghost()
-                        .disabled(busy || cur >= max)
-                        .label("+")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let next = cur.saturating_add(step).clamp(min, max);
-                            this.live.entity_editor.stage(target, field, base, next);
-                            cx.notify();
-                        })),
-                ),
+                .child(step_btn(
+                    (id, 2usize),
+                    "+",
+                    busy || cur >= max,
+                    inc_next,
+                    cx,
+                )),
         );
         row
     }
