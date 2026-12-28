@@ -260,12 +260,16 @@ impl LiveDevState {
 pub(in crate::ui::live) enum DevAction {
     SelectTarget(RoleTarget),
     SelectPosition(String),
+    #[cfg_attr(not(test), allow(dead_code))]
     SelectRole(String),
     SelectDuty(String),
     SetBenchmark(u8),
     SetBudget(u8),
     ToggleLock(String),
-    StepOverride { key: String, delta: i8 },
+    StepOverride {
+        key: String,
+        delta: i8,
+    },
     AllocateBudget,
     ResetScenario,
 }
