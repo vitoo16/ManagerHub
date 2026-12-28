@@ -20,6 +20,7 @@ mod entity_panels;
 mod finder;
 mod freeze;
 mod graph;
+mod mass_live;
 mod personal;
 mod player_detail;
 mod player_view;
@@ -174,6 +175,7 @@ pub(super) struct LiveControls {
     pub(super) comp_search: Entity<InputState>,
     pub(super) team_search: Entity<InputState>,
     direct_inputs: direct_inputs::DirectNumericInputs,
+    mass_inputs: mass_live::MassEditInputs,
     search_language: Option<Language>,
     staff_offset: usize,
     staff_selected: Option<u32>,
@@ -239,6 +241,7 @@ impl LiveControls {
             comp_search: cx.new(|cx| InputState::new(window, cx)),
             team_search: cx.new(|cx| InputState::new(window, cx)),
             direct_inputs: direct_inputs::DirectNumericInputs::new(window, cx),
+            mass_inputs: mass_live::MassEditInputs::new(window, cx),
             search_language: None,
             staff_offset: 0,
             staff_selected: None,
@@ -327,6 +330,7 @@ impl LiveControls {
             });
         }
         self.direct_inputs.localize(language, window, cx);
+        self.mass_inputs.localize(language, window, cx);
     }
 
     pub(super) fn reset_player(&mut self) {
