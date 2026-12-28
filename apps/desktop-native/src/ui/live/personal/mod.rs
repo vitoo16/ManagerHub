@@ -6,6 +6,8 @@
 mod manager;
 mod squad;
 
+pub(in crate::ui::live) use squad::SquadSort;
+
 use super::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

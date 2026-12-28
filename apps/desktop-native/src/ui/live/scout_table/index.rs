@@ -11,7 +11,7 @@ use managerhub_domain::roles::{self, RoleTarget};
 use managerhub_fm_live::PlayerFields;
 use std::collections::BTreeMap;
 
-fn best_role_for_position(
+pub(in crate::ui::live) fn best_role_for_position(
     pos: &str,
     attr_map: &BTreeMap<&str, u8>,
 ) -> (String, String, Option<u8>) {

@@ -139,13 +139,15 @@ pub(in crate::ui) enum LiveObject {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum ClubTab {
     #[default]
-    Overview,
     LinkedPlayers,
+    Staff,
+    Stadium,
+    Overview,
     Squad,
-    Season,
-    Contracts,
     Finance,
     Facilities,
+    Season,
+    Contracts,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -209,11 +211,14 @@ pub(super) struct LiveControls {
     personal_club_override: Option<u32>,
     personal_squad_offset: usize,
     personal_squad_selected: std::collections::BTreeSet<u32>,
+    club_staff_selected: std::collections::BTreeSet<u32>,
+    squad_sort: personal::SquadSort,
     pub(in crate::ui) list_collapsed: bool,
     pub(in crate::ui) matchday_hud: bool,
     compact_detail: bool,
     squad_cache: std::collections::BTreeMap<u32, CandidatePlayer>,
-    squad_cache_key: Option<(u64, u32, usize)>,
+    squad_roles: std::collections::BTreeMap<u32, String>,
+    squad_cache_key: Option<(u64, u32)>,
     squad_cache_loading: bool,
     pub(super) batch_receipts: Vec<managerhub_fm_live::writer::CompensationReceipt>,
     club_offset: usize,
@@ -283,16 +288,19 @@ impl LiveControls {
             personal_club_override: None,
             personal_squad_offset: 0,
             personal_squad_selected: std::collections::BTreeSet::new(),
+            club_staff_selected: std::collections::BTreeSet::new(),
+            squad_sort: personal::SquadSort::PosAsc,
             list_collapsed: false,
             matchday_hud: false,
             compact_detail: false,
             squad_cache: std::collections::BTreeMap::new(),
+            squad_roles: std::collections::BTreeMap::new(),
             squad_cache_key: None,
             squad_cache_loading: false,
             batch_receipts: Vec::new(),
             club_offset: 0,
             club_selected: None,
-            club_tab: ClubTab::Overview,
+            club_tab: ClubTab::LinkedPlayers,
             club_formation: managerhub_domain::squad::Formation::FourThreeThree,
             club_players_offset: 0,
             draft_offset: 0,
@@ -386,9 +394,10 @@ impl LiveControls {
         self.stats.cancel();
         self.club_offset = 0;
         self.club_selected = None;
-        self.club_tab = ClubTab::Overview;
+        self.club_tab = ClubTab::LinkedPlayers;
         self.club_formation = managerhub_domain::squad::Formation::FourThreeThree;
         self.club_players_offset = 0;
+        self.club_staff_selected.clear();
     }
 
     pub(super) fn reset_staff(&mut self) {
@@ -482,6 +491,7 @@ impl LiveControls {
         self.check_matched = false;
         self.queries.clear();
         self.squad_cache.clear();
+        self.squad_roles.clear();
         self.squad_cache_key = None;
         self.assistant.reset();
         self.squad_cache_loading = false;
@@ -552,6 +562,7 @@ impl LiveControls {
         self.matchday_hud = false;
         self.open_tabs.clear();
         self.squad_cache.clear();
+        self.squad_roles.clear();
         self.squad_cache_key = None;
         self.assistant.reset();
         self.squad_cache_loading = false;
@@ -580,6 +591,8 @@ impl LiveControls {
         self.personal_club_override = None;
         self.personal_squad_offset = 0;
         self.personal_squad_selected.clear();
+        self.club_staff_selected.clear();
+        self.squad_sort = personal::SquadSort::PosAsc;
         self.list_collapsed = false;
         self.object = LiveObject::Player;
         self.compact_detail = false;
@@ -640,12 +653,18 @@ impl LiveControls {
     }
 
     fn open_club(&mut self, uid: u32) {
+        let changed = self.club_selected != Some(uid);
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Club;
         self.club_selected = Some(uid);
-        self.club_tab = ClubTab::Overview;
+        self.club_tab = ClubTab::LinkedPlayers;
         self.club_players_offset = 0;
+        if changed {
+            self.personal_squad_selected.clear();
+            self.club_staff_selected.clear();
+            self.squad_cache_key = None;
+        }
         self.push_tab(OpenTab::Club(uid));
     }
 
