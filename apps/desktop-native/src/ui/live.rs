@@ -432,7 +432,40 @@ impl LiveControls {
             || self.entity_editor.has_drafts()
     }
 
+    pub(in crate::ui) fn close_all_overlays(&mut self) {
+        self.quick_search.close();
+        self.audit_log.close();
+        self.custom_presets.close();
+    }
+
+    pub(in crate::ui) fn has_open_overlay(&self) -> bool {
+        self.quick_search.open || self.audit_log.open || self.custom_presets.open
+    }
+
+    pub(in crate::ui) fn toggle_quick_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
+        self.audit_log.close();
+        self.custom_presets.close();
+        self.quick_search.toggle(window, cx);
+    }
+
+    pub(in crate::ui) fn toggle_audit_drawer(&mut self) {
+        self.quick_search.close();
+        self.custom_presets.close();
+        self.audit_log.toggle();
+    }
+
+    pub(in crate::ui) fn open_custom_presets(&mut self) {
+        self.quick_search.close();
+        self.audit_log.close();
+        self.custom_presets.open_panel();
+    }
+
     pub(in crate::ui) fn toggle_matchday_hud(&mut self) {
+        self.close_all_overlays();
         self.matchday_hud = !self.matchday_hud;
         self.squad_cache_key = None;
     }

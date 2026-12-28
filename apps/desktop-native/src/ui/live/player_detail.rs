@@ -578,7 +578,7 @@ impl AppView {
                             .icon(IconName::BookOpen)
                             .label(self.t("Custom Presets", "Preset JSON"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.custom_presets.open_panel();
+                                this.live.open_custom_presets();
                                 cx.notify();
                             })),
                     )

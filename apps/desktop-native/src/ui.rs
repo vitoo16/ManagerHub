@@ -296,7 +296,16 @@ impl Render for AppView {
                     )
                     && this.selection.is_none()
                 {
-                    this.live.quick_search.toggle(window, cx);
+                    this.live.toggle_quick_search(window, cx);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if ks.modifiers == gpui::Modifiers::none()
+                    && ks.key.eq_ignore_ascii_case("escape")
+                    && this.live.has_open_overlay()
+                {
+                    this.live.close_all_overlays();
                     cx.stop_propagation();
                     cx.notify();
                     return;
