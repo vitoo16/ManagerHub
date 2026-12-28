@@ -30,6 +30,10 @@ use codec::{encode_field_value, read_decoded_field, resolve_field_address};
 /// Exact FM2013 build string admitted by the live writer.
 pub const SUPPORTED_LIVE_WRITE_BUILD: &str = "13.3.3f359652";
 
+/// Total number of verified, CAS-checked, bit-exact reversible live-writable fields
+/// across all FM2013 entity families (Player, Staff, Club, Stadium, Nation, Competition).
+pub const VERIFIED_LIVE_FIELD_COUNT: usize = 153;
+
 /// Verified FM2013 hidden playing attributes (`anchor.attr + HIDDEN_OFFSETS[i]`, scaled `×5`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HiddenField {

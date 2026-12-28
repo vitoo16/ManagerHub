@@ -464,7 +464,7 @@ impl AppView {
             .child(div().flex().items_center().gap_2()
                 .child(div().flex_1().text_xl().font_weight(FontWeight::SEMIBOLD).child(self.t("Player Export Library","Thư viện xuất cầu thủ")))
                 .child(Button::new("player-library-back").small().label(self.t("Save Library","Thư viện save")).disabled(self.busy).on_click(cx.listener(|this,_,_,cx|this.player_library_action(Action::Close,cx)))))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Optional game-export data · provisional · no actual CA/PA · does not replace the decoded .fm career.", "Dữ liệu xuất game tùy chọn · tham khảo · không CA/PA thực · không thay thế career .fm đã giải mã.")));
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t("Imported game export · reference ratings only (no hidden CA/PA) · separate from your loaded .fm save.", "Dữ liệu xuất từ game · chỉ số tham khảo (không chứa CA/PA ẩn) · tách biệt với save .fm đang mở.")));
         if let Some(page) = &view.page {
             return panel.child(self.player_roster_panel(view, page, cx));
         }

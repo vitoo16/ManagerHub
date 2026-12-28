@@ -1,6 +1,9 @@
 //! Global Quick Search Command Palette (`Ctrl+K`) across all observed FM2013 entities:
-//! Players, Clubs, Staff, Stadiums, Nations, and Competitions simultaneously in < 1 ms.
+//! Players, Clubs, Staff, Stadiums, Nations, and Competitions simultaneously in < 1 ms,
+//! with Vietnamese & European diacritic-insensitive matching and `↑/↓/Enter/Esc` navigation.
 use super::*;
+use managerhub_domain::search_text::{contains_folded, fold_search_text};
+use std::collections::BTreeSet;
 
 #[derive(Clone)]
 enum QuickHit {
@@ -37,6 +40,8 @@ enum QuickHit {
 pub(in crate::ui) struct QuickSearchState {
     pub(in crate::ui) open: bool,
     pub(super) input: Entity<InputState>,
+    pub(super) selected_index: usize,
+    pub(super) last_query: String,
 }
 
 impl QuickSearchState {
@@ -44,11 +49,15 @@ impl QuickSearchState {
         Self {
             open: false,
             input: cx.new(|cx| InputState::new(window, cx)),
+            selected_index: 0,
+            last_query: String::new(),
         }
     }
 
     pub(in crate::ui) fn toggle(&mut self, window: &mut Window, cx: &mut Context<AppView>) {
         self.open = !self.open;
+        self.selected_index = 0;
+        self.last_query.clear();
         if self.open {
             self.input.update(cx, |state, cx| {
                 state.set_value("", window, cx);
@@ -59,6 +68,16 @@ impl QuickSearchState {
 
     pub(in crate::ui) fn close(&mut self) {
         self.open = false;
+        self.selected_index = 0;
+    }
+
+    fn move_selection(&mut self, delta: isize, total: usize) {
+        if total == 0 {
+            self.selected_index = 0;
+            return;
+        }
+        let cur = self.selected_index.min(total - 1) as isize;
+        self.selected_index = (cur + delta).rem_euclid(total as isize) as usize;
     }
 }
 
@@ -105,14 +124,14 @@ impl AppView {
         let roster = observation.roster();
         let raw_q = self.live.quick_search.input.read(cx).value();
         let q = raw_q.trim();
-        let ql = q.to_lowercase();
+        let needle = fold_search_text(q);
         let uid_q = q.strip_prefix('#').unwrap_or(q).parse::<u32>().ok();
 
         let mut hits: Vec<QuickHit> = Vec::new();
-        if !ql.is_empty() {
+        if !needle.is_empty() {
             // Players (top 8)
             for p in roster.players() {
-                if uid_q == Some(p.uid()) || p.name().to_lowercase().contains(&ql) {
+                if uid_q == Some(p.uid()) || contains_folded(p.name(), &needle) {
                     let meta = p
                         .club()
                         .map(|c| format!("{} · #{}", c.club().name(), p.uid()))
@@ -130,7 +149,7 @@ impl AppView {
             // Clubs (top 5)
             let mut club_hits = 0usize;
             for c in roster.clubs().rows() {
-                if uid_q == Some(c.club().uid()) || c.club().name().to_lowercase().contains(&ql) {
+                if uid_q == Some(c.club().uid()) || contains_folded(c.club().name(), &needle) {
                     hits.push(QuickHit::Club {
                         uid: c.club().uid(),
                         name: c.club().name().to_owned(),
@@ -142,9 +161,14 @@ impl AppView {
                     }
                 }
             }
-            // Staff (top 5)
-            if let Some(page) = roster.browse_staff(q, 0, 5) {
-                for s in page.rows {
+            // Staff (top 5: standalone + dual PlayerStaff with diacritic-insensitive matching)
+            let mut staff_seen = BTreeSet::new();
+            for s in roster.standalone_staff() {
+                if staff_seen.len() >= 5 {
+                    break;
+                }
+                if uid_q == Some(s.uid()) || contains_folded(s.name(), &needle) {
+                    staff_seen.insert(s.uid());
                     hits.push(QuickHit::Staff {
                         uid: s.uid(),
                         name: s.name().to_owned(),
@@ -155,10 +179,31 @@ impl AppView {
                     });
                 }
             }
+            if staff_seen.len() < 5 {
+                for p in roster.players() {
+                    if staff_seen.len() >= 5 {
+                        break;
+                    }
+                    if p.kind() == CandidateKind::PlayerStaff
+                        && !staff_seen.contains(&p.uid())
+                        && (uid_q == Some(p.uid()) || contains_folded(p.name(), &needle))
+                    {
+                        staff_seen.insert(p.uid());
+                        hits.push(QuickHit::Staff {
+                            uid: p.uid(),
+                            name: p.name().to_owned(),
+                            meta: p
+                                .club()
+                                .map(|c| c.club().name().to_owned())
+                                .unwrap_or_else(|| format!("#{}", p.uid())),
+                        });
+                    }
+                }
+            }
             // Stadiums (top 4)
             let mut stad_hits = 0usize;
             for s in roster.stadiums() {
-                if uid_q == Some(s.uid()) || s.name().to_lowercase().contains(&ql) {
+                if uid_q == Some(s.uid()) || contains_folded(s.name(), &needle) {
                     hits.push(QuickHit::Stadium {
                         uid: s.uid(),
                         name: s.name().to_owned(),
@@ -174,27 +219,48 @@ impl AppView {
                 }
             }
             // Nations (top 3)
-            if let Some(page) = roster.browse_nations(q, 0, 3) {
-                for n in page.rows {
+            let mut nation_hits = 0usize;
+            for n in roster.nations() {
+                if uid_q == Some(n.uid()) || contains_folded(n.name(), &needle) {
                     hits.push(QuickHit::Nation {
                         uid: n.uid(),
                         name: n.name().to_owned(),
                     });
+                    nation_hits += 1;
+                    if nation_hits >= 3 {
+                        break;
+                    }
                 }
             }
             // Competitions (top 3)
-            if let Some(page) = roster.browse_competitions(q, 0, 3) {
-                for c in page.rows {
+            let mut comp_hits = 0usize;
+            for c in roster.competitions() {
+                if uid_q == Some(c.uid()) || contains_folded(c.name(), &needle) {
                     hits.push(QuickHit::Competition {
                         uid: c.uid(),
                         name: c.name().to_owned(),
                     });
+                    comp_hits += 1;
+                    if comp_hits >= 3 {
+                        break;
+                    }
                 }
             }
         }
 
-        let first_hit = hits.first().cloned();
+        let total_hits = hits.len();
+        let active_idx = if self.live.quick_search.last_query != needle {
+            0
+        } else if total_hits > 0 {
+            self.live.quick_search.selected_index.min(total_hits - 1)
+        } else {
+            0
+        };
+        let active_hit = hits.get(active_idx).cloned();
+        let needle_for_keys = needle.clone();
+
         let hit_rows = hits.into_iter().enumerate().map(|(i, hit)| {
+            let is_selected = i == active_idx;
             let (badge, icon, title, meta) = match &hit {
                 QuickHit::Player { name, meta, .. } => (
                     self.t("Player", "Cầu thủ"),
@@ -239,6 +305,19 @@ impl AppView {
                 .py(px(7.))
                 .rounded(px(6.))
                 .cursor_pointer()
+                .bg(if is_selected {
+                    cx.theme()
+                        .primary
+                        .opacity(if self.dark { 0.22 } else { 0.14 })
+                } else {
+                    Hsla::transparent_black()
+                })
+                .border_1()
+                .border_color(if is_selected {
+                    cx.theme().primary.opacity(0.6)
+                } else {
+                    Hsla::transparent_black()
+                })
                 .hover(|s| s.bg(cx.theme().accent))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.jump_quick_hit(hit.clone(), cx);
@@ -258,7 +337,11 @@ impl AppView {
                         .child(
                             div()
                                 .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(if is_selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
                                 .truncate()
                                 .child(title),
                         )
@@ -293,15 +376,33 @@ impl AppView {
                 .pt(px(64.))
                 .px_4()
                 .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.live.quick_search.close();
-                        cx.stop_propagation();
-                        cx.notify();
-                    } else if event.keystroke.key == "enter"
-                        && let Some(hit) = first_hit.clone()
-                    {
-                        this.jump_quick_hit(hit, cx);
-                        cx.stop_propagation();
+                    if this.live.quick_search.last_query != needle_for_keys {
+                        this.live.quick_search.last_query = needle_for_keys.clone();
+                        this.live.quick_search.selected_index = 0;
+                    }
+                    match event.keystroke.key.as_str() {
+                        "escape" => {
+                            this.live.quick_search.close();
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        "down" => {
+                            this.live.quick_search.move_selection(1, total_hits);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        "up" => {
+                            this.live.quick_search.move_selection(-1, total_hits);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                        "enter" => {
+                            if let Some(hit) = active_hit.clone() {
+                                this.jump_quick_hit(hit, cx);
+                                cx.stop_propagation();
+                            }
+                        }
+                        _ => {}
                     }
                 }))
                 .child(
@@ -353,19 +454,53 @@ impl AppView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.))
-                                .when(ql.is_empty(), |box_el| {
+                                .when(needle.is_empty(), |box_el| {
                                     box_el.child(
                                         div()
                                             .p_4()
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
                                             .child(self.t(
-                                                "Type any Player, Club, Staff, Stadium, Nation, Competition, or #UID — Enter jumps to the top match, Esc closes.",
-                                                "Gõ tên Cầu thủ, CLB, Nhân sự, Sân vận động, Quốc gia, Giải đấu hoặc #UID — Enter mở kết quả đầu, Esc đóng.",
+                                                "Type any Player, Club, Staff, Stadium, Nation, Competition, or #UID (accent-insensitive).",
+                                                "Gõ tên Cầu thủ, CLB, Nhân sự, Sân VĐ, Quốc gia, Giải đấu hoặc #UID (hỗ trợ không dấu).",
                                             )),
                                     )
                                 })
-                                .when(!ql.is_empty(), |box_el| box_el.children(hit_rows)),
+                                .when(!needle.is_empty() && total_hits == 0, |box_el| {
+                                    box_el.child(
+                                        div()
+                                            .p_4()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(self.t(
+                                                "No matching records found.",
+                                                "Không tìm thấy dữ liệu phù hợp.",
+                                            )),
+                                    )
+                                })
+                                .when(!needle.is_empty() && total_hits > 0, |box_el| {
+                                    box_el.children(hit_rows)
+                                }),
+                        )
+                        .child(
+                            div()
+                                .px_3()
+                                .py(px(6.))
+                                .border_t_1()
+                                .border_color(cx.theme().border)
+                                .bg(cx.theme().muted.opacity(0.4))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(self.t(
+                                    "↑↓ Navigate · Enter Open · Esc Close",
+                                    "↑↓ Chọn dòng · Enter Mở · Esc Đóng",
+                                ))
+                                .when(total_hits > 0, |bar| {
+                                    bar.child(format!("{}/{}", active_idx + 1, total_hits))
+                                }),
                         ),
                 ),
         )

@@ -185,9 +185,13 @@ impl AppView {
                                 let name = p.name().to_owned();
                                 acc.push(ScoutRow {
                                     uid: p.uid(),
-                                    name_lower: name.to_lowercase(),
+                                    name_lower: managerhub_domain::search_text::fold_search_text(
+                                        &name,
+                                    ),
                                     name,
-                                    club_lower: club.to_lowercase(),
+                                    club_lower: managerhub_domain::search_text::fold_search_text(
+                                        &club,
+                                    ),
                                     club,
                                     best_pos,
                                     pos_mask,

@@ -18,6 +18,7 @@ impl AppView {
         let tabs = [
             LiveTab::Overview,
             LiveTab::Attributes,
+            LiveTab::Traits,
             LiveTab::Tactics,
             LiveTab::Compare,
             LiveTab::Season,
@@ -27,6 +28,7 @@ impl AppView {
             _ if self.live.queries.projection_pending() => div().into_any_element(),
             LiveTab::Overview => self.live_player_overview_tab(observation, player, cx),
             LiveTab::Attributes => self.live_player_attributes_tab(observation, player, cx),
+            LiveTab::Traits => self.live_player_traits_tab(player, cx),
             LiveTab::Tactics => self.live_player_tactics_tab(observation, player, cx),
             LiveTab::Compare => self
                 .live_player_compare_tab(observation, player, cx)
@@ -486,17 +488,44 @@ impl AppView {
                                 if let Some(Admission::Observed(obs)) = &this.live_admission
                                     && let Some(p) = obs.roster().player(p_uid)
                                 {
-                                    let edits = presets::PlayerQuickPreset::PeakCaToPa
-                                        .build_edits(obs.roster(), p);
+                                    let (edits, plan) =
+                                        presets::PlayerQuickPreset::build_peak_growth_edits(
+                                            obs.roster(),
+                                            p,
+                                            obs.build(),
+                                        );
                                     let changed =
                                         this.live.apply_player_quick_preset(p_uid, &edits);
                                     if changed > 0 {
-                                        this.live.apply_notice = Some(format!(
-                                            "UID {p_uid} · {} · {}",
+                                        let detail = if let Some(plan) = plan {
+                                            let attrs = plan.attribute_deltas.len();
+                                            if attrs > 0 {
+                                                format!(
+                                                    "CA {}→{} · +{attrs} {} · RCA {}→{} ({})",
+                                                    plan.current_ca,
+                                                    plan.target_ca,
+                                                    this.t("attrs", "chỉ số"),
+                                                    plan.starting_rca,
+                                                    plan.projected_rca,
+                                                    plan.selected_position
+                                                )
+                                            } else {
+                                                format!(
+                                                    "CA {}→{} (RCA {})",
+                                                    plan.current_ca,
+                                                    plan.target_ca,
+                                                    plan.projected_rca
+                                                )
+                                            }
+                                        } else {
                                             this.t(
                                                 "CA matched to PA in draft",
-                                                "Đã nâng CA = PA trong bản nháp"
-                                            ),
+                                                "Đã nâng CA = PA trong bản nháp",
+                                            )
+                                            .to_owned()
+                                        };
+                                        this.live.apply_notice = Some(format!(
+                                            "UID {p_uid} · {detail} · {}",
                                             this.t(
                                                 "Press Ctrl+S to verify & apply.",
                                                 "Nhấn Ctrl+S để kiểm tra & ghi vào FM."

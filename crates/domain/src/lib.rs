@@ -5,9 +5,11 @@ pub mod draft_presets;
 pub mod drafts;
 
 pub mod development;
+pub mod peak_growth;
 pub mod radar;
 pub mod rca;
 pub mod recruitment;
+pub mod search_text;
 pub mod set_piece;
 pub mod squad;
 pub mod tactical;

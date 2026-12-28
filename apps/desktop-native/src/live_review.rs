@@ -20,6 +20,19 @@ pub(crate) fn model_key(native: &str) -> &str {
     }
 }
 
+pub(crate) fn native_key(model: &str) -> &str {
+    match model {
+        "vision" => "creativity",
+        "workRate" => "workrate",
+        "leadership" => "influence",
+        "jumpingReach" => "jumping",
+        "aerialReach" => "aerialAbility",
+        "freeKickTaking" => "freekicks",
+        "longThrows" => "longthrows",
+        _ => model,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Check {
     Matched,

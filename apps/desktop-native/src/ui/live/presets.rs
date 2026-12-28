@@ -242,7 +242,6 @@ impl StaffPresetRole {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PlayerQuickPreset {
     ModelProfessional,
-    PeakCaToPa,
     TwoFooted,
 }
 
@@ -281,15 +280,6 @@ impl PlayerQuickPreset {
                     push_if_changed("dirtiness", i32::from(h.dirtiness), 1);
                 }
             }
-            Self::PeakCaToPa => {
-                if let Some(ability) = editor.ability() {
-                    let ca = i32::from(ability.current_ability);
-                    let pa = i32::from(ability.potential_ability);
-                    if (1..=200).contains(&ca) && (1..=200).contains(&pa) && ca < pa {
-                        push_if_changed("CA", ca, pa);
-                    }
-                }
-            }
             Self::TwoFooted => {
                 if let Some(ratings) = roster.ratings_for(player) {
                     for (def, value) in ratings {
@@ -301,5 +291,41 @@ impl PlayerQuickPreset {
             }
         }
         edits
+    }
+
+    /// Smart FM2013 Peak CA = PA preset: raises both `CA` to `PA` AND realistic position-weighted
+    /// playing attributes (via FM2013's exact 630-weight RCA model) so the player's `RCA` matches
+    /// their peak `PA` naturally without corrupting their archetype or touching GK/outfield mismatches.
+    pub(super) fn build_peak_growth_edits(
+        roster: &managerhub_fm_live::RosterObservation,
+        player: &managerhub_fm_live::CandidatePlayer,
+        build: &str,
+    ) -> (
+        Vec<(String, i32, i32)>,
+        Option<managerhub_domain::peak_growth::PeakAttributePlan>,
+    ) {
+        let Some(editor) = player.editor_values() else {
+            return (Vec::new(), None);
+        };
+        let Some(ability) = editor.ability() else {
+            return (Vec::new(), None);
+        };
+        let ca = i32::from(ability.current_ability);
+        let pa = i32::from(ability.potential_ability);
+        if !(1..=200).contains(&ca) || !(1..=200).contains(&pa) || ca >= pa {
+            return (Vec::new(), None);
+        }
+
+        let mut edits = vec![("CA".to_owned(), ca, pa)];
+        let plan = super::analysis::build_rca_input(roster, player).and_then(|input| {
+            managerhub_domain::peak_growth::plan_realistic_peak_attributes(&input, build)
+        });
+        if let Some(ref peak_plan) = plan {
+            for (model_key, old_val, new_val) in &peak_plan.attribute_deltas {
+                let native = crate::live_review::native_key(model_key);
+                edits.push((native.to_owned(), i32::from(*old_val), i32::from(*new_val)));
+            }
+        }
+        (edits, plan)
     }
 }
