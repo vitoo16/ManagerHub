@@ -4,6 +4,8 @@ use super::*;
 mod clubs;
 mod stadiums;
 
+pub(in crate::ui::live) use clubs::staff_best_specialty;
+
 impl AppView {
     pub(super) fn entity_list_row(
         id: (&'static str, usize),

@@ -380,7 +380,7 @@ pub(super) struct AttributeRule {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ContractHorizon {
+pub(in crate::ui::live) enum ContractHorizon {
     #[default]
     Any,
     FreeAgent,
@@ -491,7 +491,7 @@ impl DynamicFilterInputs {
     }
 }
 
-pub(super) fn parse_opt_i32(raw: &str) -> Option<i32> {
+pub(in crate::ui::live) fn parse_opt_i32(raw: &str) -> Option<i32> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
@@ -506,11 +506,11 @@ pub(super) fn parse_opt_i32(raw: &str) -> Option<i32> {
     )
 }
 
-pub(super) fn parse_opt_u8(raw: &str, max_allowed: u8) -> Option<u8> {
+pub(in crate::ui::live) fn parse_opt_u8(raw: &str, max_allowed: u8) -> Option<u8> {
     parse_opt_i32(raw).map(|v| v.clamp(0, i32::from(max_allowed)) as u8)
 }
 
-pub(super) fn parse_opt_i16(raw: &str, max_allowed: i16) -> Option<i16> {
+pub(in crate::ui::live) fn parse_opt_i16(raw: &str, max_allowed: i16) -> Option<i16> {
     parse_opt_i32(raw).map(|v| v.clamp(0, i32::from(max_allowed)) as i16)
 }
 

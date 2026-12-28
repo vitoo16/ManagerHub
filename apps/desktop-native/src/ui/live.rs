@@ -41,6 +41,7 @@ mod recruitment;
 mod scout_table;
 mod squad_ops;
 mod staff;
+mod staff_table;
 mod watch;
 
 pub(super) use presets::StaffPresetRole;
@@ -203,6 +204,8 @@ pub(super) struct LiveControls {
     pub(in crate::ui) object: LiveObject,
     player_view_mode: scout_table::PlayerViewMode,
     scout_table: scout_table::ScoutTableState,
+    staff_view_mode: staff_table::StaffViewMode,
+    staff_table: staff_table::StaffTableState,
     pub(in crate::ui) quick_search: quick_search::QuickSearchState,
     pub(in crate::ui) audit_log: audit_log::LiveAuditState,
     pub(in crate::ui) custom_presets: custom_presets::CustomPresetState,
@@ -280,6 +283,8 @@ impl LiveControls {
             object: LiveObject::Player,
             player_view_mode: scout_table::PlayerViewMode::Profile,
             scout_table: scout_table::ScoutTableState::new(window, cx),
+            staff_view_mode: staff_table::StaffViewMode::Profile,
+            staff_table: staff_table::StaffTableState::new(window, cx),
             quick_search: quick_search::QuickSearchState::new(window, cx),
             audit_log: audit_log::LiveAuditState::default(),
             custom_presets: custom_presets::CustomPresetState::new(window, cx),
@@ -351,6 +356,11 @@ impl LiveControls {
                 &self.scout_table.filter_input,
                 "Filter name or club…",
                 "Lọc tên cầu thủ hoặc CLB…",
+            ),
+            (
+                &self.staff_table.inputs.query,
+                "Filter staff name, club, or UID…",
+                "Lọc tên nhân sự, CLB hoặc UID…",
             ),
             (
                 &self.quick_search.input,
@@ -582,6 +592,8 @@ impl LiveControls {
         self.analysis.invalidate();
         self.reset_club();
         self.reset_staff();
+        self.staff_view_mode = staff_table::StaffViewMode::Profile;
+        self.staff_table.clear_selection();
         self.reset_stadium();
         self.reset_nation();
         self.reset_comp();
@@ -672,6 +684,7 @@ impl LiveControls {
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Staff;
+        self.staff_view_mode = staff_table::StaffViewMode::Profile;
         self.staff_selected = Some(uid);
         self.staff_tab = StaffTab::Overview;
         self.push_tab(OpenTab::Staff(uid));
@@ -700,11 +713,6 @@ impl LiveControls {
     pub(super) fn draft_value(&self, uid: u32, key: &str, base: i32) -> i32 {
         let k = (uid, key.to_owned());
         self.draft_edits.get(&k).copied().unwrap_or(base)
-    }
-
-    pub(super) fn draft_text(&self, uid: u32, key: &str) -> Option<&str> {
-        let k = (uid, key.to_owned());
-        self.draft_text_edits.get(&k).map(String::as_str)
     }
 
     fn before_draft_change(&mut self, uid: u32) {
@@ -739,14 +747,6 @@ impl LiveControls {
         } else {
             self.draft_edits.insert(k, clamped);
         }
-    }
-
-    pub(super) fn set_draft_text(&mut self, uid: u32, key: String, value: String) {
-        if self.draft_text(uid, &key) == Some(value.as_str()) {
-            return;
-        }
-        self.before_draft_change(uid);
-        self.draft_text_edits.insert((uid, key), value);
     }
 
     pub(super) fn player_draft_count(&self, uid: u32) -> usize {
@@ -798,19 +798,6 @@ impl LiveControls {
             }
         }
         applied
-    }
-
-    pub(super) fn apply_staff_role_preset(&mut self, uid: u32, role: StaffPresetRole) {
-        self.before_draft_change(uid);
-        self.staff_preset_role = role;
-        // Clear previous staff:* drafts for this staff so switching role never leaks unrelated attributes.
-        self.draft_edits
-            .retain(|(id, k), _| !(*id == uid && k.starts_with("staff:")));
-        self.draft_edits.insert((uid, "staff:ca".into()), 200);
-        self.draft_edits.insert((uid, "staff:pa".into()), 200);
-        for (key, _, _) in role.boosted_attributes() {
-            self.draft_edits.insert((uid, (*key).to_owned()), 20);
-        }
     }
 
     pub(super) fn cancel_watch(&mut self) {
