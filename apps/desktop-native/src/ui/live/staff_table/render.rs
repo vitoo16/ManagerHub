@@ -368,31 +368,51 @@ impl AppView {
             )
             .child(div().w(px(136.)).flex_none().child(sort_hdr(
                 "st-sort-spec",
-                self.t("Best Specialty ↓", "Chuyên môn ↓"),
+                if sort_mode == StaffSort::SpecDesc {
+                    self.t("Best Specialty ↓", "Chuyên môn ↓")
+                } else {
+                    self.t("Best Specialty", "Chuyên môn")
+                },
                 StaffSort::SpecDesc,
                 cx,
             )))
             .child(div().w(px(36.)).flex_none().text_right().child(sort_hdr(
                 "st-sort-age",
-                self.t("Age", "Tuổi"),
+                if sort_mode == StaffSort::AgeAsc {
+                    self.t("Age ↑", "Tuổi ↑")
+                } else {
+                    self.t("Age", "Tuổi")
+                },
                 StaffSort::AgeAsc,
                 cx,
             )))
-            .child(div().w(px(40.)).flex_none().text_right().child(sort_hdr(
+            .child(div().w(px(44.)).flex_none().text_right().child(sort_hdr(
                 "st-sort-ca",
-                "CA",
+                if sort_mode == StaffSort::CaDesc {
+                    "CA ↓"
+                } else {
+                    "CA"
+                },
                 StaffSort::CaDesc,
                 cx,
             )))
-            .child(div().w(px(40.)).flex_none().text_right().child(sort_hdr(
+            .child(div().w(px(44.)).flex_none().text_right().child(sort_hdr(
                 "st-sort-pa",
-                "PA",
+                if sort_mode == StaffSort::PaDesc {
+                    "PA ↓"
+                } else {
+                    "PA"
+                },
                 StaffSort::PaDesc,
                 cx,
             )))
             .child(div().w(px(68.)).flex_none().text_right().child(sort_hdr(
                 "st-sort-wage",
-                self.t("Wage", "Lương"),
+                if sort_mode == StaffSort::WageAsc {
+                    self.t("Wage ↑", "Lương ↑")
+                } else {
+                    self.t("Wage", "Lương")
+                },
                 StaffSort::WageAsc,
                 cx,
             )))
@@ -565,7 +585,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(40.))
+                            .w(px(44.))
                             .flex_none()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -573,7 +593,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(40.))
+                            .w(px(44.))
                             .flex_none()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)

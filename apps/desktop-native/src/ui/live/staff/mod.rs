@@ -259,9 +259,11 @@ impl AppView {
                     .child(property(self.t("Club", "Câu lạc bộ").into(), club_text, cx))
                     .child(property("UID".into(), uid.to_string(), cx));
                 if editor {
+                    let valid_dob = staff.birth_date().filter(|d| !contract_date_is_unset(*d));
                     let age_dob = match (
-                        staff.calendar_age(observation.candidate_game_date()),
-                        staff.birth_date(),
+                        valid_dob
+                            .and_then(|_| staff.calendar_age(observation.candidate_game_date())),
+                        valid_dob,
                     ) {
                         (Some(a), Some(d)) => format!("{a} {} ({d})", self.t("yo", "tuổi")),
                         (Some(a), None) => format!("{a} {}", self.t("yo", "tuổi")),

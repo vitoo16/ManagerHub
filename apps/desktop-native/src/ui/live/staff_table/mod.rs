@@ -92,7 +92,10 @@ pub(super) fn collect_filtered_staff(
 
         let sa = facet.ability_and_ratings();
         let pers = facet.personality();
-        let age = facet.calendar_age(game_date);
+        let age = facet
+            .birth_date()
+            .filter(|d| !contract_date_is_unset(*d))
+            .and_then(|_| facet.calendar_age(game_date));
 
         if let Some(lo) = min_age
             && age.is_none_or(|a| a < u32::from(lo))
