@@ -77,6 +77,10 @@ impl RecruitmentControls {
             .is_some_and(|result| result.shortlist.iter().any(|r| r.uid == uid))
     }
 
+    pub(super) fn has_brief(&self) -> bool {
+        self.draft.brief.is_some()
+    }
+
     pub(super) fn select_brief(&mut self, brief: RoleBrief) {
         self.saved = None;
         self.draft = RecruitmentRequest {
@@ -461,7 +465,7 @@ impl AppView {
         if self.busy
             || ticket.expired()
             || obs.ticket() != ticket
-            || self.live.object != LiveObject::Recruitment
+            || self.live.object != LiveObject::Assistant
             || self.live.recruitment.draft != expected
             || !self
                 .live

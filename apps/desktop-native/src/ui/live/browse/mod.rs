@@ -66,40 +66,35 @@ impl AppView {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mode_bar = div().flex().items_center().justify_between().gap_2().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child({
-                    let active = self.live.player_view_mode == scout_table::PlayerViewMode::Profile;
-                    let btn = Button::new("players-mode-profile")
-                        .xsmall()
-                        .icon(IconName::User)
-                        .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.player_view_mode = scout_table::PlayerViewMode::Profile;
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                })
-                .child({
-                    let active =
-                        self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable;
-                    let btn = Button::new("players-mode-scout")
-                        .xsmall()
-                        .icon(IconName::Star)
-                        .label(self.t("Scout & Wonderkid Table", "Bảng Scout & Tìm Thần đồng"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.player_view_mode = scout_table::PlayerViewMode::ScoutTable;
-                            this.ensure_scout_index(cx);
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                }),
-        );
+        let active_filters = self.live.scout_table.active_filter_count();
 
         if self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable {
+            let filter_header = div().flex().items_center().justify_between().gap_2().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        Button::new("players-back-to-profile")
+                            .xsmall()
+                            .outline()
+                            .icon(IconName::User)
+                            .label(self.t("← Player Profile", "← Hồ sơ cầu thủ"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.player_view_mode = scout_table::PlayerViewMode::Profile;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.t(
+                                "Player Search & Advanced Filters",
+                                "Tìm kiếm & Bộ lọc cầu thủ nâng cao",
+                            )),
+                    ),
+            );
             return div()
                 .flex_1()
                 .min_w_0()
@@ -107,52 +102,7 @@ impl AppView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(mode_bar)
-                .child(self.live_scout_table_view(observation, cx));
-        }
-
-        let mode_bar = div().flex().items_center().justify_between().gap_2().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child({
-                    let active = self.live.player_view_mode == scout_table::PlayerViewMode::Profile;
-                    let btn = Button::new("players-mode-profile")
-                        .xsmall()
-                        .icon(IconName::User)
-                        .label(self.t("Player Profile", "Hồ sơ cầu thủ"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.player_view_mode = scout_table::PlayerViewMode::Profile;
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                })
-                .child({
-                    let active =
-                        self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable;
-                    let btn = Button::new("players-mode-scout")
-                        .xsmall()
-                        .icon(IconName::Star)
-                        .label(self.t("Scout & Wonderkid Table", "Bảng Scout & Tìm Thần đồng"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.player_view_mode = scout_table::PlayerViewMode::ScoutTable;
-                            this.ensure_scout_index(cx);
-                            cx.notify();
-                        }));
-                    if active { btn.primary() } else { btn.ghost() }
-                }),
-        );
-
-        if self.live.player_view_mode == scout_table::PlayerViewMode::ScoutTable {
-            return div()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(mode_bar)
+                .child(filter_header)
                 .child(self.live_scout_table_view(observation, cx));
         }
 
@@ -161,6 +111,117 @@ impl AppView {
             .live
             .queries
             .player_page(roster, self.live.offset, LIVE_PAGE_SIZE);
+        let filter_trigger_label = if active_filters > 0 {
+            format!("{} ({active_filters})", self.t("Filters", "Bộ lọc"))
+        } else {
+            self.t("Filters", "Bộ lọc").to_owned()
+        };
+        let quick_filter_strip = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pb_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child({
+                        let btn = Button::new("players-open-filters")
+                            .xsmall()
+                            .icon(IconName::Settings2)
+                            .label(filter_trigger_label)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let typed = this.live.search.read(cx).value().trim().to_owned();
+                                if !typed.is_empty()
+                                    && !typed.to_ascii_lowercase().starts_with("uid:")
+                                {
+                                    this.live.scout_table.filter_input.update(cx, |input, cx| {
+                                        input.set_value(typed, window, cx);
+                                    });
+                                }
+                                this.live.player_view_mode =
+                                    scout_table::PlayerViewMode::ScoutTable;
+                                this.ensure_scout_index(cx);
+                                cx.notify();
+                            }));
+                        if active_filters > 0 {
+                            btn.primary()
+                        } else {
+                            btn.outline()
+                        }
+                    })
+                    .child(
+                        Button::new("players-quick-wonderkids")
+                            .xsmall()
+                            .ghost()
+                            .label(self.t("Wonderkids", "Thần đồng"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.scout_table.clear_filters();
+                                this.live.scout_table.max_age = Some(21);
+                                this.live.scout_table.min_pa = Some(155);
+                                this.live.scout_table.sort = scout_table::ScoutSort::PaDesc;
+                                this.live.player_view_mode =
+                                    scout_table::PlayerViewMode::ScoutTable;
+                                this.ensure_scout_index(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("players-quick-bargains")
+                            .xsmall()
+                            .ghost()
+                            .label(self.t("Bargains", "Món hời"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.scout_table.clear_filters();
+                                this.live.scout_table.max_age = Some(24);
+                                this.live.scout_table.min_pa = Some(145);
+                                this.live.scout_table.max_value_gbp = Some(5_000_000);
+                                this.live.scout_table.sort = scout_table::ScoutSort::BargainDesc;
+                                this.live.player_view_mode =
+                                    scout_table::PlayerViewMode::ScoutTable;
+                                this.ensure_scout_index(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("players-quick-expiring")
+                            .xsmall()
+                            .ghost()
+                            .label(self.t("Expiring", "Sắp hết HĐ"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.scout_table.clear_filters();
+                                this.live.scout_table.expiring_only = true;
+                                this.live.scout_table.sort = scout_table::ScoutSort::PaDesc;
+                                this.live.player_view_mode =
+                                    scout_table::PlayerViewMode::ScoutTable;
+                                this.ensure_scout_index(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .when(!self.live.scout_table.shortlist_uids.is_empty(), |row| {
+                        row.child(
+                            Button::new("players-quick-shortlist")
+                                .xsmall()
+                                .ghost()
+                                .label(format!(
+                                    "★ ({})",
+                                    self.live.scout_table.shortlist_uids.len()
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.live.scout_table.clear_filters();
+                                    this.live.scout_table.shortlist_only = true;
+                                    this.live.player_view_mode =
+                                        scout_table::PlayerViewMode::ScoutTable;
+                                    this.ensure_scout_index(cx);
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            );
         let mut list = div()
             .min_h_0()
             .p_3()
@@ -171,7 +232,8 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(self.player_search_bar(cx));
+            .child(self.player_search_bar(cx))
+            .child(quick_filter_strip);
         if let Some(page) = page {
             let total = page.total;
             let offset = page.offset;
@@ -281,7 +343,6 @@ impl AppView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(mode_bar)
             .child(self.live_split(list, detail, compact, cx))
     }
 
@@ -460,8 +521,8 @@ impl AppView {
                 LiveObject::Competition => self
                     .live_competitions(observation, compact, cx)
                     .into_any_element(),
-                LiveObject::Recruitment => {
-                    self.live_recruitment(observation, cx).into_any_element()
+                LiveObject::Assistant => {
+                    self.live_assistant_hub(observation, cx).into_any_element()
                 }
                 LiveObject::Dashboard => self
                     .live_dashboard(observation, compact, cx)

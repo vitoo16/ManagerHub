@@ -419,6 +419,7 @@ impl AppView {
                                 weakest.iter().take(2).enumerate().map(
                                     |(w_idx, &(_, pos, cur_score))| {
                                         let pos_str = pos.to_owned();
+                                        let club_uid = club.club().uid();
                                         Button::new(("club-find-upgrade-top", w_idx))
                                             .xsmall()
                                             .primary()
@@ -435,6 +436,8 @@ impl AppView {
                                                 this.live.scout_table.min_fit =
                                                     Some(cur_score.saturating_add(3).clamp(55, 78));
                                                 this.live.scout_table.max_value_gbp = club_budget;
+                                                this.live.scout_table.exclude_club_uid =
+                                                    Some(club_uid);
                                                 this.live.scout_table.sort =
                                                     scout_table::ScoutSort::FitDesc;
                                                 this.live.object = LiveObject::Player;
@@ -443,8 +446,8 @@ impl AppView {
                                                 this.live.apply_notice = Some(format!(
                                                     "{} {pos_str} (Fit ≥ {}){}",
                                                     this.t(
-                                                        "Scout Table filtered for",
-                                                        "Đã lọc Scout Table tìm"
+                                                        "Players filtered for",
+                                                        "Đã bật bộ lọc Cầu thủ tìm"
                                                     ),
                                                     cur_score.saturating_add(3).clamp(55, 78),
                                                     club_budget.map_or_else(String::new, |b| {

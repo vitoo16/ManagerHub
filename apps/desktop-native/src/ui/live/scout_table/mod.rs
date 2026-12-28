@@ -44,10 +44,10 @@ impl ScoutPosFilter {
     pub(in crate::ui::live) fn from_native_code(code: &str) -> Self {
         match code {
             "GK" => Self::Gk,
-            "SW" | "DL" | "DC" | "DR" | "WBL" | "WBR" => Self::Def,
+            "SW" | "DL" | "DC" | "DR" | "WBL" | "WBR" | "LB" | "CB" | "RB" => Self::Def,
             "DM" => Self::Dm,
-            "ML" | "MC" | "MR" => Self::Mid,
-            "AML" | "AMC" | "AMR" => Self::Am,
+            "ML" | "MC" | "MR" | "CM" => Self::Mid,
+            "AML" | "AMC" | "AMR" | "AM" | "LW" | "RW" => Self::Am,
             "ST" => Self::Fwd,
             _ => Self::All,
         }
@@ -92,28 +92,29 @@ pub(in crate::ui::live) enum ScoutSort {
 }
 
 #[derive(Clone)]
-pub(super) struct ScoutRow {
-    pub(super) uid: u32,
-    pub(super) name: String,
+pub(in crate::ui::live) struct ScoutRow {
+    pub(in crate::ui::live) uid: u32,
+    pub(in crate::ui::live) name: String,
     pub(super) name_lower: String,
-    pub(super) club: String,
+    pub(in crate::ui::live) club_uid: Option<u32>,
+    pub(in crate::ui::live) club: String,
     pub(super) club_lower: String,
-    pub(super) best_pos: String,
-    pub(super) pos_mask: u16,
-    pub(super) best_role_label: String,
-    pub(super) best_fit: Option<u8>,
-    pub(super) bargain_score: u8,
-    pub(super) pro_mentality: bool,
-    pub(super) foot: FootFilter,
-    pub(super) age: Option<u8>,
-    pub(super) ca: Option<i16>,
-    pub(super) pa: Option<i16>,
-    pub(super) value_gbp: Option<i32>,
-    pub(super) cond_pct: Option<u8>,
-    pub(super) goals: u16,
-    pub(super) assists: u16,
-    pub(super) avg_x100: Option<u16>,
-    pub(super) expiring_within_12m: bool,
+    pub(in crate::ui::live) best_pos: String,
+    pub(in crate::ui::live) pos_mask: u16,
+    pub(in crate::ui::live) best_role_label: String,
+    pub(in crate::ui::live) best_fit: Option<u8>,
+    pub(in crate::ui::live) bargain_score: u8,
+    pub(in crate::ui::live) pro_mentality: bool,
+    pub(in crate::ui::live) foot: FootFilter,
+    pub(in crate::ui::live) age: Option<u8>,
+    pub(in crate::ui::live) ca: Option<i16>,
+    pub(in crate::ui::live) pa: Option<i16>,
+    pub(in crate::ui::live) value_gbp: Option<i32>,
+    pub(in crate::ui::live) cond_pct: Option<u8>,
+    pub(in crate::ui::live) goals: u16,
+    pub(in crate::ui::live) assists: u16,
+    pub(in crate::ui::live) avg_x100: Option<u16>,
+    pub(in crate::ui::live) expiring_within_12m: bool,
 }
 
 pub(in crate::ui::live) struct ScoutTableState {
@@ -126,12 +127,13 @@ pub(in crate::ui::live) struct ScoutTableState {
     pub(in crate::ui::live) min_fit: Option<u8>,
     pub(in crate::ui::live) max_value_gbp: Option<i32>,
     pub(in crate::ui::live) min_goals: Option<u16>,
+    pub(in crate::ui::live) exclude_club_uid: Option<u32>,
     pub(in crate::ui::live) expiring_only: bool,
     pub(in crate::ui::live) pro_only: bool,
     pub(in crate::ui::live) shortlist_only: bool,
     pub(in crate::ui::live) sort: ScoutSort,
     pub(in crate::ui::live) offset: usize,
-    pub(super) rows: Vec<ScoutRow>,
+    pub(in crate::ui::live) rows: Vec<ScoutRow>,
     pub(in crate::ui::live) scanned_generation: Option<u64>,
     pub(in crate::ui::live) scanning: bool,
     pub(super) scanned_count: Arc<std::sync::atomic::AtomicUsize>,
@@ -155,6 +157,7 @@ impl ScoutTableState {
             min_fit: None,
             max_value_gbp: None,
             min_goals: None,
+            exclude_club_uid: None,
             expiring_only: false,
             pro_only: false,
             shortlist_only: false,
@@ -213,10 +216,26 @@ impl ScoutTableState {
         self.min_fit = None;
         self.max_value_gbp = None;
         self.min_goals = None;
+        self.exclude_club_uid = None;
         self.expiring_only = false;
         self.pro_only = false;
         self.shortlist_only = false;
         self.offset = 0;
+    }
+
+    pub(in crate::ui::live) fn active_filter_count(&self) -> usize {
+        usize::from(self.pos_filter != ScoutPosFilter::All)
+            + usize::from(self.foot_filter != FootFilter::Any)
+            + usize::from(self.max_age.is_some())
+            + usize::from(self.min_pa.is_some())
+            + usize::from(self.min_ca.is_some())
+            + usize::from(self.min_fit.is_some())
+            + usize::from(self.max_value_gbp.is_some())
+            + usize::from(self.min_goals.is_some())
+            + usize::from(self.exclude_club_uid.is_some())
+            + usize::from(self.expiring_only)
+            + usize::from(self.pro_only)
+            + usize::from(self.shortlist_only)
     }
 
     pub(super) fn matches(&self, row: &ScoutRow, query_lower: &str) -> bool {
@@ -267,6 +286,11 @@ impl ScoutTableState {
             return false;
         }
         if self.shortlist_only && !self.shortlist_uids.contains(&row.uid) {
+            return false;
+        }
+        if let Some(ex_uid) = self.exclude_club_uid
+            && row.club_uid == Some(ex_uid)
+        {
             return false;
         }
         !(self.expiring_only && !row.expiring_within_12m)

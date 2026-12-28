@@ -11,6 +11,7 @@ use managerhub_fm_live::{
 use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
+mod assistant;
 mod audit_log;
 mod browse;
 mod chrome;
@@ -131,7 +132,7 @@ pub(in crate::ui) enum LiveObject {
     Stadium,
     Nation,
     Competition,
-    Recruitment,
+    Assistant,
     Dashboard,
 }
 
@@ -243,6 +244,7 @@ pub(super) struct LiveControls {
     pub(in crate::ui) stale: Option<(ObservationTicket, ObservationCheck)>,
     queries: queries::LiveQueries,
     recruitment: recruitment::RecruitmentControls,
+    assistant: assistant::AssistantState,
 }
 
 impl LiveControls {
@@ -316,6 +318,7 @@ impl LiveControls {
             stale: None,
             queries: queries::LiveQueries::default(),
             recruitment: recruitment::RecruitmentControls::default(),
+            assistant: assistant::AssistantState::default(),
         }
     }
     pub(super) fn localize_search(
@@ -480,8 +483,10 @@ impl LiveControls {
         self.queries.clear();
         self.squad_cache.clear();
         self.squad_cache_key = None;
+        self.assistant.reset();
         self.squad_cache_loading = false;
         self.scout_table.invalidate();
+        self.assistant.invalidate();
         self.quick_search.close();
         self.review.cancel();
         self.batch_receipts.clear();
@@ -548,8 +553,10 @@ impl LiveControls {
         self.open_tabs.clear();
         self.squad_cache.clear();
         self.squad_cache_key = None;
+        self.assistant.reset();
         self.squad_cache_loading = false;
         self.scout_table.invalidate();
+        self.assistant.invalidate();
         self.quick_search.close();
         self.batch_receipts.clear();
         self.draft_offset = 0;

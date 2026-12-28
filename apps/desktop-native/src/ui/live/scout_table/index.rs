@@ -38,10 +38,10 @@ fn best_role_for_position(pos: &str, attr_map: &BTreeMap<&str, u8>) -> (String, 
 impl AppView {
     /// Starts or ensures the bounded background Scout index for the active FM2013 generation.
     pub(in crate::ui) fn ensure_scout_index(&mut self, cx: &mut Context<Self>) {
-        if self.live.object != LiveObject::Player
-            || self.live.player_view_mode != PlayerViewMode::ScoutTable
-            || self.live.scout_table.scanning
-        {
+        let needed = (self.live.object == LiveObject::Player
+            && self.live.player_view_mode == PlayerViewMode::ScoutTable)
+            || self.live.object == LiveObject::Assistant;
+        if !needed || self.live.scout_table.scanning {
             return;
         }
         let Some(Admission::Observed(obs)) = &self.live_admission else {
@@ -153,6 +153,7 @@ impl AppView {
                                         && pr.ambition >= 13
                                         && pr.controversy <= 8
                                 });
+                                let club_uid = p.club().map(|c| c.club().uid());
                                 let club = p
                                     .club()
                                     .map(|c| c.club().name().to_owned())
@@ -189,6 +190,7 @@ impl AppView {
                                         &name,
                                     ),
                                     name,
+                                    club_uid,
                                     club_lower: managerhub_domain::search_text::fold_search_text(
                                         &club,
                                     ),
