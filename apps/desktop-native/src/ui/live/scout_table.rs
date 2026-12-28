@@ -101,6 +101,8 @@ pub(super) struct ScoutTableState {
     pub(super) total_count: usize,
     pub(super) scan_cancel: Option<Arc<AtomicBool>>,
     pub(super) error: Option<String>,
+    pub(super) selected_uids: std::collections::BTreeSet<u32>,
+    pub(super) mass_panel_open: bool,
 }
 
 impl ScoutTableState {
@@ -123,6 +125,8 @@ impl ScoutTableState {
             total_count: 0,
             scan_cancel: None,
             error: None,
+            selected_uids: std::collections::BTreeSet::new(),
+            mass_panel_open: false,
         }
     }
 
@@ -140,6 +144,8 @@ impl ScoutTableState {
         self.total_count = 0;
         self.error = None;
         self.offset = 0;
+        self.selected_uids.clear();
+        self.mass_panel_open = false;
     }
 
     pub(super) fn clear_filters(&mut self) {
@@ -419,7 +425,7 @@ impl AppView {
 
     pub(super) fn live_scout_table_view(
         &self,
-        _observation: &Observation,
+        observation: &Observation,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let st = &self.live.scout_table;
@@ -728,6 +734,106 @@ impl AppView {
             el
         };
 
+        let is_editor = observation.roster().mode() == ObservationMode::EditorPreview;
+        let page_uids: Vec<u32> = filtered[offset..end]
+            .iter()
+            .map(|&i| st.rows[i].uid)
+            .collect();
+        let filtered_top_uids: Vec<u32> = filtered
+            .iter()
+            .take(super::mass_live::MAX_MASS_EDIT_PLAYERS)
+            .map(|&i| st.rows[i].uid)
+            .collect();
+        let sel_count = st.selected_uids.len();
+        let mass_bar = is_editor.then(|| {
+            let page_toggle = page_uids.clone();
+            let top_sel = filtered_top_uids.clone();
+            let mass_open = st.mass_panel_open;
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Button::new("scout-select-page")
+                                .xsmall()
+                                .outline()
+                                .disabled(page_uids.is_empty())
+                                .label(self.t("Select Page", "Chọn trang này"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    for &u in &page_toggle {
+                                        if this.live.scout_table.selected_uids.len()
+                                            < super::mass_live::MAX_MASS_EDIT_PLAYERS
+                                        {
+                                            this.live.scout_table.selected_uids.insert(u);
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("scout-select-top100")
+                                .xsmall()
+                                .outline()
+                                .disabled(filtered_top_uids.is_empty())
+                                .label(format!(
+                                    "{} ({})",
+                                    self.t("Select Filtered", "Chọn kết quả lọc"),
+                                    filtered_top_uids.len()
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.live.scout_table.selected_uids =
+                                        top_sel.iter().copied().collect();
+                                    cx.notify();
+                                })),
+                        )
+                        .when(sel_count > 0, |row| {
+                            row.child(
+                                Button::new("scout-clear-sel")
+                                    .xsmall()
+                                    .ghost()
+                                    .label(format!("{} ({sel_count})", self.t("Clear", "Bỏ chọn")))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.scout_table.selected_uids.clear();
+                                        this.live.scout_table.mass_panel_open = false;
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+                .when(sel_count > 0, |bar| {
+                    bar.child({
+                        let btn = Button::new("scout-toggle-mass-drawer")
+                            .xsmall()
+                            .label(format!(
+                                "{} ({sel_count})",
+                                if mass_open {
+                                    self.t("Hide Mass Edit", "Đóng Sửa hàng loạt")
+                                } else {
+                                    self.t("Mass Edit Selected", "Sửa hàng loạt")
+                                }
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.scout_table.mass_panel_open =
+                                    !this.live.scout_table.mass_panel_open;
+                                cx.notify();
+                            }));
+                        if mass_open {
+                            btn.outline()
+                        } else {
+                            btn.primary()
+                        }
+                    })
+                })
+        });
+
         let header = div()
             .px_3()
             .py(px(6.))
@@ -736,6 +842,7 @@ impl AppView {
             .flex()
             .items_center()
             .gap_2()
+            .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
             .child(sort_btn(
                 "sort-name",
                 self.t("Player", "Cầu thủ"),
@@ -863,7 +970,12 @@ impl AppView {
             for (vis_idx, &row_idx) in filtered[offset..end].iter().enumerate() {
                 let row = &st.rows[row_idx];
                 let uid = row.uid;
-                let row_bg = if vis_idx % 2 == 1 {
+                let checked = st.selected_uids.contains(&uid);
+                let row_bg = if checked {
+                    cx.theme()
+                        .primary
+                        .opacity(if self.dark { 0.12 } else { 0.08 })
+                } else if vis_idx % 2 == 1 {
                     cx.theme().muted.opacity(0.32)
                 } else {
                     Hsla::transparent_black()
@@ -888,6 +1000,26 @@ impl AppView {
                         .items_center()
                         .gap_2()
                         .text_xs()
+                        .when(is_editor, |r| {
+                            r.child(
+                                div().w(px(24.)).flex_none().child(
+                                    Button::new(("scout-chk", uid as usize))
+                                        .xsmall()
+                                        .ghost()
+                                        .label(if checked { "☑" } else { "☐" })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if !this.live.scout_table.selected_uids.remove(&uid)
+                                                && this.live.scout_table.selected_uids.len()
+                                                    < super::mass_live::MAX_MASS_EDIT_PLAYERS
+                                            {
+                                                this.live.scout_table.selected_uids.insert(uid);
+                                            }
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        })),
+                                ),
+                            )
+                        })
                         .child(
                             div()
                                 .flex_1()
@@ -1053,6 +1185,10 @@ impl AppView {
             .gap_2()
             .child(preset_bar)
             .child(filter_bar)
+            .when_some(mass_bar, |root, bar| root.child(bar))
+            .when_some(self.live_mass_edit_drawer(cx), |root, drawer| {
+                root.child(drawer)
+            })
             .child(
                 div()
                     .flex_1()
