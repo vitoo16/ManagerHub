@@ -488,7 +488,16 @@ impl AppView {
                 Some(px(44.)),
                 true,
                 cx,
-            ));
+            ))
+            .child(
+                div()
+                    .w(px(28.))
+                    .flex_none()
+                    .text_center()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("⇄"),
+            );
 
         let mut body = div()
             .id(("scout-table-body", offset))
@@ -751,6 +760,24 @@ impl AppView {
                                     || "—".to_owned(),
                                     |v| format!("{:.2}", f64::from(v) / 100.0),
                                 )),
+                        )
+                        .child(
+                            div().w(px(28.)).flex_none().child(
+                                Button::new(("scout-cmp", uid as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .label("⇄")
+                                    .tooltip(
+                                        self.t(
+                                            "Quick Compare side-by-side",
+                                            "So sánh nhanh song song",
+                                        ),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.quick_compare_player(uid, cx);
+                                    })),
+                            ),
                         ),
                 );
             }
@@ -809,6 +836,7 @@ impl AppView {
             .flex_col()
             .gap_2()
             .child(preset_bar)
+            .child(self.render_saved_filters_bar(cx))
             .child(filter_bar)
             .when_some(mass_bar, |root, bar| root.child(bar))
             .when_some(self.live_mass_edit_drawer(cx), |root, drawer| {

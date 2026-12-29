@@ -247,6 +247,9 @@ impl AppView {
         action: LiveMassAction,
         cx: &mut Context<Self>,
     ) {
+        if !self.require_live_write_license(cx) {
+            return;
+        }
         let uids = cap_mass_selection(&uids, MAX_MASS_EDIT_PLAYERS);
         if self.busy || uids.is_empty() {
             return;
@@ -324,18 +327,26 @@ impl AppView {
                     Ok((receipts, total_fields, unchanged, failed)) => {
                         let updated = receipts.len();
                         if !receipts.is_empty() {
+                            this.live.audit_log.push_player_batch(
+                                format!("{updated} {}", this.t("players", "cầu thủ")),
+                                format!("Mass Edit ({updated} players, {total_fields} fields)"),
+                                receipts.clone(),
+                            );
                             this.live.batch_receipts = receipts;
                         }
                         this.live.apply_notice = Some(if failed == 0 {
                             format!(
-                                "{} {updated} {} ({total_fields} {}, {unchanged} {}) — {}",
-                                this.t("Mass Edit applied to", "Đã sửa hàng loạt"),
+                                "✓ {} {updated} {} ({total_fields} {}, {unchanged} {}) — {}",
+                                this.t(
+                                    "Live in FM2013 · Mass Edit applied to",
+                                    "Đã ghi thẳng vào FM2013 · Sửa hàng loạt"
+                                ),
                                 this.t("player(s)", "cầu thủ"),
                                 this.t("fields", "trường"),
                                 this.t("unchanged", "không đổi"),
                                 this.t(
-                                    "1-click Undo ready in bottom bar.",
-                                    "Có sẵn Hoàn tác 1 chạm ở thanh đáy."
+                                    "No Ctrl+S needed · Save Game in FM2013 to keep on disk.",
+                                    "Không cần Ctrl+S · Lưu game trong FM2013 để giữ xuống đĩa."
                                 )
                             )
                         } else {

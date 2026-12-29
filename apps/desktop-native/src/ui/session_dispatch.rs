@@ -22,8 +22,6 @@ impl AppView {
             }
             if event.action.is_none()
                 && window.window_handle().window_id() == owner
-                && (is_live_check_shortcut(&event.keystroke)
-                    || is_live_undo_shortcut(&event.keystroke))
                 && this.selection.is_none()
                 && this.historical_library.view.is_none()
                 && this.player_library.view.is_none()
@@ -33,8 +31,10 @@ impl AppView {
             {
                 if is_live_undo_shortcut(&event.keystroke) {
                     this.undo_live_draft(cx);
+                } else if is_live_check_shortcut(&event.keystroke) {
+                    this.trigger_live_save(cx);
                 } else {
-                    this.check_live_apply(cx);
+                    let _ = this.handle_live_tab_keystroke(&event.keystroke, cx);
                 }
             }
         });

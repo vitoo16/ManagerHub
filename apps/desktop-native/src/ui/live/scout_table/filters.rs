@@ -372,14 +372,15 @@ pub(super) fn attr_index_by_key(key: &str) -> Option<usize> {
     ATTR_FILTER_CATALOG.iter().position(|d| d.key == key)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct AttributeRule {
     pub attr_idx: usize,
     pub min: u8,
     pub max: u8,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(in crate::ui::live) enum ContractHorizon {
     #[default]
     Any,
@@ -389,7 +390,8 @@ pub(in crate::ui::live) enum ContractHorizon {
     Expiring24m,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum PosMatchMode {
     #[default]
     Accomplished, // >= 15

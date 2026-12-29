@@ -11,6 +11,7 @@ use managerhub_fm_live::{
 use managerhub_save_session::live_stats::StatKind;
 
 mod analysis;
+mod apply_dock;
 mod assistant;
 mod audit_log;
 mod browse;
@@ -41,6 +42,7 @@ mod recruitment;
 mod scout_table;
 mod squad_ops;
 mod staff;
+mod staff_bulk_ops;
 mod staff_table;
 mod watch;
 
@@ -294,7 +296,7 @@ impl LiveControls {
             quick_search: quick_search::QuickSearchState::new(window, cx),
             audit_log: audit_log::LiveAuditState::default(),
             custom_presets: custom_presets::CustomPresetState::new(window, cx),
-            personal_tab: personal::PersonalTab::MySquad,
+            personal_tab: personal::PersonalTab::Manager,
             personal_manager_index: 0,
             personal_club_override: None,
             personal_squad_offset: 0,
@@ -388,6 +390,11 @@ impl LiveControls {
                 &self.custom_presets.import_input,
                 "Paste preset JSON to import…",
                 "Dán chuỗi JSON preset để nhập…",
+            ),
+            (
+                &self.scout_table.save_filter_input,
+                "Save filter preset name…",
+                "Đặt tên bộ lọc để lưu…",
             ),
         ] {
             input.update(cx, |state, cx| {
@@ -513,6 +520,10 @@ impl LiveControls {
 
     pub(in crate::ui) fn active_freeze_count(&self) -> usize {
         self.freeze.entries.len()
+    }
+
+    pub(in crate::ui) fn is_matchday_guard_enabled(&self) -> bool {
+        self.freeze.guard.enabled
     }
 
     /// Soft refresh when FM2013 advances its in-game date or user clicks Refresh:
@@ -780,6 +791,7 @@ impl LiveControls {
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Player;
+        self.player_view_mode = scout_table::PlayerViewMode::Profile;
         self.selected = Some(uid);
         self.push_tab(OpenTab::Player(uid));
     }
@@ -834,6 +846,14 @@ impl LiveControls {
 
     pub(super) fn total_draft_count(&self) -> usize {
         self.draft_edits.len() + self.draft_text_edits.len()
+    }
+
+    pub(super) fn first_pending_player_uid(&self) -> Option<u32> {
+        self.draft_edits
+            .keys()
+            .next()
+            .or_else(|| self.draft_text_edits.keys().next())
+            .map(|(uid, _)| *uid)
     }
 
     pub(super) fn clear_player_drafts(&mut self, uid: u32) {

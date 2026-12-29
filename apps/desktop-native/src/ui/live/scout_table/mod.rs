@@ -5,6 +5,7 @@
 
 pub(in crate::ui::live) mod filters;
 mod index;
+mod persistence;
 mod render;
 mod render_filters;
 
@@ -27,7 +28,8 @@ pub(in crate::ui::live) enum PlayerViewMode {
     ScoutTable,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(in crate::ui::live) enum ScoutPosFilter {
     #[default]
     All,
@@ -67,7 +69,8 @@ impl ScoutPosFilter {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(in crate::ui::live) enum FootFilter {
     #[default]
     Any,
@@ -76,7 +79,8 @@ pub(in crate::ui::live) enum FootFilter {
     Both,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(in crate::ui::live) enum ScoutSort {
     #[default]
     PaDesc,
@@ -168,6 +172,8 @@ pub(in crate::ui::live) struct ScoutTableState {
     pub(super) error: Option<String>,
     pub(in crate::ui::live) selected_uids: BTreeSet<u32>,
     pub(in crate::ui::live) shortlist_uids: BTreeSet<u32>,
+    saved_filters: Vec<persistence::SavedScoutFilter>,
+    pub(in crate::ui::live) save_filter_input: Entity<InputState>,
     pub(in crate::ui::live) mass_panel_open: bool,
 }
 
@@ -220,6 +226,10 @@ impl ScoutTableState {
         bind_input!(inputs.min_fit, |st: &mut ScoutTableState, raw: &str| {
             st.min_fit = parse_opt_u8(raw, 100);
         });
+        let library = persistence::load_scout_library();
+        let shortlist_uids: BTreeSet<u32> = library.shortlist_uids.into_iter().collect();
+        let save_filter_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Filter name…"));
         Self {
             filter_input: cx.new(|cx| InputState::new(window, cx)),
             inputs,
@@ -260,7 +270,9 @@ impl ScoutTableState {
             scan_cancel: None,
             error: None,
             selected_uids: BTreeSet::new(),
-            shortlist_uids: BTreeSet::new(),
+            shortlist_uids,
+            saved_filters: library.saved_filters,
+            save_filter_input,
             mass_panel_open: false,
         }
     }
@@ -284,12 +296,14 @@ impl ScoutTableState {
     }
 
     pub(in crate::ui::live) fn toggle_shortlist(&mut self, uid: u32) -> bool {
-        if !self.shortlist_uids.remove(&uid) {
+        let added = if !self.shortlist_uids.remove(&uid) {
             self.shortlist_uids.insert(uid);
             true
         } else {
             false
-        }
+        };
+        let _ = persistence::save_scout_library(&self.shortlist_uids, &self.saved_filters);
+        added
     }
 
     pub(in crate::ui::live) fn is_shortlisted(&self, uid: u32) -> bool {

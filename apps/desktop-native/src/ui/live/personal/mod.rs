@@ -13,8 +13,8 @@ use super::*;
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::ui::live) enum PersonalTab {
     #[default]
-    MySquad,
     Manager,
+    MySquad,
     GrowthTracker,
     Shortcuts,
 }
@@ -81,6 +81,10 @@ impl AppView {
                             .label(self.t(
                                 "Heal & Inspire Whole Squad",
                                 "Hồi 100% Thể lực & Tinh thần cả đội",
+                            ))
+                            .tooltip(self.t(
+                                "Writes directly to FM2013 immediately (no Ctrl+S needed) · 1-click Undo ready in History & bottom bar",
+                                "Ghi trực tiếp vào FM2013 ngay lập tức (không cần Ctrl+S) · Có sẵn Hoàn tác 1 chạm ở Lịch sử & thanh đáy",
                             ))
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -259,12 +263,12 @@ impl AppView {
 
         let sub_tabs = [
             (
-                PersonalTab::MySquad,
-                self.t("My Club Squad", "Đội hình CLB của tôi"),
-            ),
-            (
                 PersonalTab::Manager,
                 self.t("Manager Profile & Ratings", "Hồ sơ & Chỉ số HLV"),
+            ),
+            (
+                PersonalTab::MySquad,
+                self.t("My Club Squad", "Đội hình CLB của tôi"),
             ),
             (
                 PersonalTab::GrowthTracker,

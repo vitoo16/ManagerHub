@@ -426,9 +426,35 @@ impl AppView {
                             .primary()
                             .icon(IconName::Heart)
                             .label(self.t("Heal & Inspire 100%", "Hồi 100% ngay"))
+                            .tooltip(self.t(
+                                "Applies live to FM2013 immediately (no Ctrl+S needed) · 1-click Undo ready",
+                                "Ghi trực tiếp vào FM2013 ngay lập tức (không cần Ctrl+S) · Có sẵn Hoàn tác 1 chạm",
+                            ))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.heal_single_player_live(p_uid, cx);
                             })),
+                    )
+                    .when(
+                        roster.mode() == ObservationMode::EditorPreview
+                            && editor
+                                .and_then(|v| v.active_injuries().first())
+                                .is_some_and(|inj| inj.minimum_days > 0 || inj.extra_days > 0),
+                        |bar| {
+                            bar.child(
+                                Button::new("player-preset-heal-injury-only")
+                                    .disabled(self.busy)
+                                    .xsmall()
+                                    .outline()
+                                    .label(self.t("Heal Injury Only", "Chỉ chữa chấn thương"))
+                                    .tooltip(self.t(
+                                        "Clears injury days live (leaves Condition, Sharpness & Morale untouched)",
+                                        "Xóa ngày chấn thương ngay lập tức (giữ nguyên Thể lực, Cảm giác bóng & Tinh thần)",
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.heal_player_injury_only_live(p_uid, cx);
+                                    })),
+                            )
+                        },
                     )
                     .child(
                         Button::new("player-preset-model-pro")

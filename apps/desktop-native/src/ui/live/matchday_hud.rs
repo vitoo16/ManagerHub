@@ -239,6 +239,10 @@ impl AppView {
                                 .icon(IconName::Heart)
                                 .disabled(self.busy || !is_editor)
                                 .label(self.t("Heal & Inspire Squad 100%", "Hồi 100% cả đội"))
+                                .tooltip(self.t(
+                                    "Applies directly to FM2013 immediately (no Ctrl+S needed) · 1-click Undo ready",
+                                    "Ghi trực tiếp vào FM2013 ngay lập tức (không cần Ctrl+S) · Có sẵn Hoàn tác 1 chạm",
+                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.heal_and_inspire_whole_squad(c_uid, cx);
                                 })),

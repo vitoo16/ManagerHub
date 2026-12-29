@@ -25,14 +25,17 @@ impl AppView {
                 .preview_ability(observation, player)
                 .map(|(snap, _)| snap)
                 .or_else(|| analysis::inspect_live_ability(roster, player, observation.build()));
-            let rca_text = live_rca
-                .as_ref()
-                .and_then(|s| s.advisory_rca)
-                .map_or_else(|| "—".to_owned(), |r| r.to_string());
+            let rca_num = live_rca.as_ref().and_then(|s| s.advisory_rca);
+            let rca_text = rca_num.map_or_else(|| "—".to_owned(), |r| r.to_string());
             let rca_pos = live_rca
                 .as_ref()
                 .and_then(|s| s.rca_diagnostics.selected_position)
                 .unwrap_or("—");
+            let cur_ca = self.live.draft_value(p_uid, "CA", base_ca);
+            let cur_pa = self.live.draft_value(p_uid, "PA", base_pa);
+            let rca_target = rca_num.map(|r| i32::from(r).clamp(1, 200));
+            let can_match_rca = rca_target.is_some_and(|t| t != cur_ca);
+            let rca_delta = rca_target.map(|t| t - cur_ca);
 
             panel = panel.child(
                 div()
@@ -82,15 +85,77 @@ impl AppView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
-                            .gap_1()
+                            .gap_2()
                             .child(div().text_color(cx.theme().muted_foreground).child("RCA"))
                             .child(
                                 div()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(cx.theme().primary)
-                                    .child(format!("{rca_text} ({rca_pos})")),
-                            ),
+                                    .child(match rca_delta {
+                                        Some(d) if d != 0 => {
+                                            format!("{rca_text} ({rca_pos} · {d:+})")
+                                        }
+                                        _ => format!("{rca_text} ({rca_pos})"),
+                                    }),
+                            )
+                            .when_some(rca_target, |row, target_ca| {
+                                let exceeds_pa = cur_pa > 0 && target_ca > cur_pa;
+                                let label = if exceeds_pa {
+                                    format!(
+                                        "{} ({target_ca} > PA {cur_pa})",
+                                        self.t("Match CA = RCA", "Khớp CA = RCA")
+                                    )
+                                } else {
+                                    format!(
+                                        "{} ({target_ca})",
+                                        self.t("Match CA = RCA", "Khớp CA = RCA")
+                                    )
+                                };
+                                row.child(
+                                    Button::new("attr-match-ca-rca")
+                                        .xsmall()
+                                        .outline()
+                                        .disabled(!can_match_rca || self.busy)
+                                        .label(label)
+                                        .tooltip(self.t(
+                                            "Stage CA = Recommended CA so FM2013 keeps your edited attributes balanced (PA stays unchanged). Press Ctrl+S to apply.",
+                                            "Nạp bản nháp CA = RCA để FM2013 không tự kéo tụt chỉ số vừa sửa (PA giữ nguyên). Nhấn Ctrl+S để ghi.",
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "CA".into(),
+                                                base_ca,
+                                                target_ca,
+                                                1,
+                                                200,
+                                            );
+                                            this.live.apply_notice = Some(if exceeds_pa {
+                                                format!(
+                                                    "UID {p_uid} · {} CA {cur_ca}→{target_ca} ({} PA {cur_pa}) — {}",
+                                                    this.t("Staged", "Đã nạp nháp"),
+                                                    this.t("above", "vượt"),
+                                                    this.t(
+                                                        "raise PA if needed, then press Ctrl+S.",
+                                                        "hãy nâng PA nếu muốn, rồi nhấn Ctrl+S."
+                                                    )
+                                                )
+                                            } else {
+                                                format!(
+                                                    "UID {p_uid} · {} CA {cur_ca}→{target_ca} (RCA) — {}",
+                                                    this.t("Staged", "Đã nạp nháp"),
+                                                    this.t(
+                                                        "press Ctrl+S to apply to FM2013.",
+                                                        "nhấn Ctrl+S để ghi vào FM2013."
+                                                    )
+                                                )
+                                            });
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
                     ),
             );
         }
@@ -148,6 +213,7 @@ impl AppView {
                                     .child(self.live_category_label(category)),
                             )
                             .child({
+                                let bm1 = cat_items_for_boost.clone();
                                 let b1 = cat_items_for_boost.clone();
                                 let b16 = cat_items_for_boost.clone();
                                 let b20 = cat_items_for_boost;
@@ -155,6 +221,26 @@ impl AppView {
                                     .flex()
                                     .items_center()
                                     .gap(px(2.))
+                                    .child(
+                                        Button::new(SharedString::from(format!("cat-m1-{cat_id}")))
+                                            .xsmall()
+                                            .ghost()
+                                            .label("−1")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let edits: Vec<_> = bm1
+                                                    .iter()
+                                                    .filter_map(|(k, base)| {
+                                                        let cur =
+                                                            this.live.draft_value(p_uid, k, *base);
+                                                        let next = (cur - 1).clamp(1, 20);
+                                                        (next != cur)
+                                                            .then(|| (k.clone(), *base, next))
+                                                    })
+                                                    .collect();
+                                                this.live.apply_player_quick_preset(p_uid, &edits);
+                                                cx.notify();
+                                            })),
+                                    )
                                     .child(
                                         Button::new(SharedString::from(format!("cat-p1-{cat_id}")))
                                             .xsmall()

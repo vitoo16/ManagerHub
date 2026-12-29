@@ -175,17 +175,18 @@ impl AppView {
                                     .child(property(
                                         self.t("Mode", "Chế độ").into(),
                                         if is_editor {
-                                            self.t(
-                                                "Live Editor (88 player fields · Ctrl+S)",
-                                                "Live Editor (88 trường cầu thủ · Ctrl+S)",
+                                            format!(
+                                                "Live Editor ({} {} · Ctrl+S)",
+                                                managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT,
+                                                self.t("verified fields", "trường đã xác minh")
                                             )
                                         } else {
                                             self.t(
                                                 "Realism (Public read-only)",
                                                 "Công khai (Chỉ đọc)",
                                             )
-                                        }
-                                        .into(),
+                                            .to_owned()
+                                        },
                                         cx,
                                     )),
                             )

@@ -118,7 +118,112 @@ fn tab_badge_color(tab: OpenTab) -> Hsla {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum LiveTabKeyAction {
+    CloseActive,
+    Next,
+    Prev,
+}
+
+/// Matches IDE-style live tab navigation shortcuts (`Ctrl+W`, `Ctrl+Tab`, `Ctrl+Shift+Tab`).
+pub(in crate::ui) fn live_tab_key_action(keystroke: &gpui::Keystroke) -> Option<LiveTabKeyAction> {
+    let m = keystroke.modifiers;
+    if !m.control || m.alt || m.platform || m.function {
+        return None;
+    }
+    match (keystroke.key.as_str(), m.shift) {
+        ("w", false) => Some(LiveTabKeyAction::CloseActive),
+        ("tab", false) => Some(LiveTabKeyAction::Next),
+        ("tab", true) => Some(LiveTabKeyAction::Prev),
+        _ => None,
+    }
+}
+
 impl AppView {
+    /// Handles `Ctrl+W` (close active object tab) and `Ctrl+Tab` / `Ctrl+Shift+Tab` (cycle tabs).
+    pub(in crate::ui) fn handle_live_tab_keystroke(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(action) = live_tab_key_action(keystroke) else {
+            return false;
+        };
+        if self.busy
+            || self.live.open_tabs.is_empty()
+            || !matches!(self.live_admission, Some(Admission::Observed(_)))
+        {
+            return false;
+        }
+        match action {
+            LiveTabKeyAction::CloseActive => {
+                if let Some(active) = self.live.active_profile() {
+                    self.live.close_tab(active);
+                    cx.notify();
+                    return true;
+                }
+                false
+            }
+            LiveTabKeyAction::Next => {
+                self.live.cycle_profile(true);
+                cx.notify();
+                true
+            }
+            LiveTabKeyAction::Prev => {
+                self.live.cycle_profile(false);
+                cx.notify();
+                true
+            }
+        }
+    }
+
+    /// 1-click Compare (`⇄`) from Squad or Scout Table rows.
+    /// Keeps an existing pinned baseline when comparing a new target; otherwise pins the currently
+    /// viewed player (if different) and opens `target_uid` directly on the Compare tab.
+    pub(super) fn quick_compare_player(&mut self, target_uid: u32, cx: &mut Context<Self>) {
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        let obs = obs.clone();
+        let roster = obs.roster();
+        if roster.player(target_uid).is_none() {
+            return;
+        }
+        let key = analysis::analysis_key(&obs);
+        self.live.analysis.sync_observation(key);
+        let existing_pin = self
+            .live
+            .analysis
+            .compare_uid
+            .filter(|&u| u != target_uid && roster.player(u).is_some());
+        let fallback_pin = self
+            .live
+            .selected
+            .filter(|&u| u != target_uid && roster.player(u).is_some());
+        if let Some(pin) = existing_pin.or(fallback_pin) {
+            self.live.analysis.pin_compare(key, roster, pin);
+        } else {
+            self.live.analysis.pin_compare(key, roster, target_uid);
+            let name = roster
+                .player(target_uid)
+                .map(|p| p.name().to_owned())
+                .unwrap_or_else(|| format!("#{target_uid}"));
+            self.live.apply_notice = Some(format!(
+                "{} {name} — {}",
+                self.t("Pinned comparison baseline:", "Đã ghim cầu thủ đối chiếu:"),
+                self.t(
+                    "click ⇄ on another player to compare side-by-side.",
+                    "bấm ⇄ ở cầu thủ khác để so sánh song song."
+                )
+            ));
+        }
+        self.live.open_player(target_uid);
+        self.live.player_view_mode = scout_table::PlayerViewMode::Profile;
+        self.live.tab = LiveTab::Compare;
+        self.sync_live_queries(cx);
+        cx.notify();
+    }
+
     fn resolve_tab_meta(
         &self,
         roster: &RosterObservation,
@@ -648,7 +753,27 @@ impl AppView {
 
 #[cfg(test)]
 mod tests {
-    use super::{OpenTab, tab_window};
+    use super::{LiveTabKeyAction, OpenTab, live_tab_key_action, tab_window};
+
+    #[test]
+    fn live_tab_shortcuts_match_ctrl_w_and_ctrl_tab_precisely() {
+        let parse = |s: &'static str| gpui_kit::gpui::Keystroke::parse(s).unwrap();
+        assert_eq!(
+            live_tab_key_action(&parse("ctrl-w")),
+            Some(LiveTabKeyAction::CloseActive)
+        );
+        assert_eq!(
+            live_tab_key_action(&parse("ctrl-tab")),
+            Some(LiveTabKeyAction::Next)
+        );
+        assert_eq!(
+            live_tab_key_action(&parse("ctrl-shift-tab")),
+            Some(LiveTabKeyAction::Prev)
+        );
+        for ignored in ["w", "tab", "shift-tab", "ctrl-shift-w", "alt-tab", "ctrl-s"] {
+            assert_eq!(live_tab_key_action(&parse(ignored)), None, "{ignored}");
+        }
+    }
 
     #[test]
     fn active_profile_is_visible_at_both_widths() {
