@@ -456,6 +456,34 @@ impl AppView {
                             )
                         },
                     )
+                    .when(
+                        roster.mode() == ObservationMode::EditorPreview
+                            && editor
+                                .and_then(|v| v.dynamic())
+                                .is_some_and(|d| d.ban_count > 0),
+                        |bar| {
+                            let bc = editor
+                                .and_then(|v| v.dynamic())
+                                .map_or(0, |d| d.ban_count);
+                            bar.child(
+                                Button::new("player-preset-remove-bans")
+                                    .disabled(self.busy)
+                                    .xsmall()
+                                    .outline()
+                                    .label(format!(
+                                        "{} ({bc})",
+                                        self.t("Remove Bans", "Xóa treo giò")
+                                    ))
+                                    .tooltip(self.t(
+                                        "Clears active suspensions via safe CAS vector-end reset (preserves heap begin/cap · Undo ready in History)",
+                                        "Xóa treo giò qua CAS an toàn (giữ nguyên bộ nhớ gốc · có sẵn Hoàn tác trong Lịch sử)",
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_player_bans_live(p_uid, cx);
+                                    })),
+                            )
+                        },
+                    )
                     .child(
                         Button::new("player-preset-model-pro")
                             .disabled(

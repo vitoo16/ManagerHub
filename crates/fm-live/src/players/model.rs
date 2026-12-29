@@ -348,6 +348,9 @@ pub struct EditorValues {
     pub(super) vitals: Option<PlayerVitals>,
     pub(super) dynamic: Option<crate::PlayerDynamic>,
     pub(super) active_injuries: Vec<crate::ActiveInjury>,
+    pub(super) active_bans: Vec<crate::ActiveBan>,
+    pub(super) spoken_languages: Vec<crate::SpokenLanguage>,
+    pub(super) relations: Vec<crate::PersonRelation>,
     pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
     pub(super) staff_roles: Option<crate::StaffRoles>,
     pub(super) birth_date: Option<NaiveDate>,
@@ -397,6 +400,15 @@ impl EditorValues {
     }
     pub fn active_injuries(&self) -> &[crate::ActiveInjury] {
         &self.active_injuries
+    }
+    pub fn active_bans(&self) -> &[crate::ActiveBan] {
+        &self.active_bans
+    }
+    pub fn spoken_languages(&self) -> &[crate::SpokenLanguage] {
+        &self.spoken_languages
+    }
+    pub fn relations(&self) -> &[crate::PersonRelation] {
+        &self.relations
     }
     pub fn staff_data(&self) -> Option<crate::StaffAbilityAndRatings> {
         self.staff_data
@@ -505,6 +517,8 @@ pub struct StaffEditorValues {
     pub(super) personality: Option<PersonalityAttributes>,
     pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
     pub(super) staff_roles: Option<crate::StaffRoles>,
+    pub(super) spoken_languages: Vec<crate::SpokenLanguage>,
+    pub(super) relations: Vec<crate::PersonRelation>,
 }
 
 impl std::fmt::Debug for StaffEditorValues {

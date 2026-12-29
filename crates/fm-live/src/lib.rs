@@ -21,6 +21,7 @@ mod clubs;
 mod entities;
 #[cfg(any(windows, test))]
 mod incarnation;
+mod person_meta;
 #[cfg(windows)]
 mod platform;
 mod players;
@@ -34,6 +35,9 @@ pub use entities::{
 };
 #[cfg(any(windows, test))]
 pub(crate) use incarnation::*;
+pub use person_meta::{
+    ActiveBan, PersonMeta, PersonRelation, RelationKind, RelationObjectKind, SpokenLanguage,
+};
 #[cfg(feature = "test-fixtures")]
 pub use players::SyntheticPlayerFixture;
 pub use players::{
@@ -471,6 +475,27 @@ impl Observation {
     }
 
     /// Restores exact pre-write bytes recorded in an [`writer::entity_writer::EntityCompensationReceipt`].
+    /// Lazily reads spoken languages and human-meaningful relations for one Staff or Human Manager
+    /// UID in Editor mode (0 overhead during initial Load Game).
+    pub fn read_staff_person_meta(
+        &self,
+        uid: u32,
+        cancel: &AtomicBool,
+    ) -> Result<PersonMeta, LiveError> {
+        if self.roster.mode() != ObservationMode::EditorPreview {
+            return Ok(PersonMeta::default());
+        }
+        #[cfg(windows)]
+        {
+            platform::read_staff_person_meta(self, uid, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (uid, cancel);
+            Err(LiveError::UnsupportedPlatform)
+        }
+    }
+
     pub fn compensate_entity_patches(
         &self,
         receipt: &writer::entity_writer::EntityCompensationReceipt,

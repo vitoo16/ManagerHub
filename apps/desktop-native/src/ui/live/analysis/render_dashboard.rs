@@ -219,21 +219,21 @@ impl AppView {
                                         )
                                         .into(),
                                         self.t(
-                                            "Ready (94 fields + Heal & Inspire + Undo)",
-                                            "Sẵn sàng (94 trường + Hồi thể lực + Hoàn tác)",
+                                            "Ready (Attributes, Traits, Contracts, Languages, Relations, Bans + Undo)",
+                                            "Sẵn sàng (Chỉ số, PPM, Hợp đồng, Ngôn ngữ, Quan hệ, Thẻ phạt + Hoàn tác)",
                                         )
                                         .into(),
                                         cx,
                                     ))
                                     .child(property(
                                         self.t(
-                                            "Club, Staff & Stadium Editing",
-                                            "Chỉnh sửa CLB, Nhân sự & Sân vận động",
+                                            "Club, Staff & World Editing",
+                                            "Chỉnh sửa CLB, Nhân sự & Thế giới",
                                         )
                                         .into(),
                                         self.t(
-                                            "Live Read & Write (46 fields + CAS Undo)",
-                                            "Đọc & Ghi Live đầy đủ (46 trường + Hoàn tác CAS)",
+                                            "Live Read & Write (Clubs, Staff, Stadiums, Nations & Comps + CAS Undo)",
+                                            "Đọc & Ghi Live (CLB, Nhân sự, SVĐ, Quốc gia & Giải đấu + Hoàn tác CAS)",
                                         )
                                         .into(),
                                         cx,

@@ -127,6 +127,18 @@ pub(super) fn resolve_entity_field_address(
                 }
                 raw_ptr.checked_add(rf.block_index()).ok_or_else(inv)
             }
+            StaffField::LanguageFluency(idx) => super::super::codec::resolve_language_fluency_at(
+                &mut |a, b| port.read_bytes(a, b),
+                s.person,
+                idx,
+            )
+            .ok_or_else(inv),
+            StaffField::RelationStrength(idx) => super::super::codec::resolve_relation_strength_at(
+                &mut |a, b| port.read_bytes(a, b),
+                s.person,
+                idx,
+            )
+            .ok_or_else(inv),
             other => {
                 let slot = s.staff_base.checked_add(8).ok_or_else(inv)?;
                 let attr_ptr = read_u32(port, slot).and_then(pointer).ok_or_else(inv)?;
@@ -267,7 +279,9 @@ pub(super) fn read_entity_field(
             StaffField::WorkingWithYoungsters
             | StaffField::LevelOfDiscipline
             | StaffField::Personality(_)
-            | StaffField::Role(_),
+            | StaffField::Role(_)
+            | StaffField::LanguageFluency(_)
+            | StaffField::RelationStrength(_),
         ) => {
             let mut b = [0u8; 1];
             port.read_bytes(addr, &mut b)
@@ -372,7 +386,9 @@ pub(super) fn encode_entity_field(
             StaffField::WorkingWithYoungsters
             | StaffField::LevelOfDiscipline
             | StaffField::Personality(_)
-            | StaffField::Role(_),
+            | StaffField::Role(_)
+            | StaffField::LanguageFluency(_)
+            | StaffField::RelationStrength(_),
         ) => RawFieldBytes::U8(value as u8),
         EntityField::Staff(_) => RawFieldBytes::U8(((value as u8).saturating_mul(5)).clamp(1, 100)),
         EntityField::Stadium(

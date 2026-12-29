@@ -336,6 +336,7 @@ impl AppView {
         }
         self.sync_live_search(cx);
         self.sync_live_projection(cx);
+        self.sync_staff_person_meta(cx);
         self.ensure_assistant_report(cx);
     }
 

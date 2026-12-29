@@ -188,6 +188,114 @@ fn resolve_min_fee_release_clause(
     entry.checked_add(4)
 }
 
+/// Resolves and double-verifies the flat `fluency` byte (`*(person + 188)[idx] + 4`, `1..=10`).
+#[cfg(any(windows, test))]
+pub(super) fn resolve_language_fluency_at(
+    read_bytes: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    person: u32,
+    idx: u8,
+) -> Option<u32> {
+    if idx >= 16 {
+        return None;
+    }
+    let read_u32 = |r: &mut dyn FnMut(u32, &mut [u8]) -> bool, a: u32| -> Option<u32> {
+        let mut b = [0u8; 4];
+        r(a, &mut b).then(|| u32::from_le_bytes(b))
+    };
+    let slot = person.checked_add(crate::person_meta::PERSON_LANGUAGES_OFFSET)?;
+    let begin = pointer(read_u32(read_bytes, slot)?)?;
+    let end = pointer(read_u32(read_bytes, slot.checked_add(4)?)?)?;
+    let bytes = end.checked_sub(begin)?;
+    if bytes == 0 || bytes % 4 != 0 || u32::from(idx) >= bytes / 4 || bytes / 4 > 16 {
+        return None;
+    }
+    let entry_ptr = pointer(read_u32(
+        read_bytes,
+        begin.checked_add(u32::from(idx) * 4)?,
+    )?)?;
+    let mut r1 = [0u8; 8];
+    let mut r2 = [0u8; 8];
+    if !read_bytes(entry_ptr, &mut r1) || !read_bytes(entry_ptr, &mut r2) || r1 != r2 {
+        return None;
+    }
+    let lang_ptr = u32::from_le_bytes([r1[0], r1[1], r1[2], r1[3]]);
+    if pointer(lang_ptr).is_none() || !(1..=10).contains(&r1[4]) {
+        return None;
+    }
+    if read_u32(read_bytes, slot)? != begin
+        || read_u32(read_bytes, slot.checked_add(4)?)? != end
+        || read_u32(read_bytes, begin.checked_add(u32::from(idx) * 4)?)? != entry_ptr
+    {
+        return None;
+    }
+    entry_ptr.checked_add(4)
+}
+
+/// Resolves and double-verifies the flat `real_value` strength byte (`*(person + 116)[idx] + 7`, `1..=100`).
+/// Fails closed unless `entry[6]` is a personal affinity/rivalry (`1..=5`: Favoured/Disliked/Rival).
+#[cfg(any(windows, test))]
+pub(super) fn resolve_relation_strength_at(
+    read_bytes: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    person: u32,
+    raw_idx: u8,
+) -> Option<u32> {
+    if raw_idx >= 64 {
+        return None;
+    }
+    let read_u32 = |r: &mut dyn FnMut(u32, &mut [u8]) -> bool, a: u32| -> Option<u32> {
+        let mut b = [0u8; 4];
+        r(a, &mut b).then(|| u32::from_le_bytes(b))
+    };
+    let ptr_slot = person.checked_add(crate::person_meta::PERSON_RELATIONS_PTR_OFFSET)?;
+    let rel_box = pointer(read_u32(read_bytes, ptr_slot)?)?;
+    let begin = pointer(read_u32(read_bytes, rel_box)?)?;
+    let end = pointer(read_u32(read_bytes, rel_box.checked_add(4)?)?)?;
+    let bytes = end.checked_sub(begin)?;
+    if bytes == 0 || bytes % 12 != 0 || u32::from(raw_idx) >= bytes / 12 || bytes / 12 > 64 {
+        return None;
+    }
+    let entry_addr = begin.checked_add(u32::from(raw_idx) * 12)?;
+    let mut r1 = [0u8; 12];
+    let mut r2 = [0u8; 12];
+    if !read_bytes(entry_addr, &mut r1) || !read_bytes(entry_addr, &mut r2) || r1 != r2 {
+        return None;
+    }
+    // Only allow editing affinity/rivalry rows (1=LikesPerson..5=RivalClub), never registrations.
+    if !(1..=5).contains(&r1[6]) || r1[7] > 100 {
+        return None;
+    }
+    if read_u32(read_bytes, ptr_slot)? != rel_box
+        || read_u32(read_bytes, rel_box)? != begin
+        || read_u32(read_bytes, rel_box.checked_add(4)?)? != end
+    {
+        return None;
+    }
+    entry_addr.checked_add(7)
+}
+
+/// Resolves and double-verifies the `end` pointer slot (`inj_box + 44`) of the player's
+/// `std::vector<PlayerBan*>` at `*(anchor.base + 236) + 40`. Preserves `begin` and `capacity`.
+#[cfg(any(windows, test))]
+fn resolve_active_ban_end(port: &mut impl LiveMemoryPort, anchor: &ObjectAnchor) -> Option<u32> {
+    let box_slot = anchor.base.checked_add(236)?;
+    let inj_box = pointer(read_u32_word(port, box_slot)?)?;
+    let ban_slot = inj_box.checked_add(crate::person_meta::INJURY_BOX_BANS_OFFSET)?;
+    let begin = pointer(read_u32_word(port, ban_slot)?)?;
+    let end_slot = ban_slot.checked_add(4)?;
+    let end = pointer(read_u32_word(port, end_slot)?)?;
+    let bytes = end.checked_sub(begin)?;
+    if bytes % 4 != 0 || bytes / 4 > 32 {
+        return None;
+    }
+    if read_u32_word(port, box_slot)? != inj_box
+        || read_u32_word(port, ban_slot)? != begin
+        || read_u32_word(port, end_slot)? != end
+    {
+        return None;
+    }
+    Some(end_slot)
+}
+
 #[cfg(any(windows, test))]
 pub(super) fn resolve_field_address(
     port: &mut impl LiveMemoryPort,
@@ -283,6 +391,15 @@ pub(super) fn resolve_field_address(
         LiveField::ContractHappiness => resolve_primary_contract(port, anchor)
             .and_then(|c| c.checked_add(60))
             .ok_or_else(invalid),
+        LiveField::LanguageFluency(idx) => {
+            resolve_language_fluency_at(&mut |a, b| port.read_bytes(a, b), anchor.person, *idx)
+                .ok_or_else(invalid)
+        }
+        LiveField::RelationStrength(idx) => {
+            resolve_relation_strength_at(&mut |a, b| port.read_bytes(a, b), anchor.person, *idx)
+                .ok_or_else(invalid)
+        }
+        LiveField::ActiveBanCount => resolve_active_ban_end(port, anchor).ok_or_else(invalid),
     }
 }
 
@@ -308,7 +425,9 @@ pub(super) fn read_decoded_field(
         | LiveField::U21Goals
         | LiveField::Morale
         | LiveField::SquadNumber
-        | LiveField::ContractSquadStatus => {
+        | LiveField::ContractSquadStatus
+        | LiveField::LanguageFluency(_)
+        | LiveField::RelationStrength(_) => {
             let mut raw = [0u8; 1];
             port.read_bytes(address, &mut raw)
                 .then(|| (i32::from(raw[0]), RawFieldBytes::U8(raw[0])))
@@ -361,11 +480,22 @@ pub(super) fn read_decoded_field(
             }
             decode_si_date_yyyymmdd(raw).map(|v| (v, RawFieldBytes::U32(raw)))
         }
+        LiveField::ActiveBanCount => {
+            let begin_addr = address.checked_sub(4)?;
+            let begin = pointer(read_u32_word(port, begin_addr)?)?;
+            let end = pointer(read_u32_word(port, address)?)?;
+            let bytes = end.checked_sub(begin)?;
+            if bytes % 4 != 0 || bytes / 4 > 32 {
+                return None;
+            }
+            Some(((bytes / 4) as i32, RawFieldBytes::U32(end.to_le_bytes())))
+        }
     }
 }
 
 #[cfg(any(windows, test))]
 pub(super) fn encode_field_value(
+    port: &mut impl LiveMemoryPort,
     field: &LiveField,
     value: i32,
     address: u32,
@@ -388,7 +518,9 @@ pub(super) fn encode_field_value(
         | LiveField::U21Goals
         | LiveField::Morale
         | LiveField::SquadNumber
-        | LiveField::ContractSquadStatus => RawFieldBytes::U8(value as u8),
+        | LiveField::ContractSquadStatus
+        | LiveField::LanguageFluency(_)
+        | LiveField::RelationStrength(_) => RawFieldBytes::U8(value as u8),
         LiveField::ContractHappiness => RawFieldBytes::U8((value as i8) as u8),
         LiveField::CurrentAbility => {
             RawFieldBytes::U16(encode_ca_mode3(value as i16, address).to_le_bytes())
@@ -416,6 +548,27 @@ pub(super) fn encode_field_value(
                 value,
             })?;
             RawFieldBytes::U32(raw)
+        }
+        LiveField::ActiveBanCount => {
+            let invalid = || WriteError::MemoryRegionInvalid(field.clone());
+            let begin_addr = address.checked_sub(4).ok_or_else(invalid)?;
+            let begin = read_u32_word(port, begin_addr)
+                .and_then(pointer)
+                .ok_or_else(invalid)?;
+            let cur_end = read_u32_word(port, address)
+                .and_then(pointer)
+                .ok_or_else(invalid)?;
+            let cur_count = cur_end.checked_sub(begin).ok_or_else(invalid)? / 4;
+            let new_count = u32::try_from(value).map_err(|_| invalid())?;
+            // Shrink-only safety guard: never extend vector past existing live elements/capacity.
+            if new_count >= cur_count {
+                return Err(WriteError::OutOfRange {
+                    field: field.clone(),
+                    value,
+                });
+            }
+            let new_end = begin.checked_add(new_count * 4).ok_or_else(invalid)?;
+            RawFieldBytes::U32(new_end.to_le_bytes())
         }
     })
 }

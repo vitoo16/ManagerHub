@@ -412,6 +412,115 @@ impl AppView {
         .detach();
     }
 
+    /// 1-click Live Ban Removal (shrinks `std::vector<PlayerBan*>::end = begin` via CAS +
+    /// Readback + `History` bit-exact Undo, preserving heap `begin` & `capacity` untouched).
+    pub(super) fn remove_player_bans_live(&mut self, uid: u32, cx: &mut Context<Self>) {
+        if !self.require_live_write_license(cx) || self.busy {
+            return;
+        }
+        let Some(Admission::Observed(obs)) = &self.live_admission else {
+            return;
+        };
+        if obs.ticket().expired() || obs.roster().mode() != ObservationMode::EditorPreview {
+            return;
+        }
+        let target_name = obs
+            .roster()
+            .player(uid)
+            .map(|p| p.name().to_owned())
+            .unwrap_or_else(|| format!("#{uid}"));
+        let obs_clone = (**obs).clone();
+        self.busy = true;
+        self.live.apply_notice = Some(
+            self.t(
+                "Removing active suspensions live in FM2013…",
+                "Đang xóa thẻ phạt / treo giò trực tiếp trong FM2013…",
+            )
+            .to_owned(),
+        );
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let cancel = AtomicBool::new(false);
+                    let proj = obs_clone
+                        .prepare_players(&[uid], PlayerFields::ALL)
+                        .ok_or_else(|| "Observation expired or unavailable".to_owned())?
+                        .read(&cancel)
+                        .map_err(|e| format!("{e:?}"))?;
+                    let Some(row) = proj.rows().first() else {
+                        return Err("Player not found in live session".to_owned());
+                    };
+                    let ban_count = row
+                        .editor_values()
+                        .and_then(|ev| ev.dynamic())
+                        .map_or(0, |d| d.ban_count);
+                    if ban_count == 0 {
+                        return Ok(None);
+                    }
+                    let nz_uid = NonZeroU32::new(uid).ok_or_else(|| "Invalid UID".to_owned())?;
+                    let patch = FieldPatch::new(LiveField::ActiveBanCount, i32::from(ban_count), 0)
+                        .map_err(|e| format!("{e}"))?;
+                    let report = DraftPatchSet::new(nz_uid, vec![patch])
+                        .and_then(|d| d.review_against(&obs_clone))
+                        .and_then(|r| r.confirm(true))
+                        .and_then(|c| obs_clone.apply_patches(&c, &cancel))
+                        .map_err(|e| format!("{e}"))?;
+                    if report.is_complete() {
+                        Ok(report.compensation_receipt())
+                    } else {
+                        Err("Active ban removal CAS write incomplete".to_owned())
+                    }
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.live.squad_cache_key = None;
+                this.live.queries.clear();
+                match outcome {
+                    Ok(Some(receipt)) => {
+                        this.live
+                            .audit_log
+                            .push_player(target_name.clone(), receipt);
+                        this.live.apply_notice = Some(format!(
+                            "✓ {} {target_name} — {}",
+                            this.t(
+                                "Live in FM2013 · Cleared active bans for",
+                                "Đã ghi thẳng vào FM2013 · Đã xóa treo giò cho"
+                            ),
+                            this.t(
+                                "No Ctrl+S needed · 1-click Undo available in History.",
+                                "Không cần Ctrl+S · Có sẵn Hoàn tác 1 chạm trong Lịch sử."
+                            )
+                        ));
+                    }
+                    Ok(None) => {
+                        this.live.apply_notice = Some(
+                            this.t(
+                                "✓ Player already has 0 active bans in FM2013.",
+                                "✓ Cầu thủ hiện không có thẻ phạt/treo giò nào trong FM2013.",
+                            )
+                            .to_owned(),
+                        );
+                    }
+                    Err(err) => {
+                        this.live.apply_notice = Some(format!(
+                            "{}: {err}",
+                            this.t("Remove bans failed", "Xóa treo giò thất bại")
+                        ));
+                    }
+                }
+                this.live.assistant.invalidate();
+                this.sync_live_queries(cx);
+                this.sync_personal_squad_cache(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// 1-click Live Heal & Inspire for the entire active club squad (bounded to 80 players).
     pub(super) fn heal_and_inspire_whole_squad(&mut self, club_uid: u32, cx: &mut Context<Self>) {
         let Some(Admission::Observed(obs)) = &self.live_admission else {

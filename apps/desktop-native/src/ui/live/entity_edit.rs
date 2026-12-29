@@ -284,6 +284,7 @@ impl AppView {
                     match result {
                         Ok(report) => {
                             this.live.entity_editor.discard_target(target);
+                            this.live.staff_meta_cache = None;
                             let n = report.fields_applied;
                             this.live.audit_log.push_entity(
                                 target_name.clone(),
@@ -349,6 +350,7 @@ impl AppView {
                     match result {
                         Ok(report) => {
                             this.live.entity_editor.last_receipt = None;
+                            this.live.staff_meta_cache = None;
                             let msg = format!(
                                 "✓ {} ({}).",
                                 this.t(

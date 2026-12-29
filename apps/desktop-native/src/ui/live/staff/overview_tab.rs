@@ -355,13 +355,44 @@ impl AppView {
         // Column 3: Compact Live Personality (1–20) with 7-tier colored badges
         let col3 = self.live_staff_personality_card(target, pers_opt, editor, cx);
 
-        div()
-            .flex()
-            .flex_wrap()
-            .items_start()
-            .gap_3()
-            .child(col1)
-            .child(col2)
-            .child(col3)
+        // Spoken Languages & Relations cards (from dual PlayerProjection or lazy Staff cache)
+        let generation = observation.ticket().generation();
+        let (langs, rels): (
+            &[managerhub_fm_live::SpokenLanguage],
+            &[managerhub_fm_live::PersonRelation],
+        ) = if is_dual {
+            (staff.spoken_languages(), staff.relations())
+        } else if let Some((_, _, meta)) = self
+            .live
+            .staff_meta_cache
+            .as_ref()
+            .filter(|(g, u, _)| *g == generation && *u == uid)
+        {
+            (&meta.spoken_languages, &meta.relations)
+        } else {
+            (&[], &[])
+        };
+
+        let mut root = div().flex().flex_col().gap_3().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_start()
+                .gap_3()
+                .child(col1)
+                .child(col2)
+                .child(col3),
+        );
+        if editor {
+            root = root.child(self.live_person_meta_cards(
+                roster,
+                langs,
+                rels,
+                super::super::person_meta_panel::PersonMetaTarget::Staff(target),
+                true,
+                cx,
+            ));
+        }
+        root
     }
 }

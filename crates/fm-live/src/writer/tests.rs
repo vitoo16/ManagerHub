@@ -629,3 +629,146 @@ fn contract_weekly_wage_and_squad_number_roundtrip_and_fail_closed_on_person_mis
     .unwrap_err();
     assert_eq!(err, WriteError::MemoryRegionInvalid(LiveField::WeeklyWage));
 }
+
+#[test]
+fn language_fluency_relation_strength_and_ban_clear_roundtrip_and_fail_closed() {
+    let profile = crate::profile().unwrap();
+    let anchor = test_anchor();
+    let mut port = FakeMemoryPort::new();
+    seed_player_memory(&mut port, &anchor);
+
+    // 1. Spoken language at index 0: fluency 6 -> 10 -> 6
+    let lang_vec = 0x2001_0000u32;
+    let ls0 = 0x2001_0100u32;
+    let lang_obj = 0x2001_0200u32;
+    port.put(anchor.person + 188, &lang_vec.to_le_bytes());
+    port.put(anchor.person + 192, &(lang_vec + 4).to_le_bytes());
+    port.put(lang_vec, &ls0.to_le_bytes());
+    let mut ls_raw = [0u8; 8];
+    ls_raw[0..4].copy_from_slice(&lang_obj.to_le_bytes());
+    ls_raw[4] = 6;
+    port.put(ls0, &ls_raw);
+
+    // 2. Relations at raw_index 0 (FavouredClub, editable) and raw_index 1 (Registration, rejected)
+    let rel_box = 0x2001_1000u32;
+    let rel_buf = 0x2001_1100u32;
+    let club_obj = 0x2001_1200u32;
+    port.put(anchor.person + 116, &rel_box.to_le_bytes());
+    port.put(rel_box, &rel_buf.to_le_bytes());
+    port.put(rel_box + 4, &(rel_buf + 24).to_le_bytes());
+    let mut r0 = [0u8; 12];
+    r0[0..4].copy_from_slice(&club_obj.to_le_bytes());
+    r0[4] = 1; // Club
+    r0[6] = 3; // FavouredClub
+    r0[7] = 75;
+    let mut r1 = [0u8; 12];
+    r1[4] = 1;
+    r1[6] = 25; // CompetitionRegistration -> MUST NOT be editable
+    r1[7] = 1;
+    port.put(rel_buf, &r0);
+    port.put(rel_buf + 12, &r1);
+
+    // 3. Active bans vector at *(base + 236) -> inj_box + 40: 2 bans -> 0 -> 2 (preserving begin & cap)
+    let inj_box = 0x2001_2000u32;
+    let ban_buf = 0x2001_2100u32;
+    let ban_end = ban_buf + 8;
+    let ban_cap = ban_buf + 16;
+    port.put(anchor.base + 236, &inj_box.to_le_bytes());
+    port.put(inj_box + 40, &ban_buf.to_le_bytes());
+    port.put(inj_box + 44, &ban_end.to_le_bytes());
+    port.put(inj_box + 48, &ban_cap.to_le_bytes());
+
+    let confirmed = ConfirmedPatchSet {
+        generation: 1,
+        uid: NonZeroU32::new(66).unwrap(),
+        patches: vec![
+            FieldPatch::new(LiveField::LanguageFluency(0), 6, 10).unwrap(),
+            FieldPatch::new(LiveField::RelationStrength(0), 75, 100).unwrap(),
+            FieldPatch::new(LiveField::ActiveBanCount, 2, 0).unwrap(),
+        ],
+    };
+    let report = execute_confirmed_batch(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &confirmed,
+    )
+    .unwrap();
+    assert!(report.is_complete());
+    assert_eq!(report.applied().len(), 3);
+    // Verify begin & capacity untouched while end == begin
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::ActiveBanCount, inj_box + 44).map(|(v, _)| v),
+        Some(0)
+    );
+    let mut check_begin = [0u8; 4];
+    let mut check_cap = [0u8; 4];
+    assert!(port.read_bytes(inj_box + 40, &mut check_begin));
+    assert!(port.read_bytes(inj_box + 48, &mut check_cap));
+    assert_eq!(u32::from_le_bytes(check_begin), ban_buf);
+    assert_eq!(u32::from_le_bytes(check_cap), ban_cap);
+
+    // Exact compensating undo restores all 3 fields bit-for-bit!
+    let receipt = report.compensation_receipt().unwrap();
+    let undo = execute_compensation(
+        &mut port,
+        &anchor,
+        &profile.attributes,
+        &profile.positions,
+        &receipt,
+    )
+    .unwrap();
+    assert!(undo.is_complete());
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::LanguageFluency(0), ls0 + 4).map(|(v, _)| v),
+        Some(6)
+    );
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::RelationStrength(0), rel_buf + 7).map(|(v, _)| v),
+        Some(75)
+    );
+    assert_eq!(
+        read_decoded_field(&mut port, &LiveField::ActiveBanCount, inj_box + 44).map(|(v, _)| v),
+        Some(2)
+    );
+
+    // Safety guard 1: non-affinity relation row (index 1, info_type=25) MUST fail closed
+    let bad_rel = ConfirmedPatchSet {
+        generation: 1,
+        uid: NonZeroU32::new(66).unwrap(),
+        patches: vec![FieldPatch::new(LiveField::RelationStrength(1), 1, 50).unwrap()],
+    };
+    assert_eq!(
+        execute_confirmed_batch(
+            &mut port,
+            &anchor,
+            &profile.attributes,
+            &profile.positions,
+            &bad_rel,
+        )
+        .unwrap_err(),
+        WriteError::MemoryRegionInvalid(LiveField::RelationStrength(1))
+    );
+
+    // Safety guard 2: growing ActiveBanCount (2 -> 3) MUST fail closed (shrink-only!)
+    let bad_ban = ConfirmedPatchSet {
+        generation: 1,
+        uid: NonZeroU32::new(66).unwrap(),
+        patches: vec![FieldPatch::new(LiveField::ActiveBanCount, 2, 3).unwrap()],
+    };
+    assert_eq!(
+        execute_confirmed_batch(
+            &mut port,
+            &anchor,
+            &profile.attributes,
+            &profile.positions,
+            &bad_ban,
+        )
+        .unwrap_err(),
+        WriteError::OutOfRange {
+            field: LiveField::ActiveBanCount,
+            value: 3,
+        }
+    );
+}

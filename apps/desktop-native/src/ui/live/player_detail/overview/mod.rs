@@ -759,20 +759,100 @@ impl AppView {
                                     ),
                             ),
                     )
+                })
+                .when(d.ban_count > 0, |card| {
+                    let ban_count = d.ban_count;
+                    let ban_summary = if let Some(first_ban) = values.active_bans().first() {
+                        let comp = first_ban
+                            .competition_name
+                            .as_deref()
+                            .unwrap_or(self.t("Competition Ban", "Án treo giò"));
+                        match first_ban.matches_remaining {
+                            Some(m) => format!("{comp} · {m} {}", self.t("match(es)", "trận")),
+                            None => comp.to_owned(),
+                        }
+                    } else {
+                        format!(
+                            "{ban_count} {}",
+                            self.t("active suspension(s)", "án treo giò")
+                        )
+                    };
+                    let warn: Hsla = rgb(0xf59e0b).into();
+                    card.child(
+                        div()
+                            .mt_1()
+                            .p_2()
+                            .rounded(px(8.))
+                            .bg(warn.opacity(if self.dark { 0.16 } else { 0.10 }))
+                            .border_1()
+                            .border_color(warn.opacity(0.45))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(warn)
+                                            .child(format!(
+                                                "{} ({ban_count})",
+                                                self.t("Active Suspension", "Đang bị treo giò")
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(ban_summary),
+                                    ),
+                            )
+                            .child(
+                                Button::new("live-safe-remove-bans")
+                                    .xsmall()
+                                    .primary()
+                                    .disabled(self.busy)
+                                    .label(self.t("Remove Bans", "Xóa treo giò"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_player_bans_live(p_uid, cx);
+                                    })),
+                            ),
+                    )
                 }),
             );
         }
 
         let col3 = self.live_player_overview_col3(roster, player, values, sw, cx);
+        let meta_cards = self.live_person_meta_cards(
+            roster,
+            values.spoken_languages(),
+            values.relations(),
+            super::super::person_meta_panel::PersonMetaTarget::Player(p_uid),
+            roster.mode() == ObservationMode::EditorPreview,
+            cx,
+        );
 
         div()
             .flex()
-            .flex_wrap()
-            .items_start()
+            .flex_col()
             .gap_3()
-            .child(col1)
-            .child(col2)
-            .child(col3)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_start()
+                    .gap_3()
+                    .child(col1)
+                    .child(col2)
+                    .child(col3),
+            )
+            .child(meta_cards)
             .into_any_element()
     }
 }

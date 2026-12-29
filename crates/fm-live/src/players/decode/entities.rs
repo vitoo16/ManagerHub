@@ -246,6 +246,8 @@ fn non_player_person(
             personality: personality(read, person),
             staff_data: crate::entities::decode_staff_ability_and_ratings(read, base),
             staff_roles: crate::staff_roles::decode_staff_roles(read, person),
+            spoken_languages: Vec::new(),
+            relations: Vec::new(),
         })
     } else {
         None

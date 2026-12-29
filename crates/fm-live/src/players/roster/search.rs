@@ -296,6 +296,31 @@ impl<'a> StaffFacet<'a> {
         }
     }
 
+    /// Spoken languages decoded from `person + 188` in Editor mode.
+    pub fn spoken_languages(self) -> &'a [crate::SpokenLanguage] {
+        if self.mode != ObservationMode::EditorPreview {
+            return &[];
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values().map_or(&[], |e| e.spoken_languages()),
+            StaffSource::Standalone(s) => s
+                .editor
+                .as_ref()
+                .map_or(&[], |e| e.spoken_languages.as_slice()),
+        }
+    }
+
+    /// Human-meaningful relations decoded from `*(person + 116)` in Editor mode.
+    pub fn relations(self) -> &'a [crate::PersonRelation] {
+        if self.mode != ObservationMode::EditorPreview {
+            return &[];
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values().map_or(&[], |e| e.relations()),
+            StaffSource::Standalone(s) => s.editor.as_ref().map_or(&[], |e| e.relations.as_slice()),
+        }
+    }
+
     /// Active primary contract job role decoded from `contract + 12`, if observed in Editor mode.
     pub fn job_type(self) -> Option<crate::StaffJobType> {
         let ContractObservation::Observed(rows) = self.contracts()? else {
