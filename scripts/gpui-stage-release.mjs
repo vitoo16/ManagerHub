@@ -115,7 +115,9 @@ async function main() {
   const manifestPath = join(payload, 'release-manifest.json');
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
   copyFileSync(join(root, 'apps/desktop-native/installer/setup.nsi'), join(stage, 'setup.nsi'));
-  copyFileSync(join(root, 'apps/desktop/src-tauri/icons/icon.ico'), join(stage, 'icon.ico'));
+  copyFileSync(join(root, 'apps/desktop-native/assets/brand/icon.ico'), join(stage, 'icon.ico'));
+  copyFileSync(join(root, 'apps/desktop-native/assets/brand/nsis-welcome.bmp'), join(stage, 'nsis-welcome.bmp'));
+  copyFileSync(join(root, 'apps/desktop-native/assets/brand/nsis-header.bmp'), join(stage, 'nsis-header.bmp'));
   console.log(command(nsis, ['/V2', '/WX', '/DVERSION=' + version, 'setup.nsi'], stage));
   const setup = join(stage, 'ManagerHub-Native-Setup.exe');
   const setupBytes = readFileSync(setup);

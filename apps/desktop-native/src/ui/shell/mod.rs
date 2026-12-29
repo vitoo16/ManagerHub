@@ -73,25 +73,7 @@ impl AppView {
                     .when(compact, |title| title.w_full().flex_none())
                     .items_center()
                     .gap_3()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(
-                                if is_live_connected {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().muted_foreground.opacity(0.45)
-                                },
-                            ))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::BOLD)
-                                    .child("ManagerHub"),
-                            ),
-                    )
+                    .child(brand::brand_topbar_lockup(is_live_connected, cx))
                     .when_some(live_obs, |row, obs| {
                         row.child(
                             div()
@@ -368,6 +350,32 @@ impl AppView {
                                 cx.listener(|this, _, _, cx| this.change_preferences(false, cx)),
                             ),
                     )
+                    .child({
+                        let button = Button::new("topbar-about-shortcuts")
+                            .xsmall()
+                            .icon(IconName::Info)
+                            .when(!compact, |b| b.label("Studio"))
+                            .tooltip(self.t(
+                                "Studio Center · Themes, Save Backup, Diagnostics, License & Updates",
+                                "Trung tâm Studio · Màu sắc, Sao lưu Save, Chẩn đoán, Bản quyền & Cập nhật",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.about_open {
+                                    this.about_open = false;
+                                    cx.notify();
+                                } else {
+                                    this.open_studio_center(
+                                        crate::ui::about_modal::StudioTab::About,
+                                        cx,
+                                    );
+                                }
+                            }));
+                        if self.about_open {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        }
+                    })
                     .child({
                         let button = Button::new("appearance-backup")
                             .xsmall()

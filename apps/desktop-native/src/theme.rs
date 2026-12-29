@@ -1,4 +1,10 @@
-//! Native 2026 studio palette for ManagerHub ("Obsidian Pitch" dark & "Editorial Slate" light).
+//! Native 2026 Studio Theme System for ManagerHub — 4 WCAG AA certified palettes:
+//! 1. `Obsidian Pitch` (Default Dark — Carbon Obsidian + Signal Emerald)
+//! 2. `Touchline Gold` (Prestige Dark — Deep Charcoal + Championship Gold)
+//! 3. `European Night` (Broadcast Dark — Midnight Navy + Broadcast Sky)
+//! 4. `Editorial Slate` (Studio Light — Warm Slate + Deep Pitch Emerald)
+
+use crate::studio_settings::ThemePreset;
 use gpui_kit::{
     App, Hsla,
     component::{Theme, ThemeMode},
@@ -22,8 +28,8 @@ struct Palette {
     info: u32,
 }
 
-/// Obsidian Pitch — crisp carbon-obsidian studio dark mode with layered elevation & electric emerald accent.
-const DARK: Palette = Palette {
+/// Obsidian Pitch — crisp carbon-obsidian studio dark mode with layered elevation & signal emerald accent.
+const OBSIDIAN_PITCH: Palette = Palette {
     background: 0x090b10,
     surface: 0x0f131a,
     raised: 0x161c26,
@@ -40,8 +46,44 @@ const DARK: Palette = Palette {
     info: 0x60a5fa,
 };
 
-/// Editorial Slate — clean warm-neutral studio light mode (zero 2020 mint tint), refined emerald ink.
-const LIGHT: Palette = Palette {
+/// Touchline Gold — prestige dark charcoal canvas with warm championship-gold authority.
+const TOUCHLINE_GOLD: Palette = Palette {
+    background: 0x0b0b0e,
+    surface: 0x131318,
+    raised: 0x1c1c24,
+    hover: 0x252530,
+    border: 0x2c2b35,
+    foreground: 0xf5f5f4,
+    muted: 0x9ca3af,
+    primary: 0xf59e0b,
+    primary_active: 0xd97706,
+    primary_ink: 0x1c1102,
+    danger: 0xf87171,
+    danger_active: 0xef4444,
+    danger_ink: 0x2a0808,
+    info: 0x34d399,
+};
+
+/// European Night — Champions League midnight navy studio with broadcast sky-cyan telemetry.
+const EUROPEAN_NIGHT: Palette = Palette {
+    background: 0x070d19,
+    surface: 0x0e1729,
+    raised: 0x15223b,
+    hover: 0x1d2e4f,
+    border: 0x233658,
+    foreground: 0xf1f5f9,
+    muted: 0x93a8c8,
+    primary: 0x38bdf8,
+    primary_active: 0x0ea5e9,
+    primary_ink: 0x041a2b,
+    danger: 0xfb7185,
+    danger_active: 0xf43f5e,
+    danger_ink: 0x2b0710,
+    info: 0xfbbf24,
+};
+
+/// Editorial Slate — clean warm-neutral studio light mode with refined deep pitch emerald ink.
+const EDITORIAL_SLATE: Palette = Palette {
     background: 0xf5f6f8,
     surface: 0xffffff,
     raised: 0xf8f9fb,
@@ -57,10 +99,20 @@ const LIGHT: Palette = Palette {
     danger_ink: 0xffffff,
     info: 0x2563eb,
 };
-pub(crate) fn apply(dark: bool, cx: &mut App) {
-    let p = if dark { &DARK } else { &LIGHT };
+
+fn palette_for(preset: ThemePreset) -> &'static Palette {
+    match preset {
+        ThemePreset::ObsidianPitch => &OBSIDIAN_PITCH,
+        ThemePreset::TouchlineGold => &TOUCHLINE_GOLD,
+        ThemePreset::EuropeanNight => &EUROPEAN_NIGHT,
+        ThemePreset::EditorialSlate => &EDITORIAL_SLATE,
+    }
+}
+
+pub(crate) fn apply_preset(preset: ThemePreset, cx: &mut App) {
+    let p = palette_for(preset);
     Theme::change(
-        if dark {
+        if preset.is_dark() {
             ThemeMode::Dark
         } else {
             ThemeMode::Light
@@ -121,7 +173,7 @@ pub(crate) fn apply(dark: bool, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DARK, LIGHT, Palette};
+    use super::{EDITORIAL_SLATE, EUROPEAN_NIGHT, OBSIDIAN_PITCH, Palette, TOUCHLINE_GOLD};
 
     fn relative_luminance(hex: u32) -> f64 {
         let channel = |shift: u32| -> f64 {
@@ -161,8 +213,10 @@ mod tests {
     }
 
     #[test]
-    fn dark_and_light_palettes_meet_wcag_aa_contrast() {
-        assert_wcag_aa("DARK", &DARK);
-        assert_wcag_aa("LIGHT", &LIGHT);
+    fn all_four_studio_palettes_meet_wcag_aa_contrast() {
+        assert_wcag_aa("OBSIDIAN_PITCH", &OBSIDIAN_PITCH);
+        assert_wcag_aa("TOUCHLINE_GOLD", &TOUCHLINE_GOLD);
+        assert_wcag_aa("EUROPEAN_NIGHT", &EUROPEAN_NIGHT);
+        assert_wcag_aa("EDITORIAL_SLATE", &EDITORIAL_SLATE);
     }
 }

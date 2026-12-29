@@ -12,6 +12,16 @@ impl AppView {
         let live_shortcut = cx.observe_keystrokes(move |this, event, window, cx| {
             if event.action.is_none()
                 && window.window_handle().window_id() == owner
+                && event.keystroke.modifiers == gpui::Modifiers::none()
+                && event.keystroke.key == "escape"
+                && this.about_open
+            {
+                this.about_open = false;
+                cx.notify();
+                return;
+            }
+            if event.action.is_none()
+                && window.window_handle().window_id() == owner
                 && (is_live_check_shortcut(&event.keystroke)
                     || is_live_undo_shortcut(&event.keystroke))
                 && this.selection.is_none()
@@ -19,6 +29,7 @@ impl AppView {
                 && this.player_library.view.is_none()
                 && this.inspection_library.view.is_none()
                 && !this.appearance.open
+                && !this.about_open
             {
                 if is_live_undo_shortcut(&event.keystroke) {
                     this.undo_live_draft(cx);
@@ -111,6 +122,8 @@ impl AppView {
                 cx.notify();
             }
         });
+        let studio_settings = crate::studio_settings::load_studio_settings();
+        let studio = about_modal::StudioCenterState::new(window, cx);
         Self {
             workspace: Arc::new(Mutex::new(Workspace::default())),
             selection: None,
@@ -121,7 +134,10 @@ impl AppView {
             search,
             input,
             language: Language::English,
-            dark: true,
+            dark: studio_settings.theme_preset.is_dark(),
+            studio_settings,
+            about_open: false,
+            studio,
             preferences: None,
             preference_request: false,
             appearance_request: false,
@@ -203,13 +219,22 @@ impl AppView {
         cx: &mut Context<Self>,
     ) {
         self.preferences = Some(value);
-        self.dark = value.is_none_or(|v| v.theme == PreferenceTheme::Dark);
+        let pref_dark = value.is_none_or(|v| v.theme == PreferenceTheme::Dark);
+        if pref_dark != self.studio_settings.theme_preset.is_dark() {
+            self.studio_settings.theme_preset = if pref_dark {
+                crate::studio_settings::ThemePreset::ObsidianPitch
+            } else {
+                crate::studio_settings::ThemePreset::EditorialSlate
+            };
+            let _ = crate::studio_settings::save_studio_settings(&self.studio_settings);
+        }
+        self.dark = self.studio_settings.theme_preset.is_dark();
         self.language = if value.is_some_and(|v| v.locale == Locale::Vi) {
             Language::Vietnamese
         } else {
             Language::English
         };
-        crate::theme::apply(self.dark, cx);
+        crate::theme::apply_preset(self.studio_settings.theme_preset, cx);
         self.table.update(cx, |table, cx| {
             table.delegate_mut().language = self.language;
             table.refresh(cx);

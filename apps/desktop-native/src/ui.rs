@@ -25,13 +25,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+mod about_modal;
 mod appearance_backup;
 mod artifact_archive;
+mod brand;
 mod club_planning;
 mod development;
+mod diagnostics_export;
 mod file_dialog;
 mod historical_library;
 mod inspection_library;
+mod license_modal;
 mod live;
 mod live_stats;
 mod mass;
@@ -40,10 +44,12 @@ mod player_library;
 mod presets;
 mod recovery;
 mod reports;
+mod save_backup;
 mod scout;
 mod session_dispatch;
 mod shell;
 mod squad;
+mod updater;
 mod workbench_archive;
 
 const KINDS: [EntityKind; 7] = [
@@ -195,6 +201,9 @@ struct AppView {
     input: Entity<InputState>,
     language: Language,
     dark: bool,
+    studio_settings: crate::studio_settings::StudioSettings,
+    about_open: bool,
+    studio: about_modal::StudioCenterState,
     preferences: Option<Option<Preferences>>,
     preference_request: bool,
     appearance_request: bool,
@@ -305,8 +314,9 @@ impl Render for AppView {
                 }
                 if ks.modifiers == gpui::Modifiers::none()
                     && ks.key.eq_ignore_ascii_case("escape")
-                    && this.live.has_open_overlay()
+                    && (this.about_open || this.live.has_open_overlay())
                 {
+                    this.about_open = false;
                     this.live.close_all_overlays();
                     cx.stop_propagation();
                     cx.notify();
@@ -378,6 +388,9 @@ impl Render for AppView {
             .when_some(presets_overlay, |root, overlay| root.child(overlay))
             .when_some(quick_overlay, |root, overlay| root.child(overlay))
             .when_some(tab_menu_overlay, |root, overlay| root.child(overlay))
+            .when_some(self.about_modal_overlay(cx), |root, overlay| {
+                root.child(overlay)
+            })
     }
 }
 
@@ -441,7 +454,8 @@ pub(crate) fn run() {
             include_bytes!("../assets/fonts/BeVietnamPro-Bold.ttf").as_slice().into(),
         ];
         if let Err(error) = cx.text_system().add_fonts(fonts) { eprintln!("Cannot register native UI fonts: {error}"); }
-        crate::theme::apply(true, cx);
+        let initial_studio = crate::studio_settings::load_studio_settings();
+        crate::theme::apply_preset(initial_studio.theme_preset, cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() { cx.quit(); }
         }).detach();

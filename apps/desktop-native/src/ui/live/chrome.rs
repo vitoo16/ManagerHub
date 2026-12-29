@@ -55,75 +55,97 @@ impl AppView {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(640.))
-                    .p_6()
+                    .max_w(px(680.))
                     .rounded(px(12.))
                     .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border)
+                    .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .gap_5()
+                    // Signature Emerald-to-Championship-Gold top identity accent bar
                     .child(
                         div()
+                            .w_full()
+                            .h(px(3.))
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .child(div().flex_1().bg(rgb(0x34d399)))
+                            .child(div().flex_1().bg(rgb(0x10b981)))
+                            .child(div().flex_1().bg(rgb(0xeab308))),
+                    )
+                    .child(
+                        div()
+                            .p_6()
+                            .flex()
+                            .flex_col()
+                            .gap_5()
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
+                                    .justify_between()
                                     .gap_3()
                                     .child(
                                         div()
-                                            .w(px(40.))
-                                            .h(px(40.))
-                                            .rounded(px(10.))
-                                            .bg(cx.theme().primary.opacity(if self.dark {
-                                                0.16
-                                            } else {
-                                                0.12
-                                            }))
                                             .flex()
                                             .items_center()
-                                            .justify_center()
+                                            .gap_3()
+                                            .child(crate::ui::brand::brand_crest(52.0))
                                             .child(
-                                                Icon::new(IconName::Play)
-                                                    .size(px(20.))
-                                                    .text_color(cx.theme().primary),
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .text_xl()
+                                                                    .font_weight(FontWeight::BOLD)
+                                                                    .child("ManagerHub"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .px(px(6.))
+                                                                    .py(px(1.))
+                                                                    .rounded_sm()
+                                                                    .bg(Hsla::from(rgb(0xeab308))
+                                                                        .opacity(if self.dark { 0.16 } else { 0.18 }))
+                                                                    .text_size(px(10.))
+                                                                    .font_weight(FontWeight::BOLD)
+                                                                    .text_color(if self.dark {
+                                                                        rgb(0xeab308)
+                                                                    } else {
+                                                                        rgb(0x92400e)
+                                                                    })
+                                                                    .child("TACTICAL STUDIO"),
+                                                            ),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().muted_foreground)
+                                                            .child(status),
+                                                    ),
                                             ),
                                     )
                                     .child(
                                         div()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .text_lg()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .child("FM2013 Live Editor"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(status),
-                                            ),
+                                            .px_2()
+                                            .py(px(3.))
+                                            .rounded_sm()
+                                            .bg(cx.theme().muted)
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child("FM2013 · 13.3.3f359652"),
                                     ),
                             )
-                            .child(
-                                div()
-                                    .px_2()
-                                    .py(px(3.))
-                                    .rounded_sm()
-                                    .bg(cx.theme().muted)
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("13.3.3f359652"),
-                            ),
-                    )
                     .child(
                         div()
                             .flex()
@@ -165,6 +187,18 @@ impl AppView {
                                         this.open(false, window, cx)
                                     })),
                             )
+                            .child(
+                                Button::new("hero-save-backup")
+                                    .ghost()
+                                    .icon(IconName::FolderOpen)
+                                    .label(self.t("Save Backup", "Sao lưu Save"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.open_studio_center(
+                                            crate::ui::about_modal::StudioTab::Backup,
+                                            cx,
+                                        );
+                                    })),
+                            )
                             .when(
                                 self.live_admission.is_some() || self.live.stale.is_some(),
                                 |bar| {
@@ -180,6 +214,109 @@ impl AppView {
                                 },
                             ),
                     )
+                    // Inline, non-blocking 3-step First-Run Onboarding Guide
+                    .when(!self.studio_settings.onboarding_dismissed, |card| {
+                        let step = |num: &'static str, title: &'static str, cx: &App| {
+                            div()
+                                .flex_1()
+                                .min_w(px(150.))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(18.))
+                                        .h(px(18.))
+                                        .rounded_full()
+                                        .bg(cx.theme().primary.opacity(0.18))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(cx.theme().primary)
+                                        .child(num),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_xs()
+                                        .text_color(cx.theme().foreground)
+                                        .child(title),
+                                )
+                        };
+                        card.child(
+                            div()
+                                .p_3()
+                                .rounded(px(8.))
+                                .bg(cx.theme().primary.opacity(if self.dark { 0.08 } else { 0.06 }))
+                                .border_1()
+                                .border_color(cx.theme().primary.opacity(0.28))
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(cx.theme().primary)
+                                                .child(self.t(
+                                                    "QUICK START · 3 SAFE STEPS",
+                                                    "BẮT ĐẦU NHANH · 3 BƯỚC AN TOÀN",
+                                                )),
+                                        )
+                                        .child(
+                                            Button::new("hero-dismiss-onboarding")
+                                                .xsmall()
+                                                .ghost()
+                                                .label(self.t("Got it", "Đã hiểu"))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.studio_settings.onboarding_dismissed = true;
+                                                    let _ = crate::studio_settings::save_studio_settings(
+                                                        &this.studio_settings,
+                                                    );
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_3()
+                                        .child(step(
+                                            "1",
+                                            self.t(
+                                                "Open FM2013 & load a career",
+                                                "Mở FM2013 & tải career",
+                                            ),
+                                            cx,
+                                        ))
+                                        .child(step(
+                                            "2",
+                                            self.t(
+                                                "Press Load Game above",
+                                                "Bấm Kết nối game ở trên",
+                                            ),
+                                            cx,
+                                        ))
+                                        .child(step(
+                                            "3",
+                                            self.t(
+                                                "Edit, Ctrl+S, save in FM",
+                                                "Chỉnh, Ctrl+S, lưu trong FM",
+                                            ),
+                                            cx,
+                                        )),
+                                ),
+                        )
+                    })
                     .when(!candidates.is_empty(), |card| {
                         card.child(
                             div().flex().flex_wrap().gap_2().children(
@@ -238,6 +375,7 @@ impl AppView {
                                 cx,
                             )),
                     ),
+                ),
             )
     }
 
