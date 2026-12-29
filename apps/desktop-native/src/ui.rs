@@ -337,6 +337,30 @@ impl Render for AppView {
             .flex_col()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .child(
+                gpui_kit::component::TitleBar::new().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(brand::brand_crest(16.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(cx.theme().foreground)
+                                .child("ManagerHub"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(
+                                    self.t("Tactical & Live Studio", "Studio Chiến Thuật & Live"),
+                                ),
+                        ),
+                ),
+            )
             .child(self.toolbar(compact, cx))
             .when(self.appearance.open, |root| {
                 root.child(self.appearance_panel(cx))
@@ -459,10 +483,15 @@ pub(crate) fn run() {
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() { cx.quit(); }
         }).detach();
+        let titlebar_opts = gpui_kit::component::TitleBar::title_bar_options();
         if let Err(error) = gpui_kit::open_window(WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(860.)), cx))),
             window_min_size: Some(size(px(700.), px(480.))),
-            titlebar: Some(TitlebarOptions { title: Some("ManagerHub".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions {
+                title: Some("ManagerHub".into()),
+                ..titlebar_opts
+            }),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         }, cx, |window, cx| {
             let view = cx.new(|cx| AppView::new(window, cx));

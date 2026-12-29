@@ -15,3 +15,7 @@ sha2 = "=0.10.9"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
