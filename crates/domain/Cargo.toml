@@ -5,7 +5,12 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+commercial-licensing = []
+
 [dependencies]
+ring = "=0.17.14"
 serde.workspace = true
 serde_json = "=1.0.157"
 

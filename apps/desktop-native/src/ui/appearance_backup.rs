@@ -143,6 +143,20 @@ impl AppView {
                             cx.notify();
                         }))),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().primary)
+                            .child(self.t("STUDIO THEME PRESETS", "BẢNG MÀU STUDIO")),
+                    )
+                    .child(self.studio_theme_picker_row("panel-theme-preset", cx)),
+            )
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
                 "Browser / Tauri / native JSON. Theme and language apply after confirmation; stored glass is preserved, not rendered as blur.",
                 "JSON Browser / Tauri / native. Chủ đề và ngôn ngữ áp dụng sau xác nhận; thiết lập kính được giữ lại, không tạo hiệu ứng làm mờ."

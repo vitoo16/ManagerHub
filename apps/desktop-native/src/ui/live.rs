@@ -503,6 +503,18 @@ impl LiveControls {
         self.squad_cache_key = None;
     }
 
+    pub(in crate::ui) fn apply_notice(&self) -> Option<&str> {
+        self.apply_notice.as_deref()
+    }
+
+    pub(in crate::ui) fn set_apply_notice(&mut self, msg: String) {
+        self.apply_notice = Some(msg);
+    }
+
+    pub(in crate::ui) fn active_freeze_count(&self) -> usize {
+        self.freeze.entries.len()
+    }
+
     /// Soft refresh when FM2013 advances its in-game date or user clicks Refresh:
     /// clears stale caches and stops the old watcher while PRESERVING open tabs,
     /// active screen, selected player/club/staff/stadium, and manager context.

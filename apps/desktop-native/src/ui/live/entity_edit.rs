@@ -157,6 +157,9 @@ impl AppView {
     }
 
     pub(super) fn apply_entity_drafts(&mut self, target: EntityTarget, cx: &mut Context<Self>) {
+        if !self.require_live_write_license(cx) {
+            return;
+        }
         if self.busy || self.live.entity_editor.busy {
             return;
         }

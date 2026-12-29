@@ -10,6 +10,8 @@ mod live_review;
 mod profile;
 #[cfg(any(windows, test))]
 mod squad_rotation;
+#[cfg(any(windows, test))]
+mod studio_settings;
 #[cfg(windows)]
 mod theme;
 #[cfg(windows)]

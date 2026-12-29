@@ -55,6 +55,9 @@ impl AppView {
     }
 
     pub(in crate::ui::live) fn confirm_live_apply(&mut self, cx: &mut Context<Self>) {
+        if !self.require_live_write_license(cx) {
+            return;
+        }
         if !self.can_confirm_live_apply() {
             self.live.draft_changed();
             cx.notify();

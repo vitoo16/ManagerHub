@@ -21,6 +21,17 @@ ShowInstDetails show
 ShowUninstDetails show
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "nsis-header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "nsis-header.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "nsis-welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "nsis-welcome.bmp"
+!define MUI_WELCOMEPAGE_TITLE "ManagerHub — Tactical & Live Studio"
+!define MUI_WELCOMEPAGE_TEXT "Install ManagerHub Native (Rust + GPUI) for Football Manager live scouting, tactical analysis, and CAS-verified editing.$\r$\n$\r$\n100% local-first. Your original save files are never modified."
+!define MUI_FINISHPAGE_RUN "$INSTDIR\current\${APP_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch ManagerHub now"
+!define MUI_FINISHPAGE_RUN_NOTCHECKED
 !define MUI_ABORTWARNING
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
@@ -120,6 +131,8 @@ publish:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfErrors rollback
   WriteRegStr HKCU "${APP_KEY}" "DisplayName" "ManagerHub Native"
+  WriteRegStr HKCU "${APP_KEY}" "Publisher" "ManagerHub Studio"
+  WriteRegStr HKCU "${APP_KEY}" "URLInfoAbout" "https://github.com/vitoo16/ManagerHub"
   WriteRegStr HKCU "${APP_KEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${APP_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${APP_KEY}" "DisplayIcon" "$INSTDIR\current\${APP_EXE}"
@@ -130,6 +143,7 @@ publish:
   IfErrors registration_error
   SetOutPath "$INSTDIR\current"
   CreateShortCut "$SMPROGRAMS\ManagerHub Native.lnk" "$INSTDIR\current\${APP_EXE}"
+  CreateShortCut "$DESKTOP\ManagerHub Native.lnk" "$INSTDIR\current\${APP_EXE}"
   IfErrors registration_error
   IfFileExists "$INSTDIR\previous\*.*" 0 done
   !insertmacro RemovePayload "$INSTDIR\previous"
@@ -187,6 +201,7 @@ Section "Uninstall"
   IfFileExists "$INSTDIR\previous\${APP_EXE}" locked
   IfFileExists "$INSTDIR\next\${APP_EXE}" locked
   Delete "$SMPROGRAMS\ManagerHub Native.lnk"
+  Delete "$DESKTOP\ManagerHub Native.lnk"
   DeleteRegKey HKCU "${APP_KEY}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"

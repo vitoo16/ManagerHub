@@ -4407,6 +4407,7 @@ dependencies = [
  "managerhub-save-session",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -4414,6 +4415,7 @@ dependencies = [
 name = "managerhub-domain"
 version = "0.1.0"
 dependencies = [
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
