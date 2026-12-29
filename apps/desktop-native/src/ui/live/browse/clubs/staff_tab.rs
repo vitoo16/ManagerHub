@@ -2,8 +2,9 @@
 //! Best Specialty rating, Age, Contract/Wage, Checkbox multi-select, and live Bulk Ops.
 
 use super::super::super::squad_ops::StaffBulkOp;
+use super::super::super::staff::{staff_job_badge, staff_role_rank, staff_role_short};
 use super::super::super::*;
-use managerhub_fm_live::{CandidateKind, StaffAbilityAndRatings, StaffKind};
+use managerhub_fm_live::{CandidateKind, StaffAbilityAndRatings, StaffJobCategory, StaffKind};
 use std::collections::BTreeSet;
 
 /// Identifies the single highest coaching/scouting/medical department for a Staff member.
@@ -73,6 +74,9 @@ pub(super) fn count_club_staff(
 struct ClubStaffEntry {
     uid: u32,
     name: String,
+    role_label: String,
+    role_cat: StaffJobCategory,
+    role_rank: u8,
     is_human: bool,
     is_dual: bool,
     age: Option<u32>,
@@ -96,6 +100,7 @@ impl AppView {
         let club_uid = club.club().uid();
         let game_date = observation.candidate_game_date();
         let is_editor = roster.mode() == ObservationMode::EditorPreview;
+        let vi = self.language == Language::Vietnamese;
 
         let mut seen = BTreeSet::new();
         let mut entries: Vec<ClubStaffEntry> = Vec::new();
@@ -107,6 +112,8 @@ impl AppView {
                 return;
             };
             let sa = facet.ability_and_ratings();
+            let (role_label, role_cat) = staff_role_short(facet, vi);
+            let role_rank = staff_role_rank(facet);
             let (spec_en, spec_vi, spec_score) =
                 sa.as_ref()
                     .map(staff_best_specialty)
@@ -121,6 +128,9 @@ impl AppView {
             entries.push(ClubStaffEntry {
                 uid,
                 name: facet.name().to_owned(),
+                role_label,
+                role_cat,
+                role_rank,
                 is_human,
                 is_dual: facet.kind() == StaffKind::PlayerStaff,
                 age: valid_dob.and_then(|_| facet.calendar_age(game_date)),
@@ -154,10 +164,11 @@ impl AppView {
             }
         }
 
-        // Sort: Human manager first, then highest CA desc, then highest specialty score desc.
+        // Sort: Human manager first, then authentic FM2013 club staff hierarchy (Manager -> Asst -> Coaches -> Scouts -> Physios -> Board), then CA desc.
         entries.sort_by(|a, b| {
             b.is_human
                 .cmp(&a.is_human)
+                .then_with(|| a.role_rank.cmp(&b.role_rank))
                 .then_with(|| b.ca.cmp(&a.ca))
                 .then_with(|| b.spec_score.cmp(&a.spec_score))
                 .then_with(|| a.name.cmp(&b.name))
@@ -358,14 +369,20 @@ impl AppView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(150.))
+                    .min_w(px(140.))
                     .child(self.t("Staff", "Nhân sự")),
             )
             .child(
                 div()
-                    .w(px(140.))
+                    .w(px(136.))
                     .flex_none()
-                    .child(self.t("Best Specialty", "Chuyên môn mạnh nhất")),
+                    .child(self.t("Role", "Vai trò")),
+            )
+            .child(
+                div()
+                    .w(px(130.))
+                    .flex_none()
+                    .child(self.t("Best Specialty", "Chuyên môn")),
             )
             .child(
                 div()
@@ -468,7 +485,7 @@ impl AppView {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(150.))
+                            .min_w(px(140.))
                             .flex()
                             .items_center()
                             .gap_1()
@@ -503,7 +520,15 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(140.))
+                            .w(px(136.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .child(staff_job_badge(row.role_label, row.role_cat, self.dark)),
+                    )
+                    .child(
+                        div()
+                            .w(px(130.))
                             .flex_none()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)

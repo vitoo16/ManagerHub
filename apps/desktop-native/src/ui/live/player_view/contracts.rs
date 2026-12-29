@@ -80,6 +80,25 @@ impl AppView {
                                     .unwrap_or_else(|| self.missing_live().into()),
                                 cx,
                             ))
+                            .when_some(
+                                contract
+                                    .job_type()
+                                    .map(managerhub_fm_live::StaffJobType::from_raw)
+                                    .filter(|jt| {
+                                        !matches!(
+                                            jt,
+                                            managerhub_fm_live::StaffJobType::Free
+                                                | managerhub_fm_live::StaffJobType::Unknown(_)
+                                        )
+                                    }),
+                                |card, jt| {
+                                    card.child(property(
+                                        self.t("Job Role", "Vai trò công việc").into(),
+                                        self.t(jt.label_en(), jt.label_vi()).to_owned(),
+                                        cx,
+                                    ))
+                                },
+                            )
                             .when_some(contract.squad_number(), |card, num| {
                                 card.child(property(
                                     self.t("Squad Number", "Số áo").into(),

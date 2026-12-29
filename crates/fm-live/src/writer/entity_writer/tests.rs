@@ -132,6 +132,7 @@ fn staff_and_stadium_roundtrip_and_reject_stale_cas() {
     let person = staff_base + 100;
     let attr_ptr = 0x3000_1000u32;
     let pers_ptr = 0x3000_2000u32;
+    let roles_ptr = 0x3000_300Au32; // 2-byte aligned packed FM2013 RolesAttributes
     mem.put(staff_base + 8, &attr_ptr.to_le_bytes());
     mem.put(staff_base + 82, &165i16.to_le_bytes());
     mem.put(staff_base + 84, &170i16.to_le_bytes());
@@ -139,6 +140,8 @@ fn staff_and_stadium_roundtrip_and_reject_stale_cas() {
     mem.put(attr_ptr + 44, &[15u8]); // WorkingWithYoungsters = 15 (direct)
     mem.put(person + 112, &pers_ptr.to_le_bytes());
     mem.put(pers_ptr + 32, &[12, 14, 15, 16, 17, 18, 19, 5]);
+    mem.put(person + 316, &roles_ptr.to_le_bytes());
+    mem.put(roles_ptr, &[10, 13, 18, 1, 1, 1, 1, 10, 1, 12]);
 
     let anchor = ResolvedEntityAnchor::Staff(StaffAnchor {
         person,
@@ -166,6 +169,12 @@ fn staff_and_stadium_roundtrip_and_reject_stale_cas() {
                 20,
             )
             .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::Role(StaffRoleField::HeadOfYouthDevelopment)),
+                12,
+                20,
+            )
+            .unwrap(),
         ],
         true,
     )
@@ -173,7 +182,7 @@ fn staff_and_stadium_roundtrip_and_reject_stale_cas() {
 
     let before = mem.bytes.clone();
     let report = execute_entity_batch(&mut mem, anchor, &batch).unwrap();
-    assert_eq!(report.fields_applied, 4);
+    assert_eq!(report.fields_applied, 5);
     // Stale batch must fail without touching RAM
     assert!(matches!(
         execute_entity_batch(&mut mem, anchor, &batch),

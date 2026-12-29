@@ -349,6 +349,7 @@ pub struct EditorValues {
     pub(super) dynamic: Option<crate::PlayerDynamic>,
     pub(super) active_injuries: Vec<crate::ActiveInjury>,
     pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
+    pub(super) staff_roles: Option<crate::StaffRoles>,
     pub(super) birth_date: Option<NaiveDate>,
     pub(super) primary_nation: Option<LinkedObject>,
     pub(super) contracts: ContractObservation,
@@ -399,6 +400,9 @@ impl EditorValues {
     }
     pub fn staff_data(&self) -> Option<crate::StaffAbilityAndRatings> {
         self.staff_data
+    }
+    pub fn staff_roles(&self) -> Option<crate::StaffRoles> {
+        self.staff_roles
     }
     pub fn birth_date(&self) -> Option<NaiveDate> {
         self.birth_date
@@ -500,6 +504,7 @@ pub struct StaffEditorValues {
     pub(super) contracts: ContractObservation,
     pub(super) personality: Option<PersonalityAttributes>,
     pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
+    pub(super) staff_roles: Option<crate::StaffRoles>,
 }
 
 impl std::fmt::Debug for StaffEditorValues {

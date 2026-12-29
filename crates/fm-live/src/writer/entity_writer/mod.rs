@@ -61,7 +61,55 @@ impl ClubField {
     }
 }
 
-/// Verified FM2013 live Staff fields (33 fields: CA/PA, 3 Reps, 18 NON_PLAYING_DATA, 8 Personality, 2 Contract).
+/// Verified FM2013 live Staff Role proficiency byte (`*(person + 316) + 0..=9`, `1..=20`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StaffRoleField {
+    Manager,
+    AssistantManager,
+    Coach,
+    Physio,
+    Scout,
+    GoalkeepingCoach,
+    FitnessCoach,
+    Chairman,
+    DirectorOfFootball,
+    HeadOfYouthDevelopment,
+}
+
+impl StaffRoleField {
+    pub const fn block_index(self) -> u32 {
+        match self {
+            Self::Manager => 0,
+            Self::AssistantManager => 1,
+            Self::Coach => 2,
+            Self::Physio => 3,
+            Self::Scout => 4,
+            Self::GoalkeepingCoach => 5,
+            Self::FitnessCoach => 6,
+            Self::Chairman => 7,
+            Self::DirectorOfFootball => 8,
+            Self::HeadOfYouthDevelopment => 9,
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "role_manager" => Some(Self::Manager),
+            "role_assistant_manager" => Some(Self::AssistantManager),
+            "role_coach" => Some(Self::Coach),
+            "role_physio" => Some(Self::Physio),
+            "role_scout" => Some(Self::Scout),
+            "role_goalkeeping_coach" => Some(Self::GoalkeepingCoach),
+            "role_fitness_coach" => Some(Self::FitnessCoach),
+            "role_chairman" => Some(Self::Chairman),
+            "role_director_of_football" => Some(Self::DirectorOfFootball),
+            "role_head_of_youth_development" => Some(Self::HeadOfYouthDevelopment),
+            _ => None,
+        }
+    }
+}
+
+/// Verified FM2013 live Staff fields (43 fields: CA/PA, 3 Reps, 18 NON_PLAYING_DATA, 8 Personality, 10 Roles, 2 Contract).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StaffField {
     CurrentAbility,
@@ -91,6 +139,8 @@ pub enum StaffField {
     TacticalKnowledge,
     // Personality (8)
     Personality(PersonalityField),
+    // Staff Role Proficiencies (10)
+    Role(StaffRoleField),
     // Primary Contract (2)
     ContractWeeklyWage,
     ContractExpiryDate,
@@ -133,7 +183,9 @@ impl StaffField {
             "motivating" => Some(Self::Motivating),
             "physiotherapy" => Some(Self::Physiotherapy),
             "tactical_knowledge" => Some(Self::TacticalKnowledge),
-            other => PersonalityField::from_key(other).map(Self::Personality),
+            other => StaffRoleField::from_key(other)
+                .map(Self::Role)
+                .or_else(|| PersonalityField::from_key(other).map(Self::Personality)),
         }
     }
 }

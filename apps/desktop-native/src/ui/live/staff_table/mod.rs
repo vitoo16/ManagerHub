@@ -8,10 +8,11 @@ mod render_filters;
 use super::*;
 use crate::ui::live::browse::staff_best_specialty;
 use crate::ui::live::scout_table::filters::ContractHorizon;
+use crate::ui::live::staff::{staff_role_rank, staff_role_short};
 use chrono::Datelike;
 use filters::{STAFF_ATTR_CATALOG, StaffSort};
 use managerhub_domain::search_text::fold_search_text;
-use managerhub_fm_live::{CandidateKind, StaffKind};
+use managerhub_fm_live::{CandidateKind, StaffJobCategory, StaffKind};
 use std::collections::BTreeSet;
 
 pub(in crate::ui::live) use filters::{StaffTableState, StaffViewMode};
@@ -19,6 +20,9 @@ pub(in crate::ui::live) use filters::{StaffTableState, StaffViewMode};
 pub(super) struct StaffRow {
     pub uid: u32,
     pub name: String,
+    pub role_label: String,
+    pub role_cat: StaffJobCategory,
+    pub role_rank: u8,
     pub club_name: Option<String>,
     pub club_uid: Option<u32>,
     pub is_human: bool,
@@ -43,6 +47,7 @@ pub(super) fn collect_filtered_staff(
 ) -> (Vec<StaffRow>, usize) {
     let roster = observation.roster();
     let game_date = observation.candidate_game_date();
+    let vi = app.language == Language::Vietnamese;
     let raw_query = state.inputs.query.read(cx).value().trim().to_owned();
     let query_uid = raw_query
         .strip_prefix("uid:")
@@ -77,6 +82,11 @@ pub(super) fn collect_filtered_staff(
         if state.dual_only && facet.kind() != StaffKind::PlayerStaff {
             return;
         }
+        let (role_label, role_cat) = staff_role_short(facet, vi);
+        let role_rank = staff_role_rank(facet);
+        if !state.job_category.matches(role_cat) {
+            return;
+        }
         let club_name = facet.club().map(|c| c.club().name().to_owned());
         let club_uid = facet.club().map(|c| c.club().uid());
         if !folded_query.is_empty() {
@@ -84,8 +94,9 @@ pub(super) fn collect_filtered_staff(
             let club_hit = club_name
                 .as_deref()
                 .is_some_and(|c| fold_search_text(c).contains(&folded_query));
+            let role_hit = fold_search_text(&role_label).contains(&folded_query);
             let uid_hit = query_uid == Some(uid);
-            if !name_hit && !club_hit && !uid_hit {
+            if !name_hit && !club_hit && !role_hit && !uid_hit {
                 return;
             }
         }
@@ -201,6 +212,9 @@ pub(super) fn collect_filtered_staff(
         matched.push(StaffRow {
             uid,
             name: facet.name().to_owned(),
+            role_label,
+            role_cat,
+            role_rank,
             club_name,
             club_uid,
             is_human,
@@ -238,6 +252,12 @@ pub(super) fn collect_filtered_staff(
         StaffSort::PaDesc => matched.sort_by(|a, b| {
             b.pa.unwrap_or(-1)
                 .cmp(&a.pa.unwrap_or(-1))
+                .then_with(|| b.ca.unwrap_or(-1).cmp(&a.ca.unwrap_or(-1)))
+                .then_with(|| a.name.cmp(&b.name))
+        }),
+        StaffSort::RoleAsc => matched.sort_by(|a, b| {
+            a.role_rank
+                .cmp(&b.role_rank)
                 .then_with(|| b.ca.unwrap_or(-1).cmp(&a.ca.unwrap_or(-1)))
                 .then_with(|| a.name.cmp(&b.name))
         }),

@@ -2,6 +2,7 @@
 //! in ManagerHub's native GPUI Kit design system. Every core player fact (Bio, Positions,
 //! Height/Weight, CA/PA/RCA, 3 Reputations, Contract, Int'l Caps, Strengths) is scannable
 //! at a single glance without scrolling.
+mod pitch_map;
 mod summary_col;
 use super::super::direct_inputs::NumericParseMode;
 use super::*;
@@ -77,14 +78,15 @@ impl AppView {
 
         let card_shell = |title: &'static str, cx: &App| {
             div()
-                .p_3()
+                .px_3()
+                .py_2()
                 .rounded(cx.theme().radius)
                 .bg(cx.theme().sidebar)
                 .border_1()
                 .border_color(cx.theme().border)
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(px(4.))
                 .child(
                     div()
                         .pb_1()
@@ -158,16 +160,6 @@ impl AppView {
                 }
             })
             .unwrap_or_else(|| self.missing_live().into());
-
-        let mut playable: Vec<(String, u8)> = roster
-            .familiarity(p_uid)
-            .map(|iter| {
-                iter.filter(|(_, val)| *val >= 10)
-                    .map(|(def, val)| (def.native_code().to_owned(), val))
-                    .collect()
-            })
-            .unwrap_or_default();
-        playable.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
         let mut col1_info = card_shell(self.t("PERSONAL INFORMATION", "THÔNG TIN CÁ NHÂN"), cx)
             .child(kv_row(
@@ -306,54 +298,17 @@ impl AppView {
                 ));
         }
 
-        if !playable.is_empty() {
-            let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
-            col1_info = col1_info
-                .child(
-                    div()
-                        .pt_1()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(self.t("Positions (Familiarity ≥ 10)", "Vị trí thi đấu (≥ 10)")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(playable.into_iter().map(|(code, val)| {
-                            let color: Hsla = attribute_tier(i64::from(val), true)
-                                .map(|tier| rgb(palette[tier]).into())
-                                .unwrap_or(cx.theme().foreground);
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .bg(cx.theme().muted)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_xs()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(code))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(color)
-                                        .child(val.to_string()),
-                                )
-                        })),
-                );
-        }
-
         let col1 = div()
             .flex_1()
             .min_w(px(230.))
             .flex()
             .flex_col()
             .gap_2()
-            .child(col1_info);
+            .child(col1_info)
+            .when_some(
+                self.live_player_overview_pitch_map(observation, player, cx),
+                |col, pitch| col.child(pitch),
+            );
 
         // =========================================================================
         // COLUMN 2 — ABILITY (CA / PA / RCA) & REPUTATIONS (FMRTE Center Column)

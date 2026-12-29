@@ -8,6 +8,7 @@ use super::filters::{
 };
 use crate::ui::live::scout_table::filters::ContractHorizon;
 use crate::ui::live::squad_ops::StaffBulkOp;
+use crate::ui::live::staff::staff_job_badge;
 
 impl AppView {
     pub(in crate::ui::live) fn live_staff_table_view(
@@ -353,25 +354,35 @@ impl AppView {
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
-            .child(div().flex_1().min_w(px(140.)).child(sort_hdr(
+            .child(div().flex_1().min_w(px(130.)).child(sort_hdr(
                 "st-sort-name",
                 self.t("Staff Name", "Tên Nhân sự"),
                 StaffSort::NameAsc,
                 cx,
             )))
+            .child(div().w(px(136.)).flex_none().child(sort_hdr(
+                "st-sort-role",
+                if sort_mode == StaffSort::RoleAsc {
+                    self.t("Role ↑", "Vai trò ↑")
+                } else {
+                    self.t("Role", "Vai trò")
+                },
+                StaffSort::RoleAsc,
+                cx,
+            )))
             .child(
                 div()
-                    .w(px(130.))
+                    .w(px(118.))
                     .flex_none()
                     .truncate()
                     .child(self.t("Club", "CLB")),
             )
-            .child(div().w(px(136.)).flex_none().child(sort_hdr(
+            .child(div().w(px(124.)).flex_none().child(sort_hdr(
                 "st-sort-spec",
                 if sort_mode == StaffSort::SpecDesc {
-                    self.t("Best Specialty ↓", "Chuyên môn ↓")
+                    self.t("Specialty ↓", "Chuyên môn ↓")
                 } else {
-                    self.t("Best Specialty", "Chuyên môn")
+                    self.t("Specialty", "Chuyên môn")
                 },
                 StaffSort::SpecDesc,
                 cx,
@@ -514,7 +525,7 @@ impl AppView {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(140.))
+                            .min_w(px(130.))
                             .flex()
                             .items_center()
                             .gap_1()
@@ -546,9 +557,12 @@ impl AppView {
                                 )
                             }),
                     )
+                    .child(div().w(px(136.)).flex_none().flex().items_center().child(
+                        staff_job_badge(row.role_label.clone(), row.role_cat, self.dark),
+                    ))
                     .child(
                         div()
-                            .w(px(130.))
+                            .w(px(118.))
                             .flex_none()
                             .truncate()
                             .text_color(if c_uid_opt.is_some() {
@@ -560,7 +574,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(136.))
+                            .w(px(124.))
                             .flex_none()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)

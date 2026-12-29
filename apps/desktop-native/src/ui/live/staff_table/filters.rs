@@ -11,7 +11,7 @@ use gpui_kit::{
     AppContext,
     gpui::{Context, Entity, Window},
 };
-use managerhub_fm_live::{PersonalityAttributes, StaffAbilityAndRatings};
+use managerhub_fm_live::{PersonalityAttributes, StaffAbilityAndRatings, StaffJobCategory};
 use std::collections::BTreeSet;
 
 pub(super) const STAFF_PAGE_SIZE: usize = 35;
@@ -116,10 +116,91 @@ impl StaffSpecialtyFilter {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(in crate::ui::live) enum StaffJobCategoryFilter {
+    #[default]
+    Any,
+    Management,
+    Coaching,
+    Scouting,
+    Medical,
+    Board,
+}
+
+impl StaffJobCategoryFilter {
+    pub(super) const ALL: [Self; 6] = [
+        Self::Any,
+        Self::Management,
+        Self::Coaching,
+        Self::Scouting,
+        Self::Medical,
+        Self::Board,
+    ];
+
+    pub(super) fn label(self, vi: bool) -> &'static str {
+        match self {
+            Self::Any => {
+                if vi {
+                    "Tất cả"
+                } else {
+                    "All"
+                }
+            }
+            Self::Management => {
+                if vi {
+                    "HLV Trưởng/Trợ lý"
+                } else {
+                    "Management"
+                }
+            }
+            Self::Coaching => {
+                if vi {
+                    "Huấn luyện"
+                } else {
+                    "Coaching"
+                }
+            }
+            Self::Scouting => {
+                if vi {
+                    "Tuyển trạch"
+                } else {
+                    "Scouting"
+                }
+            }
+            Self::Medical => {
+                if vi {
+                    "Y tế"
+                } else {
+                    "Medical"
+                }
+            }
+            Self::Board => {
+                if vi {
+                    "Ban lãnh đạo"
+                } else {
+                    "Board/DoF"
+                }
+            }
+        }
+    }
+
+    pub(super) fn matches(self, cat: StaffJobCategory) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Management => cat == StaffJobCategory::Management,
+            Self::Coaching => cat == StaffJobCategory::Coaching,
+            Self::Scouting => cat == StaffJobCategory::Scouting,
+            Self::Medical => cat == StaffJobCategory::Medical,
+            Self::Board => cat == StaffJobCategory::Board,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::ui::live) enum StaffSort {
     #[default]
     CaDesc,
     PaDesc,
+    RoleAsc,
     SpecDesc,
     AgeAsc,
     WageAsc,
@@ -390,6 +471,7 @@ impl StaffFilterInputs {
 
 pub(in crate::ui::live) struct StaffTableState {
     pub inputs: StaffFilterInputs,
+    pub job_category: StaffJobCategoryFilter,
     pub specialty: StaffSpecialtyFilter,
     pub contract_horizon: ContractHorizon,
     pub dual_only: bool,
@@ -408,6 +490,7 @@ impl StaffTableState {
     pub(in crate::ui::live) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
         Self {
             inputs: StaffFilterInputs::new(window, cx),
+            job_category: StaffJobCategoryFilter::Any,
             specialty: StaffSpecialtyFilter::Any,
             contract_horizon: ContractHorizon::Any,
             dual_only: false,
@@ -428,6 +511,7 @@ impl StaffTableState {
     }
 
     pub(in crate::ui::live) fn clear_state_only(&mut self) {
+        self.job_category = StaffJobCategoryFilter::Any;
         self.specialty = StaffSpecialtyFilter::Any;
         self.contract_horizon = ContractHorizon::Any;
         self.dual_only = false;
@@ -482,6 +566,9 @@ impl StaffTableState {
             n += 1;
         }
         if self.parsed_max_wage(app_cx).is_some() {
+            n += 1;
+        }
+        if self.job_category != StaffJobCategoryFilter::Any {
             n += 1;
         }
         if self.specialty != StaffSpecialtyFilter::Any {
