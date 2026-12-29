@@ -664,14 +664,6 @@ impl AppView {
                         self.t("Physio", "Bác sĩ CLB")
                     };
                     let already_cleared = cur_min == 0 && cur_ext == 0;
-                    let heal_edits_base = (
-                        base_min,
-                        base_ext,
-                        i32::from(d.condition_x100),
-                        i32::from(d.match_sharpness_x100),
-                        i32::from(d.jadedness),
-                        i32::from(d.morale),
-                    );
                     let danger = cx.theme().danger;
                     card.child(
                         div()
@@ -710,6 +702,7 @@ impl AppView {
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
                                     .gap_2()
@@ -719,64 +712,50 @@ impl AppView {
                                             .text_color(cx.theme().muted_foreground)
                                             .child(if already_cleared {
                                                 self.t(
-                                                    "Staged 0 days — clears safely on next game day.",
-                                                    "Đã đặt 0 ngày — tự khỏi an toàn vào ngày game tới.",
+                                                    "0 days remaining — clears safely on next game day.",
+                                                    "Còn 0 ngày — tự khỏi an toàn vào ngày game tới.",
                                                 )
                                             } else {
                                                 self.t(
-                                                    "Safe in-place heal (no vector mutation).",
-                                                    "Hồi phục an toàn tại chỗ (không sửa vector).",
+                                                    "Safe in-place CAS heal (no vector mutation).",
+                                                    "Chữa chấn thương CAS tại chỗ an toàn (không sửa vector).",
                                                 )
                                             }),
                                     )
                                     .child(
-                                        Button::new("live-safe-heal-injury")
-                                            .xsmall()
-                                            .primary()
-                                            .disabled(self.busy || already_cleared)
-                                            .label(self.t("Heal Injury (Safe)", "Chữa chấn thương"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let (
-                                                    b_min,
-                                                    b_ext,
-                                                    b_cond,
-                                                    b_sharp,
-                                                    b_jade,
-                                                    b_mor,
-                                                ) = heal_edits_base;
-                                                let mut edits = Vec::new();
-                                                if b_min != 0 {
-                                                    edits.push(("injury_min_days".into(), b_min, 0));
-                                                }
-                                                if b_ext != 0 {
-                                                    edits.push((
-                                                        "injury_extra_days".into(),
-                                                        b_ext,
-                                                        0,
-                                                    ));
-                                                }
-                                                if b_cond != 10_000 {
-                                                    edits.push(("condition".into(), b_cond, 10_000));
-                                                }
-                                                if b_sharp != 10_000 {
-                                                    edits.push((
-                                                        "match_sharpness".into(),
-                                                        b_sharp,
-                                                        10_000,
-                                                    ));
-                                                }
-                                                if b_jade != 0 {
-                                                    edits.push(("jadedness".into(), b_jade, 0));
-                                                }
-                                                if b_mor != 20 {
-                                                    edits.push(("morale".into(), b_mor, 20));
-                                                }
-                                                this.live.apply_player_quick_preset(p_uid, &edits);
-                                                if this.live.review.quick_apply {
-                                                    this.check_live_apply(cx);
-                                                }
-                                                cx.notify();
-                                            })),
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .child(
+                                                Button::new("live-safe-heal-injury-only")
+                                                    .xsmall()
+                                                    .primary()
+                                                    .disabled(self.busy || already_cleared)
+                                                    .label(self.t(
+                                                        "Heal Injury Only",
+                                                        "Chỉ chữa chấn thương",
+                                                    ))
+                                                    .tooltip(self.t(
+                                                        "Clears injury days immediately without changing fitness or morale",
+                                                        "Xóa ngày chấn thương ngay mà không đổi thể lực hay tinh thần",
+                                                    ))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.heal_player_injury_only_live(
+                                                            p_uid, cx,
+                                                        );
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new("live-safe-heal-injury-full")
+                                                    .xsmall()
+                                                    .outline()
+                                                    .disabled(self.busy)
+                                                    .label(self.t("+ Fit 100%", "+ Hồi 100%"))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.heal_single_player_live(p_uid, cx);
+                                                    })),
+                                            ),
                                     ),
                             ),
                     )

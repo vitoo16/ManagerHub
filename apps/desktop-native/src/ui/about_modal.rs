@@ -122,7 +122,7 @@ impl AppView {
     }
 
     fn studio_about_tab(&self, cx: &mut Context<Self>) -> Div {
-        let shortcuts: [(&str, &str, &str); 7] = [
+        let shortcuts: [(&str, &str, &str); 9] = [
             (
                 "Ctrl + K",
                 "Global Quick Search (Players, Staff, Clubs, Stadiums)",
@@ -137,6 +137,16 @@ impl AppView {
                 "Ctrl + Z",
                 "Undo last staged draft edit",
                 "Hoàn tác chỉnh sửa bản nháp gần nhất",
+            ),
+            (
+                "Ctrl + W",
+                "Close currently active object tab",
+                "Đóng nhanh tab đối tượng đang mở",
+            ),
+            (
+                "Ctrl + Tab",
+                "Cycle open object tabs (+ Shift for previous)",
+                "Chuyển nhanh qua lại giữa các tab đang mở (+ Shift để lùi)",
             ),
             (
                 "Right-Click Tab",

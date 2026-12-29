@@ -140,6 +140,8 @@ impl AppView {
                             .live
                             .audit_log
                             .active_count_for_generation(ticket.generation());
+                        let freeze_count = self.live.active_freeze_count();
+                        let guard_on = self.live.is_matchday_guard_enabled();
                         bar.child(
                             Button::new("topbar-quick-search")
                                 .xsmall()
@@ -151,6 +153,32 @@ impl AppView {
                                     cx.notify();
                                 })),
                         )
+                        .when(freeze_count > 0 || guard_on, |b| {
+                            let label = match (freeze_count, guard_on) {
+                                (n, true) if n > 0 => {
+                                    format!("❄ {n} · {}", self.t("Guard", "Giữ 100%"))
+                                }
+                                (n, false) => format!("❄ {n} {}", self.t("Frozen", "Khóa")),
+                                (0, true) => format!("❄ {}", self.t("Guard ON", "Giữ 100%: BẬT")),
+                                _ => String::new(),
+                            };
+                            b.child(
+                                Button::new("topbar-freeze-status")
+                                    .xsmall()
+                                    .primary()
+                                    .label(label)
+                                    .tooltip(self.t(
+                                        "Active background live freeze / Matchday Guard (every 5s) — click to manage",
+                                        "Đang bật đóng băng chỉ số / tự giữ 100% đội hình mỗi 5s — bấm để quản lý",
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.matchday_hud = false;
+                                        this.live.object =
+                                            crate::ui::live::LiveObject::Personal;
+                                        cx.notify();
+                                    })),
+                            )
+                        })
                         .child({
                             let btn = Button::new("topbar-audit-history")
                                 .xsmall()

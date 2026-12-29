@@ -16,6 +16,7 @@ const MAX_AUDIT_ENTRIES: usize = 30;
 #[derive(Clone)]
 pub(in crate::ui::live) enum LiveAuditReceipt {
     Player(CompensationReceipt),
+    PlayerBatch(Vec<CompensationReceipt>),
     Entity(EntityCompensationReceipt),
 }
 
@@ -23,6 +24,7 @@ impl LiveAuditReceipt {
     fn generation(&self) -> u64 {
         match self {
             Self::Player(r) => r.generation(),
+            Self::PlayerBatch(list) => list.first().map_or(0, CompensationReceipt::generation),
             Self::Entity(r) => r.generation(),
         }
     }
@@ -95,6 +97,27 @@ impl LiveAuditState {
             summary,
             field_count,
             LiveAuditReceipt::Player(receipt),
+        );
+    }
+
+    pub(in crate::ui::live) fn push_player_batch(
+        &mut self,
+        target_name: String,
+        summary: String,
+        receipts: Vec<CompensationReceipt>,
+    ) {
+        if receipts.is_empty() {
+            return;
+        }
+        let field_count: usize = receipts.iter().map(|r| r.fields().len()).sum();
+        let first_uid = receipts[0].uid().get();
+        self.push_entry(
+            "Squad",
+            first_uid,
+            target_name,
+            summary,
+            field_count,
+            LiveAuditReceipt::PlayerBatch(receipts),
         );
     }
 
@@ -258,6 +281,21 @@ impl AppView {
                                     .map_or_else(|| "partial undo".into(), ToString::to_string))
                             }
                         }
+                        LiveAuditReceipt::PlayerBatch(receipts) => {
+                            let mut total_fields = 0usize;
+                            for r in receipts.into_iter().rev() {
+                                let rep = captured
+                                    .compensate_patches(&r, &cancel)
+                                    .map_err(|e| e.to_string())?;
+                                if !rep.is_complete() {
+                                    return Err(rep
+                                        .failure()
+                                        .map_or_else(|| "partial batch undo".into(), ToString::to_string));
+                                }
+                                total_fields += rep.applied().len();
+                            }
+                            Ok(total_fields)
+                        }
                         LiveAuditReceipt::Entity(r) => {
                             let rep = captured
                                 .compensate_entity_patches(&r, &cancel)
@@ -277,10 +315,12 @@ impl AppView {
                 match result {
                     Ok(count) => {
                         this.live.audit_log.mark_undone(id);
+                        this.live.squad_cache_key = None;
                         this.live.queries.clear();
                         this.sync_live_queries(cx);
+                        this.sync_personal_squad_cache(cx);
                         this.live.apply_notice = Some(format!(
-                            "{} (#{}) · {} {count} {}.",
+                            "✓ {} (#{}) · {} {count} {}.",
                             entry.target_name,
                             entry.target_uid,
                             this.t("Reverted", "Đã hoàn tác"),
@@ -380,10 +420,14 @@ impl AppView {
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .truncate()
-                                            .child(format!(
-                                                "{} (#{})",
-                                                entry.target_name, entry.target_uid
-                                            )),
+                                            .child(if entry.entity_kind == "Squad" {
+                                                entry.target_name.clone()
+                                            } else {
+                                                format!(
+                                                    "{} (#{})",
+                                                    entry.target_name, entry.target_uid
+                                                )
+                                            }),
                                     ),
                             )
                             .child(

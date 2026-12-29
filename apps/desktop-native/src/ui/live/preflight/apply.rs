@@ -134,7 +134,7 @@ impl AppView {
                             this.live.queries.clear();
                             this.sync_live_queries(cx);
                             this.live.apply_notice = Some(format!(
-                                "UID {uid} · {} {applied_count} {} · {}",
+                                "✓ UID {uid} · {} {applied_count} {} · {}",
                                 this.t("Applied", "Đã ghi"),
                                 this.t("fields to FM2013 memory", "trường vào bộ nhớ FM2013"),
                                 this.t(
@@ -222,7 +222,7 @@ impl AppView {
                 match result {
                     Ok(report) if report.is_complete() => {
                         this.live.apply_notice = Some(format!(
-                            "UID {uid} · {} {} {}",
+                            "✓ UID {uid} · {} {} {}",
                             this.t("Restored", "Đã hoàn tác"),
                             report.applied().len(),
                             this.t("fields in FM2013 memory.", "trường trong bộ nhớ FM2013."),
@@ -262,8 +262,8 @@ impl AppView {
         else {
             self.live.apply_notice = Some(
                 self.t(
-                    "Only single-player drafts can be checked. Staff and contract changes remain local.",
-                    "Chỉ kiểm tra bản nháp của một cầu thủ. Thay đổi nhân sự và hợp đồng vẫn ở bản nháp.",
+                    "Open the player with staged drafts to review & apply.",
+                    "Hãy mở cầu thủ đang có bản nháp để kiểm tra & ghi.",
                 )
                 .into(),
             );

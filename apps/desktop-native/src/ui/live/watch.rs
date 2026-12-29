@@ -21,6 +21,21 @@ impl AppView {
         {
             return;
         }
+        // 1. Active non-player entity (Club, Staff, Human Manager, Stadium, Nation, Competition)
+        if let Some(target) = self.active_entity_target()
+            && self.live.entity_editor.undo_last_for(target)
+        {
+            self.live.apply_notice = Some(
+                self.t(
+                    "Last draft change undone. FM is unchanged.",
+                    "Đã hoàn tác thay đổi gần nhất trong bản nháp. Game không đổi.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        // 2. Active Player draft undo stack
         let live = &mut self.live;
         let Some(uid) = (match live.object {
             LiveObject::Player => live.selected,

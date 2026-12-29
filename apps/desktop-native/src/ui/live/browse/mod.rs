@@ -437,7 +437,14 @@ impl AppView {
 
         let observation = observed.expect("observed checked above");
         if self.live.matchday_hud {
-            return self.live_matchday_hud_panel(observation, cx);
+            return div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.live_matchday_hud_panel(observation, cx))
+                .when_some(self.live_apply_dock(cx), |col, dock| col.child(dock));
         }
         let roster = observation.roster();
         let workspace_body = div()

@@ -564,7 +564,7 @@ impl AppView {
             )))
             .child(
                 div()
-                    .w(px(94.))
+                    .w(px(122.))
                     .flex_none()
                     .text_right()
                     .child(self.t("Actions", "Thao tác")),
@@ -820,7 +820,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(94.))
+                            .w(px(122.))
                             .flex_none()
                             .flex()
                             .items_center()
@@ -842,6 +842,21 @@ impl AppView {
                                         })),
                                 )
                             })
+                            .child(
+                                Button::new(("unified-compare-one", p_uid as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .label("⇄")
+                                    .tooltip(
+                                        self.t(
+                                            "Quick Compare side-by-side",
+                                            "So sánh nhanh song song",
+                                        ),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.quick_compare_player(p_uid, cx);
+                                    })),
+                            )
                             .child(
                                 Button::new(("unified-edit-attr", p_uid as usize))
                                     .xsmall()

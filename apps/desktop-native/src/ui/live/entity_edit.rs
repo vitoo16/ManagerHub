@@ -30,10 +30,31 @@ impl From<EntityTarget> for EntityKey {
     }
 }
 
-/// Per-session staged drafts and Undo receipt for Club, Staff, and Stadium live edits.
+impl EntityKey {
+    fn to_target(self) -> Option<EntityTarget> {
+        use std::num::NonZeroU32;
+        match self {
+            Self::Club(id) => NonZeroU32::new(id).map(EntityTarget::Club),
+            Self::Staff(id) => NonZeroU32::new(id).map(EntityTarget::Staff),
+            Self::Stadium(id) => NonZeroU32::new(id).map(EntityTarget::Stadium),
+            Self::Nation(id) => NonZeroU32::new(id).map(EntityTarget::Nation),
+            Self::Competition(id) => NonZeroU32::new(id).map(EntityTarget::Competition),
+        }
+    }
+}
+
+struct EntityUndoEntry {
+    key: EntityKey,
+    field: EntityField,
+    previous: Option<(i32, i32)>,
+}
+
+/// Per-session staged drafts, Ctrl+Z undo stack, and Undo receipt for Club, Staff, Stadium,
+/// Nation, and Competition live edits.
 #[derive(Default)]
 pub(super) struct EntityEditorState {
     drafts: BTreeMap<(EntityKey, EntityField), (i32, i32)>,
+    undo_stack: Vec<EntityUndoEntry>,
     last_receipt: Option<EntityCompensationReceipt>,
     notice: Option<String>,
     pub(super) busy: bool,
@@ -46,9 +67,22 @@ impl EntityEditorState {
 
     pub(super) fn reset(&mut self) {
         self.drafts.clear();
+        self.undo_stack.clear();
         self.last_receipt = None;
         self.notice = None;
         self.busy = false;
+    }
+
+    pub(super) fn clear_notice(&mut self) {
+        self.notice = None;
+    }
+
+    pub(super) fn last_receipt(&self) -> Option<&EntityCompensationReceipt> {
+        self.last_receipt.as_ref().filter(|r| !r.is_empty())
+    }
+
+    pub(super) fn first_pending_target(&self) -> Option<EntityTarget> {
+        self.drafts.keys().next().and_then(|(ek, _)| ek.to_target())
     }
 
     pub(super) fn current_value(&self, target: EntityTarget, field: EntityField, base: i32) -> i32 {
@@ -60,18 +94,54 @@ impl EntityEditorState {
     pub(super) fn stage(&mut self, target: EntityTarget, field: EntityField, base: i32, next: i32) {
         let range = field.valid_range();
         let clamped = next.clamp(*range.start(), *range.end());
-        let key = (target.into(), field);
-        if clamped == base {
-            self.drafts.remove(&key);
-        } else {
-            self.drafts.insert(key, (base, clamped));
+        let ek: EntityKey = target.into();
+        let key = (ek, field);
+        let prev = self.drafts.get(&key).copied();
+        let next_entry = (clamped != base).then_some((base, clamped));
+        if prev == next_entry {
+            return;
+        }
+        self.undo_stack.push(EntityUndoEntry {
+            key: ek,
+            field,
+            previous: prev,
+        });
+        if self.undo_stack.len() > 128 {
+            self.undo_stack.remove(0);
+        }
+        match next_entry {
+            Some(pair) => {
+                self.drafts.insert(key, pair);
+            }
+            None => {
+                self.drafts.remove(&key);
+            }
         }
         self.notice = None;
+    }
+
+    pub(super) fn undo_last_for(&mut self, target: EntityTarget) -> bool {
+        let ek: EntityKey = target.into();
+        let Some(pos) = self.undo_stack.iter().rposition(|entry| entry.key == ek) else {
+            return false;
+        };
+        let entry = self.undo_stack.remove(pos);
+        match entry.previous {
+            Some(pair) => {
+                self.drafts.insert((ek, entry.field), pair);
+            }
+            None => {
+                self.drafts.remove(&(ek, entry.field));
+            }
+        }
+        self.notice = None;
+        true
     }
 
     pub(super) fn discard_target(&mut self, target: EntityTarget) {
         let k: EntityKey = target.into();
         self.drafts.retain(|(ek, _), _| *ek != k);
+        self.undo_stack.retain(|entry| entry.key != k);
         self.notice = None;
     }
 
@@ -221,17 +291,22 @@ impl AppView {
                                 report.receipt.clone(),
                             );
                             this.live.entity_editor.last_receipt = Some(report.receipt);
-                            this.live.entity_editor.notice = Some(format!(
-                                "{} ({n}). {}",
-                                this.t("Applied to FM2013", "Đã ghi trực tiếp vào FM2013"),
+                            let msg = format!(
+                                "✓ {} · {} ({n}). {}",
+                                target_name,
+                                this.t("Applied live to FM2013", "Đã ghi trực tiếp vào FM2013"),
                                 this.t(
                                     "Use Save Game in FM2013 to keep on disk.",
                                     "Dùng Save Game trong FM2013 để lưu xuống đĩa.",
                                 ),
-                            ));
+                            );
+                            this.live.entity_editor.notice = Some(msg.clone());
+                            this.live.apply_notice = Some(msg);
                         }
                         Err(err) => {
-                            this.live.entity_editor.notice = Some(this.entity_error_text(&err));
+                            let msg = this.entity_error_text(&err);
+                            this.live.entity_editor.notice = Some(msg.clone());
+                            this.live.apply_notice = Some(msg);
                         }
                     }
                     cx.notify();
@@ -274,17 +349,21 @@ impl AppView {
                     match result {
                         Ok(report) => {
                             this.live.entity_editor.last_receipt = None;
-                            this.live.entity_editor.notice = Some(format!(
-                                "{} ({}).",
+                            let msg = format!(
+                                "✓ {} ({}).",
                                 this.t(
                                     "Restored original values in FM2013",
                                     "Đã khôi phục nguyên trạng giá trị gốc trong FM2013",
                                 ),
                                 report.fields_applied,
-                            ));
+                            );
+                            this.live.entity_editor.notice = Some(msg.clone());
+                            this.live.apply_notice = Some(msg);
                         }
                         Err(err) => {
-                            this.live.entity_editor.notice = Some(this.entity_error_text(&err));
+                            let msg = this.entity_error_text(&err);
+                            this.live.entity_editor.notice = Some(msg.clone());
+                            this.live.apply_notice = Some(msg);
                         }
                     }
                     cx.notify();
@@ -360,7 +439,7 @@ impl AppView {
                         .primary()
                         .disabled(busy)
                         .label(format!(
-                            "{} ({count})",
+                            "{} ({count}) · Ctrl+S",
                             self.t("Apply to FM2013", "Ghi vào FM2013")
                         ))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -550,5 +629,36 @@ impl AppView {
                 )),
         );
         row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EntityEditorState;
+    use managerhub_fm_live::writer::entity_writer::{ClubField, EntityField, EntityTarget};
+    use std::num::NonZeroU32;
+
+    #[test]
+    fn entity_editor_tracks_pending_target_and_undoes_per_target() {
+        let mut ed = EntityEditorState::default();
+        let club = EntityTarget::Club(NonZeroU32::new(732).unwrap());
+        let bal = EntityField::Club(ClubField::BalanceGbp);
+
+        assert!(!ed.has_drafts());
+        assert_eq!(ed.first_pending_target(), None);
+
+        ed.stage(club, bal, 1_000_000, 5_000_000);
+        ed.stage(club, bal, 1_000_000, 9_000_000);
+        assert_eq!(ed.count_for(club), 1);
+        assert_eq!(ed.current_value(club, bal, 1_000_000), 9_000_000);
+        assert_eq!(ed.first_pending_target(), Some(club));
+
+        assert!(ed.undo_last_for(club));
+        assert_eq!(ed.current_value(club, bal, 1_000_000), 5_000_000);
+
+        assert!(ed.undo_last_for(club));
+        assert_eq!(ed.count_for(club), 0);
+        assert!(!ed.has_drafts());
+        assert!(!ed.undo_last_for(club));
     }
 }
