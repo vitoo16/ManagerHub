@@ -232,11 +232,17 @@ fn delimiter(text: &str) -> Result<char, SessionError> {
             counts[index] += 1;
         }
     }
-    let max = *counts.iter().max().unwrap();
+    let (mut best_idx, mut max) = (0usize, 0usize);
+    for (idx, &count) in counts.iter().enumerate() {
+        if count > max {
+            max = count;
+            best_idx = idx;
+        }
+    }
     if max == 0 {
         return Err(SessionError::InvalidQuery);
     }
-    Ok(choices[counts.iter().position(|n| *n == max).unwrap()])
+    Ok(choices[best_idx])
 }
 fn csv(text: &str) -> Result<Rows, SessionError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);

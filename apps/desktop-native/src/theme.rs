@@ -129,6 +129,8 @@ pub(crate) fn apply_preset(preset: ThemePreset, cx: &mut App) {
         c.background = color(p.background);
         c.foreground = color(p.foreground);
         c.border = color(p.border);
+        c.title_bar = color(p.surface);
+        c.title_bar_border = color(p.border);
         c.sidebar = color(p.surface);
         c.sidebar_foreground = c.foreground;
         c.sidebar_border = c.border;

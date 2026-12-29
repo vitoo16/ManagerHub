@@ -409,16 +409,52 @@ impl AppView {
             self.live_stale_status(*check)
         } else {
             match &self.live_admission {
-                None => self.t("Start FM2013 and load a career in the game first.", "Khởi động FM2013 và tải career trong game trước."),
-                Some(Admission::NoProcess) => self.t("No running fm.exe found.", "Không tìm thấy fm.exe đang chạy."),
-                Some(Admission::Choose(_)) => self.t("Multiple FM processes found. Choose an instance.", "Tìm thấy nhiều tiến trình FM. Hãy chọn phiên cần kiểm tra."),
-                Some(Admission::Observed(_)) if self.live.check_matched => self.t(
-                    "Process, date and save marker matched. Read-only snapshot.",
-                    "Tiến trình, ngày và dấu hiệu nhận diện save đều khớp. Dữ liệu chỉ đọc tại thời điểm quan sát."),
-                Some(Admission::Observed(_)) => self.t("Point-in-time observation. Loaded career is not verified; writing disabled.",
-                    "Quan sát tại một thời điểm. Chưa xác minh career đang tải; khóa quyền ghi."),
-                Some(Admission::Rejected(error)) => self.live_error(*error),
-            }.into()
+                None => self
+                    .t(
+                        "Start FM2013 and load a career in the game first.",
+                        "Khởi động FM2013 và tải career trong game trước.",
+                    )
+                    .into(),
+                Some(Admission::NoProcess) => self
+                    .t(
+                        "No running fm.exe found.",
+                        "Không tìm thấy fm.exe đang chạy.",
+                    )
+                    .into(),
+                Some(Admission::Choose(_)) => self
+                    .t(
+                        "Multiple FM processes found. Choose an instance.",
+                        "Tìm thấy nhiều tiến trình FM. Hãy chọn phiên cần kiểm tra.",
+                    )
+                    .into(),
+                Some(Admission::Observed(obs)) if self.live.check_matched => {
+                    if obs.roster().mode() == ObservationMode::EditorPreview {
+                        let fields = managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT;
+                        if self.vi() {
+                            format!(
+                                "Tiến trình, ngày và dấu hiệu save đều khớp. Đang bật Live Editor ({fields} trường · Ctrl+S)."
+                            )
+                        } else {
+                            format!(
+                                "Process, date and save marker matched. Live Editor active ({fields} verified fields · Ctrl+S)."
+                            )
+                        }
+                    } else {
+                        self.t(
+                            "Process, date and save marker matched. Public read-only snapshot.",
+                            "Tiến trình, ngày và dấu hiệu nhận diện save đều khớp. Chế độ chỉ đọc công khai.",
+                        )
+                        .into()
+                    }
+                }
+                Some(Admission::Observed(_)) => self
+                    .t(
+                        "Connected to FM2013 — verifying live session heartbeat…",
+                        "Đã kết nối FM2013 — đang xác minh nhịp đồng bộ phiên…",
+                    )
+                    .into(),
+                Some(Admission::Rejected(error)) => self.live_error(*error).into(),
+            }
         };
         let candidates = match &self.live_admission {
             Some(Admission::Choose(candidates)) => candidates.as_slice(),

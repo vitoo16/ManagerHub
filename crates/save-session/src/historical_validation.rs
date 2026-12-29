@@ -212,9 +212,13 @@ fn date(s: &str) -> bool {
     {
         return false;
     }
-    let y = s[..4].parse::<u32>().unwrap();
-    let m = s[5..7].parse::<usize>().unwrap();
-    let d = s[8..].parse::<u32>().unwrap();
+    let (Ok(y), Ok(m), Ok(d)) = (
+        s[..4].parse::<u32>(),
+        s[5..7].parse::<usize>(),
+        s[8..].parse::<u32>(),
+    ) else {
+        return false;
+    };
     let leap = y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
     (1..=12).contains(&m)
         && (1..=[
@@ -600,7 +604,9 @@ pub(crate) fn validate_indexed(
     {
         return invalid();
     }
-    let id = r["id"].as_str().unwrap();
+    let Some(id) = r["id"].as_str() else {
+        return invalid();
+    };
     let mode = match r["mode"].as_str() {
         Some("realism") => Mode::Realism,
         Some("editor") => Mode::Editor,
