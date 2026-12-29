@@ -245,6 +245,7 @@ fn non_player_person(
                 .unwrap_or(ContractObservation::Unavailable),
             personality: personality(read, person),
             staff_data: crate::entities::decode_staff_ability_and_ratings(read, base),
+            staff_roles: crate::staff_roles::decode_staff_roles(read, person),
         })
     } else {
         None

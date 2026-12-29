@@ -25,6 +25,7 @@ mod incarnation;
 mod platform;
 mod players;
 mod projection;
+mod staff_roles;
 pub mod writer;
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use entities::{
@@ -51,6 +52,7 @@ pub use projection::{
     MAX_PLAYER_PROJECTIONS, PlayerBatchCoverage, PlayerBatchFailure, PlayerProjection,
     PlayerProjectionJob,
 };
+pub use staff_roles::{StaffJobCategory, StaffJobType, StaffRoles};
 
 #[cfg(any(windows, test))]
 use std::io::Read;

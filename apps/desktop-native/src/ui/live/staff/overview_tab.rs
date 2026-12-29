@@ -3,6 +3,7 @@
 
 use super::super::*;
 use super::presets_tab::ranked_staff_specialties;
+use super::roles::{staff_job_badge, staff_role_display};
 use managerhub_fm_live::writer::entity_writer::EntityTarget;
 use managerhub_fm_live::{StaffAbilityAndRatings, StaffFacet, StaffKind};
 
@@ -59,49 +60,68 @@ impl AppView {
             (None, None) => "—".to_owned(),
         };
 
-        // Column 1: Profile & Contract Snapshot
-        let mut col1 = div()
-            .flex_1()
-            .min_w(px(250.))
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .pb_1()
-                    .mb(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().primary)
-                    .child(self.t("PROFILE & CONTRACT", "HỒ SƠ & HỢP ĐỒNG")),
-            )
-            .child(kv(
-                self.t("Role Type", "Loại hồ sơ"),
-                if is_dual {
-                    self.t("Player & Staff", "Cầu thủ kiêm Nhân sự").to_owned()
-                } else {
-                    self.t("Staff", "Nhân sự").to_owned()
-                },
-                cx,
-            ))
-            .child(kv(
-                self.t("Club", "Câu lạc bộ"),
-                staff
-                    .club()
-                    .map(|l| l.club().name().to_owned())
-                    .unwrap_or_else(|| self.t("Free Agent", "Tự do").to_owned()),
-                cx,
-            ))
-            .child(kv("UID", format!("#{uid}"), cx));
+        let vi = self.language == Language::Vietnamese;
+        let (role_label, role_cat, is_active_job) = staff_role_display(staff, vi);
+
+        // Column 1: Profile & Contract Snapshot + Staff Roles (1–20) Matrix
+        let mut profile_card =
+            div()
+                .p_3()
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .pb_1()
+                        .mb(px(2.))
+                        .border_b_1()
+                        .border_color(cx.theme().border)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(cx.theme().primary)
+                        .child(self.t("PROFILE & CONTRACT", "HỒ SƠ & HỢP ĐỒNG")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .py(px(3.))
+                        .border_b_1()
+                        .border_color(cx.theme().border.opacity(0.45))
+                        .text_xs()
+                        .child(div().text_color(cx.theme().muted_foreground).child(
+                            if is_active_job {
+                                self.t("Current Role", "Vai trò hiện tại")
+                            } else {
+                                self.t("Preferred Role", "Vai trò sở trường")
+                            },
+                        ))
+                        .child(staff_job_badge(role_label, role_cat, self.dark)),
+                )
+                .when(is_dual, |card| {
+                    card.child(kv(
+                        self.t("Profile Class", "Phân loại"),
+                        self.t("Player & Staff", "Cầu thủ kiêm Nhân sự").to_owned(),
+                        cx,
+                    ))
+                })
+                .child(kv(
+                    self.t("Club", "Câu lạc bộ"),
+                    staff
+                        .club()
+                        .map(|l| l.club().name().to_owned())
+                        .unwrap_or_else(|| self.t("Free Agent", "Tự do").to_owned()),
+                    cx,
+                ))
+                .child(kv("UID", format!("#{uid}"), cx));
         if editor {
-            col1 = col1
+            profile_card = profile_card
                 .child(kv(self.t("Age / DOB", "Tuổi / Ngày sinh"), age_dob, cx))
                 .child(kv(
                     self.t("Nationality", "Quốc tịch"),
@@ -164,7 +184,16 @@ impl AppView {
                     cx.notify();
                 })),
         );
-        col1 = col1.child(links_bar);
+        profile_card = profile_card.child(links_bar);
+
+        let col1 = div()
+            .flex_1()
+            .min_w(px(265.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(profile_card)
+            .child(self.live_staff_roles_overview_card(staff, target, editor, cx));
 
         // Column 2: Ability KPI + 3 Reputations + Top 5 Specialties visual bars
         let mut col2 =

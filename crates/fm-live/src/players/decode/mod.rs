@@ -685,6 +685,14 @@ pub(crate) fn candidate_profiled(
         } else {
             None
         };
+        let staff_roles = if kind == CandidateKind::PlayerStaff
+            && (fields.contains(PlayerFields::ABILITY)
+                || fields.contains(PlayerFields::PERSONALITY))
+        {
+            crate::staff_roles::decode_staff_roles(read, person)
+        } else {
+            None
+        };
         let biography = fields.contains(PlayerFields::BIOGRAPHY);
         let personality_requested = fields.contains(PlayerFields::PERSONALITY);
         let ratings_fingerprint = fields.contains(PlayerFields::RATINGS).then(|| {
@@ -711,6 +719,7 @@ pub(crate) fn candidate_profiled(
             dynamic,
             active_injuries,
             staff_data,
+            staff_roles,
             birth_date: biography
                 .then(|| birth_date(read, person, &profile.biography))
                 .flatten(),

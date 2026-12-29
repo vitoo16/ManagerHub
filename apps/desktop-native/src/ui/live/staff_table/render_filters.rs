@@ -2,7 +2,9 @@
 //! Contract Horizon, Player/Staff toggle, 26-Attribute Rule Builder & removable chips).
 
 use super::super::*;
-use super::filters::{STAFF_ATTR_CATALOG, StaffAttrRule, StaffSpecialtyFilter};
+use super::filters::{
+    STAFF_ATTR_CATALOG, StaffAttrRule, StaffJobCategoryFilter, StaffSpecialtyFilter,
+};
 use crate::ui::live::scout_table::filters::{ContractHorizon, parse_opt_u8};
 
 impl AppView {
@@ -92,13 +94,41 @@ impl AppView {
                             ),
                     ),
             )
-            // Row 2: Specialty + Contract Horizon + Dual Only
+            // Row 2: Job Role + Specialty + Contract Horizon + Dual Only
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .items_center()
                     .gap_3()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t("Job Role:", "Vai trò:")),
+                            )
+                            .children(StaffJobCategoryFilter::ALL.into_iter().enumerate().map(
+                                |(i, cat)| {
+                                    let active = st.job_category == cat;
+                                    let btn = Button::new(("staff-job-flt", i))
+                                        .xsmall()
+                                        .label(cat.label(vi))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.staff_table.job_category = cat;
+                                            this.live.staff_table.page = 0;
+                                            cx.notify();
+                                        }));
+                                    if active { btn.primary() } else { btn.ghost() }
+                                },
+                            )),
+                    )
                     .child(
                         div()
                             .flex()

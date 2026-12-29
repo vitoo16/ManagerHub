@@ -285,6 +285,26 @@ impl<'a> StaffFacet<'a> {
             StaffSource::Standalone(s) => s.editor.as_ref()?.staff_data,
         }
     }
+
+    pub fn roles(self) -> Option<crate::StaffRoles> {
+        if self.mode != ObservationMode::EditorPreview {
+            return None;
+        }
+        match self.source {
+            StaffSource::Dual(p) => p.editor_values()?.staff_roles(),
+            StaffSource::Standalone(s) => s.editor.as_ref()?.staff_roles,
+        }
+    }
+
+    /// Active primary contract job role decoded from `contract + 12`, if observed in Editor mode.
+    pub fn job_type(self) -> Option<crate::StaffJobType> {
+        let ContractObservation::Observed(rows) = self.contracts()? else {
+            return None;
+        };
+        rows.first()
+            .and_then(|c| c.job_type())
+            .map(crate::StaffJobType::from_raw)
+    }
 }
 
 pub struct StaffPage<'a> {

@@ -706,6 +706,7 @@ impl RosterObservation {
                         dynamic: None,
                         active_injuries: Vec::new(),
                         staff_data: None,
+                        staff_roles: None,
                         birth_date: f.birth_date,
                         primary_nation: None,
                         contracts: f.contracts,

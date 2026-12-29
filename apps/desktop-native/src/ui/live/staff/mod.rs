@@ -6,6 +6,11 @@
 
 mod overview_tab;
 mod presets_tab;
+mod roles;
+
+pub(in crate::ui::live) use roles::{
+    staff_job_badge, staff_role_display, staff_role_rank, staff_role_short,
+};
 
 use super::*;
 use crate::ui::live::scout_table::filters::ContractHorizon;
@@ -185,7 +190,8 @@ impl AppView {
                 .flex_col()
                 .gap_3()
                 .child(self.live_staff_role_preset_strip(target, sa_opt, editor, cx))
-                .child(self.live_staff_coaching_editor(staff, editor, false, true, cx)),
+                .child(self.live_staff_coaching_editor(staff, editor, false, true, cx))
+                .child(self.live_staff_roles_editor_card(target, staff.roles(), editor, cx)),
             StaffTab::Contract => {
                 let mut left_edit = div()
                     .flex_1()
@@ -402,6 +408,8 @@ impl AppView {
             );
         }
 
+        let vi = self.language == Language::Vietnamese;
+        let (role_label, role_cat, _) = staff_role_display(staff, vi);
         let ca_pa_meta = sa_opt
             .map(|sa| format!(" · CA {}/{}", sa.current_ability, sa.potential_ability))
             .unwrap_or_default();
@@ -425,6 +433,7 @@ impl AppView {
                                     .font_weight(FontWeight::BOLD)
                                     .child(staff.name().to_owned()),
                             )
+                            .child(staff_job_badge(role_label, role_cat, self.dark))
                             .when_some(club_badge, |r, cname| {
                                 r.child(
                                     div()
@@ -443,11 +452,14 @@ impl AppView {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(format!(
-                                        "UID #{uid} · {}{ca_pa_meta}",
+                                        "UID #{uid}{}{ca_pa_meta}",
                                         if is_dual {
-                                            self.t("Player & Staff", "Cầu thủ kiêm Nhân sự")
+                                            format!(
+                                                " · {}",
+                                                self.t("Player & Staff", "Cầu thủ kiêm Nhân sự")
+                                            )
                                         } else {
-                                            self.t("Staff", "Nhân sự")
+                                            String::new()
                                         }
                                     )),
                             ),
@@ -637,20 +649,16 @@ impl AppView {
                         .gap_1()
                         .children(page.rows.into_iter().map(|staff| {
                             let uid = staff.uid();
+                            let vi = self.language == Language::Vietnamese;
+                            let (role_short, _) = staff_role_short(staff, vi);
                             let ca_tag = staff
                                 .ability_and_ratings()
                                 .map(|a| format!("CA {}", a.current_ability))
-                                .unwrap_or_else(|| {
-                                    if staff.kind() == StaffKind::PlayerStaff {
-                                        "P/S".to_owned()
-                                    } else {
-                                        "Staff".to_owned()
-                                    }
-                                });
+                                .unwrap_or_else(|| format!("#{uid}"));
                             Self::entity_list_row(
                                 ("live-staff-row", uid as usize),
                                 staff.name().to_owned(),
-                                format!("{uid} · {ca_tag}"),
+                                format!("{role_short} · {ca_tag}"),
                                 self.live.staff_selected == Some(uid),
                                 cx,
                             )

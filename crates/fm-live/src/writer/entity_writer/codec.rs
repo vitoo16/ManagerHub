@@ -109,6 +109,24 @@ pub(super) fn resolve_entity_field_address(
                 }
                 start.checked_add(pf.block_index()).ok_or_else(inv)
             }
+            StaffField::Role(rf) => {
+                let slot = s.person.checked_add(316).ok_or_else(inv)?;
+                let raw_ptr = read_u32(port, slot).ok_or_else(inv)?;
+                if !(0x10000..=0xffff_f000).contains(&raw_ptr) {
+                    return Err(inv());
+                }
+                let mut r1 = [0u8; 10];
+                let mut r2 = [0u8; 10];
+                if !port.read_bytes(raw_ptr, &mut r1)
+                    || !port.read_bytes(raw_ptr, &mut r2)
+                    || r1 != r2
+                    || read_u32(port, slot) != Some(raw_ptr)
+                    || !r1.iter().all(|&v| v <= 20)
+                {
+                    return Err(inv());
+                }
+                raw_ptr.checked_add(rf.block_index()).ok_or_else(inv)
+            }
             other => {
                 let slot = s.staff_base.checked_add(8).ok_or_else(inv)?;
                 let attr_ptr = read_u32(port, slot).and_then(pointer).ok_or_else(inv)?;
@@ -248,7 +266,8 @@ pub(super) fn read_entity_field(
         EntityField::Staff(
             StaffField::WorkingWithYoungsters
             | StaffField::LevelOfDiscipline
-            | StaffField::Personality(_),
+            | StaffField::Personality(_)
+            | StaffField::Role(_),
         ) => {
             let mut b = [0u8; 1];
             port.read_bytes(addr, &mut b)
@@ -352,7 +371,8 @@ pub(super) fn encode_entity_field(
         EntityField::Staff(
             StaffField::WorkingWithYoungsters
             | StaffField::LevelOfDiscipline
-            | StaffField::Personality(_),
+            | StaffField::Personality(_)
+            | StaffField::Role(_),
         ) => RawFieldBytes::U8(value as u8),
         EntityField::Staff(_) => RawFieldBytes::U8(((value as u8).saturating_mul(5)).clamp(1, 100)),
         EntityField::Stadium(
