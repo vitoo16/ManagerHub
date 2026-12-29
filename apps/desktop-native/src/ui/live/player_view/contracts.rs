@@ -267,6 +267,14 @@ impl AppView {
         let one_y = extend(1);
         let three = extend(3);
         let five = extend(5);
+        let tomorrow_i32 = observation
+            .candidate_game_date()
+            .succ_opt()
+            .map(date_to_i32);
+        let base_asking = player
+            .editor_values()
+            .and_then(|v| v.dynamic())
+            .map(|d| d.asking_price_gbp.unwrap_or(-1));
         let primary_contract = player.editor_values().and_then(|v| match v.contracts() {
             ContractObservation::Observed(rows) => rows.first(),
             _ => None,
@@ -583,6 +591,140 @@ impl AppView {
                                                 19_010_101,
                                                 22_001_231,
                                             );
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .p_3()
+                    .rounded(px(10.))
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(cx.theme().border.opacity(0.75))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.t(
+                                        "Safe Transfer & Free-Agent Helper (Engine-Native)",
+                                        "Hỗ trợ Chuyển nhượng & Tự do an toàn (Chuẩn Engine FM)",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t(
+                                        "Uses verified scalar fields (no unsafe raw pointer swaps): FM2013 cleanly releases the player tomorrow with zero Save/Reload corruption.",
+                                        "Chỉ dùng các trường giá trị đã xác minh (không tráo con trỏ bộ nhớ nguy hiểm): FM2013 tự thanh lý cầu thủ an toàn vào ngày mai, bảo toàn tuyệt đối Save/Reload.",
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .child(
+                                Button::new("player-expire-tomorrow")
+                                    .xsmall()
+                                    .outline()
+                                    .disabled(primary_expiry_i32.is_none() || tomorrow_i32.is_none())
+                                    .label(self.t(
+                                        "Expire Tomorrow (Free Agent)",
+                                        "Hết HĐ ngày mai (Tự do)",
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let (Some(base_exp), Some(tom)) =
+                                            (primary_expiry_i32, tomorrow_i32)
+                                        {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "contract_expiry_date".into(),
+                                                base_exp,
+                                                tom,
+                                                19_010_101,
+                                                22_001_231,
+                                            );
+                                            if let Some(ask) = base_asking
+                                                && ask != 0
+                                            {
+                                                this.live.set_draft_value(
+                                                    p_uid,
+                                                    "asking_price".into(),
+                                                    ask,
+                                                    0,
+                                                    -1,
+                                                    2_000_000_000,
+                                                );
+                                            }
+                                            if let Some(st) = primary_status
+                                                && st != 6
+                                            {
+                                                this.live.set_draft_value(
+                                                    p_uid,
+                                                    "squad_status".into(),
+                                                    i32::from(st),
+                                                    6,
+                                                    0,
+                                                    11,
+                                                );
+                                            }
+                                            this.live.apply_notice = Some(format!(
+                                                "UID {p_uid} · {} — {}",
+                                                this.t(
+                                                    "Staged Free Agent Tomorrow (Expiry + £0 Asking Price + Not Needed)",
+                                                    "Đã nạp nháp Tự do ngày mai (Hết HĐ + Giá bán £0 + Không cần dùng)"
+                                                ),
+                                                this.t(
+                                                    "Press Ctrl+S to verify & apply.",
+                                                    "Nhấn Ctrl+S để kiểm tra & ghi vào FM2013."
+                                                )
+                                            ));
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("player-asking-zero")
+                                    .xsmall()
+                                    .ghost()
+                                    .disabled(base_asking.is_none() || base_asking == Some(0))
+                                    .label(self.t("Set £0 Asking Price", "Đặt giá bán £0"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(ask) = base_asking {
+                                            this.live.set_draft_value(
+                                                p_uid,
+                                                "asking_price".into(),
+                                                ask,
+                                                0,
+                                                -1,
+                                                2_000_000_000,
+                                            );
+                                            this.live.apply_notice = Some(format!(
+                                                "UID {p_uid} · {} — {}",
+                                                this.t(
+                                                    "Staged Asking Price = £0",
+                                                    "Đã nạp nháp Giá bán yêu cầu = £0"
+                                                ),
+                                                this.t(
+                                                    "Press Ctrl+S to apply.",
+                                                    "Nhấn Ctrl+S để ghi."
+                                                )
+                                            ));
                                             cx.notify();
                                         }
                                     })),

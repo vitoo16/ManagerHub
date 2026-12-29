@@ -36,6 +36,6 @@ pub(crate) use decode::{
     PLAYER_MARKER_RVA, STADIUM_DECORATED_NAME, STADIUM_MARKER_RVA, STAFF_DECORATED_NAME,
     STAFF_MARKER_RVA, STAFF_PERSON_OFFSET, ScanLimits, TEAM_DECORATED_NAME, TEAM_MARKER_RVA,
     candidate_profiled, candidate_with_anchor, competition_record, header_name, human_manager,
-    nation_record, pointer, stadium, standalone_staff, team_record_with_club_ptr, valid_layout,
-    word,
+    nation_record, person_full_name, pointer, stadium, standalone_staff, team_record_with_club_ptr,
+    valid_layout, word,
 };

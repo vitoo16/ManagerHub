@@ -127,6 +127,15 @@ fn name(read: &mut impl FnMut(u32, &mut [u8]) -> bool, slot: u32) -> Option<Stri
     Some(value)
 }
 
+pub(crate) fn person_full_name(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    person: u32,
+) -> Option<String> {
+    let first = name(read, person.checked_add(92)?)?;
+    let last = name(read, person.checked_add(96)?)?;
+    Some(format!("{first} {last}"))
+}
+
 pub(crate) fn header_name(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     header: u32,
@@ -668,13 +677,21 @@ pub(crate) fn candidate_profiled(
         } else {
             (None, None)
         };
-        let (dynamic, active_injuries) = if fields.contains(PlayerFields::ABILITY) {
-            (
-                crate::entities::decode_player_dynamic(read, base),
-                crate::entities::decode_player_injuries(read, base),
-            )
+        let (dynamic, active_injuries, active_bans) = if fields.contains(PlayerFields::ABILITY) {
+            let dyn_state = crate::entities::decode_player_dynamic(read, base);
+            let injuries = if dyn_state.is_some_and(|d| d.injury_count > 0) {
+                crate::entities::decode_player_injuries(read, base)
+            } else {
+                Vec::new()
+            };
+            let bans = if dyn_state.is_some_and(|d| d.ban_count > 0) {
+                crate::person_meta::decode_player_bans(read, base)
+            } else {
+                Vec::new()
+            };
+            (dyn_state, injuries, bans)
         } else {
-            (None, Vec::new())
+            (None, Vec::new(), Vec::new())
         };
         let staff_data = if kind == CandidateKind::PlayerStaff
             && (fields.contains(PlayerFields::ABILITY)
@@ -718,6 +735,17 @@ pub(crate) fn candidate_profiled(
             vitals,
             dynamic,
             active_injuries,
+            active_bans,
+            spoken_languages: if biography {
+                crate::person_meta::decode_spoken_languages(read, person)
+            } else {
+                Vec::new()
+            },
+            relations: if biography {
+                crate::person_meta::decode_person_relations(read, person)
+            } else {
+                Vec::new()
+            },
             staff_data,
             staff_roles,
             birth_date: biography

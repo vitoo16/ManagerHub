@@ -27,6 +27,7 @@ mod graph;
 mod growth_tracker;
 mod mass_live;
 mod matchday_hud;
+mod person_meta_panel;
 mod personal;
 mod player_clone;
 mod player_detail;
@@ -230,6 +231,8 @@ pub(super) struct LiveControls {
     squad_roles: std::collections::BTreeMap<u32, String>,
     squad_cache_key: Option<(u64, u32)>,
     squad_cache_loading: bool,
+    staff_meta_cache: Option<(u64, u32, managerhub_fm_live::PersonMeta)>,
+    staff_meta_loading: Option<(u64, u32)>,
     pub(super) batch_receipts: Vec<managerhub_fm_live::writer::CompensationReceipt>,
     club_offset: usize,
     club_selected: Option<u32>,
@@ -310,6 +313,8 @@ impl LiveControls {
             squad_roles: std::collections::BTreeMap::new(),
             squad_cache_key: None,
             squad_cache_loading: false,
+            staff_meta_cache: None,
+            staff_meta_loading: None,
             batch_receipts: Vec::new(),
             club_offset: 0,
             club_selected: None,
@@ -537,6 +542,8 @@ impl LiveControls {
         self.squad_cache.clear();
         self.squad_roles.clear();
         self.squad_cache_key = None;
+        self.staff_meta_cache = None;
+        self.staff_meta_loading = None;
         self.assistant.reset();
         self.squad_cache_loading = false;
         self.scout_table.invalidate();
@@ -592,7 +599,7 @@ impl LiveControls {
             && self.stadium_selected.is_none()
         {
             self.object = LiveObject::Personal;
-            self.personal_tab = personal::PersonalTab::MySquad;
+            self.personal_tab = personal::PersonalTab::Manager;
             self.personal_manager_index = 0;
             self.personal_club_override = None;
             self.personal_squad_offset = 0;
@@ -610,6 +617,8 @@ impl LiveControls {
         self.squad_cache.clear();
         self.squad_roles.clear();
         self.squad_cache_key = None;
+        self.staff_meta_cache = None;
+        self.staff_meta_loading = None;
         self.assistant.reset();
         self.squad_cache_loading = false;
         self.scout_table.invalidate();
@@ -634,7 +643,7 @@ impl LiveControls {
         self.reset_nation();
         self.reset_comp();
         self.reset_team();
-        self.personal_tab = personal::PersonalTab::MySquad;
+        self.personal_tab = personal::PersonalTab::Manager;
         self.personal_manager_index = 0;
         self.personal_club_override = None;
         self.personal_squad_offset = 0;

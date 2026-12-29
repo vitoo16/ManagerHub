@@ -213,6 +213,12 @@ pub enum LiveField {
     ContractSquadStatus,
     /// Primary contract happiness (`contract + 60`, `i8`, `-100..=100`; `100` = completely happy).
     ContractHappiness,
+    /// Spoken language fluency at vector index `0..16` (`*(person + 188)[i] + 4`, `u8`, `1..=10`).
+    LanguageFluency(u8),
+    /// Affinity/rivalry relation strength at raw slot `0..64` (`*(person + 116)[i] + 7`, `u8`, `1..=100`).
+    RelationStrength(u8),
+    /// Active ban count shrink (`*(base + 236) + 44` vector `end = begin + count * 4`; shrink-only, e.g. `N -> 0`).
+    ActiveBanCount,
 }
 
 impl LiveField {
@@ -244,7 +250,22 @@ impl LiveField {
             "birth_date" | "birthDate" | "dob" => Ok(Self::BirthDate),
             "squad_status" | "squadStatus" | "team_status" => Ok(Self::ContractSquadStatus),
             "contract_happiness" | "contractHappiness" => Ok(Self::ContractHappiness),
+            "active_ban_count" | "activeBanCount" => Ok(Self::ActiveBanCount),
             other => {
+                if let Some(idx) = other
+                    .strip_prefix("lang_fluency:")
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .filter(|&i| i < 16)
+                {
+                    return Ok(Self::LanguageFluency(idx));
+                }
+                if let Some(idx) = other
+                    .strip_prefix("rel_strength:")
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .filter(|&i| i < 64)
+                {
+                    return Ok(Self::RelationStrength(idx));
+                }
                 if let Some(hidden) = HiddenField::from_key(other) {
                     return Ok(Self::Hidden(hidden));
                 }
@@ -301,6 +322,9 @@ impl LiveField {
             Self::BirthDate => "birth_date".to_owned(),
             Self::ContractSquadStatus => "squad_status".to_owned(),
             Self::ContractHappiness => "contract_happiness".to_owned(),
+            Self::LanguageFluency(idx) => format!("lang_fluency:{idx}"),
+            Self::RelationStrength(idx) => format!("rel_strength:{idx}"),
+            Self::ActiveBanCount => "active_ban_count".to_owned(),
         }
     }
 
@@ -325,6 +349,9 @@ impl LiveField {
             Self::BirthDate => 19_400_101..=20_101_231,
             Self::ContractSquadStatus => 0..=11,
             Self::ContractHappiness => -100..=100,
+            Self::LanguageFluency(_) => 1..=10,
+            Self::RelationStrength(_) => 1..=100,
+            Self::ActiveBanCount => 0..=32,
         }
     }
 }
@@ -362,6 +389,9 @@ impl fmt::Display for LiveField {
             Self::BirthDate => f.write_str("birth_date"),
             Self::ContractSquadStatus => f.write_str("squad_status"),
             Self::ContractHappiness => f.write_str("contract_happiness"),
+            Self::LanguageFluency(idx) => write!(f, "lang_fluency:{idx}"),
+            Self::RelationStrength(idx) => write!(f, "rel_strength:{idx}"),
+            Self::ActiveBanCount => f.write_str("active_ban_count"),
         }
     }
 }

@@ -144,6 +144,9 @@ pub enum StaffField {
     // Primary Contract (2)
     ContractWeeklyWage,
     ContractExpiryDate,
+    // Person Spoken Languages & Relations (2 indexed flat-byte families)
+    LanguageFluency(u8),
+    RelationStrength(u8),
 }
 
 impl StaffField {
@@ -153,6 +156,8 @@ impl StaffField {
             Self::HomeReputation | Self::CurrentReputation | Self::WorldReputation => 0..=10_000,
             Self::ContractWeeklyWage => 0..=5_000_000,
             Self::ContractExpiryDate => 19_010_101..=22_001_231,
+            Self::LanguageFluency(_) => 1..=10,
+            Self::RelationStrength(_) => 1..=100,
             _ => 1..=20,
         }
     }
@@ -183,9 +188,25 @@ impl StaffField {
             "motivating" => Some(Self::Motivating),
             "physiotherapy" => Some(Self::Physiotherapy),
             "tactical_knowledge" => Some(Self::TacticalKnowledge),
-            other => StaffRoleField::from_key(other)
-                .map(Self::Role)
-                .or_else(|| PersonalityField::from_key(other).map(Self::Personality)),
+            other => {
+                if let Some(idx) = other
+                    .strip_prefix("lang_fluency:")
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .filter(|&i| i < 16)
+                {
+                    return Some(Self::LanguageFluency(idx));
+                }
+                if let Some(idx) = other
+                    .strip_prefix("rel_strength:")
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .filter(|&i| i < 64)
+                {
+                    return Some(Self::RelationStrength(idx));
+                }
+                StaffRoleField::from_key(other)
+                    .map(Self::Role)
+                    .or_else(|| PersonalityField::from_key(other).map(Self::Personality))
+            }
         }
     }
 }

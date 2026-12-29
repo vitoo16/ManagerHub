@@ -183,6 +183,17 @@ pub(crate) fn observed_extended(
             }
             _ => None,
         },
+        LiveField::LanguageFluency(idx) => editor
+            .spoken_languages()
+            .iter()
+            .find(|l| l.index == idx)
+            .map(|l| i32::from(l.fluency)),
+        LiveField::RelationStrength(idx) => editor
+            .relations()
+            .iter()
+            .find(|r| r.raw_index == idx && r.kind.has_strength_score())
+            .map(|r| i32::from(r.value)),
+        LiveField::ActiveBanCount => editor.dynamic().map(|d| i32::from(d.ban_count)),
         LiveField::Attribute(_)
         | LiveField::Position(_)
         | LiveField::CurrentAbility

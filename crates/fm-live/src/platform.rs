@@ -616,6 +616,41 @@ pub(super) fn project_players(
     Ok(rows.into())
 }
 
+pub(super) fn read_staff_person_meta(
+    observation: &Observation,
+    uid: u32,
+    cancel: &AtomicBool,
+) -> Result<crate::PersonMeta, LiveError> {
+    let ticket = &observation.ticket;
+    let process = open(ticket.pid(), true)?;
+    let verify_source = || {
+        if ticket.expired() || check_bound_observation(&process, ticket, cancel)? != ticket.date() {
+            return Err(LiveError::ChangingDate);
+        }
+        Ok(())
+    };
+    verify_source()?;
+    let (person, marker) = if let Some(anchor) = observation.entity_anchors.staff.get(&uid) {
+        (anchor.person, anchor.marker)
+    } else if let Ok(idx) = observation.locations.binary_search_by_key(&uid, |a| a.uid) {
+        let a = &observation.locations[idx];
+        (a.person, a.marker)
+    } else {
+        return Ok(crate::PersonMeta::default());
+    };
+    let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+    if players::word(&mut read, person) != Some(marker) {
+        return Ok(crate::PersonMeta::default());
+    }
+    let spoken_languages = crate::person_meta::decode_spoken_languages(&mut read, person);
+    let relations = crate::person_meta::decode_person_relations(&mut read, person);
+    verify_source()?;
+    Ok(crate::PersonMeta {
+        spoken_languages,
+        relations,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

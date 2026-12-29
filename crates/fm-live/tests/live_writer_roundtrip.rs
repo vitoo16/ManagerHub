@@ -1553,3 +1553,407 @@ fn wave2_fields_roundtrip_birth_date_contract_club_stadium_and_staff_contract() 
         "PASS Staff Contract uid={s_uid} ({s_name}): Wage £{old_wage}->£{new_wage}->£{old_wage}, Expiry {old_exp}->{new_exp}->{old_exp}"
     );
 }
+
+#[cfg(windows)]
+#[test]
+#[ignore = "read-only live FM2013 parity check for Bans, Spoken Languages, and Person Relations"]
+fn readonly_live_verify_bans_languages_and_relations() {
+    use managerhub_fm_live::{Admission, ObservationMode, PlayerFields, discover_with_mode};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Instant;
+
+    let t0 = Instant::now();
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected running FM2013 13.3.3f359652");
+    };
+    println!(
+        "Loaded {} players + {} standalone staff in {:?}",
+        obs.roster().players().len(),
+        obs.roster().standalone_staff().len(),
+        t0.elapsed()
+    );
+
+    // 1. Sample 300 players across the database for Languages, Relations, and Active Bans
+    let sample_uids: Vec<u32> = obs
+        .roster()
+        .players()
+        .iter()
+        .take(300)
+        .map(|p| p.uid())
+        .collect();
+    let mut with_langs = 0usize;
+    let mut with_rels = 0usize;
+    let mut with_bans = 0usize;
+    let mut max_fluency = 0u8;
+    let mut min_fluency = 255u8;
+    let mut printed_samples = 0usize;
+
+    for chunk in sample_uids.chunks(100) {
+        let proj = obs
+            .prepare_players(chunk, PlayerFields::ALL)
+            .expect("prepare")
+            .read(&cancel)
+            .expect("read");
+        for row in proj.rows() {
+            let Some(ev) = row.editor_values() else {
+                continue;
+            };
+            let langs = ev.spoken_languages();
+            let rels = ev.relations();
+            let bans = ev.active_bans();
+            let dyn_bans = ev.dynamic().map_or(0, |d| d.ban_count);
+            if !langs.is_empty() {
+                with_langs += 1;
+                for l in langs {
+                    max_fluency = max_fluency.max(l.fluency);
+                    min_fluency = min_fluency.min(l.fluency);
+                }
+            }
+            if !rels.is_empty() {
+                with_rels += 1;
+            }
+            if dyn_bans > 0 || !bans.is_empty() {
+                with_bans += 1;
+                println!(
+                    "BANNED PLAYER uid={} ({}) dyn.ban_count={dyn_bans} decoded_bans={bans:?}",
+                    row.uid(),
+                    row.name()
+                );
+            }
+            if printed_samples < 8 && !langs.is_empty() && !rels.is_empty() {
+                printed_samples += 1;
+                println!(
+                    "PLAYER uid={} ({}) langs={langs:?} rels={rels:?}",
+                    row.uid(),
+                    row.name()
+                );
+            }
+        }
+    }
+    println!(
+        "Players sampled=300: with_langs={with_langs} (fluency {min_fluency}..={max_fluency}), with_rels={with_rels}, with_bans={with_bans}"
+    );
+
+    // 2. Scan ALL remaining players specifically for ban_count > 0 so we inspect real banned players!
+    let all_uids: Vec<u32> = obs.roster().players().iter().map(|p| p.uid()).collect();
+    let mut total_banned = 0usize;
+    for chunk in all_uids.chunks(250) {
+        let proj = obs
+            .prepare_players(chunk, PlayerFields::ABILITY)
+            .expect("prepare")
+            .read(&cancel)
+            .expect("read");
+        for row in proj.rows() {
+            let Some(ev) = row.editor_values() else {
+                continue;
+            };
+            let bc = ev.dynamic().map_or(0, |d| d.ban_count);
+            if bc > 0 {
+                total_banned += 1;
+                if total_banned <= 10 {
+                    println!(
+                        "GLOBAL BAN #{total_banned}: uid={} ({}) count={bc} bans={:?}",
+                        row.uid(),
+                        row.name(),
+                        ev.active_bans()
+                    );
+                }
+            }
+        }
+    }
+    println!(
+        "Total banned players across all {} players: {total_banned}",
+        all_uids.len()
+    );
+
+    // 3. Verify lazy Staff spoken_languages & relations on first 50 standalone staff
+    let mut staff_langs = 0usize;
+    let mut staff_rels = 0usize;
+    let mut staff_printed = 0usize;
+    for s in obs.roster().standalone_staff().iter().take(50) {
+        let meta = obs
+            .read_staff_person_meta(s.uid(), &cancel)
+            .expect("read staff person meta");
+        if !meta.spoken_languages.is_empty() {
+            staff_langs += 1;
+        }
+        if !meta.relations.is_empty() {
+            staff_rels += 1;
+        }
+        if staff_printed < 5 && !meta.spoken_languages.is_empty() && !meta.relations.is_empty() {
+            staff_printed += 1;
+            println!(
+                "STAFF uid={} ({}) langs={:?} rels={:?}",
+                s.uid(),
+                s.name(),
+                meta.spoken_languages,
+                meta.relations
+            );
+        }
+    }
+    println!("Standalone staff sampled=50: with_langs={staff_langs}, with_rels={staff_rels}");
+    assert!(
+        with_langs > 100,
+        "expected most players to have spoken languages"
+    );
+    assert!(
+        staff_langs > 20,
+        "expected most staff to have spoken languages"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "opt-in L5 live memory write + readback + exact compensation for Player & Staff LanguageFluency and RelationStrength"]
+fn live_writer_verifies_languages_and_relations_roundtrip_and_compensation() {
+    use managerhub_fm_live::{
+        Admission, ObservationMode, PlayerFields, discover_with_mode,
+        writer::{
+            DraftPatchSet, FieldPatch, LiveField,
+            entity_writer::{
+                EntityField, EntityFieldPatch, EntityPatchBatch, EntityTarget, StaffField,
+            },
+        },
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected running FM2013 13.3.3f359652");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+    let generation = obs.ticket().generation();
+
+    // 1. Player LanguageFluency + RelationStrength roundtrip + exact compensation
+    let first_batch: Vec<u32> = obs
+        .roster()
+        .players()
+        .iter()
+        .take(100)
+        .map(|p| p.uid())
+        .collect();
+    let proj = obs
+        .prepare_players(&first_batch, PlayerFields::ALL)
+        .expect("prepare")
+        .read(&cancel)
+        .expect("read");
+    let target_player = proj
+        .rows()
+        .iter()
+        .find_map(|p| {
+            let ev = p.editor_values()?;
+            let lang = ev
+                .spoken_languages()
+                .iter()
+                .find(|l| (1..=10).contains(&l.fluency))?;
+            let rel = ev
+                .relations()
+                .iter()
+                .find(|r| r.kind.has_strength_score() && (1..=100).contains(&r.value))?;
+            Some((p.uid(), p.name().to_owned(), lang.clone(), rel.clone()))
+        })
+        .expect("player with both spoken language and editable affinity relation");
+    let (p_uid, p_name, lang, rel) = target_player;
+    let old_flu = i32::from(lang.fluency);
+    let new_flu = if old_flu < 10 {
+        old_flu + 1
+    } else {
+        old_flu - 1
+    };
+    let old_str = i32::from(rel.value);
+    let new_str = if old_str < 100 {
+        old_str + 1
+    } else {
+        old_str - 1
+    };
+
+    let confirmed = DraftPatchSet::new(
+        NonZeroU32::new(p_uid).unwrap(),
+        vec![
+            FieldPatch::new(LiveField::LanguageFluency(lang.index), old_flu, new_flu).unwrap(),
+            FieldPatch::new(LiveField::RelationStrength(rel.raw_index), old_str, new_str).unwrap(),
+        ],
+    )
+    .unwrap()
+    .review_against(&obs)
+    .unwrap()
+    .confirm(true)
+    .unwrap();
+    let report = obs
+        .apply_patches(&confirmed, &cancel)
+        .expect("apply player lang+rel");
+    assert!(report.is_complete());
+    assert_eq!(report.applied().len(), 2);
+
+    // Independent fresh readback
+    let after = obs
+        .prepare_players(&[p_uid], PlayerFields::ALL)
+        .unwrap()
+        .read(&cancel)
+        .unwrap();
+    let ev_after = after.rows()[0].editor_values().unwrap();
+    assert_eq!(
+        ev_after
+            .spoken_languages()
+            .iter()
+            .find(|l| l.index == lang.index)
+            .unwrap()
+            .fluency,
+        new_flu as u8
+    );
+    assert_eq!(
+        ev_after
+            .relations()
+            .iter()
+            .find(|r| r.raw_index == rel.raw_index)
+            .unwrap()
+            .value,
+        new_str as u8
+    );
+
+    // Exact compensating undo + readback
+    let receipt = report.compensation_receipt().unwrap();
+    let undo = obs
+        .compensate_patches(&receipt, &cancel)
+        .expect("undo player lang+rel");
+    assert!(undo.is_complete());
+    let restored = obs
+        .prepare_players(&[p_uid], PlayerFields::ALL)
+        .unwrap()
+        .read(&cancel)
+        .unwrap();
+    let ev_restored = restored.rows()[0].editor_values().unwrap();
+    assert_eq!(
+        ev_restored
+            .spoken_languages()
+            .iter()
+            .find(|l| l.index == lang.index)
+            .unwrap()
+            .fluency,
+        old_flu as u8
+    );
+    assert_eq!(
+        ev_restored
+            .relations()
+            .iter()
+            .find(|r| r.raw_index == rel.raw_index)
+            .unwrap()
+            .value,
+        old_str as u8
+    );
+    println!(
+        "PASS Player B2 uid={p_uid} ({p_name}): {} {old_flu}->{new_flu}->{old_flu}, {} ({}) {old_str}->{new_str}->{old_str}",
+        lang.name,
+        rel.target_name,
+        rel.kind.label_en()
+    );
+
+    // 2. Staff LanguageFluency + RelationStrength roundtrip + exact compensation
+    let target_staff = obs
+        .roster()
+        .standalone_staff()
+        .iter()
+        .take(50)
+        .find_map(|s| {
+            let meta = obs.read_staff_person_meta(s.uid(), &cancel).ok()?;
+            let l = meta
+                .spoken_languages
+                .iter()
+                .find(|l| (1..=10).contains(&l.fluency))?;
+            let r = meta
+                .relations
+                .iter()
+                .find(|r| r.kind.has_strength_score() && (1..=100).contains(&r.value))?;
+            Some((s.uid(), s.name().to_owned(), l.clone(), r.clone()))
+        })
+        .expect("staff with both spoken language and editable affinity relation");
+    let (s_uid, s_name, s_lang, s_rel) = target_staff;
+    let s_old_flu = i32::from(s_lang.fluency);
+    let s_new_flu = if s_old_flu < 10 {
+        s_old_flu + 1
+    } else {
+        s_old_flu - 1
+    };
+    let s_old_str = i32::from(s_rel.value);
+    let s_new_str = if s_old_str < 100 {
+        s_old_str + 1
+    } else {
+        s_old_str - 1
+    };
+
+    let batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Staff(NonZeroU32::new(s_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::LanguageFluency(s_lang.index)),
+                s_old_flu,
+                s_new_flu,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Staff(StaffField::RelationStrength(s_rel.raw_index)),
+                s_old_str,
+                s_new_str,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let s_rep = obs
+        .apply_entity_patches(&batch, &cancel)
+        .expect("apply staff lang+rel");
+    assert_eq!(s_rep.fields_applied, 2);
+    let s_after = obs.read_staff_person_meta(s_uid, &cancel).unwrap();
+    assert_eq!(
+        s_after
+            .spoken_languages
+            .iter()
+            .find(|l| l.index == s_lang.index)
+            .unwrap()
+            .fluency,
+        s_new_flu as u8
+    );
+    assert_eq!(
+        s_after
+            .relations
+            .iter()
+            .find(|r| r.raw_index == s_rel.raw_index)
+            .unwrap()
+            .value,
+        s_new_str as u8
+    );
+    let s_undo = obs
+        .compensate_entity_patches(&s_rep.receipt, &cancel)
+        .expect("undo staff lang+rel");
+    assert_eq!(s_undo.fields_applied, 2);
+    let s_restored = obs.read_staff_person_meta(s_uid, &cancel).unwrap();
+    assert_eq!(
+        s_restored
+            .spoken_languages
+            .iter()
+            .find(|l| l.index == s_lang.index)
+            .unwrap()
+            .fluency,
+        s_old_flu as u8
+    );
+    assert_eq!(
+        s_restored
+            .relations
+            .iter()
+            .find(|r| r.raw_index == s_rel.raw_index)
+            .unwrap()
+            .value,
+        s_old_str as u8
+    );
+    println!(
+        "PASS Staff B2 uid={s_uid} ({s_name}): {} {s_old_flu}->{s_new_flu}->{s_old_flu}, {} ({}) {s_old_str}->{s_new_str}->{s_old_str}",
+        s_lang.name,
+        s_rel.target_name,
+        s_rel.kind.label_en()
+    );
+}

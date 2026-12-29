@@ -32,7 +32,7 @@ pub const SUPPORTED_LIVE_WRITE_BUILD: &str = "13.3.3f359652";
 
 /// Total number of verified, CAS-checked, bit-exact reversible live-writable fields
 /// across all FM2013 entity families (Player, Staff, Club, Stadium, Nation, Competition).
-pub const VERIFIED_LIVE_FIELD_COUNT: usize = 164;
+pub const VERIFIED_LIVE_FIELD_COUNT: usize = 168;
 
 mod fields;
 pub use fields::{HiddenField, LiveField, PersonalityField, ReputationField};
@@ -303,7 +303,10 @@ impl DraftPatchSet {
                 | LiveField::MinimumFeeReleaseClause
                 | LiveField::BirthDate
                 | LiveField::ContractSquadStatus
-                | LiveField::ContractHappiness => {}
+                | LiveField::ContractHappiness
+                | LiveField::LanguageFluency(_)
+                | LiveField::RelationStrength(_)
+                | LiveField::ActiveBanCount => {}
             }
         }
         if let Some(ability) = player.editor_values().and_then(|v| v.ability()) {
@@ -546,7 +549,7 @@ pub(crate) fn execute_confirmed_batch(
                 observed,
             });
         }
-        let target_raw = encode_field_value(patch.field(), patch.proposed_new(), address)?;
+        let target_raw = encode_field_value(port, patch.field(), patch.proposed_new(), address)?;
         plan.push((patch, address, before_raw, target_raw));
     }
 
