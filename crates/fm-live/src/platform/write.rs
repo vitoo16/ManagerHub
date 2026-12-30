@@ -165,6 +165,9 @@ pub(crate) fn apply_patches(
     confirmed: &ConfirmedPatchSet,
     cancel: &AtomicBool,
 ) -> Result<ApplyReport, WriteError> {
+    if observation.edition() == crate::GameEdition::Fm2026 {
+        return super::fm26::write::apply_patches(observation, confirmed, cancel);
+    }
     let anchor =
         validate_observation_for_write(observation, confirmed.generation(), confirmed.uid().get())?;
     let process =
@@ -188,6 +191,9 @@ pub(crate) fn compensate_patches(
     receipt: &CompensationReceipt,
     cancel: &AtomicBool,
 ) -> Result<ApplyReport, WriteError> {
+    if observation.edition() == crate::GameEdition::Fm2026 {
+        return super::fm26::write::compensate_patches(observation, receipt, cancel);
+    }
     let anchor =
         validate_observation_for_write(observation, receipt.generation(), receipt.uid().get())?;
     let process =
@@ -333,6 +339,9 @@ pub(crate) fn apply_entity_patches(
     batch: &EntityPatchBatch,
     cancel: &AtomicBool,
 ) -> Result<EntityApplyReport, EntityWriteError> {
+    if observation.edition() == crate::GameEdition::Fm2026 {
+        return super::fm26::write::apply_entity_patches(observation, batch, cancel);
+    }
     let anchor = validate_entity_observation(observation, batch.generation(), batch.target())?;
     let process = open_with_rights(observation.pid(), WRITE_RIGHTS)
         .map_err(EntityWriteError::SessionInvalid)?;
@@ -349,6 +358,9 @@ pub(crate) fn compensate_entity_patches(
     receipt: &EntityCompensationReceipt,
     cancel: &AtomicBool,
 ) -> Result<EntityApplyReport, EntityWriteError> {
+    if observation.edition() == crate::GameEdition::Fm2026 {
+        return super::fm26::write::compensate_entity_patches(observation, receipt, cancel);
+    }
     let anchor = validate_entity_observation(observation, receipt.generation(), receipt.target())?;
     let process = open_with_rights(observation.pid(), WRITE_RIGHTS)
         .map_err(EntityWriteError::SessionInvalid)?;

@@ -19,6 +19,7 @@ use std::{
 
 mod club_meta;
 mod clubs;
+mod edition;
 mod entities;
 #[cfg(any(windows, test))]
 mod incarnation;
@@ -31,6 +32,7 @@ mod staff_roles;
 pub mod writer;
 pub use club_meta::{AffiliationKind, ClubAffiliation, ClubDebt, ClubMeta, DebtSource};
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
+pub use edition::{EditionCapabilities, GameEdition};
 pub use entities::{
     ActiveInjury, ClubDetails, ClubFacilities, ClubFinance, CompetitionDetails, NationDetails,
     PlayerDynamic, StadiumDetails, StaffAbilityAndRatings,
@@ -95,6 +97,7 @@ pub enum ObservationMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
     pid: u32,
+    edition: GameEdition,
     mode: ObservationMode,
     // Full FILETIME ticks, not Unix seconds; an error means instance identity was unavailable.
     creation_ticks: Result<u64, LiveError>,
@@ -103,6 +106,10 @@ pub struct Candidate {
 impl Candidate {
     pub fn pid(&self) -> u32 {
         self.pid
+    }
+
+    pub fn edition(&self) -> GameEdition {
+        self.edition
     }
 
     pub fn mode(&self) -> ObservationMode {
@@ -136,12 +143,15 @@ pub struct ObservationTicket {
     career_marker: (NonZeroU32, NonZeroU32),
     #[cfg(any(windows, test))]
     incarnation: IncarnationSnapshot,
+    #[cfg(windows)]
+    fm26_incarnation: Option<platform::fm26::Fm26Incarnation>,
 }
 
 impl std::fmt::Debug for ObservationTicket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ObservationTicket")
             .field("generation", &self.generation)
+            .field("edition", &self.candidate.edition)
             .field("pid", &self.candidate.pid)
             .field("mode", &self.candidate.mode)
             .field("date", &self.date)
@@ -152,6 +162,14 @@ impl std::fmt::Debug for ObservationTicket {
 impl ObservationTicket {
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub fn edition(&self) -> GameEdition {
+        self.candidate.edition
+    }
+
+    pub fn capabilities(&self) -> EditionCapabilities {
+        self.candidate.edition.capabilities()
     }
 
     pub fn pid(&self) -> u32 {
@@ -205,6 +223,8 @@ pub struct Observation {
     locations: Vec<ObjectAnchor>,
     #[cfg(windows)]
     entity_anchors: entities::EntityAnchors,
+    #[cfg(windows)]
+    fm26_anchors: Option<platform::fm26::memory::Fm26Anchors>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,8 +266,30 @@ impl Observation {
         self.ticket.pid()
     }
 
+    pub fn edition(&self) -> GameEdition {
+        self.ticket.edition()
+    }
+
+    pub fn capabilities(&self) -> EditionCapabilities {
+        self.ticket.capabilities()
+    }
+
     pub fn ticket(&self) -> &ObservationTicket {
         &self.ticket
+    }
+
+    pub fn career_name(&self) -> Option<&str> {
+        #[cfg(windows)]
+        {
+            self.ticket
+                .fm26_incarnation
+                .as_ref()
+                .map(|i| i.career_name.as_str())
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
     }
 
     pub fn build(&self) -> &str {
@@ -340,25 +382,44 @@ impl Observation {
             return None;
         }
         #[cfg(windows)]
-        let targets = {
+        let (targets, fm26_targets) = {
             let mut uids = uids.to_vec();
             uids.sort_unstable();
             uids.dedup();
-            uids.into_iter()
-                .map(|uid| {
-                    let index = self
-                        .locations
-                        .binary_search_by_key(&uid, |anchor| anchor.uid)
-                        .ok()?;
-                    Some((self.locations[index], self.roster.players()[index].clone()))
-                })
-                .collect::<Option<Vec<_>>>()?
+            if self.ticket.edition() == GameEdition::Fm2026 {
+                let anchors = self.fm26_anchors.as_ref()?;
+                let fm26 = uids
+                    .into_iter()
+                    .map(|uid| {
+                        let index = anchors
+                            .players
+                            .binary_search_by_key(&uid, |anchor| anchor.uid)
+                            .ok()?;
+                        Some((anchors.players[index], self.roster.players()[index].clone()))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                (Vec::new(), fm26)
+            } else {
+                let fm13 = uids
+                    .into_iter()
+                    .map(|uid| {
+                        let index = self
+                            .locations
+                            .binary_search_by_key(&uid, |anchor| anchor.uid)
+                            .ok()?;
+                        Some((self.locations[index], self.roster.players()[index].clone()))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                (fm13, Vec::new())
+            }
         };
         Some(PlayerProjectionJob {
             ticket: self.ticket.clone(),
             fields: fields.for_mode(self.ticket.mode()),
             #[cfg(windows)]
             targets,
+            #[cfg(windows)]
+            fm26_targets,
         })
     }
 
@@ -630,12 +691,23 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), LiveError> {
 
 #[cfg(any(windows, test))]
 fn verify_image(
-    mut reader: impl Read,
+    reader: impl Read,
     size: u64,
     expected: &str,
     cancel: &AtomicBool,
 ) -> Result<(), LiveError> {
-    if size == 0 || size > MAX_EXECUTABLE {
+    verify_image_bounded(reader, size, MAX_EXECUTABLE, expected, cancel)
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn verify_image_bounded(
+    mut reader: impl Read,
+    size: u64,
+    max_size: u64,
+    expected: &str,
+    cancel: &AtomicBool,
+) -> Result<(), LiveError> {
+    if size == 0 || size > max_size {
         return Err(LiveError::UnsupportedBuild);
     }
     let mut hash = Sha256::new();

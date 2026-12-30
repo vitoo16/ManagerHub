@@ -64,6 +64,8 @@ pub struct PlayerProjectionJob {
     pub(crate) fields: PlayerFields,
     #[cfg(windows)]
     pub(crate) targets: Vec<(ObjectAnchor, CandidatePlayer)>,
+    #[cfg(windows)]
+    pub(crate) fm26_targets: Vec<(platform::fm26::memory::Fm26PlayerAnchor, CandidatePlayer)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,9 +155,14 @@ impl PlayerProjectionJob {
         {
             let basic = PlayerFields::RATINGS.with(PlayerFields::ABILITY);
             let extended = basic.with(PlayerFields::PERSONALITY);
+            let target_count = if self.ticket.edition() == crate::GameEdition::Fm2026 {
+                self.fm26_targets.len()
+            } else {
+                self.targets.len()
+            };
             if self.ticket.mode() != ObservationMode::EditorPreview
                 || (self.fields != basic && self.fields != extended)
-                || self.targets.len() != 1
+                || target_count != 1
             {
                 return Err(LiveError::AccessDenied);
             }
@@ -196,14 +203,23 @@ impl PlayerProjectionJob {
         #[cfg(windows)]
         {
             let cached = cached.filter(|cached| {
-                cached.ticket == self.ticket
-                    && cached.fields == self.fields
-                    && cached.sampled_at.elapsed() < Duration::from_secs(5)
-                    && cached
+                let uids_match = if self.ticket.edition() == crate::GameEdition::Fm2026 {
+                    cached
+                        .rows
+                        .iter()
+                        .map(CandidatePlayer::uid)
+                        .eq(self.fm26_targets.iter().map(|(anchor, _)| anchor.uid))
+                } else {
+                    cached
                         .rows
                         .iter()
                         .map(CandidatePlayer::uid)
                         .eq(self.targets.iter().map(|(anchor, _)| anchor.uid))
+                };
+                cached.ticket == self.ticket
+                    && cached.fields == self.fields
+                    && cached.sampled_at.elapsed() < Duration::from_secs(5)
+                    && uids_match
             });
             let sampled_at = Instant::now();
             let rows = platform::project_players(&self, cached.is_some(), cancel)?;

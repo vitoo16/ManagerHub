@@ -424,6 +424,8 @@ pub(in crate::ui::live) fn compact_role_duty(title: &str, duty: &str) -> String 
         "defend" => "D",
         "stopper" => "St",
         "cover" => "Co",
+        "in_possession" => "IP",
+        "out_of_possession" => "OOP",
         _ => "",
     };
     if duty_tag.is_empty() {

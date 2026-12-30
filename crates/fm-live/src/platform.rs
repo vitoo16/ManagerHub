@@ -1,6 +1,7 @@
 //! Windows process discovery, exact-build admission, bounded reads, and certified writes.
 
 use super::*;
+pub(crate) mod fm26;
 mod region_cache;
 mod roster;
 pub(crate) mod write;
@@ -44,11 +45,11 @@ use windows_sys::Win32::{
 };
 
 // Standard access right needed solely for nonblocking exit detection.
-const SYNCHRONIZE: u32 = 0x0010_0000;
+pub(crate) const SYNCHRONIZE: u32 = 0x0010_0000;
 const MAX_PROCESSES: usize = 65_536;
 const MAX_MODULES: usize = 4096;
 
-fn os_error() -> LiveError {
+pub(crate) fn os_error() -> LiveError {
     match io::Error::last_os_error()
         .raw_os_error()
         .map(|value| value as u32)
@@ -59,7 +60,7 @@ fn os_error() -> LiveError {
     }
 }
 
-fn no_more_files() -> bool {
+pub(crate) fn no_more_files() -> bool {
     io::Error::last_os_error().raw_os_error() == Some(ERROR_NO_MORE_FILES as i32)
 }
 
@@ -74,7 +75,7 @@ fn owned(raw: HANDLE) -> Result<OwnedHandle, LiveError> {
 }
 
 #[allow(unsafe_code)]
-fn snapshot(flags: u32, pid: u32) -> Result<OwnedHandle, LiveError> {
+pub(crate) fn snapshot(flags: u32, pid: u32) -> Result<OwnedHandle, LiveError> {
     // SAFETY: scalar flags and PID; the newly returned handle is owned exactly once.
     owned(unsafe { CreateToolhelp32Snapshot(flags, pid) })
 }
@@ -85,7 +86,7 @@ pub(super) fn open_with_rights(pid: u32, rights: u32) -> Result<OwnedHandle, Liv
     owned(unsafe { OpenProcess(rights, 0, pid) })
 }
 
-fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
+pub(crate) fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
     let rights = SYNCHRONIZE
         | if read {
             PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
@@ -96,7 +97,7 @@ fn open(pid: u32, read: bool) -> Result<OwnedHandle, LiveError> {
 }
 
 #[allow(unsafe_code)]
-fn require_running(process: &OwnedHandle) -> Result<(), LiveError> {
+pub(crate) fn require_running(process: &OwnedHandle) -> Result<(), LiveError> {
     // SAFETY: the owned handle remains live through this zero-timeout query.
     match unsafe { WaitForSingleObject(process.as_raw_handle(), 0) } {
         WAIT_TIMEOUT => Ok(()),
@@ -106,7 +107,7 @@ fn require_running(process: &OwnedHandle) -> Result<(), LiveError> {
 }
 
 #[allow(unsafe_code)]
-fn creation_ticks(process: &OwnedHandle) -> Result<u64, LiveError> {
+pub(crate) fn creation_ticks(process: &OwnedHandle) -> Result<u64, LiveError> {
     require_running(process)?;
     let mut creation = FILETIME::default();
     let mut exit = FILETIME::default();
@@ -131,7 +132,7 @@ fn creation_ticks(process: &OwnedHandle) -> Result<u64, LiveError> {
 }
 
 #[allow(unsafe_code)]
-fn image_path(process: &OwnedHandle) -> Result<PathBuf, LiveError> {
+pub(crate) fn image_path(process: &OwnedHandle) -> Result<PathBuf, LiveError> {
     let mut buffer = vec![0u16; 32_768];
     let mut length = buffer.len() as u32;
     // SAFETY: writable UTF-16 array of the exact capacity supplied to the API.
@@ -159,13 +160,23 @@ fn is_fm_name(name: &OsStr) -> bool {
         .is_some_and(|name| name.eq_ignore_ascii_case("fm.exe"))
 }
 
-fn observe_candidate(pid: u32) -> Result<u64, LiveError> {
-    let process = open(pid, false)?;
-    let path = image_path(&process)?;
+fn observe_candidate(pid: u32) -> (GameEdition, Result<u64, LiveError>) {
+    let process = match open(pid, false) {
+        Ok(p) => p,
+        Err(e) => return (GameEdition::Fm2013, Err(e)),
+    };
+    let path = match image_path(&process) {
+        Ok(p) => p,
+        Err(e) => return (GameEdition::Fm2013, Err(e)),
+    };
     if !path.file_name().is_some_and(is_fm_name) {
-        return Err(LiveError::ProcessChanged);
+        return (GameEdition::Fm2013, Err(LiveError::ProcessChanged));
     }
-    creation_ticks(&process)
+    let edition = match fm26::is_native_x64(&process) {
+        Ok(true) => GameEdition::Fm2026,
+        _ => GameEdition::Fm2013,
+    };
+    (edition, creation_ticks(&process))
 }
 
 #[allow(unsafe_code)]
@@ -200,10 +211,12 @@ pub(super) fn candidates(
                 return Err(LiveError::TooManyProcesses);
             }
             let pid = entry.th32ProcessID;
+            let (edition, creation_ticks) = observe_candidate(pid);
             result.push(Candidate {
                 pid,
+                edition,
                 mode,
-                creation_ticks: observe_candidate(pid),
+                creation_ticks,
             });
         }
         // SAFETY: same snapshot and struct, neither moved nor freed.
@@ -217,7 +230,7 @@ pub(super) fn candidates(
 /// Do not follow a remote executable/UNC path or hash network/removable drives
 /// in the local-only game connection. Canonical form must also be on a fixed disk.
 #[allow(unsafe_code)]
-fn require_fixed_path(path: &Path) -> Result<(), LiveError> {
+pub(crate) fn require_fixed_path(path: &Path) -> Result<(), LiveError> {
     let drive = match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
             Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter,
@@ -236,7 +249,7 @@ fn require_fixed_path(path: &Path) -> Result<(), LiveError> {
     Ok(())
 }
 
-fn canonical_image(path: &Path) -> Result<PathBuf, LiveError> {
+pub(crate) fn canonical_image(path: &Path) -> Result<PathBuf, LiveError> {
     require_fixed_path(path)?;
     let canonical = fs::canonicalize(path).map_err(|_| LiveError::ImageUnavailable)?;
     require_fixed_path(&canonical)?;
@@ -463,6 +476,9 @@ pub(super) fn observe_bound(
     prior: Option<&ObservationTicket>,
     cancel: &AtomicBool,
 ) -> Result<Observation, LiveError> {
+    if candidate.edition == GameEdition::Fm2026 {
+        return fm26::observe_bound(candidate, prior, cancel);
+    }
     let started = Instant::now();
     check_cancel(cancel)?;
     let expected = candidate.creation_ticks?;
@@ -536,6 +552,7 @@ pub(super) fn observe_bound(
             image_base: base,
             career_marker,
             incarnation,
+            fm26_incarnation: None,
         },
         build: profile.build.clone(),
         roster,
@@ -548,6 +565,7 @@ pub(super) fn observe_bound(
         },
         locations,
         entity_anchors,
+        fm26_anchors: None,
     })
 }
 
@@ -568,6 +586,9 @@ fn check_bound_observation(
     ticket: &ObservationTicket,
     cancel: &AtomicBool,
 ) -> Result<NaiveDate, LiveError> {
+    if ticket.edition() == GameEdition::Fm2026 {
+        return fm26::check_bound_observation(process, ticket, cancel);
+    }
     check_cancel(cancel)?;
     let candidate = ticket.candidate;
     let expected = candidate.creation_ticks?;
@@ -608,6 +629,9 @@ pub(super) fn project_players(
     cached: bool,
     cancel: &AtomicBool,
 ) -> Result<std::sync::Arc<[CandidatePlayer]>, LiveError> {
+    if job.ticket.edition() == GameEdition::Fm2026 {
+        return fm26::project_players(job, cancel);
+    }
     let ticket = &job.ticket;
     let process = open(ticket.pid(), true)?;
     let verify_source = || {
@@ -627,6 +651,9 @@ pub(super) fn read_staff_person_meta(
     uid: u32,
     cancel: &AtomicBool,
 ) -> Result<crate::PersonMeta, LiveError> {
+    if observation.edition() == GameEdition::Fm2026 {
+        return Ok(crate::PersonMeta::default());
+    }
     let ticket = &observation.ticket;
     let process = open(ticket.pid(), true)?;
     let verify_source = || {
@@ -663,6 +690,9 @@ pub(super) fn read_club_meta(
     uid: u32,
     cancel: &AtomicBool,
 ) -> Result<crate::ClubMeta, LiveError> {
+    if observation.edition() == GameEdition::Fm2026 {
+        return Ok(crate::ClubMeta::default());
+    }
     let ticket = observation.ticket();
     let process = open(ticket.pid(), true)?;
     let verify_source = || {
@@ -700,6 +730,7 @@ mod tests {
         let process = open(pid, false).unwrap();
         let candidate = Candidate {
             pid,
+            edition: GameEdition::Fm2013,
             mode: ObservationMode::Public,
             creation_ticks: creation_ticks(&process),
         };
@@ -715,6 +746,7 @@ mod tests {
             generation: next_observation_generation().unwrap(),
             candidate: Candidate {
                 pid: std::process::id(),
+                edition: GameEdition::Fm2013,
                 mode: ObservationMode::EditorPreview,
                 creation_ticks: Ok(0),
             },
@@ -724,6 +756,7 @@ mod tests {
             image_base: 0x10000,
             career_marker: (NonZeroU32::MIN, NonZeroU32::MIN),
             incarnation: IncarnationSnapshot::default(),
+            fm26_incarnation: None,
         };
         let cancel = AtomicBool::new(false);
         assert_eq!(
@@ -745,6 +778,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let candidate = Candidate {
             pid: std::process::id(),
+            edition: GameEdition::Fm2013,
             mode: ObservationMode::Public,
             creation_ticks: Ok(0),
         };

@@ -88,12 +88,12 @@ pub struct PlayerSeasonStats {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidatePlayer {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) kind: CandidateKind,
-    pub(super) club: Option<ClubLink>,
-    pub(super) season_stats: Option<Box<PlayerSeasonStats>>,
-    pub(super) editor: Option<Box<EditorValues>>,
+    pub(crate) uid: u32,
+    pub(crate) name: String,
+    pub(crate) kind: CandidateKind,
+    pub(crate) club: Option<ClubLink>,
+    pub(crate) season_stats: Option<Box<PlayerSeasonStats>>,
+    pub(crate) editor: Option<Box<EditorValues>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,8 +119,8 @@ impl LinkedObject {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClubLink {
-    pub(super) club: LinkedObject,
-    pub(super) relation: ClubRelation,
+    pub(crate) club: LinkedObject,
+    pub(crate) relation: ClubRelation,
 }
 
 impl ClubLink {
@@ -144,11 +144,11 @@ pub enum AttributeCategory {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttributeDefinition {
-    pub(super) key: String,
-    pub(super) source_name: String,
-    pub(super) category: AttributeCategory,
+    pub(crate) key: String,
+    pub(crate) source_name: String,
+    pub(crate) category: AttributeCategory,
     #[cfg(any(windows, test))]
-    pub(super) offset: u32,
+    pub(crate) offset: u32,
 }
 
 impl AttributeDefinition {
@@ -171,10 +171,10 @@ impl AttributeDefinition {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PositionDefinition {
-    pub(super) key: String,
-    pub(super) native_code: String,
+    pub(crate) key: String,
+    pub(crate) native_code: String,
     #[cfg(any(windows, test))]
-    pub(super) offset: u32,
+    pub(crate) offset: u32,
 }
 
 impl PositionDefinition {
@@ -216,15 +216,15 @@ pub struct ContractClause {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ObservedContract {
-    pub(super) club: Option<LinkedObject>,
-    pub(super) start_date: Option<NaiveDate>,
-    pub(super) expiry_date: Option<NaiveDate>,
-    pub(super) weekly_wage_gbp: Option<i32>,
-    pub(super) squad_number: Option<u8>,
-    pub(super) job_type: Option<u8>,
-    pub(super) team_status: Option<u8>,
-    pub(super) happiness: Option<i8>,
-    pub(super) clauses: Vec<ContractClause>,
+    pub(crate) club: Option<LinkedObject>,
+    pub(crate) start_date: Option<NaiveDate>,
+    pub(crate) expiry_date: Option<NaiveDate>,
+    pub(crate) weekly_wage_gbp: Option<i32>,
+    pub(crate) squad_number: Option<u8>,
+    pub(crate) job_type: Option<u8>,
+    pub(crate) team_status: Option<u8>,
+    pub(crate) happiness: Option<i8>,
+    pub(crate) clauses: Vec<ContractClause>,
 }
 
 impl ObservedContract {
@@ -339,23 +339,23 @@ impl PlayerVitals {
 /// No raw bytes or native addresses are retained.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EditorValues {
-    pub(super) ratings_fingerprint: Option<[u8; 32]>,
-    pub(super) ratings: [u8; 49],
-    pub(super) positions: [u8; 15],
-    pub(super) ability: Option<AbilitySummary>,
-    pub(super) hidden: Option<HiddenAttributes>,
-    pub(super) personality: Option<PersonalityAttributes>,
-    pub(super) vitals: Option<PlayerVitals>,
-    pub(super) dynamic: Option<crate::PlayerDynamic>,
-    pub(super) active_injuries: Vec<crate::ActiveInjury>,
-    pub(super) active_bans: Vec<crate::ActiveBan>,
-    pub(super) spoken_languages: Vec<crate::SpokenLanguage>,
-    pub(super) relations: Vec<crate::PersonRelation>,
-    pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
-    pub(super) staff_roles: Option<crate::StaffRoles>,
-    pub(super) birth_date: Option<NaiveDate>,
-    pub(super) primary_nation: Option<LinkedObject>,
-    pub(super) contracts: ContractObservation,
+    pub(crate) ratings_fingerprint: Option<[u8; 32]>,
+    pub(crate) ratings: [u8; 49],
+    pub(crate) positions: [u8; 15],
+    pub(crate) ability: Option<AbilitySummary>,
+    pub(crate) hidden: Option<HiddenAttributes>,
+    pub(crate) personality: Option<PersonalityAttributes>,
+    pub(crate) vitals: Option<PlayerVitals>,
+    pub(crate) dynamic: Option<crate::PlayerDynamic>,
+    pub(crate) active_injuries: Vec<crate::ActiveInjury>,
+    pub(crate) active_bans: Vec<crate::ActiveBan>,
+    pub(crate) spoken_languages: Vec<crate::SpokenLanguage>,
+    pub(crate) relations: Vec<crate::PersonRelation>,
+    pub(crate) staff_data: Option<crate::StaffAbilityAndRatings>,
+    pub(crate) staff_roles: Option<crate::StaffRoles>,
+    pub(crate) birth_date: Option<NaiveDate>,
+    pub(crate) primary_nation: Option<LinkedObject>,
+    pub(crate) contracts: ContractObservation,
 }
 
 impl std::fmt::Debug for EditorValues {
@@ -511,14 +511,14 @@ pub enum StaffKind {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct StaffEditorValues {
-    pub(super) birth_date: Option<NaiveDate>,
-    pub(super) primary_nation: Option<LinkedObject>,
-    pub(super) contracts: ContractObservation,
-    pub(super) personality: Option<PersonalityAttributes>,
-    pub(super) staff_data: Option<crate::StaffAbilityAndRatings>,
-    pub(super) staff_roles: Option<crate::StaffRoles>,
-    pub(super) spoken_languages: Vec<crate::SpokenLanguage>,
-    pub(super) relations: Vec<crate::PersonRelation>,
+    pub(crate) birth_date: Option<NaiveDate>,
+    pub(crate) primary_nation: Option<LinkedObject>,
+    pub(crate) contracts: ContractObservation,
+    pub(crate) personality: Option<PersonalityAttributes>,
+    pub(crate) staff_data: Option<crate::StaffAbilityAndRatings>,
+    pub(crate) staff_roles: Option<crate::StaffRoles>,
+    pub(crate) spoken_languages: Vec<crate::SpokenLanguage>,
+    pub(crate) relations: Vec<crate::PersonRelation>,
 }
 
 impl std::fmt::Debug for StaffEditorValues {
@@ -529,10 +529,10 @@ impl std::fmt::Debug for StaffEditorValues {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedStaff {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) club: Option<ClubLink>,
-    pub(super) editor: Option<StaffEditorValues>,
+    pub(crate) uid: u32,
+    pub(crate) name: String,
+    pub(crate) club: Option<ClubLink>,
+    pub(crate) editor: Option<StaffEditorValues>,
 }
 
 impl ObservedStaff {
@@ -549,9 +549,9 @@ impl ObservedStaff {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedStadium {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) details: Option<crate::StadiumDetails>,
+    pub(crate) uid: u32,
+    pub(crate) name: String,
+    pub(crate) details: Option<crate::StadiumDetails>,
 }
 
 impl ObservedStadium {
@@ -574,9 +574,9 @@ pub struct StadiumPage<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedNation {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) details: Option<crate::NationDetails>,
+    pub(crate) uid: u32,
+    pub(crate) name: String,
+    pub(crate) details: Option<crate::NationDetails>,
 }
 
 impl ObservedNation {
@@ -599,11 +599,11 @@ pub struct NationPage<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedCompetition {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) short_name: Option<String>,
-    pub(super) nation_uid: Option<u32>,
-    pub(super) details: Option<crate::CompetitionDetails>,
+    pub(crate) uid: u32,
+    pub(crate) name: String,
+    pub(crate) short_name: Option<String>,
+    pub(crate) nation_uid: Option<u32>,
+    pub(crate) details: Option<crate::CompetitionDetails>,
 }
 
 impl ObservedCompetition {
@@ -632,8 +632,8 @@ pub struct CompetitionPage<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ObservedTeam {
-    pub(super) uid: u32,
-    pub(super) club_uid: u32,
+    pub(crate) uid: u32,
+    pub(crate) club_uid: u32,
 }
 
 impl ObservedTeam {

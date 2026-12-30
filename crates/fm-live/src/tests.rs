@@ -35,6 +35,7 @@ fn observation_tickets_expire_without_extension_and_dates_are_not_careers() {
         generation: next_observation_generation().unwrap(),
         candidate: Candidate {
             pid: 1,
+            edition: GameEdition::Fm2013,
             mode: ObservationMode::Public,
             creation_ticks: Ok(42),
         },
@@ -44,6 +45,8 @@ fn observation_tickets_expire_without_extension_and_dates_are_not_careers() {
         image_base: 0x10000,
         career_marker: (NonZeroU32::MIN, NonZeroU32::MIN),
         incarnation: IncarnationSnapshot::default(),
+        #[cfg(windows)]
+        fm26_incarnation: None,
     };
     assert!(!ticket.expired_at(now));
     assert!(ticket.expired_at(now + MAX_OBSERVATION_AGE));
@@ -258,6 +261,7 @@ fn incarnation_check_rejects_replaced_roots_or_reallocated_sentinel_anchors() {
         generation: next_observation_generation().unwrap(),
         candidate: Candidate {
             pid: 1,
+            edition: GameEdition::Fm2013,
             mode: ObservationMode::Public,
             creation_ticks: Ok(42),
         },
@@ -267,6 +271,8 @@ fn incarnation_check_rejects_replaced_roots_or_reallocated_sentinel_anchors() {
         image_base: 0x000E_0000,
         career_marker: (NonZeroU32::MIN, NonZeroU32::MIN),
         incarnation: snapshot,
+        #[cfg(windows)]
+        fm26_incarnation: None,
     };
     let debug = format!("{ticket:?}");
     assert!(!debug.contains("063a21a8"));

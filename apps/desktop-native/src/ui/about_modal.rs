@@ -130,8 +130,8 @@ impl AppView {
             ),
             (
                 "Ctrl + S",
-                "Review & Apply staged live edits to FM2013 (CAS)",
-                "Đối chiếu & Ghi trực tiếp các chỉnh sửa vào FM2013 (CAS)",
+                "Review & Apply staged live edits to FM2013 / FM2026 (CAS)",
+                "Đối chiếu & Ghi trực tiếp các chỉnh sửa vào FM2013 / FM2026 (CAS)",
             ),
             (
                 "Ctrl + Z",

@@ -2,8 +2,8 @@
 use super::super::*;
 use super::guide;
 use super::scoring::{
-    ConcreteRoleEval, build_rca_input, concrete_role_duties, concrete_role_duties_for_position,
-    inspect_live_ability,
+    ConcreteRoleEval, build_rca_input, concrete_role_duties_for_edition,
+    concrete_role_duties_for_position_edition, inspect_live_ability,
 };
 use super::state::{DevAction, LiveAnalysisKey, analysis_key};
 use crate::live_review::model_key;
@@ -120,9 +120,12 @@ impl AppView {
                 )
             };
             if let Some(input) = build_rca_input(roster, player) {
+                let edition_code = observation.edition().short_name();
                 let concrete: Vec<_> = match filter_position {
-                    Some(pos) => concrete_role_duties_for_position(&input, pos),
-                    None => concrete_role_duties(&input),
+                    Some(pos) => {
+                        concrete_role_duties_for_position_edition(edition_code, &input, pos)
+                    }
+                    None => concrete_role_duties_for_edition(edition_code, &input),
                 };
                 if concrete.is_empty() {
                     panel = panel.child(div().text_sm().child(self.t(
@@ -145,13 +148,14 @@ impl AppView {
                     let active_cov = (active_item.coverage * 100.0).round() as u32;
                     let score_ratio = (f32::from(active_score.min(100)) / 100.0).clamp(0.0, 1.0);
                     let fam_ratio = (f32::from(active_fam.min(20)) / 20.0).clamp(0.0, 1.0);
-                    let matched_evidence: Vec<(String, u8, u8)> = RoleTarget::new(
+                    let matched_evidence: Vec<(String, u8, u8)> = RoleTarget::new_for_edition(
+                        edition_code,
                         active_item.position,
                         active_item.role_id,
                         &active_item.duty,
                     )
                     .and_then(|target| {
-                        roles::score_duty("FM2013", &target, |key| attr_map.get(key).copied())
+                        roles::score_duty(edition_code, &target, |key| attr_map.get(key).copied())
                     })
                     .map(|r| {
                         let mut ev: Vec<_> = r

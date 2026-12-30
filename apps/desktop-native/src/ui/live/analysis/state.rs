@@ -126,7 +126,8 @@ impl LiveDevState {
     }
 
     pub(in crate::ui::live) fn select_role(&mut self, role_id: &str) {
-        if let Some(choice) = roles::role_choices()
+        if let Some(choice) = roles::role_choices_for("FM2013")
+            .chain(roles::role_choices_for("FM2026"))
             .find(|c| c.id == role_id && c.positions.iter().any(|p| p == &self.position))
         {
             self.role_id = choice.id.to_owned();
@@ -146,7 +147,10 @@ impl LiveDevState {
         if self.duty == duty {
             return;
         }
-        if RoleTarget::new(&self.position, &self.role_id, duty).is_some() {
+        if RoleTarget::new_for_edition("FM2013", &self.position, &self.role_id, duty)
+            .or_else(|| RoleTarget::new_for_edition("FM2026", &self.position, &self.role_id, duty))
+            .is_some()
+        {
             self.duty = duty.to_owned();
             self.overrides.clear();
             self.locked.clear();

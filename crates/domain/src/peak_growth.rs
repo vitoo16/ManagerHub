@@ -41,6 +41,18 @@ pub fn plan_realistic_peak_attributes(
     player: &RcaPlayerInput,
     build: &str,
 ) -> Option<PeakAttributePlan> {
+    plan_realistic_peak_attributes_for_edition(player, "FM2013", build)
+}
+
+/// Edition-aware realistic Peak CA = PA attribute planner (`"FM2013"` and `"FM2026"`).
+///
+/// Uses the verified 630-weight position archetype catalogue shared by FM2013 and FM2026.
+#[must_use]
+pub fn plan_realistic_peak_attributes_for_edition(
+    player: &RcaPlayerInput,
+    edition: &str,
+    build: &str,
+) -> Option<PeakAttributePlan> {
     let current_ca = player
         .actual_ca
         .filter(|v| v.fract() == 0.0 && (1.0..=200.0).contains(v))
@@ -53,10 +65,26 @@ pub fn plan_realistic_peak_attributes(
         return None;
     }
 
-    let report = rca::evaluate_player_rca(player, Some("FM2013"), Some(build), None);
-    let selected_position = report.selected_position?;
-    let archetype = report.selected_archetype?;
-    let starting_rca = report.advisory_rca?;
+    // For FM2026, map the player's 14-position profile through the verified 630-weight
+    // archetype model (dropping unused SW) so Peak CA = PA works identically on FM26.
+    let (selected_position, archetype, starting_rca) = if edition == "FM2026" || edition == "FM26" {
+        let mut normalized = player.clone();
+        normalized.positions.remove("SW");
+        let report =
+            rca::evaluate_player_rca(&normalized, Some("FM2013"), Some("13.3.3f359652"), None);
+        (
+            report.selected_position?,
+            report.selected_archetype?,
+            report.advisory_rca?,
+        )
+    } else {
+        let report = rca::evaluate_player_rca(player, Some("FM2013"), Some(build), None);
+        (
+            report.selected_position?,
+            report.selected_archetype?,
+            report.advisory_rca?,
+        )
+    };
     let (weights, weaker_foot_weight, intercept, slope) =
         rca::fm2013_archetype_weights_and_coeffs(archetype)?;
 

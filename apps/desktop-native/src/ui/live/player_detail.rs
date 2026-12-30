@@ -145,14 +145,19 @@ impl AppView {
         let nation_name = editor
             .and_then(|v| v.primary_nation())
             .map(|n| n.name().to_owned());
+        let has_weight = observation.capabilities().has_player_weight;
         let body_text = editor.and_then(|v| v.vitals()).map(|v| {
             let h = self
                 .live
                 .draft_value(p_uid, "height_cm", i32::from(v.height_cm));
-            let w = self
-                .live
-                .draft_value(p_uid, "weight_kg", i32::from(v.weight_kg));
-            format!("{h} cm · {w} kg")
+            if has_weight {
+                let w = self
+                    .live
+                    .draft_value(p_uid, "weight_kg", i32::from(v.weight_kg));
+                format!("{h} cm · {w} kg")
+            } else {
+                format!("{h} cm")
+            }
         });
         let intl_text = editor.and_then(|v| v.vitals()).map(|v| {
             let caps = self
@@ -546,6 +551,7 @@ impl AppView {
                                         presets::PlayerQuickPreset::build_peak_growth_edits(
                                             obs.roster(),
                                             p,
+                                            obs.edition().short_name(),
                                             obs.build(),
                                         );
                                     let changed =

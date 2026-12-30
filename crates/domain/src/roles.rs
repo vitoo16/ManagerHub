@@ -29,6 +29,24 @@ fn catalogue() -> &'static [Role] {
     })
 }
 
+fn catalogue_fm26() -> &'static [Role] {
+    static ROLES: OnceLock<Vec<Role>> = OnceLock::new();
+    ROLES.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../../packages/domain/src/fm2026-roles.json"
+        ))
+        .expect("Embedded FM2026 role catalogue must be valid")
+    })
+}
+
+fn catalogue_for_edition(edition: &str) -> Option<&'static [Role]> {
+    match edition {
+        "FM2013" => Some(catalogue()),
+        "FM2026" | "FM26" => Some(catalogue_fm26()),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct RoleEvidence<'a> {
     pub(crate) attribute: &'a str,
@@ -126,10 +144,7 @@ pub fn baseline_role_fit(
     role_id: &str,
     value: impl Fn(&str) -> Option<u8>,
 ) -> Option<RoleFit> {
-    if edition != "FM2013" {
-        return None;
-    }
-    let role = catalogue()
+    let role = catalogue_for_edition(edition)?
         .iter()
         .find(|role| role.baseline && role.id == role_id)?;
     Some(measure(
@@ -176,10 +191,10 @@ pub fn analyze_roles(
     edition: &str,
     value: impl Fn(&str) -> Option<u8>,
 ) -> Vec<ScoredRole<'static>> {
-    if edition != "FM2013" {
+    let Some(roles) = catalogue_for_edition(edition) else {
         return Vec::new();
-    }
-    let mut results: Vec<_> = catalogue()
+    };
+    let mut results: Vec<_> = roles
         .iter()
         .filter(|role| role.baseline)
         .map(|role| {
@@ -214,12 +229,22 @@ pub struct RoleTarget {
 impl RoleTarget {
     /// Validate a concrete edition-specific role/duty without duplicating the catalogue.
     pub fn new(position: &str, role_id: &str, duty: &str) -> Option<Self> {
+        Self::new_for_edition("FM2013", position, role_id, duty)
+    }
+
+    /// Validate a concrete role/duty for either `"FM2013"` or `"FM2026"`.
+    pub fn new_for_edition(
+        edition: &str,
+        position: &str,
+        role_id: &str,
+        duty: &str,
+    ) -> Option<Self> {
         let target = Self {
             role_id: role_id.into(),
             position: position.into(),
             duty: duty.into(),
         };
-        resolve_duty("FM2013", &target)?;
+        resolve_duty(edition, &target)?;
         Some(target)
     }
     pub fn position(&self) -> &str {
@@ -242,7 +267,13 @@ pub struct RoleChoice {
     pub baseline: bool,
 }
 pub fn role_choices() -> impl Iterator<Item = RoleChoice> {
-    catalogue().iter().map(|role| RoleChoice {
+    role_choices_for("FM2013")
+}
+
+/// Edition-aware role catalogue metadata (`"FM2013"` or `"FM2026"`).
+pub fn role_choices_for(edition: &str) -> impl Iterator<Item = RoleChoice> {
+    let slice = catalogue_for_edition(edition).unwrap_or(&[]);
+    slice.iter().map(|role| RoleChoice {
         id: &role.id,
         title: &role.native_title,
         positions: &role.positions,
@@ -272,10 +303,12 @@ impl ResolvedDuty {
 }
 
 pub(crate) fn resolve_duty(edition: &str, target: &RoleTarget) -> Option<ResolvedDuty> {
-    if edition != "FM2013" || target.duty == "automatic" {
+    if target.duty == "automatic" {
         return None;
     }
-    let role = catalogue().iter().find(|role| role.id == target.role_id)?;
+    let role = catalogue_for_edition(edition)?
+        .iter()
+        .find(|role| role.id == target.role_id)?;
     let position = role
         .positions
         .iter()

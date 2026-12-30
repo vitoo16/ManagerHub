@@ -113,9 +113,17 @@ pub(in crate::ui::live) fn strengths_and_weaknesses<'a>(
     Some((strengths, weaknesses))
 }
 
-/// Evaluates all concrete FM2013 Position × Role × Duty combinations with familiarity ≥ 10
+#[cfg(test)]
+pub(super) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEval> {
+    concrete_role_duties_for_edition("FM2013", input)
+}
+
+/// Evaluates all concrete Position × Role × Duty combinations with familiarity ≥ 10
 /// directly via `roles::score_duty` (zero `RcaPlayerInput` cloning).
-pub(in crate::ui::live) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<ConcreteRoleEval> {
+pub(in crate::ui::live) fn concrete_role_duties_for_edition(
+    edition: &str,
+    input: &RcaPlayerInput,
+) -> Vec<ConcreteRoleEval> {
     let mut evals = Vec::new();
     let value = |key: &str| {
         input
@@ -124,17 +132,18 @@ pub(in crate::ui::live) fn concrete_role_duties(input: &RcaPlayerInput) -> Vec<C
             .filter(|v| v.fract() == 0.0 && (1.0..=20.0).contains(*v))
             .map(|v| *v as u8)
     };
-    for choice in roles::role_choices() {
+    for choice in roles::role_choices_for(edition) {
         for pos in choice.positions {
             let fam = input.positions.get(pos.as_str()).copied().map(|v| v as u8);
             if fam.unwrap_or(0) < 10 {
                 continue;
             }
             for duty in choice.duties {
-                let Some(target) = RoleTarget::new(pos, choice.id, duty) else {
+                let Some(target) = RoleTarget::new_for_edition(edition, pos, choice.id, duty)
+                else {
                     continue;
                 };
-                if let Some(scored) = roles::score_duty("FM2013", &target, value) {
+                if let Some(scored) = roles::score_duty(edition, &target, value) {
                     evals.push(ConcreteRoleEval {
                         position: pos.as_str(),
                         role_id: choice.id,
@@ -161,6 +170,14 @@ pub(in crate::ui::live) fn concrete_role_duties_for_position(
     input: &RcaPlayerInput,
     position: &str,
 ) -> Vec<ConcreteRoleEval> {
+    concrete_role_duties_for_position_edition("FM2013", input, position)
+}
+
+pub(in crate::ui::live) fn concrete_role_duties_for_position_edition(
+    edition: &str,
+    input: &RcaPlayerInput,
+    position: &str,
+) -> Vec<ConcreteRoleEval> {
     let mut evals = Vec::new();
     let value = |key: &str| {
         input
@@ -170,13 +187,13 @@ pub(in crate::ui::live) fn concrete_role_duties_for_position(
             .map(|v| *v as u8)
     };
     let fam = input.positions.get(position).copied().map(|v| v as u8);
-    for choice in roles::role_choices() {
+    for choice in roles::role_choices_for(edition) {
         if !choice.positions.iter().any(|p| p == position) {
             continue;
         }
         for duty in choice.duties {
-            if let Some(target) = RoleTarget::new(position, choice.id, duty)
-                && let Some(scored) = roles::score_duty("FM2013", &target, value)
+            if let Some(target) = RoleTarget::new_for_edition(edition, position, choice.id, duty)
+                && let Some(scored) = roles::score_duty(edition, &target, value)
             {
                 evals.push(ConcreteRoleEval {
                     position: choice

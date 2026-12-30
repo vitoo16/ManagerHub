@@ -299,6 +299,7 @@ impl PlayerQuickPreset {
     pub(super) fn build_peak_growth_edits(
         roster: &managerhub_fm_live::RosterObservation,
         player: &managerhub_fm_live::CandidatePlayer,
+        edition: &str,
         build: &str,
     ) -> (
         Vec<(String, i32, i32)>,
@@ -318,7 +319,9 @@ impl PlayerQuickPreset {
 
         let mut edits = vec![("CA".to_owned(), ca, pa)];
         let plan = super::analysis::build_rca_input(roster, player).and_then(|input| {
-            managerhub_domain::peak_growth::plan_realistic_peak_attributes(&input, build)
+            managerhub_domain::peak_growth::plan_realistic_peak_attributes_for_edition(
+                &input, edition, build,
+            )
         });
         if let Some(ref peak_plan) = plan {
             for (model_key, old_val, new_val) in &peak_plan.attribute_deltas {

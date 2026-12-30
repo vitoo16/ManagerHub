@@ -173,7 +173,9 @@ impl AppView {
                         pitch_node("DC", cx),
                         pitch_node("DR", cx),
                     ]))
-                    .child(pitch_row(vec![pitch_node("SW", cx)]))
+                    .when(observation.capabilities().has_sweeper_position, |col| {
+                        col.child(pitch_row(vec![pitch_node("SW", cx)]))
+                    })
                     .child(pitch_row(vec![pitch_node("GK", cx)])),
             );
 
