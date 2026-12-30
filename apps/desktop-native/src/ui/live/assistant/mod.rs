@@ -6,6 +6,8 @@
 //! 4. Staff & Coaching (`render_staff.rs`) — 9-department coaching/scouting/medical star audit
 
 mod analysis;
+mod club_doctor;
+mod opposition_scout;
 mod render_briefing;
 mod render_depth;
 mod render_staff;
@@ -16,6 +18,7 @@ mod staff_boost;
 
 use super::*;
 use analysis::{ClubAssistantReport, build_assistant_report};
+use gpui_kit::component::input::InputEvent;
 use managerhub_domain::squad::Formation;
 use managerhub_fm_live::PlayerFields;
 use staff_advisor::{StaffAdvisorScope, StaffDeptId, StaffHireFilter};
@@ -27,6 +30,7 @@ pub(in crate::ui::live) enum AssistantTab {
     BestXi,
     Targets,
     Staff,
+    Opposition,
 }
 
 pub(in crate::ui::live) struct AssistantState {
@@ -41,14 +45,28 @@ pub(in crate::ui::live) struct AssistantState {
     pub(super) staff_dept: Option<StaffDeptId>,
     pub(super) staff_hire_filter: StaffHireFilter,
     pub(super) staff_youth_wwy_only: bool,
+    doctor_filter: club_doctor::DoctorCategory,
+    opp_club_uid: Option<u32>,
+    opp_recent_clubs: Vec<u32>,
+    opp_search: Entity<InputState>,
+    _opp_search_sub: Subscription,
+    opp_loading: bool,
+    opp_report: Option<opposition_scout::OpponentScoutReport>,
     report_key: Option<(u64, u32, Formation)>,
     loading: bool,
     cancel: Option<Arc<AtomicBool>>,
     report: Option<ClubAssistantReport>,
 }
 
-impl Default for AssistantState {
-    fn default() -> Self {
+impl AssistantState {
+    pub(in crate::ui::live) fn new(window: &mut Window, cx: &mut Context<AppView>) -> Self {
+        let opp_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search opponent club…"));
+        let opp_sub = cx.subscribe(&opp_search, |_, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::Change) {
+                cx.notify();
+            }
+        });
         Self {
             tab: AssistantTab::Briefing,
             formation: Formation::FourThreeThree,
@@ -61,15 +79,20 @@ impl Default for AssistantState {
             staff_dept: None,
             staff_hire_filter: StaffHireFilter::All,
             staff_youth_wwy_only: false,
+            doctor_filter: club_doctor::DoctorCategory::All,
+            opp_club_uid: None,
+            opp_recent_clubs: Vec::new(),
+            opp_search,
+            _opp_search_sub: opp_sub,
+            opp_loading: false,
+            opp_report: None,
             report_key: None,
             loading: false,
             cancel: None,
             report: None,
         }
     }
-}
 
-impl AssistantState {
     pub(in crate::ui::live) fn invalidate(&mut self) {
         if let Some(c) = self.cancel.take() {
             c.store(true, Ordering::Release);
@@ -77,6 +100,8 @@ impl AssistantState {
         self.loading = false;
         self.report_key = None;
         self.report = None;
+        self.opp_loading = false;
+        self.opp_report = None;
     }
 
     pub(in crate::ui::live) fn reset(&mut self) {
@@ -90,6 +115,9 @@ impl AssistantState {
         self.staff_dept = None;
         self.staff_hire_filter = StaffHireFilter::All;
         self.staff_youth_wwy_only = false;
+        self.doctor_filter = club_doctor::DoctorCategory::All;
+        self.opp_club_uid = None;
+        self.opp_recent_clubs.clear();
     }
 }
 
@@ -355,7 +383,7 @@ impl AppView {
             );
 
         let weak_badge = report
-            .map(|r| r.weak_slot_count + r.injured.len() + r.expiring.len())
+            .map(|r| r.doctor.alerts.len())
             .filter(|&n| n > 0)
             .map(|n| format!(" ({n})"))
             .unwrap_or_default();
@@ -375,7 +403,7 @@ impl AppView {
                 AssistantTab::Briefing,
                 format!(
                     "{}{weak_badge}",
-                    self.t("Action Briefing", "Báo cáo ưu tiên")
+                    self.t("Club Doctor & Briefing", "Bác sĩ CLB & Tổng quan")
                 ),
                 cx,
             ))
@@ -399,6 +427,12 @@ impl AppView {
                     self.t("Staff & Coaching", "Ban huấn luyện")
                 ),
                 cx,
+            ))
+            .child(tab_btn(
+                "asst-tab-opposition",
+                AssistantTab::Opposition,
+                self.t("Opposition Scout", "Soi đối thủ").to_owned(),
+                cx,
             ));
 
         let body = if let Some(report) = report {
@@ -412,6 +446,9 @@ impl AppView {
                     .into_any_element(),
                 AssistantTab::Staff => self
                     .render_assistant_staff(observation, report, cx)
+                    .into_any_element(),
+                AssistantTab::Opposition => self
+                    .render_assistant_opposition(observation, report, cx)
                     .into_any_element(),
             }
         } else {

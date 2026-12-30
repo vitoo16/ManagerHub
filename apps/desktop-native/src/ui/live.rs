@@ -361,7 +361,7 @@ impl LiveControls {
             stale: None,
             queries: queries::LiveQueries::default(),
             recruitment: recruitment::RecruitmentControls::default(),
-            assistant: assistant::AssistantState::default(),
+            assistant: assistant::AssistantState::new(window, cx),
             game_switcher: game_switcher::GameSwitcherState::default(),
         }
     }
