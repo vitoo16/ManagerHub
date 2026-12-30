@@ -435,11 +435,18 @@ impl AppView {
                 }
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_start()
+                    .flex_col()
                     .gap_3()
-                    .child(left)
-                    .child(right)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_start()
+                            .gap_3()
+                            .child(left)
+                            .child(right),
+                    )
+                    .child(self.live_club_affiliations_card(observation, club, cx))
                     .into_any_element()
             }
             ClubTab::Squad => self

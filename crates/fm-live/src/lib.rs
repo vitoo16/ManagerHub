@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod club_meta;
 mod clubs;
 mod entities;
 #[cfg(any(windows, test))]
@@ -28,6 +29,7 @@ mod players;
 mod projection;
 mod staff_roles;
 pub mod writer;
+pub use club_meta::{AffiliationKind, ClubAffiliation, ClubDebt, ClubMeta, DebtSource};
 pub use clubs::{ClubIndex, ClubPage, ObservedClub};
 pub use entities::{
     ActiveInjury, ClubDetails, ClubFacilities, ClubFinance, CompetitionDetails, NationDetails,
@@ -488,6 +490,23 @@ impl Observation {
         #[cfg(windows)]
         {
             platform::read_staff_person_meta(self, uid, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (uid, cancel);
+            Err(LiveError::UnsupportedPlatform)
+        }
+    }
+
+    /// Lazily reads deep Club metadata (active debts/loans, parent/feeder affiliations, chairman,
+    /// and season ticket holders) for one Club UID (0 overhead during initial Load Game).
+    pub fn read_club_meta(&self, uid: u32, cancel: &AtomicBool) -> Result<ClubMeta, LiveError> {
+        if self.roster.mode() != ObservationMode::EditorPreview {
+            return Ok(ClubMeta::default());
+        }
+        #[cfg(windows)]
+        {
+            platform::read_club_meta(self, uid, cancel)
         }
         #[cfg(not(windows))]
         {

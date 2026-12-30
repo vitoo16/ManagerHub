@@ -32,7 +32,7 @@ pub const SUPPORTED_LIVE_WRITE_BUILD: &str = "13.3.3f359652";
 
 /// Total number of verified, CAS-checked, bit-exact reversible live-writable fields
 /// across all FM2013 entity families (Player, Staff, Club, Stadium, Nation, Competition).
-pub const VERIFIED_LIVE_FIELD_COUNT: usize = 168;
+pub const VERIFIED_LIVE_FIELD_COUNT: usize = 181;
 
 mod fields;
 pub use fields::{HiddenField, LiveField, PersonalityField, ReputationField};

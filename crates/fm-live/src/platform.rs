@@ -651,6 +651,38 @@ pub(super) fn read_staff_person_meta(
     })
 }
 
+/// Lazily reads deep Club metadata (debts, affiliations, chairman, season tickets) for one club UID.
+pub(super) fn read_club_meta(
+    observation: &Observation,
+    uid: u32,
+    cancel: &AtomicBool,
+) -> Result<crate::ClubMeta, LiveError> {
+    let ticket = observation.ticket();
+    let process = open(ticket.pid(), true)?;
+    let verify_source = || {
+        if ticket.expired() || check_bound_observation(&process, ticket, cancel)? != ticket.date() {
+            return Err(LiveError::ChangingDate);
+        }
+        Ok(())
+    };
+    verify_source()?;
+    let Some(anchor) = observation.entity_anchors.clubs.get(&uid).copied() else {
+        return Ok(crate::ClubMeta::default());
+    };
+    let mut read = |addr, bytes: &mut [u8]| read_remote(&process, addr, bytes);
+    if anchor
+        .club_ptr
+        .checked_add(20)
+        .and_then(|a| players::word(&mut read, a))
+        != Some(anchor.uid)
+    {
+        return Ok(crate::ClubMeta::default());
+    }
+    let meta = crate::club_meta::decode_club_meta(&mut read, anchor.club_ptr);
+    verify_source()?;
+    Ok(meta)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

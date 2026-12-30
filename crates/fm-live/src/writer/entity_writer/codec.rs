@@ -36,6 +36,24 @@ pub(super) fn resolve_entity_field_address(
                 .finance_ptr
                 .and_then(|f| f.checked_add(248))
                 .ok_or_else(inv),
+            ClubField::MaxWageGbp => c
+                .finance_ptr
+                .and_then(|f| f.checked_add(252))
+                .ok_or_else(inv),
+            ClubField::SugarDaddy => c
+                .finance_ptr
+                .and_then(|f| f.checked_add(74))
+                .ok_or_else(inv),
+            ClubField::TransferEmbargoEndDate => c
+                .finance_ptr
+                .and_then(|f| f.checked_add(60))
+                .ok_or_else(inv),
+            ClubField::DebtAmount(idx) => crate::club_meta::resolve_club_debt_amount_at(
+                &mut |a, b| port.read_bytes(a, b),
+                c.club_ptr,
+                idx,
+            )
+            .ok_or_else(inv),
             ClubField::CorporateFacilities => c
                 .finance_ptr
                 .and_then(|f| f.checked_add(77))
@@ -48,6 +66,8 @@ pub(super) fn resolve_entity_field_address(
                 .first_team_ptr
                 .and_then(|t| t.checked_add(340))
                 .ok_or_else(inv),
+            ClubField::Status => c.club_ptr.checked_add(622).ok_or_else(inv),
+            ClubField::ChairmanStatus => c.club_ptr.checked_add(620).ok_or_else(inv),
             ClubField::Morale => c.club_ptr.checked_add(623).ok_or_else(inv),
             ClubField::AverageAttendance => c.club_ptr.checked_add(228).ok_or_else(inv),
             ClubField::MinAttendance => c.club_ptr.checked_add(232).ok_or_else(inv),
@@ -183,15 +203,22 @@ pub(super) fn resolve_entity_field_address(
         (ResolvedEntityAnchor::Nation(n), EntityField::Nation(nf)) => {
             let off: u32 = match nf {
                 NationField::YouthRating => 1350,
+                NationField::Development => 1364,
                 NationField::GameImportance => 1366,
+                NationField::LeagueImportance => 1367,
                 NationField::Economy => 1368,
+                NationField::FaFinancialPower => 1369,
                 NationField::YearsToGainNationality => 1370,
+                NationField::FaPatience => 1382,
+                NationField::FifaPosition => 576,
+                NationField::FifaScore => 578,
             };
             n.object.checked_add(off).ok_or_else(inv)
         }
         (ResolvedEntityAnchor::Competition(c), EntityField::Competition(cf)) => {
             let off: u32 = match cf {
                 CompetitionField::Reputation => 60,
+                CompetitionField::PreviousReputation => 62,
             };
             c.object.checked_add(off).ok_or_else(inv)
         }
@@ -219,6 +246,8 @@ pub(super) fn read_entity_field(
             ClubField::RemainingTransferBudget
             | ClubField::SeasonTransferBudget
             | ClubField::WeeklyWageBudget
+            | ClubField::MaxWageGbp
+            | ClubField::DebtAmount(_)
             | ClubField::AverageAttendance
             | ClubField::MinAttendance
             | ClubField::MaxAttendance,
@@ -228,7 +257,8 @@ pub(super) fn read_entity_field(
             port.read_bytes(addr, &mut b)
                 .then(|| (i32::from_le_bytes(b), RawFieldBytes::U32(b)))
         }
-        EntityField::Staff(StaffField::ContractExpiryDate) => {
+        EntityField::Club(ClubField::TransferEmbargoEndDate)
+        | EntityField::Staff(StaffField::ContractExpiryDate) => {
             let mut b = [0u8; 4];
             if !port.read_bytes(addr, &mut b) {
                 return None;
@@ -246,6 +276,8 @@ pub(super) fn read_entity_field(
             | ClubField::YouthRecruitment
             | ClubField::JuniorCoaching
             | ClubField::CorporateFacilities
+            | ClubField::SugarDaddy
+            | ClubField::Status
             | ClubField::Morale,
         )
         | EntityField::Stadium(
@@ -254,6 +286,11 @@ pub(super) fn read_entity_field(
             let mut b = [0u8; 1];
             port.read_bytes(addr, &mut b)
                 .then(|| (i32::from(b[0]), RawFieldBytes::U8(b[0])))
+        }
+        EntityField::Club(ClubField::ChairmanStatus) => {
+            let mut b = [0u8; 2];
+            port.read_bytes(addr, &mut b)
+                .then(|| (i32::from(u16::from_le_bytes(b)), RawFieldBytes::U16(b)))
         }
         EntityField::Club(ClubField::Reputation) => {
             let mut b = [0u8; 2];
@@ -308,11 +345,24 @@ pub(super) fn read_entity_field(
             })
         }
         EntityField::Nation(
-            NationField::YouthRating | NationField::GameImportance | NationField::Economy,
-        ) => {
+            NationField::YouthRating
+            | NationField::Development
+            | NationField::GameImportance
+            | NationField::LeagueImportance
+            | NationField::Economy
+            | NationField::FaFinancialPower
+            | NationField::FaPatience
+            | NationField::FifaPosition,
+        )
+        | EntityField::Competition(CompetitionField::PreviousReputation) => {
             let mut b = [0u8; 1];
             port.read_bytes(addr, &mut b)
                 .then(|| (i32::from(b[0]), RawFieldBytes::U8(b[0])))
+        }
+        EntityField::Nation(NationField::FifaScore) => {
+            let mut b = [0u8; 2];
+            port.read_bytes(addr, &mut b)
+                .then(|| (i32::from(i16::from_le_bytes(b)), RawFieldBytes::U16(b)))
         }
         EntityField::Nation(NationField::YearsToGainNationality) => {
             let mut b = [0u8; 1];
@@ -348,6 +398,8 @@ pub(super) fn encode_entity_field(
             ClubField::RemainingTransferBudget
             | ClubField::SeasonTransferBudget
             | ClubField::WeeklyWageBudget
+            | ClubField::MaxWageGbp
+            | ClubField::DebtAmount(_)
             | ClubField::AverageAttendance
             | ClubField::MinAttendance
             | ClubField::MaxAttendance,
@@ -355,7 +407,8 @@ pub(super) fn encode_entity_field(
         | EntityField::Staff(StaffField::ContractWeeklyWage) => {
             RawFieldBytes::U32(value.to_le_bytes())
         }
-        EntityField::Staff(StaffField::ContractExpiryDate) => {
+        EntityField::Club(ClubField::TransferEmbargoEndDate)
+        | EntityField::Staff(StaffField::ContractExpiryDate) => {
             let raw = encode_si_date_yyyymmdd(value)
                 .ok_or(EntityWriteError::OutOfRange { field, value })?;
             RawFieldBytes::U32(raw)
@@ -367,11 +420,16 @@ pub(super) fn encode_entity_field(
             | ClubField::YouthRecruitment
             | ClubField::JuniorCoaching
             | ClubField::CorporateFacilities
+            | ClubField::SugarDaddy
+            | ClubField::Status
             | ClubField::Morale,
         )
         | EntityField::Stadium(
             StadiumField::PitchCondition | StadiumField::Decay | StadiumField::Extras,
         ) => RawFieldBytes::U8(value as u8),
+        EntityField::Club(ClubField::ChairmanStatus) => {
+            RawFieldBytes::U16((value as u16).to_le_bytes())
+        }
         EntityField::Club(ClubField::Reputation) => {
             RawFieldBytes::U16(encode_team_rep_mode3(value as i16, addr).to_le_bytes())
         }
@@ -397,8 +455,21 @@ pub(super) fn encode_entity_field(
             | StadiumField::ExpansionCapacity,
         ) => RawFieldBytes::U32(encode_stadium_cap_mode3(value, addr).to_le_bytes()),
         EntityField::Nation(
-            NationField::YouthRating | NationField::GameImportance | NationField::Economy,
-        ) => RawFieldBytes::U8(value as u8),
+            NationField::YouthRating
+            | NationField::Development
+            | NationField::GameImportance
+            | NationField::LeagueImportance
+            | NationField::Economy
+            | NationField::FaFinancialPower
+            | NationField::FaPatience
+            | NationField::FifaPosition,
+        )
+        | EntityField::Competition(CompetitionField::PreviousReputation) => {
+            RawFieldBytes::U8(value as u8)
+        }
+        EntityField::Nation(NationField::FifaScore) => {
+            RawFieldBytes::U16((value as i16).to_le_bytes())
+        }
         EntityField::Nation(NationField::YearsToGainNationality) => {
             RawFieldBytes::U8((value as i8) as u8)
         }

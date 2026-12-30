@@ -22,7 +22,7 @@ use crate::players::decode::{
 };
 use std::{collections::BTreeSet, fmt, num::NonZeroU32};
 
-/// Verified FM2013 live Club fields (15 fields: Finances, Facilities, Reputation, Morale, Attendance).
+/// Verified FM2013 live Club fields (21 fields: Finances, Sugar Daddy, Embargo, Debts, Facilities, Status, Reputation, Morale, Attendance).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ClubField {
     BalanceGbp,
@@ -30,12 +30,18 @@ pub enum ClubField {
     SeasonTransferBudget,
     TransferRevenuePct,
     WeeklyWageBudget,
+    MaxWageGbp,
+    SugarDaddy,
+    TransferEmbargoEndDate,
+    DebtAmount(u8),
     TrainingFacilities,
     YouthFacilities,
     YouthRecruitment,
     JuniorCoaching,
     CorporateFacilities,
     Reputation,
+    Status,
+    ChairmanStatus,
     Morale,
     AverageAttendance,
     MinAttendance,
@@ -46,9 +52,16 @@ impl ClubField {
     pub const fn valid_range(self) -> std::ops::RangeInclusive<i32> {
         match self {
             Self::BalanceGbp => -2_000_000_000..=2_000_000_000,
-            Self::RemainingTransferBudget | Self::SeasonTransferBudget => 0..=2_000_000_000,
+            Self::RemainingTransferBudget | Self::SeasonTransferBudget | Self::DebtAmount(_) => {
+                0..=2_000_000_000
+            }
             Self::TransferRevenuePct => 0..=100,
             Self::WeeklyWageBudget => 0..=100_000_000,
+            Self::MaxWageGbp => 0..=10_000_000,
+            Self::SugarDaddy => 0..=3,
+            Self::TransferEmbargoEndDate => 19_010_101..=22_001_231,
+            Self::Status => 1..=3,
+            Self::ChairmanStatus => 0..=10_000,
             Self::TrainingFacilities
             | Self::YouthFacilities
             | Self::YouthRecruitment
@@ -236,36 +249,48 @@ impl StadiumField {
     }
 }
 
-/// Verified FM2013 live Nation fields (Youth Rating, Game Importance, Economy, Nationality Years).
+/// Verified FM2013 live Nation fields (10 fields: Youth Rating, Development, Importance, Economy, FA metrics, Nationality Years, FIFA Rank/Score).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NationField {
     YouthRating,
+    Development,
     GameImportance,
+    LeagueImportance,
     Economy,
+    FaFinancialPower,
     YearsToGainNationality,
+    FaPatience,
+    FifaPosition,
+    FifaScore,
 }
 
 impl NationField {
     pub const fn valid_range(self) -> std::ops::RangeInclusive<i32> {
         match self {
             Self::YouthRating => 1..=200,
-            Self::GameImportance => 1..=4,
+            Self::Development => 1..=3,
+            Self::GameImportance | Self::LeagueImportance => 1..=4,
             Self::Economy => 1..=20,
+            Self::FaFinancialPower | Self::FaPatience => 0..=20,
             Self::YearsToGainNationality => 0..=50,
+            Self::FifaPosition => 1..=220,
+            Self::FifaScore => 0..=2_500,
         }
     }
 }
 
-/// Verified FM2013 live Competition fields (Reputation `1..=200`, mode-3 encoded at `+60`).
+/// Verified FM2013 live Competition fields (Reputation `1..=200` mode-3 at `+60`, PreviousReputation `0..=200` at `+62`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CompetitionField {
     Reputation,
+    PreviousReputation,
 }
 
 impl CompetitionField {
     pub const fn valid_range(self) -> std::ops::RangeInclusive<i32> {
         match self {
             Self::Reputation => 1..=200,
+            Self::PreviousReputation => 0..=200,
         }
     }
 }

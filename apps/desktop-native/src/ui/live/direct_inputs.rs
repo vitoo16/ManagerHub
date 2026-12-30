@@ -122,6 +122,8 @@ pub(super) struct DirectNumericInputs {
     pub(super) club_season_xfer: Entity<InputState>,
     pub(super) club_xfer_pct: Entity<InputState>,
     pub(super) club_wage_budget: Entity<InputState>,
+    pub(super) club_max_wage: Entity<InputState>,
+    pub(super) club_chairman_status: Entity<InputState>,
     pub(super) club_rep: Entity<InputState>,
     pub(super) club_avg_att: Entity<InputState>,
     pub(super) club_min_att: Entity<InputState>,
@@ -139,9 +141,11 @@ pub(super) struct DirectNumericInputs {
     pub(super) stad_exp: Entity<InputState>,
     pub(super) stad_pitch: Entity<InputState>,
     pub(super) stad_decay: Entity<InputState>,
-    // Nation & Competition (3)
+    // Nation & Competition (5)
     pub(super) nation_youth_rating: Entity<InputState>,
     pub(super) nation_years_nat: Entity<InputState>,
+    pub(super) nation_fifa_pos: Entity<InputState>,
+    pub(super) nation_fifa_score: Entity<InputState>,
     pub(super) comp_reputation: Entity<InputState>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -183,6 +187,8 @@ impl DirectNumericInputs {
             club_season_xfer: mk(window, cx),
             club_xfer_pct: mk(window, cx),
             club_wage_budget: mk(window, cx),
+            club_max_wage: mk(window, cx),
+            club_chairman_status: mk(window, cx),
             club_rep: mk(window, cx),
             club_avg_att: mk(window, cx),
             club_min_att: mk(window, cx),
@@ -200,6 +206,8 @@ impl DirectNumericInputs {
             stad_decay: mk(window, cx),
             nation_youth_rating: mk(window, cx),
             nation_years_nat: mk(window, cx),
+            nation_fifa_pos: mk(window, cx),
+            nation_fifa_score: mk(window, cx),
             comp_reputation: mk(window, cx),
             _subscriptions: subs,
         }
@@ -211,7 +219,7 @@ impl DirectNumericInputs {
         window: &mut Window,
         cx: &mut Context<AppView>,
     ) {
-        let specs: [(&Entity<InputState>, &str, &str); 42] = [
+        let specs: [(&Entity<InputState>, &str, &str); 46] = [
             (&self.ca, "1–200", "1–200"),
             (&self.pa, "1–200", "1–200"),
             (&self.home_rep, "0–10000", "0–10000"),
@@ -240,6 +248,8 @@ impl DirectNumericInputs {
                 "£/wk (e.g. 500k)",
                 "£/tuần (vd 500k)",
             ),
+            (&self.club_max_wage, "£/wk (e.g. 250k)", "£/tuần (vd 250k)"),
+            (&self.club_chairman_status, "0–10000", "0–10000"),
             (&self.club_rep, "0–10000", "0–10000"),
             (&self.club_avg_att, "0–250000", "0–250000"),
             (&self.club_min_att, "0–250000", "0–250000"),
@@ -257,6 +267,8 @@ impl DirectNumericInputs {
             (&self.stad_decay, "0–100", "0–100"),
             (&self.nation_youth_rating, "1–200", "1–200"),
             (&self.nation_years_nat, "0–50", "0–50"),
+            (&self.nation_fifa_pos, "1–220", "1–220"),
+            (&self.nation_fifa_score, "0–2500", "0–2500"),
             (&self.comp_reputation, "1–200", "1–200"),
         ];
         for (input, en, vi) in specs {

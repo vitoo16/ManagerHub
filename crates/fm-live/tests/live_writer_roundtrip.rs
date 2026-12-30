@@ -1957,3 +1957,378 @@ fn live_writer_verifies_languages_and_relations_roundtrip_and_compensation() {
         s_rel.kind.label_en()
     );
 }
+
+#[test]
+#[ignore = "opt-in read-only live verification of Stage 3 Club/Nation/Competition deep fields on running FM2013"]
+fn readonly_live_verify_stage3_world_entities() {
+    use managerhub_fm_live::{Admission, ObservationMode, discover_with_mode};
+    use std::sync::atomic::AtomicBool;
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected one running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+    let roster = obs.roster();
+
+    // 1. Clubs: Sugar Daddy, Embargos, ChairmanStatus, Debts, Affiliations, Season Tickets
+    let mut sugar_daddy_clubs = Vec::new();
+    let mut embargo_clubs = Vec::new();
+    let mut debt_clubs = 0usize;
+    let mut aff_clubs = 0usize;
+    let mut chairman_clubs = 0usize;
+    let mut sample_debts = Vec::new();
+    let mut sample_affs = Vec::new();
+
+    for club in roster.clubs().rows() {
+        let uid = club.club().uid();
+        let name = club.club().name();
+        if let Some(d) = club.details()
+            && let Some(fin) = d.finance
+        {
+            if fin.sugar_daddy > 0 && sugar_daddy_clubs.len() < 8 {
+                sugar_daddy_clubs.push(format!("{name} (#{uid}, sd={})", fin.sugar_daddy));
+            }
+            if fin.embargo_end_date.is_some() && embargo_clubs.len() < 5 {
+                embargo_clubs.push(format!("{name} (#{uid}, end={:?})", fin.embargo_end_date));
+            }
+        }
+        if let Ok(meta) = obs.read_club_meta(uid, &cancel) {
+            if !meta.debts.is_empty() {
+                debt_clubs += 1;
+                if sample_debts.len() < 6 {
+                    let d0 = &meta.debts[0];
+                    sample_debts.push(format!(
+                        "{name} (#{uid}): {} loans, #0=£{} ({:?}, end={:?})",
+                        meta.debts.len(),
+                        d0.amount_gbp,
+                        d0.loaned_from,
+                        d0.end_date
+                    ));
+                }
+            }
+            if !meta.affiliations.is_empty() {
+                aff_clubs += 1;
+                if sample_affs.len() < 6 {
+                    let a0 = &meta.affiliations[0];
+                    sample_affs.push(format!(
+                        "{name} (#{uid}): {} affs, #0={:?}->{:?} ({:?}, £{}/yr)",
+                        meta.affiliations.len(),
+                        a0.parent_club_name,
+                        a0.feeder_club_name,
+                        a0.affiliation_type,
+                        a0.annual_payment_gbp
+                    ));
+                }
+            }
+            if meta.chairman_name.is_some() {
+                chairman_clubs += 1;
+            }
+        }
+    }
+    println!(
+        "CLUBS ({}): sugar_daddy={:?}, embargos={:?}, debt_clubs={debt_clubs}, aff_clubs={aff_clubs}, chairman_clubs={chairman_clubs}",
+        roster.clubs().rows().len(),
+        sugar_daddy_clubs,
+        embargo_clubs
+    );
+    println!("SAMPLE DEBTS: {sample_debts:#?}");
+    println!("SAMPLE AFFS:  {sample_affs:#?}");
+    assert!(
+        debt_clubs > 0,
+        "expected clubs with decoded debts in live FM2013"
+    );
+    assert!(
+        aff_clubs > 0,
+        "expected clubs with decoded affiliations in live FM2013"
+    );
+
+    // 2. Nations: LeagueImportance, FaFinancialPower, FaPatience, FIFA pos/score
+    let sample_nations: Vec<_> = roster
+        .nations()
+        .iter()
+        .filter_map(|n| {
+            let d = n.details()?;
+            if matches!(
+                n.name(),
+                "England" | "Spain" | "Brazil" | "Italy" | "Germany"
+            ) {
+                Some(format!(
+                    "{} (#{}): yr={} dev={} imp={} lg_imp={} eco={} fa_fin={} fa_pat={} yrs={} fifa=#{}({})",
+                    n.name(),
+                    n.uid(),
+                    d.youth_rating,
+                    d.development,
+                    d.game_importance,
+                    d.league_importance,
+                    d.economy,
+                    d.fa_financial_power,
+                    d.fa_patience,
+                    d.years_to_gain_nationality,
+                    d.fifa_position,
+                    d.fifa_score
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+    println!("SAMPLE NATIONS: {sample_nations:#?}");
+    assert!(!sample_nations.is_empty());
+
+    // 3. Competitions: PreviousReputation + colour swatches
+    let comps_with_colors = roster
+        .competitions()
+        .iter()
+        .filter(|c| c.details().is_some_and(|d| d.bg_rgb.is_some()))
+        .count();
+    let sample_comps: Vec<_> = roster
+        .competitions()
+        .iter()
+        .filter_map(|c| {
+            let d = c.details()?;
+            if d.reputation >= 165 && d.bg_rgb.is_some() {
+                Some(format!(
+                    "{} (#{}): rep={} prev={} fg={:?} bg={:?} trim={:?}",
+                    c.name(),
+                    c.uid(),
+                    d.reputation,
+                    d.previous_reputation,
+                    d.fg_rgb,
+                    d.bg_rgb,
+                    d.trim_rgb
+                ))
+            } else {
+                None
+            }
+        })
+        .take(6)
+        .collect();
+    println!("COMPS WITH COLORS={comps_with_colors}: {sample_comps:#?}");
+    assert!(comps_with_colors > 0);
+}
+
+#[test]
+#[ignore = "opt-in L5 live CAS write + readback + bit-exact compensation for Stage 3 Club/Nation/Competition fields"]
+fn live_writer_verifies_stage3_club_nation_competition_roundtrip() {
+    use managerhub_fm_live::{
+        Admission, ObservationMode, discover_with_mode,
+        writer::entity_writer::{
+            ClubField, CompetitionField, EntityField, EntityFieldPatch, EntityPatchBatch,
+            EntityTarget, NationField,
+        },
+    };
+    use std::{num::NonZeroU32, sync::atomic::AtomicBool};
+
+    let cancel = AtomicBool::new(false);
+    let Admission::Observed(obs) = discover_with_mode(ObservationMode::EditorPreview, &cancel)
+    else {
+        panic!("expected one running FM2013 13.3.3f359652 QA career");
+    };
+    assert_eq!(obs.build(), "13.3.3f359652");
+    let generation = obs.ticket().generation();
+    let step = |v: i32, max: i32| if v < max { v + 1 } else { v - 1 };
+
+    // 1. Club: SugarDaddy, Status, ChairmanStatus, MaxWageGbp, and DebtAmount(0)
+    let (club_uid, club_name, fin, status, chair_st, debt0_amt) = obs
+        .roster()
+        .clubs()
+        .rows()
+        .iter()
+        .find_map(|c| {
+            let d = c.details()?;
+            let fin = d.finance?;
+            let st = d.status.filter(|&s| (1..=3).contains(&s))?;
+            let cs = d.chairman_status?;
+            let meta = obs.read_club_meta(c.club().uid(), &cancel).ok()?;
+            let d0 = meta.debts.first()?;
+            if d0.amount_gbp > 0 && fin.max_wage_gbp > 0 {
+                Some((
+                    c.club().uid(),
+                    c.club().name().to_owned(),
+                    fin,
+                    st,
+                    cs,
+                    d0.amount_gbp,
+                ))
+            } else {
+                None
+            }
+        })
+        .expect("club with finance, status, chairman_status, and active debt");
+    let new_sd = step(i32::from(fin.sugar_daddy), 3);
+    let new_st = step(i32::from(status), 3);
+    let new_cs = step(i32::from(chair_st), 10_000);
+    let new_mw = fin.max_wage_gbp + 500;
+    let new_debt = debt0_amt - 1;
+    let c_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Club(NonZeroU32::new(club_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::SugarDaddy),
+                i32::from(fin.sugar_daddy),
+                new_sd,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::Status),
+                i32::from(status),
+                new_st,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::ChairmanStatus),
+                i32::from(chair_st),
+                new_cs,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::MaxWageGbp),
+                fin.max_wage_gbp,
+                new_mw,
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Club(ClubField::DebtAmount(0)),
+                debt0_amt,
+                new_debt,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let c_rep = obs
+        .apply_entity_patches(&c_batch, &cancel)
+        .expect("apply Stage 3 club fields");
+    assert_eq!(c_rep.fields_applied, 5);
+    let after_meta = obs.read_club_meta(club_uid, &cancel).unwrap();
+    assert_eq!(after_meta.debts[0].amount_gbp, new_debt);
+    let c_undo = obs
+        .compensate_entity_patches(&c_rep.receipt, &cancel)
+        .expect("undo Stage 3 club fields");
+    assert_eq!(c_undo.fields_applied, 5);
+    let restored_meta = obs.read_club_meta(club_uid, &cancel).unwrap();
+    assert_eq!(restored_meta.debts[0].amount_gbp, debt0_amt);
+    println!(
+        "PASS Club Stage 3 uid={club_uid} ({club_name}): SD {}->{new_sd}, Status {status}->{new_st}, Chair {chair_st}->{new_cs}, MaxWage {}->{new_mw}, Debt0 {debt0_amt}->{new_debt} (bit-exact Undo verified)",
+        fin.sugar_daddy, fin.max_wage_gbp
+    );
+
+    // 2. Nation: Development, LeagueImportance, FaFinancialPower, FaPatience, FifaPosition, FifaScore
+    let nation = obs
+        .roster()
+        .nations()
+        .iter()
+        .find(|n| {
+            n.details().is_some_and(|d| {
+                (1..=3).contains(&d.development)
+                    && (1..=4).contains(&d.league_importance)
+                    && d.fa_financial_power <= 20
+                    && d.fa_patience <= 20
+                    && (1..=220).contains(&d.fifa_position)
+                    && (0..=2500).contains(&d.fifa_score)
+            })
+        })
+        .expect("nation with full Stage 3 details");
+    let n_uid = nation.uid();
+    let n_name = nation.name().to_owned();
+    let nd = nation.details().unwrap();
+    let n_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Nation(NonZeroU32::new(n_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::Development),
+                i32::from(nd.development),
+                step(i32::from(nd.development), 3),
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::LeagueImportance),
+                i32::from(nd.league_importance),
+                step(i32::from(nd.league_importance), 4),
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::FaFinancialPower),
+                i32::from(nd.fa_financial_power),
+                step(i32::from(nd.fa_financial_power), 20),
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::FaPatience),
+                i32::from(nd.fa_patience),
+                step(i32::from(nd.fa_patience), 20),
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::FifaPosition),
+                i32::from(nd.fifa_position),
+                step(i32::from(nd.fifa_position), 220),
+            )
+            .unwrap(),
+            EntityFieldPatch::new(
+                EntityField::Nation(NationField::FifaScore),
+                i32::from(nd.fifa_score),
+                step(i32::from(nd.fifa_score), 2500),
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let n_rep = obs
+        .apply_entity_patches(&n_batch, &cancel)
+        .expect("apply Stage 3 nation fields");
+    assert_eq!(n_rep.fields_applied, 6);
+    let n_undo = obs
+        .compensate_entity_patches(&n_rep.receipt, &cancel)
+        .expect("undo Stage 3 nation fields");
+    assert_eq!(n_undo.fields_applied, 6);
+    println!(
+        "PASS Nation Stage 3 uid={n_uid} ({n_name}): 6 fields applied & bit-exact Undo verified"
+    );
+
+    // 3. Competition: PreviousReputation
+    let comp = obs
+        .roster()
+        .competitions()
+        .iter()
+        .find(|c| {
+            c.details()
+                .is_some_and(|d| (1..=200).contains(&d.previous_reputation))
+        })
+        .expect("competition with previous_reputation");
+    let cp_uid = comp.uid();
+    let cp_name = comp.name().to_owned();
+    let old_pr = i32::from(comp.details().unwrap().previous_reputation);
+    let new_pr = step(old_pr, 200);
+    let cp_batch = EntityPatchBatch::confirm(
+        generation,
+        EntityTarget::Competition(NonZeroU32::new(cp_uid).unwrap()),
+        vec![
+            EntityFieldPatch::new(
+                EntityField::Competition(CompetitionField::PreviousReputation),
+                old_pr,
+                new_pr,
+            )
+            .unwrap(),
+        ],
+        true,
+    )
+    .unwrap();
+    let cp_rep = obs
+        .apply_entity_patches(&cp_batch, &cancel)
+        .expect("apply Stage 3 comp prev_rep");
+    assert_eq!(cp_rep.fields_applied, 1);
+    let cp_undo = obs
+        .compensate_entity_patches(&cp_rep.receipt, &cancel)
+        .expect("undo Stage 3 comp prev_rep");
+    assert_eq!(cp_undo.fields_applied, 1);
+    println!(
+        "PASS Comp Stage 3 uid={cp_uid} ({cp_name}): PrevRep {old_pr}->{new_pr}->{old_pr} (bit-exact Undo verified)"
+    );
+}

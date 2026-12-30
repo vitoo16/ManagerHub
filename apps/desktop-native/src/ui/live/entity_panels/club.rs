@@ -169,16 +169,23 @@ impl AppView {
                         is_editor,
                         cx,
                     ))
+                    .child(self.entity_direct_input_row(
+                        "club-max-wage",
+                        t,
+                        EntityField::Club(ClubField::MaxWageGbp),
+                        self.t("Max Player Wage / wk", "Mức lương tối đa / tuần"),
+                        fin.max_wage_gbp.max(0),
+                        pos_int,
+                        format_gbp_signed,
+                        self.live.direct_inputs.club_max_wage.clone(),
+                        124.0,
+                        is_editor,
+                        cx,
+                    ))
                     .child(property(
                         self.t("Current Weekly Wage Bill", "Quỹ lương tuần đang chi")
                             .into(),
                         format_gbp_signed(fin.weekly_wage_used_gbp),
-                        cx,
-                    ))
-                    .child(property(
-                        self.t("Max Player Wage / wk", "Mức lương tối đa / tuần")
-                            .into(),
-                        format_gbp_signed(fin.max_wage_gbp),
                         cx,
                     ));
             }
@@ -199,7 +206,9 @@ impl AppView {
                     )),
             );
         }
-        panel.child(self.live_club_contracts_and_finance(observation, club, true, cx))
+        panel
+            .child(self.live_club_governance_and_debts_cards(observation, club, cx))
+            .child(self.live_club_contracts_and_finance(observation, club, true, cx))
     }
 
     pub(in crate::ui::live) fn live_club_facilities_editor(
