@@ -346,7 +346,7 @@ impl LiveField {
             Self::PreferredMovesLow | Self::PreferredMovesHigh => i32::MIN..=i32::MAX,
             Self::PrimaryInjuryMinDays | Self::PrimaryInjuryExtraDays => 0..=2_000,
             Self::MinimumFeeReleaseClause => 0..=2_000_000_000,
-            Self::BirthDate => 19_400_101..=20_101_231,
+            Self::BirthDate => 19_400_101..=20_251_231,
             Self::ContractSquadStatus => 0..=11,
             Self::ContractHappiness => -100..=100,
             Self::LanguageFluency(_) => 1..=10,

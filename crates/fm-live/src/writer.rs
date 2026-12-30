@@ -30,6 +30,13 @@ use codec::{encode_field_value, read_decoded_field, resolve_field_address};
 /// Exact FM2013 build string admitted by the live writer.
 pub const SUPPORTED_LIVE_WRITE_BUILD: &str = "13.3.3f359652";
 
+/// Exact FM2026 build string admitted by the live writer.
+pub const SUPPORTED_FM26_LIVE_WRITE_BUILD: &str = "26.3.2+2329565";
+
+pub fn is_supported_live_write_build(build: &str) -> bool {
+    build == SUPPORTED_LIVE_WRITE_BUILD || build == SUPPORTED_FM26_LIVE_WRITE_BUILD
+}
+
 /// Total number of verified, CAS-checked, bit-exact reversible live-writable fields
 /// across all FM2013 entity families (Player, Staff, Club, Stadium, Nation, Competition).
 pub const VERIFIED_LIVE_FIELD_COUNT: usize = 181;
@@ -236,7 +243,7 @@ impl DraftPatchSet {
     /// Transitions to [`ReviewedPatchSet`] after validating build, mode, target entity,
     /// field catalogue membership, and CA <= PA invariants against the active observation.
     pub fn review_against(self, observation: &Observation) -> Result<ReviewedPatchSet, WriteError> {
-        if observation.build() != SUPPORTED_LIVE_WRITE_BUILD {
+        if !is_supported_live_write_build(observation.build()) {
             return Err(WriteError::UnsupportedBuild);
         }
         if observation.roster().mode() != ObservationMode::EditorPreview {
@@ -416,6 +423,23 @@ impl fmt::Debug for AppliedField {
 }
 
 impl AppliedField {
+    #[cfg(windows)]
+    pub(crate) fn new(
+        field: LiveField,
+        before_display: i32,
+        after_display: i32,
+        before_raw: RawFieldBytes,
+        after_raw: RawFieldBytes,
+    ) -> Self {
+        Self {
+            field,
+            before_display,
+            after_display,
+            before_raw,
+            after_raw,
+        }
+    }
+
     pub fn field(&self) -> &LiveField {
         &self.field
     }
@@ -426,6 +450,16 @@ impl AppliedField {
 
     pub const fn after_display(&self) -> i32 {
         self.after_display
+    }
+
+    #[cfg(windows)]
+    pub(crate) const fn before_raw(&self) -> RawFieldBytes {
+        self.before_raw
+    }
+
+    #[cfg(windows)]
+    pub(crate) const fn after_raw(&self) -> RawFieldBytes {
+        self.after_raw
     }
 }
 
@@ -471,6 +505,21 @@ pub struct ApplyReport {
 }
 
 impl ApplyReport {
+    #[cfg(windows)]
+    pub(crate) fn new(
+        uid: NonZeroU32,
+        generation: u64,
+        applied: Vec<AppliedField>,
+        failure: Option<WriteError>,
+    ) -> Self {
+        Self {
+            uid,
+            generation,
+            applied,
+            failure,
+        }
+    }
+
     pub const fn uid(&self) -> NonZeroU32 {
         self.uid
     }

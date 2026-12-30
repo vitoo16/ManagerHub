@@ -35,9 +35,17 @@ impl AppView {
             .reviewed
             .as_ref()
             .map_or(0, |r| r.patches().len());
+        let ed = self
+            .live_admission
+            .as_ref()
+            .and_then(|a| match a {
+                Admission::Observed(o) => Some(o.edition().short_name()),
+                _ => None,
+            })
+            .unwrap_or("FM");
         format!(
-            "{} ({count})",
-            self.t("Confirm Apply to FM2013", "Xác nhận ghi vào FM2013")
+            "{} {ed} ({count})",
+            self.t("Confirm Apply to", "Xác nhận ghi vào")
         )
     }
 
@@ -79,13 +87,14 @@ impl AppView {
         let token = Arc::new(AtomicBool::new(false));
         self.live.review.checked = None;
         self.live.review.pending = Some(token.clone());
-        self.live.apply_notice = Some(
+        let ed_name = obs.edition().short_name();
+        self.live.apply_notice = Some(format!(
+            "{} {ed_name}…",
             self.t(
-                "Applying verified changes to running FM2013…",
-                "Đang ghi các thay đổi đã xác minh vào FM2013…",
+                "Applying verified changes to running",
+                "Đang ghi các thay đổi đã xác minh vào",
             )
-            .into(),
-        );
+        ));
         cx.notify();
         cx.spawn(async move |view, cx| {
             let stop = token.clone();
@@ -134,13 +143,11 @@ impl AppView {
                             this.live.queries.clear();
                             this.sync_live_queries(cx);
                             this.live.apply_notice = Some(format!(
-                                "✓ UID {uid} · {} {applied_count} {} · {}",
+                                "✓ UID {uid} · {} {applied_count} {} {ed_name} · {} {ed_name} {}",
                                 this.t("Applied", "Đã ghi"),
-                                this.t("fields to FM2013 memory", "trường vào bộ nhớ FM2013"),
-                                this.t(
-                                    "Use FM2013 Save Game to persist.",
-                                    "Hãy lưu game trong FM2013 để giữ vĩnh viễn.",
-                                ),
+                                this.t("fields to", "trường vào bộ nhớ"),
+                                this.t("Use", "Hãy lưu game trong"),
+                                this.t("Save Game to persist.", "để giữ vĩnh viễn."),
                             ));
                         } else {
                             this.live.review.unverified.insert(uid);
@@ -185,13 +192,14 @@ impl AppView {
         let worker = self.live.queries.worker.clone();
         let token = Arc::new(AtomicBool::new(false));
         self.live.review.pending = Some(token.clone());
-        self.live.apply_notice = Some(
+        let ed_name = obs.edition().short_name();
+        self.live.apply_notice = Some(format!(
+            "{} {ed_name}…",
             self.t(
-                "Restoring previous FM2013 memory values…",
-                "Đang hoàn tác các giá trị bộ nhớ FM2013 trước đó…",
+                "Restoring previous memory values in",
+                "Đang hoàn tác các giá trị bộ nhớ trước đó trong",
             )
-            .into(),
-        );
+        ));
         cx.notify();
         cx.spawn(async move |view, cx| {
             let stop = token.clone();
@@ -222,10 +230,10 @@ impl AppView {
                 match result {
                     Ok(report) if report.is_complete() => {
                         this.live.apply_notice = Some(format!(
-                            "✓ UID {uid} · {} {} {}",
+                            "✓ UID {uid} · {} {} {} {ed_name}.",
                             this.t("Restored", "Đã hoàn tác"),
                             report.applied().len(),
-                            this.t("fields in FM2013 memory.", "trường trong bộ nhớ FM2013."),
+                            this.t("fields in", "trường trong bộ nhớ"),
                         ));
                     }
                     Ok(report) => {
@@ -275,7 +283,7 @@ impl AppView {
         };
         if self.busy
             || obs.ticket().expired()
-            || obs.build() != "13.3.3f359652"
+            || !managerhub_fm_live::writer::is_supported_live_write_build(obs.build())
             || obs.roster().mode() != ObservationMode::EditorPreview
             || !obs.roster().player(uid).is_some_and(|p| {
                 matches!(p.kind(), CandidateKind::Player | CandidateKind::PlayerStaff)
@@ -283,8 +291,8 @@ impl AppView {
         {
             self.live.apply_notice = Some(
                 self.t(
-                    "Open the original player in a valid FM2013 Editor Preview session. No write performed.",
-                    "Mở đúng cầu thủ trong phiên Xem trước Editor FM2013 còn hiệu lực. Chưa ghi vào game.",
+                    "Open the original player in a valid Editor Preview session (FM2013 / FM2026). No write performed.",
+                    "Mở đúng cầu thủ trong phiên Xem trước Editor (FM2013 / FM2026) còn hiệu lực. Chưa ghi vào game.",
                 )
                 .into(),
             );

@@ -51,14 +51,44 @@ impl SaveBackupState {
         let dir = custom_folder
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
-            .or_else(default_fm2013_saves_dir);
-        self.saves = dir.as_deref().map(discover_fm_saves).unwrap_or_default();
+            .or_else(|| {
+                default_fm26_saves_dir()
+                    .filter(|d| d.exists())
+                    .or_else(default_fm2013_saves_dir)
+            });
+        let mut saves = dir.as_deref().map(discover_fm_saves).unwrap_or_default();
+        if custom_folder.is_none_or(|s| s.trim().is_empty()) {
+            // Merge both FM26 and FM2013 save directories so multi-edition users see all careers!
+            for extra in [default_fm26_saves_dir(), default_fm2013_saves_dir()]
+                .into_iter()
+                .flatten()
+            {
+                if dir.as_ref() != Some(&extra) {
+                    saves.extend(discover_fm_saves(&extra));
+                }
+            }
+            saves.sort_by(|a, b| {
+                b.modified_epoch
+                    .cmp(&a.modified_epoch)
+                    .then_with(|| a.file_name.cmp(&b.file_name))
+            });
+            saves.truncate(30);
+        }
+        self.saves = saves;
         self.saves_dir = dir;
         self.backups = default_backup_root()
             .as_deref()
             .map(list_existing_backups)
             .unwrap_or_default();
     }
+}
+
+pub(crate) fn default_fm26_saves_dir() -> Option<PathBuf> {
+    dirs::document_dir().map(|d| {
+        d.join("Sports Interactive")
+            .join("Football Manager 26")
+            .join("games")
+    })
 }
 
 pub(crate) fn default_fm2013_saves_dir() -> Option<PathBuf> {

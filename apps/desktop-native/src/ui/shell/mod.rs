@@ -87,7 +87,11 @@ impl AppView {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(cx.theme().primary)
-                                .child(format!("FM2013 · {}", obs.candidate_game_date())),
+                                .child(format!(
+                                    "{} · {}",
+                                    obs.edition().short_name(),
+                                    obs.candidate_game_date()
+                                )),
                         )
                         .when_some(active_manager_pill, |r, badge| {
                             r.child(
@@ -117,7 +121,10 @@ impl AppView {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Ready for FM2013", "Sẵn sàng kết nối FM2013")),
+                                .child(self.t(
+                                    "Ready for FM2013 / FM2026",
+                                    "Sẵn sàng kết nối FM2013 / FM2026",
+                                )),
                         )
                     }),
             )

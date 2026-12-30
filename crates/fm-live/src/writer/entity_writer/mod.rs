@@ -495,20 +495,20 @@ impl EntityPatchBatch {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct AppliedEntityField {
-    field: EntityField,
-    old_decoded: i32,
-    new_decoded: i32,
-    old_raw: RawFieldBytes,
-    new_raw: RawFieldBytes,
+pub(crate) struct AppliedEntityField {
+    pub(crate) field: EntityField,
+    pub(crate) old_decoded: i32,
+    pub(crate) new_decoded: i32,
+    pub(crate) old_raw: RawFieldBytes,
+    pub(crate) new_raw: RawFieldBytes,
 }
 
 /// Opaque receipt storing exact pre-write raw bytes for bit-exact Undo on Club/Staff/Stadium.
 #[derive(Clone, PartialEq, Eq)]
 pub struct EntityCompensationReceipt {
-    generation: u64,
-    target: EntityTarget,
-    applied: Vec<AppliedEntityField>,
+    pub(crate) generation: u64,
+    pub(crate) target: EntityTarget,
+    pub(crate) applied: Vec<AppliedEntityField>,
 }
 
 impl fmt::Debug for EntityCompensationReceipt {

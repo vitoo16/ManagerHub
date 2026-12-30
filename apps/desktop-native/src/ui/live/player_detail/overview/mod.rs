@@ -177,7 +177,7 @@ impl AppView {
             .when_some(
                 values
                     .birth_date()
-                    .filter(|d| (1940..=2010).contains(&d.year())),
+                    .filter(|d| (1940..=2025).contains(&d.year())),
                 |card, dob| {
                     let base_dob =
                         dob.year() * 10_000 + dob.month() as i32 * 100 + dob.day() as i32;
@@ -195,7 +195,7 @@ impl AppView {
                         self.t("Edit DOB", "Đổi ngày sinh"),
                         base_dob,
                         19_400_101,
-                        20_101_231,
+                        20_251_231,
                         NumericParseMode::IsoDateYyyymmdd,
                         fmt_d,
                         self.live.direct_inputs.birth_date.clone(),
@@ -264,25 +264,25 @@ impl AppView {
             let cur_h = self
                 .live
                 .draft_value(p_uid, "height_cm", i32::from(v.height_cm));
-            let cur_w = self
-                .live
-                .draft_value(p_uid, "weight_kg", i32::from(v.weight_kg));
-            col1_info = col1_info
-                .child(self.player_direct_input_row(
-                    "live-height",
-                    p_uid,
-                    "height_cm",
-                    self.t("Height", "Chiều cao"),
-                    i32::from(v.height_cm),
-                    0,
-                    250,
-                    pos_int,
-                    format!("{cur_h} cm"),
-                    self.live.direct_inputs.height_cm.clone(),
-                    66.0,
-                    cx,
-                ))
-                .child(self.player_direct_input_row(
+            col1_info = col1_info.child(self.player_direct_input_row(
+                "live-height",
+                p_uid,
+                "height_cm",
+                self.t("Height", "Chiều cao"),
+                i32::from(v.height_cm),
+                0,
+                250,
+                pos_int,
+                format!("{cur_h} cm"),
+                self.live.direct_inputs.height_cm.clone(),
+                66.0,
+                cx,
+            ));
+            if observation.capabilities().has_player_weight {
+                let cur_w = self
+                    .live
+                    .draft_value(p_uid, "weight_kg", i32::from(v.weight_kg));
+                col1_info = col1_info.child(self.player_direct_input_row(
                     "live-weight",
                     p_uid,
                     "weight_kg",
@@ -296,6 +296,7 @@ impl AppView {
                     66.0,
                     cx,
                 ));
+            }
         }
 
         let col1 = div()

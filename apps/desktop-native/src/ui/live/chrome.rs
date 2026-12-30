@@ -143,7 +143,7 @@ impl AppView {
                                             .text_xs()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(cx.theme().muted_foreground)
-                                            .child("FM2013 · 13.3.3f359652"),
+                                            .child("MULTI-EDITION · FM2013 & FM2026"),
                                     ),
                             )
                     .child(
@@ -293,8 +293,8 @@ impl AppView {
                                         .child(step(
                                             "1",
                                             self.t(
-                                                "Open FM2013 & load a career",
-                                                "Mở FM2013 & tải career",
+                                                "Open FM2013 or FM2026 & load a career",
+                                                "Mở FM2013 hoặc FM2026 & tải career",
                                             ),
                                             cx,
                                         ))
@@ -319,22 +319,47 @@ impl AppView {
                     })
                     .when(!candidates.is_empty(), |card| {
                         card.child(
-                            div().flex().flex_wrap().gap_2().children(
-                                candidates.iter().copied().map(|candidate| {
-                                    let mut label = format!("FM2013 PID {}", candidate.pid());
-                                    if let Some(error) = candidate.error() {
-                                        label = format!("{label} · {}", self.live_error(error));
-                                    }
-                                    Button::new(("fm-process", candidate.pid() as usize))
-                                        .small()
-                                        .outline()
-                                        .label(label)
-                                        .disabled(self.busy || candidate.error().is_some())
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.start(Request::ObserveLive(candidate), cx)
-                                        }))
-                                }),
-                            ),
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(self.t(
+                                            "Multiple Football Manager instances detected — choose one to connect:",
+                                            "Phát hiện nhiều phiên bản Football Manager đang chạy — chọn bản cần kết nối:",
+                                        )),
+                                )
+                                .child(
+                                    div().flex().flex_wrap().gap_2().children(
+                                        candidates.iter().copied().map(|candidate| {
+                                            let ed = candidate.edition();
+                                            let mut label = format!(
+                                                "{} · PID {}",
+                                                ed.short_name(),
+                                                candidate.pid()
+                                            );
+                                            if let Some(error) = candidate.error() {
+                                                label = format!("{label} · {}", self.live_error(error));
+                                            }
+                                            let btn = Button::new(("fm-process", candidate.pid() as usize))
+                                                .small()
+                                                .label(label)
+                                                .disabled(self.busy || candidate.error().is_some())
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.start(Request::ObserveLive(candidate), cx)
+                                                }));
+                                            if ed == managerhub_fm_live::GameEdition::Fm2026 {
+                                                btn.primary()
+                                            } else {
+                                                btn.outline()
+                                            }
+                                        }),
+                                    ),
+                                ),
                         )
                     })
                     .child(

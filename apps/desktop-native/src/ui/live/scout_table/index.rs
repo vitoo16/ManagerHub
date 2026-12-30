@@ -15,10 +15,18 @@ pub(in crate::ui::live) fn best_role_for_position(
     pos: &str,
     attr_map: &BTreeMap<&str, u8>,
 ) -> (String, String, Option<u8>) {
+    best_role_for_position_edition("FM2013", pos, attr_map)
+}
+
+pub(in crate::ui::live) fn best_role_for_position_edition(
+    edition: &str,
+    pos: &str,
+    attr_map: &BTreeMap<&str, u8>,
+) -> (String, String, Option<u8>) {
     let mut best_title = String::new();
     let mut best_duty_label = String::new();
     let mut best_score: Option<u8> = None;
-    for choice in roles::role_choices() {
+    for choice in roles::role_choices_for(edition) {
         if !choice.positions.iter().any(|p| p == pos) {
             continue;
         }
@@ -26,9 +34,8 @@ pub(in crate::ui::live) fn best_role_for_position(
             if duty == "automatic" {
                 continue;
             }
-            if let Some(target) = RoleTarget::new(pos, choice.id, duty)
-                && let Some(res) =
-                    roles::score_duty("FM2013", &target, |k| attr_map.get(k).copied())
+            if let Some(target) = RoleTarget::new_for_edition(edition, pos, choice.id, duty)
+                && let Some(res) = roles::score_duty(edition, &target, |k| attr_map.get(k).copied())
                 && let Some(s) = res.score
                 && best_score.is_none_or(|cur| s > cur)
             {
@@ -39,6 +46,146 @@ pub(in crate::ui::live) fn best_role_for_position(
         }
     }
     (best_title, best_duty_label, best_score)
+}
+
+fn build_scout_row(
+    edition_code: &str,
+    roster: &managerhub_fm_live::RosterObservation,
+    p: &CandidatePlayer,
+    game_date: chrono::NaiveDate,
+    cutoff: chrono::NaiveDate,
+) -> ScoutRow {
+    let ev = p.editor_values();
+    let ability = ev.and_then(|e| e.ability());
+    let dyn_info = ev.and_then(|e| e.dynamic());
+    let pers = ev.and_then(|e| e.personality());
+    let age = ev
+        .and_then(|e| e.calendar_age(game_date))
+        .and_then(|a| u8::try_from(a).ok());
+    let mut best_pos = "—".to_owned();
+    let mut best_val = 0u8;
+    let mut pos_mask = 0u16;
+    let mut pos_natural_mask = 0u16;
+    if let Some(fam) = roster.familiarity_for(p) {
+        for (def, v) in fam {
+            let bit = pos_bit(def.native_code());
+            if v >= 15 {
+                pos_mask |= bit;
+            }
+            if v >= 18 {
+                pos_natural_mask |= bit;
+            }
+            if v > best_val {
+                best_val = v;
+                best_pos = def.native_code().to_owned();
+            }
+        }
+        if pos_mask == 0 && best_val > 0 {
+            pos_mask |= pos_bit(&best_pos);
+        }
+    }
+    let mut left_foot = 0u8;
+    let mut right_foot = 0u8;
+    let mut attrs_arr = [0u8; 49];
+    let attr_map: BTreeMap<&str, u8> = roster
+        .ratings_for(p)
+        .map(|iter| {
+            iter.map(|(def, val)| {
+                match def.key() {
+                    "leftFoot" => left_foot = val,
+                    "rightFoot" => right_foot = val,
+                    _ => {}
+                }
+                if let Some(idx) = attr_index_by_key(def.key()) {
+                    attrs_arr[idx] = val;
+                }
+                (model_key(def.key()), val)
+            })
+            .collect()
+        })
+        .unwrap_or_default();
+    let foot = if left_foot >= 15 && right_foot >= 15 {
+        FootFilter::Both
+    } else if left_foot > right_foot {
+        FootFilter::Left
+    } else {
+        FootFilter::Right
+    };
+    let (best_role_label, best_role_duty, best_fit) = if best_pos != "—" && !attr_map.is_empty() {
+        best_role_for_position_edition(edition_code, &best_pos, &attr_map)
+    } else {
+        (String::new(), String::new(), None)
+    };
+    let pro_mentality =
+        pers.is_some_and(|pr| pr.professionalism >= 15 && pr.ambition >= 13 && pr.controversy <= 8);
+    let club_uid = p.club().map(|c| c.club().uid());
+    let club = p
+        .club()
+        .map(|c| c.club().name().to_owned())
+        .unwrap_or_default();
+    let primary_contract = ev.and_then(|e| match e.contracts() {
+        ContractObservation::Observed(rows) => rows.first(),
+        _ => None,
+    });
+    let weekly_wage_gbp = primary_contract.and_then(|c| c.weekly_wage_gbp());
+    let squad_status = primary_contract.and_then(|c| c.team_status());
+    let expiry_date = primary_contract
+        .and_then(|c| c.expiry_date())
+        .filter(|d| !contract_date_is_unset(*d));
+    let contract_months_left = expiry_date.map(|d| {
+        let days = (d - game_date).num_days();
+        ((days + 15) / 30).max(0) as i32
+    });
+    let is_free_agent = p.club().is_none();
+    let expiring_within_12m = is_free_agent || expiry_date.is_some_and(|d| d <= cutoff);
+    let ppm_mask = ev
+        .and_then(|e| e.vitals())
+        .map(|v| v.preferred_moves)
+        .unwrap_or(0);
+    let ca = ability.map(|a| a.current_ability);
+    let pa = ability.map(|a| a.potential_ability);
+    let value_gbp = dyn_info.map(|d| d.market_value_gbp);
+    let bargain_score =
+        compute_bargain_score(age, ca, pa, value_gbp, expiring_within_12m, pro_mentality);
+    let comp = p.season_stats().and_then(|s| s.competitive);
+    let avg_x100 = comp
+        .and_then(|c| c.average_rating())
+        .map(|r| (r * 100.0).round().clamp(0.0, 1000.0) as u16);
+    let name = p.name().to_owned();
+    let best_pos_rank = position_pitch_order(&best_pos);
+    ScoutRow {
+        uid: p.uid(),
+        name_lower: managerhub_domain::search_text::fold_search_text(&name),
+        name,
+        club_uid,
+        club_lower: managerhub_domain::search_text::fold_search_text(&club),
+        club,
+        best_pos,
+        best_pos_rank,
+        pos_mask,
+        pos_natural_mask,
+        best_role_label,
+        best_role_duty,
+        best_fit,
+        bargain_score,
+        pro_mentality,
+        foot,
+        age,
+        ca,
+        pa,
+        value_gbp,
+        weekly_wage_gbp,
+        cond_pct: dyn_info.map(|d| (d.condition_x100.clamp(0, 10_000) / 100) as u8),
+        goals: comp.map_or(0, |c| c.goals),
+        assists: comp.map_or(0, |c| c.assists),
+        avg_x100,
+        expiring_within_12m,
+        contract_months_left,
+        is_free_agent,
+        squad_status,
+        attrs: attrs_arr,
+        ppm_mask,
+    }
 }
 
 impl AppView {
@@ -87,13 +234,36 @@ impl AppView {
             let cancel_bg = cancel.clone();
             let result = cx
                 .background_spawn(async move {
+                    let edition_code = obs_clone.edition().short_name();
+                    let roster = obs_clone.roster();
+                    if obs_clone.edition() == managerhub_fm_live::GameEdition::Fm2026 {
+                        // FM26 already decoded full EditorValues during initial Load Game; index in memory (~150 ms).
+                        let mut acc = Vec::with_capacity(roster.players().len());
+                        for (i, p) in roster.players().iter().enumerate() {
+                            if i % 1024 == 0 && cancel_bg.load(Ordering::Acquire) {
+                                return Err(managerhub_fm_live::PlayerBatchFailure {
+                                    error: LiveError::Cancelled,
+                                    coverage: managerhub_fm_live::PlayerBatchCoverage {
+                                        requested: total,
+                                        processed: i,
+                                        rejected: 0,
+                                    },
+                                });
+                            }
+                            acc.push(build_scout_row(edition_code, roster, p, game_date, cutoff));
+                            if i % 256 == 255 {
+                                progress.store(i + 1, Ordering::Relaxed);
+                            }
+                        }
+                        progress.store(roster.players().len(), Ordering::Relaxed);
+                        return Ok(acc);
+                    }
                     let fields = PlayerFields::BIOGRAPHY
                         .with(PlayerFields::ABILITY)
                         .with(PlayerFields::RATINGS)
                         .with(PlayerFields::PERSONALITY)
                         .with(PlayerFields::CONTRACTS)
                         .with(PlayerFields::COMPETITIVE);
-                    let roster = obs_clone.roster();
                     obs_clone.fold_player_projections(
                         &uids,
                         fields,
@@ -101,154 +271,13 @@ impl AppView {
                         &cancel_bg,
                         |acc, proj| {
                             for p in proj.rows() {
-                                let ev = p.editor_values();
-                                let ability = ev.and_then(|e| e.ability());
-                                let dyn_info = ev.and_then(|e| e.dynamic());
-                                let pers = ev.and_then(|e| e.personality());
-                                let age = ev
-                                    .and_then(|e| e.calendar_age(game_date))
-                                    .and_then(|a| u8::try_from(a).ok());
-                                let mut best_pos = "—".to_owned();
-                                let mut best_val = 0u8;
-                                let mut pos_mask = 0u16;
-                                let mut pos_natural_mask = 0u16;
-                                if let Some(fam) = roster.familiarity_for(p) {
-                                    for (def, v) in fam {
-                                        let bit = pos_bit(def.native_code());
-                                        if v >= 15 {
-                                            pos_mask |= bit;
-                                        }
-                                        if v >= 18 {
-                                            pos_natural_mask |= bit;
-                                        }
-                                        if v > best_val {
-                                            best_val = v;
-                                            best_pos = def.native_code().to_owned();
-                                        }
-                                    }
-                                    if pos_mask == 0 && best_val > 0 {
-                                        pos_mask |= pos_bit(&best_pos);
-                                    }
-                                }
-                                let mut left_foot = 0u8;
-                                let mut right_foot = 0u8;
-                                let mut attrs_arr = [0u8; 49];
-                                let attr_map: BTreeMap<&str, u8> = roster
-                                    .ratings_for(p)
-                                    .map(|iter| {
-                                        iter.map(|(def, val)| {
-                                            match def.key() {
-                                                "leftFoot" => left_foot = val,
-                                                "rightFoot" => right_foot = val,
-                                                _ => {}
-                                            }
-                                            if let Some(idx) = attr_index_by_key(def.key()) {
-                                                attrs_arr[idx] = val;
-                                            }
-                                            (model_key(def.key()), val)
-                                        })
-                                        .collect()
-                                    })
-                                    .unwrap_or_default();
-                                let foot = if left_foot >= 15 && right_foot >= 15 {
-                                    FootFilter::Both
-                                } else if left_foot > right_foot {
-                                    FootFilter::Left
-                                } else {
-                                    FootFilter::Right
-                                };
-                                let (best_role_label, best_role_duty, best_fit) =
-                                    if best_pos != "—" && !attr_map.is_empty() {
-                                        best_role_for_position(&best_pos, &attr_map)
-                                    } else {
-                                        (String::new(), String::new(), None)
-                                    };
-                                let pro_mentality = pers.is_some_and(|pr| {
-                                    pr.professionalism >= 15
-                                        && pr.ambition >= 13
-                                        && pr.controversy <= 8
-                                });
-                                let club_uid = p.club().map(|c| c.club().uid());
-                                let club = p
-                                    .club()
-                                    .map(|c| c.club().name().to_owned())
-                                    .unwrap_or_default();
-                                let primary_contract = ev.and_then(|e| match e.contracts() {
-                                    ContractObservation::Observed(rows) => rows.first(),
-                                    _ => None,
-                                });
-                                let weekly_wage_gbp =
-                                    primary_contract.and_then(|c| c.weekly_wage_gbp());
-                                let squad_status = primary_contract.and_then(|c| c.team_status());
-                                let expiry_date = primary_contract
-                                    .and_then(|c| c.expiry_date())
-                                    .filter(|d| !contract_date_is_unset(*d));
-                                let contract_months_left = expiry_date.map(|d| {
-                                    let days = (d - game_date).num_days();
-                                    ((days + 15) / 30).max(0) as i32
-                                });
-                                let is_free_agent = p.club().is_none();
-                                let expiring_within_12m =
-                                    is_free_agent || expiry_date.is_some_and(|d| d <= cutoff);
-                                let ppm_mask = ev
-                                    .and_then(|e| e.vitals())
-                                    .map(|v| v.preferred_moves)
-                                    .unwrap_or(0);
-                                let ca = ability.map(|a| a.current_ability);
-                                let pa = ability.map(|a| a.potential_ability);
-                                let value_gbp = dyn_info.map(|d| d.market_value_gbp);
-                                let bargain_score = compute_bargain_score(
-                                    age,
-                                    ca,
-                                    pa,
-                                    value_gbp,
-                                    expiring_within_12m,
-                                    pro_mentality,
-                                );
-                                let comp = p.season_stats().and_then(|s| s.competitive);
-                                let avg_x100 = comp
-                                    .and_then(|c| c.average_rating())
-                                    .map(|r| (r * 100.0).round().clamp(0.0, 1000.0) as u16);
-                                let name = p.name().to_owned();
-                                let best_pos_rank = position_pitch_order(&best_pos);
-                                acc.push(ScoutRow {
-                                    uid: p.uid(),
-                                    name_lower: managerhub_domain::search_text::fold_search_text(
-                                        &name,
-                                    ),
-                                    name,
-                                    club_uid,
-                                    club_lower: managerhub_domain::search_text::fold_search_text(
-                                        &club,
-                                    ),
-                                    club,
-                                    best_pos,
-                                    best_pos_rank,
-                                    pos_mask,
-                                    pos_natural_mask,
-                                    best_role_label,
-                                    best_role_duty,
-                                    best_fit,
-                                    bargain_score,
-                                    pro_mentality,
-                                    foot,
-                                    age,
-                                    ca,
-                                    pa,
-                                    value_gbp,
-                                    weekly_wage_gbp,
-                                    cond_pct: dyn_info
-                                        .map(|d| (d.condition_x100.clamp(0, 10_000) / 100) as u8),
-                                    goals: comp.map_or(0, |c| c.goals),
-                                    assists: comp.map_or(0, |c| c.assists),
-                                    avg_x100,
-                                    expiring_within_12m,
-                                    contract_months_left,
-                                    is_free_agent,
-                                    squad_status,
-                                    attrs: attrs_arr,
-                                    ppm_mask,
-                                });
+                                acc.push(build_scout_row(
+                                    edition_code,
+                                    roster,
+                                    p,
+                                    game_date,
+                                    cutoff,
+                                ));
                             }
                             progress.fetch_add(proj.rows().len(), Ordering::Relaxed);
                             Ok(())

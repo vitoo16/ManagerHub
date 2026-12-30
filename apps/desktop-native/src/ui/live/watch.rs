@@ -290,6 +290,11 @@ impl AppView {
     }
 
     pub(super) fn live_attribute_label(&self, key: &str, source_name: &str) -> String {
+        if let Some(Admission::Observed(obs)) = &self.live_admission
+            && let Some(renamed) = obs.edition().renamed_attribute_label(key, self.vi())
+        {
+            return renamed.to_owned();
+        }
         match key {
             "aerialAbility" => self.t("Aerial ability", "Khả năng bóng bổng").into(),
             "creativity" => self.t("Creativity", "Sáng tạo").into(),
