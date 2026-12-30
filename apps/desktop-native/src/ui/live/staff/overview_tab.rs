@@ -186,14 +186,7 @@ impl AppView {
         );
         profile_card = profile_card.child(links_bar);
 
-        let col1 = div()
-            .flex_1()
-            .min_w(px(265.))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(profile_card)
-            .child(self.live_staff_roles_overview_card(staff, target, editor, cx));
+        let col1 = div().flex_1().min_w(px(265.)).child(profile_card);
 
         // Column 2: Ability KPI + 3 Reputations + Top 5 Specialties visual bars
         let mut col2 =
@@ -298,6 +291,8 @@ impl AppView {
                             sa.world_reputation
                         )),
                 );
+            let sky = crate::theme::sky_accent(self.dark);
+            let amber = crate::theme::amber_accent(self.dark);
             let top_specs = ranked_staff_specialties(&sa);
             let mut bars = div().pt_1().flex().flex_col().gap(px(6.));
             for (en, vn, score) in top_specs.into_iter().take(5) {
@@ -305,9 +300,9 @@ impl AppView {
                 let bar_col: Hsla = if score >= 16 {
                     cx.theme().primary
                 } else if score >= 13 {
-                    rgb(0x38bdf8).into()
+                    sky
                 } else {
-                    rgb(0xf59e0b).into()
+                    amber
                 };
                 bars = bars.child(
                     div()
@@ -373,16 +368,21 @@ impl AppView {
             (&[], &[])
         };
 
-        let mut root = div().flex().flex_col().gap_3().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap_3()
-                .child(col1)
-                .child(col2)
-                .child(col3),
-        );
+        let mut root = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_stretch()
+                    .gap_3()
+                    .child(col1)
+                    .child(col2)
+                    .child(col3),
+            )
+            .child(self.live_staff_roles_overview_card(staff, target, editor, cx));
         if editor {
             root = root.child(self.live_person_meta_cards(
                 roster,

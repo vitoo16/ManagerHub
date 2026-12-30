@@ -177,7 +177,7 @@ impl AppView {
                     .unwrap_or_else(|| self.t("Lifetime", "Vĩnh viễn").into());
                 let badge = p.tier.label(self.vi()).to_owned();
                 let color = if p.tier == LicenseTier::Founder {
-                    rgb(0xeab308).into()
+                    crate::theme::amber_accent(self.dark)
                 } else {
                     cx.theme().primary
                 };
@@ -216,7 +216,7 @@ impl AppView {
             }
             LicenseStatus::CommunityFree => (
                 LicenseTier::Community.label(self.vi()).to_owned(),
-                rgb(0xeab308).into(),
+                crate::theme::amber_accent(self.dark),
                 self.t(
                     "Read-only scouting, tactical analysis, save backup & diagnostics are free forever. Activate a Pro key for live editing.",
                     "Tuyển trạch, phân tích chiến thuật, sao lưu save & chẩn đoán miễn phí trọn đời. Kích hoạt mã Pro để bật chỉnh sửa trực tiếp.",

@@ -141,13 +141,13 @@ impl AppView {
                 .map(|(code, _)| *code)
                 .collect();
             let mode_tag = if st.pos_mode == PosMatchMode::Natural {
-                " (Nat≥18)"
+                self.t(" (Nat≥18)", " (Tự nhiên≥18)")
             } else {
                 ""
             };
             chips.push(make_chip(
                 ("chip-pos", 0),
-                format!("Pos: {}{mode_tag}", names.join("/")),
+                format!("{}: {}{mode_tag}", self.t("Pos", "VT"), names.join("/")),
                 false,
                 Box::new(|this, _, _| {
                     this.live.scout_table.selected_pos_mask = 0;
@@ -158,7 +158,7 @@ impl AppView {
         } else if st.pos_filter != ScoutPosFilter::All {
             chips.push(make_chip(
                 ("chip-pos-grp", 0),
-                format!("Pos: {:?}", st.pos_filter),
+                format!("{}: {:?}", self.t("Pos", "VT"), st.pos_filter),
                 false,
                 Box::new(|this, _, _| {
                     this.live.scout_table.pos_filter = ScoutPosFilter::All;

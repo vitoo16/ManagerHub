@@ -11,6 +11,9 @@ impl AppView {
         report: &ClubAssistantReport,
         cx: &mut Context<Self>,
     ) -> Div {
+        let amber = crate::theme::amber_accent(self.dark);
+        let sky = crate::theme::sky_accent(self.dark);
+        let rose = crate::theme::rose_accent(self.dark);
         let club_uid = report.club_uid;
         let budget = report.transfer_budget_gbp;
         let wage_room = report
@@ -88,7 +91,7 @@ impl AppView {
                     "Thiếu dự bị hoặc dưới TB đội",
                 )
                 .to_owned(),
-                (report.weak_slot_count > 0).then_some(rgb(0xf59e0b).into()),
+                (report.weak_slot_count > 0).then_some(amber),
                 cx,
             ))
             .child(kpi(
@@ -100,7 +103,7 @@ impl AppView {
                     self.t("expiring", "sắp hết HĐ"),
                     report.aging_starters.len()
                 ),
-                (contract_age_total > 0).then_some(rgb(0x38bdf8).into()),
+                (contract_age_total > 0).then_some(sky),
                 cx,
             ))
             .child(kpi(
@@ -113,7 +116,7 @@ impl AppView {
                     report.fitness_risks.len(),
                     self.t("tired/low morale", "mệt/tinh thần thấp")
                 ),
-                (risk_total > 0).then_some(rgb(0xef4444).into()),
+                (risk_total > 0).then_some(rose),
                 cx,
             ));
 
@@ -167,8 +170,8 @@ impl AppView {
             let pos_code = slot.position.clone();
             let cur_fit = slot.starter.as_ref().map_or(55, |s| s.fit);
             let badge_color: Hsla = match slot.severity {
-                GapSeverity::Critical => rgb(0xef4444).into(),
-                GapSeverity::Watch => rgb(0xf59e0b).into(),
+                GapSeverity::Critical => rose,
+                GapSeverity::Watch => amber,
                 GapSeverity::Solid => cx.theme().primary,
             };
             let starter_line = slot.starter.as_ref().map_or_else(
@@ -305,11 +308,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                Icon::new(IconName::BookOpen)
-                                    .size(px(15.))
-                                    .text_color(rgb(0x38bdf8)),
-                            )
+                            .child(Icon::new(IconName::BookOpen).size(px(15.)).text_color(sky))
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
                                 self.t(
                                     "Expiring Contracts & Succession",
@@ -398,10 +397,11 @@ impl AppView {
                     },
                     |succ| {
                         format!(
-                            "{}: {} ({}t · PA {})",
+                            "{}: {} ({} {} · PA {})",
                             self.t("Heir", "Kế cận"),
                             succ.name,
                             succ.age,
+                            self.t("yo", "t"),
                             succ.pa.map_or_else(|| "—".into(), |p| p.to_string())
                         )
                     },
@@ -484,11 +484,7 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                Icon::new(IconName::Heart)
-                                    .size(px(15.))
-                                    .text_color(rgb(0xef4444)),
-                            )
+                            .child(Icon::new(IconName::Heart).size(px(15.)).text_color(rose))
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
                                 self.t("Fitness & Injury Triage", "Y tế, Thể lực & Tinh thần"),
                             )),
@@ -527,7 +523,7 @@ impl AppView {
                                 .min_w_0()
                                 .truncate()
                                 .text_xs()
-                                .text_color(rgb(0xef4444))
+                                .text_color(rose)
                                 .child(format!(
                                     "{} ({}) · {}",
                                     p.name,
@@ -637,8 +633,14 @@ impl AppView {
                         .justify_between()
                         .gap_2()
                         .child(div().flex_1().min_w_0().truncate().text_xs().child(format!(
-                            "{} · {} · {}t · CA {} → PA {} (+{})",
-                            g.name, g.best_pos, g.age, g.ca, g.pa, g.headroom
+                            "{} · {} · {} {} · CA {} → PA {} (+{})",
+                            g.name,
+                            g.best_pos,
+                            g.age,
+                            self.t("yo", "t"),
+                            g.ca,
+                            g.pa,
+                            g.headroom
                         )))
                         .child(
                             Button::new(("asst-youth-open", uid as usize))

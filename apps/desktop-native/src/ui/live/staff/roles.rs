@@ -284,8 +284,8 @@ impl AppView {
 
         if let Some(roles) = staff.roles() {
             let rows = staff_role_rows(roles, vi);
-            let mut left = div().flex_1().min_w(px(120.)).flex().flex_col().gap(px(4.));
-            let mut right = div().flex_1().min_w(px(120.)).flex().flex_col().gap(px(4.));
+            let mut top_row = div().flex().flex_wrap().gap_2();
+            let mut bot_row = div().flex().flex_wrap().gap_2();
             for (idx, (_, rf, label, base)) in rows.into_iter().enumerate() {
                 let cur = target.map_or(i32::from(base), |t| {
                     self.live.entity_editor.current_value(
@@ -304,17 +304,28 @@ impl AppView {
                     cx.theme().muted.opacity(0.45)
                 };
                 let item = div()
+                    .flex_1()
+                    .min_w(px(148.))
+                    .px_2()
+                    .py(px(5.))
+                    .rounded(px(6.))
+                    .bg(cx
+                        .theme()
+                        .muted
+                        .opacity(if self.dark { 0.30 } else { 0.45 }))
+                    .border_1()
+                    .border_color(if cur >= 15 {
+                        tier_col.opacity(0.45)
+                    } else {
+                        cx.theme().border.opacity(0.55)
+                    })
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_1()
-                    .py(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border.opacity(0.35))
+                    .gap_2()
                     .text_xs()
                     .child(
                         div()
-                            .truncate()
                             .font_weight(if cur >= 15 {
                                 FontWeight::SEMIBOLD
                             } else {
@@ -329,7 +340,7 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(24.))
+                            .w(px(26.))
                             .py(px(1.))
                             .rounded(px(4.))
                             .bg(pill_bg)
@@ -343,12 +354,19 @@ impl AppView {
                             .child(cur.to_string()),
                     );
                 if idx < 5 {
-                    left = left.child(item);
+                    top_row = top_row.child(item);
                 } else {
-                    right = right.child(item);
+                    bot_row = bot_row.child(item);
                 }
             }
-            card = card.child(div().flex().gap_3().child(left).child(right));
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(top_row)
+                    .child(bot_row),
+            );
         } else {
             card = card.child(
                 div()

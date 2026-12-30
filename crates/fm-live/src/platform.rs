@@ -1,6 +1,7 @@
 //! Windows process discovery, exact-build admission, bounded reads, and certified writes.
 
 use super::*;
+mod region_cache;
 mod roster;
 pub(crate) mod write;
 use std::{
@@ -495,6 +496,11 @@ pub(super) fn observe_bound(
     let (roster, locations, entity_anchors, scan) =
         roster::scan(&process, base, profile, candidate.mode, cancel)?;
     let indexed = Instant::now();
+    // Never admit an incomplete timed-out/faulted scan with zero player anchors,
+    // which would open an empty UI and trigger a misleading CareerChanged kick.
+    if roster.stop != ScanStop::SelectedMappingsExhausted && locations.is_empty() {
+        return Err(LiveError::MemoryUnavailable);
+    }
     if read_simulation_date(&process, base)? != candidate_game_date {
         return Err(LiveError::ChangingDate);
     }

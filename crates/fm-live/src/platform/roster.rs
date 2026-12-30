@@ -1,4 +1,5 @@
 //! Bounded candidate scan of the selected FM process. Never opens another handle.
+use super::region_cache::RegionCache;
 use super::*;
 use crate::players::{
     self, COMP_DECORATED_NAME, COMP_MARKER_RVA, DUAL_MARKER_RVA, HUMAN_DECORATED_NAME,
@@ -12,9 +13,10 @@ use std::{
 };
 use windows_sys::Win32::System::Memory::MEM_PRIVATE;
 
+// Stay at 64 KiB so Windows `ReadProcessMemory` stays on the fast `MiDoPoolCopy` path
+// (larger buffers such as 1 MiB trigger `MiDoMappedCopy` + cross-core TLB shootdowns).
 const CHUNK: usize = 64 * 1024;
 const END: u64 = 1u64 << 32;
-const REGION_CACHE_SIZE: usize = 8;
 const MAX_HUMAN_RECORDS: usize = 64;
 const MAX_STAFF_RECORDS: usize = 16_384;
 const MAX_STADIUM_RECORDS: usize = 32_768;
@@ -24,44 +26,6 @@ const MAX_TEAM_RECORDS: usize = 131_072;
 // Live identity storage is independent of the historical export format.
 const MAX_PLAYER_IDENTITIES: usize = 160_000;
 const MAX_DUAL_IDENTITIES: usize = 16_384;
-
-/// Small scan-local cache of VirtualQueryEx results. Always validates exact
-/// range bounds and falls back to a fresh VirtualQueryEx on miss or read fault.
-struct RegionCache {
-    entries: [Option<MEMORY_BASIC_INFORMATION>; REGION_CACHE_SIZE],
-    next: usize,
-}
-
-impl RegionCache {
-    fn new() -> Self {
-        Self {
-            entries: [None; REGION_CACHE_SIZE],
-            next: 0,
-        }
-    }
-
-    fn read(&mut self, process: &OwnedHandle, address: usize, bytes: &mut [u8]) -> bool {
-        let Some(end) = address.checked_add(bytes.len()) else {
-            return false;
-        };
-        for region in self.entries.iter().flatten() {
-            let start = region.BaseAddress as usize;
-            let limit = start.saturating_add(region.RegionSize);
-            if address >= start && end <= limit {
-                if read_in_region(process, address, bytes, region) {
-                    return true;
-                }
-                break;
-            }
-        }
-        let Some(region) = query_region(process, address) else {
-            return false;
-        };
-        self.entries[self.next] = Some(region);
-        self.next = (self.next + 1) % REGION_CACHE_SIZE;
-        read_in_region(process, address, bytes, &region)
-    }
-}
 
 fn in_image(
     process: &OwnedHandle,
@@ -256,7 +220,9 @@ pub(super) fn scan(
         markers: markers_started.elapsed(),
         ..Default::default()
     };
-    let duration = Duration::from_millis(limits.max_duration_ms);
+    // Allow up to 45 s safety ceiling when FM2013 pages were trimmed to Windows pagefile;
+    // still instantly cancellable every chunk via `cancel`.
+    let duration = Duration::from_millis(limits.max_duration_ms.max(45_000));
     let mut result = RosterObservation {
         players: std::sync::Arc::default(),
         projection: None,
@@ -417,6 +383,8 @@ pub(super) fn scan(
                     }),
             );
             timing.marker_search += search_started.elapsed();
+            let chunk_start = cursor as usize;
+            let chunk_slice = &buffer[..len];
             for &(index, value) in &pending {
                 if human_marker == Some(value) {
                     let _stage = Stage(&mut timing.other_families, Instant::now());
@@ -434,7 +402,13 @@ pub(super) fn scan(
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
                             }
-                            region_cache.read(process, address as usize, bytes)
+                            region_cache.read_scan_cached(
+                                process,
+                                chunk_start,
+                                chunk_slice,
+                                address as usize,
+                                bytes,
+                            )
                         },
                         person,
                         value,
@@ -482,7 +456,13 @@ pub(super) fn scan(
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
                             }
-                            region_cache.read(process, address as usize, bytes)
+                            region_cache.read_scan_cached(
+                                process,
+                                chunk_start,
+                                chunk_slice,
+                                address as usize,
+                                bytes,
+                            )
                         },
                         person,
                         value,
@@ -533,7 +513,13 @@ pub(super) fn scan(
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
                             }
-                            region_cache.read(process, address as usize, bytes)
+                            region_cache.read_scan_cached(
+                                process,
+                                chunk_start,
+                                chunk_slice,
+                                address as usize,
+                                bytes,
+                            )
                         },
                         object,
                         value,
@@ -579,7 +565,13 @@ pub(super) fn scan(
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
                             }
-                            region_cache.read(process, address as usize, bytes)
+                            region_cache.read_scan_cached(
+                                process,
+                                chunk_start,
+                                chunk_slice,
+                                address as usize,
+                                bytes,
+                            )
                         },
                         object,
                         value,
@@ -625,7 +617,13 @@ pub(super) fn scan(
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
                             }
-                            region_cache.read(process, address as usize, bytes)
+                            region_cache.read_scan_cached(
+                                process,
+                                chunk_start,
+                                chunk_slice,
+                                address as usize,
+                                bytes,
+                            )
                         },
                         object,
                         value,
@@ -672,7 +670,13 @@ pub(super) fn scan(
                             if cancel.load(Ordering::Acquire) || started.elapsed() >= duration {
                                 return false;
                             }
-                            region_cache.read(process, address as usize, bytes)
+                            region_cache.read_scan_cached(
+                                process,
+                                chunk_start,
+                                chunk_slice,
+                                address as usize,
+                                bytes,
+                            )
                         },
                         object,
                         value,
@@ -687,7 +691,13 @@ pub(super) fn scan(
                                         {
                                             return false;
                                         }
-                                        region_cache.read(process, address as usize, bytes)
+                                        region_cache.read_scan_cached(
+                                            process,
+                                            chunk_start,
+                                            chunk_slice,
+                                            address as usize,
+                                            bytes,
+                                        )
                                     },
                                     club_ptr,
                                     c_uid,
@@ -739,7 +749,13 @@ pub(super) fn scan(
                             return false;
                         }
                         // No local dereference or guard/noaccess region reads.
-                        region_cache.read(process, address as usize, bytes)
+                        region_cache.read_scan_cached(
+                            process,
+                            chunk_start,
+                            chunk_slice,
+                            address as usize,
+                            bytes,
+                        )
                     },
                     person,
                     value,

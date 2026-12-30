@@ -361,60 +361,68 @@ impl Render for AppView {
                         ),
                 ),
             )
-            .child(self.toolbar(compact, cx))
-            .when(self.appearance.open, |root| {
-                root.child(self.appearance_panel(cx))
-            })
-            .child(if let Some(view) = &self.historical_library.view {
-                self.historical_library_panel(view, cx).into_any_element()
-            } else if let Some(view) = &self.player_library.view {
-                self.player_library_panel(view, cx).into_any_element()
-            } else if let Some(view) = &self.inspection_library.view {
-                self.inspections_panel(view, cx).into_any_element()
-            } else if self.selection.is_none() {
-                self.live_panel(compact, cx).into_any_element()
-            } else {
+            .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.sidebar(compact, cx))
-                    .child(if let Some(view) = &self.matchday {
-                        self.matchday_panel(view, cx).into_any_element()
-                    } else if let Some(view) = &self.planning {
-                        self.club_planning_panel(view, cx).into_any_element()
-                    } else if self.scout.visible {
-                        self.scout_panel(cx).into_any_element()
-                    } else if let Some(view) = &self.development {
-                        self.development_panel(view, cx).into_any_element()
-                    } else if let Some(form) = &self.mass {
-                        self.mass_panel(form, cx).into_any_element()
-                    } else if let Some(page) = &self.draft_page {
-                        self.draft_review(page, cx).into_any_element()
-                    } else if let Some(squad) = &self.squad {
-                        self.squad_planner(squad, cx).into_any_element()
+                    .flex_col()
+                    .child(self.toolbar(compact, cx))
+                    .when(self.appearance.open, |root| {
+                        root.child(self.appearance_panel(cx))
+                    })
+                    .child(if let Some(view) = &self.historical_library.view {
+                        self.historical_library_panel(view, cx).into_any_element()
+                    } else if let Some(view) = &self.player_library.view {
+                        self.player_library_panel(view, cx).into_any_element()
+                    } else if let Some(view) = &self.inspection_library.view {
+                        self.inspections_panel(view, cx).into_any_element()
+                    } else if self.selection.is_none() {
+                        self.live_panel(compact, cx).into_any_element()
                     } else {
                         div()
-                            .flex()
                             .flex_1()
-                            .min_w_0()
                             .min_h_0()
-                            .child(self.roster(cx))
-                            .when(!compact || self.inspection.is_some(), |panel| {
-                                panel.child(self.inspector(compact, cx))
+                            .flex()
+                            .child(self.sidebar(compact, cx))
+                            .child(if let Some(view) = &self.matchday {
+                                self.matchday_panel(view, cx).into_any_element()
+                            } else if let Some(view) = &self.planning {
+                                self.club_planning_panel(view, cx).into_any_element()
+                            } else if self.scout.visible {
+                                self.scout_panel(cx).into_any_element()
+                            } else if let Some(view) = &self.development {
+                                self.development_panel(view, cx).into_any_element()
+                            } else if let Some(form) = &self.mass {
+                                self.mass_panel(form, cx).into_any_element()
+                            } else if let Some(page) = &self.draft_page {
+                                self.draft_review(page, cx).into_any_element()
+                            } else if let Some(squad) = &self.squad {
+                                self.squad_planner(squad, cx).into_any_element()
+                            } else {
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .child(self.roster(cx))
+                                    .when(!compact || self.inspection.is_some(), |panel| {
+                                        panel.child(self.inspector(compact, cx))
+                                    })
+                                    .into_any_element()
                             })
                             .into_any_element()
                     })
-                    .into_any_element()
-            })
-            .child(self.status(cx))
-            .when_some(audit_overlay, |root, overlay| root.child(overlay))
-            .when_some(presets_overlay, |root, overlay| root.child(overlay))
-            .when_some(quick_overlay, |root, overlay| root.child(overlay))
-            .when_some(tab_menu_overlay, |root, overlay| root.child(overlay))
-            .when_some(self.about_modal_overlay(cx), |root, overlay| {
-                root.child(overlay)
-            })
+                    .child(self.status(cx))
+                    .when_some(audit_overlay, |root, overlay| root.child(overlay))
+                    .when_some(presets_overlay, |root, overlay| root.child(overlay))
+                    .when_some(quick_overlay, |root, overlay| root.child(overlay))
+                    .when_some(tab_menu_overlay, |root, overlay| root.child(overlay))
+                    .when_some(self.about_modal_overlay(cx), |root, overlay| {
+                        root.child(overlay)
+                    }),
+            )
     }
 }
 

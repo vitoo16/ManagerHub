@@ -1971,6 +1971,17 @@ fn readonly_live_verify_stage3_world_entities() {
     };
     assert_eq!(obs.build(), "13.3.3f359652");
     let roster = obs.roster();
+    println!(
+        "TIMING={:?} STOP={:?} BYTES={} PLAYERS={} CLUBS={} STAFF={} STADIUMS={} TEAMS={}",
+        obs.acquisition_timing(),
+        roster.stop(),
+        roster.attempted_bytes(),
+        roster.players().len(),
+        roster.clubs().rows().len(),
+        roster.standalone_staff().len(),
+        roster.stadiums().len(),
+        roster.teams().len(),
+    );
 
     // 1. Clubs: Sugar Daddy, Embargos, ChairmanStatus, Debts, Affiliations, Season Tickets
     let mut sugar_daddy_clubs = Vec::new();

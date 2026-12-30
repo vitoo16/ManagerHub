@@ -10,6 +10,8 @@ impl AppView {
         report: &ClubAssistantReport,
         cx: &mut Context<Self>,
     ) -> Div {
+        let sky = crate::theme::sky_accent(self.dark);
+        let amber = crate::theme::amber_accent(self.dark);
         let mut dept_grid = div().flex().flex_col().gap_2();
         for (row_idx, chunk) in report.staff_departments.chunks(3).enumerate() {
             let mut row = div().flex().flex_wrap().gap_2();
@@ -19,9 +21,9 @@ impl AppView {
                 let bar_color: Hsla = if dept.peak_rating >= 16 {
                     cx.theme().primary
                 } else if dept.peak_rating >= 13 {
-                    rgb(0x38bdf8).into()
+                    sky
                 } else {
-                    rgb(0xf59e0b).into()
+                    amber
                 };
                 let stars = format!("{:.1} ★", f32::from(dept.stars_x10) / 10.0);
                 let spec_uid = dept.specialist_uid;
@@ -35,7 +37,7 @@ impl AppView {
                         .bg(cx.theme().sidebar)
                         .border_1()
                         .border_color(if dept.weak {
-                            Hsla::from(rgb(0xf59e0b)).opacity(0.45)
+                            amber.opacity(0.45)
                         } else {
                             cx.theme().border
                         })
