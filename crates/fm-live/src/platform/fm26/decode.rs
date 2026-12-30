@@ -301,10 +301,10 @@ pub(crate) fn decode_player_editor(
         base_buf[0x243],
     ]);
     let raw_value = i32::from_le_bytes([
-        base_buf[0x244],
-        base_buf[0x245],
-        base_buf[0x246],
-        base_buf[0x247],
+        base_buf[0x234],
+        base_buf[0x235],
+        base_buf[0x236],
+        base_buf[0x237],
     ]);
     let dynamic = ((0..=10_000).contains(&condition)
         && (0..=10_000).contains(&sharpness)

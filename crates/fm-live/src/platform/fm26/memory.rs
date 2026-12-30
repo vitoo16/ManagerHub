@@ -39,7 +39,7 @@ pub(crate) const PERSON_INT_GOALS_OFF: u64 = 0x136;
 // Verified FM26 writable ACTUAL_PLAYER dynamic / vitals / CA / PA offsets.
 pub(crate) const PLAYER_HEIGHT_OFF: u64 = 0x22E;
 pub(crate) const PLAYER_ASKING_PRICE_OFF: u64 = 0x240;
-pub(crate) const PLAYER_MARKET_VALUE_OFF: u64 = 0x244;
+pub(crate) const PLAYER_MARKET_VALUE_OFF: u64 = 0x234;
 pub(crate) const PLAYER_SHARPNESS_OFF: u64 = 0x258;
 pub(crate) const PLAYER_JADEDNESS_OFF: u64 = 0x25A;
 pub(crate) const PLAYER_CONDITION_OFF: u64 = 0x25C;
