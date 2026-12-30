@@ -390,6 +390,53 @@ pub(in crate::ui::live) enum ContractHorizon {
     Expiring24m,
 }
 
+/// Filters FM2026+ records between Men's and Women's football worlds.
+/// `ActiveWorld` (default) automatically matches the loaded save's managed world.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::ui::live) enum WorldFilter {
+    #[default]
+    ActiveWorld,
+    Men,
+    Women,
+    All,
+}
+
+impl WorldFilter {
+    pub(in crate::ui::live) fn matches(
+        self,
+        entity: managerhub_fm_live::FootballWorld,
+        active: managerhub_fm_live::FootballWorld,
+    ) -> bool {
+        use managerhub_fm_live::FootballWorld;
+        match self {
+            Self::All => true,
+            Self::Men => entity.available_in(FootballWorld::Men),
+            Self::Women => entity.available_in(FootballWorld::Women),
+            Self::ActiveWorld => entity.available_in(active),
+        }
+    }
+
+    pub(in crate::ui::live) fn resolved_is_men(
+        self,
+        active: managerhub_fm_live::FootballWorld,
+    ) -> bool {
+        matches!(
+            self,
+            Self::Men
+                | Self::ActiveWorld
+                    if matches!(self, Self::Men)
+                        || !active.is_women_only()
+        )
+    }
+
+    pub(in crate::ui::live) fn resolved_is_women(
+        self,
+        active: managerhub_fm_live::FootballWorld,
+    ) -> bool {
+        matches!(self, Self::Women) || (matches!(self, Self::ActiveWorld) && active.is_women_only())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum PosMatchMode {

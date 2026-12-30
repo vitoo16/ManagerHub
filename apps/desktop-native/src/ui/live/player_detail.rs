@@ -513,8 +513,8 @@ impl AppView {
                                         self.t("Remove Bans", "Xóa treo giò")
                                     ))
                                     .tooltip(self.t(
-                                        "Clears active suspensions via safe CAS vector-end reset (preserves heap begin/cap · Undo ready in History)",
-                                        "Xóa treo giò qua CAS an toàn (giữ nguyên bộ nhớ gốc · có sẵn Hoàn tác trong Lịch sử)",
+                                        "Clear active suspensions immediately (reversible in History)",
+                                        "Xóa án treo giò ngay (có thể hoàn tác trong Lịch sử)",
                                     ))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.remove_player_bans_live(p_uid, cx);
@@ -801,8 +801,8 @@ impl AppView {
                     && !observation.ticket().expired();
                 let root = if can_review && self.live.review.unverified(p_uid) {
                     root.child(div().text_sm().text_color(cx.theme().danger).child(self.t(
-                        "CA estimate paused. FM inputs could not be verified, including unrounded values and other fields. Draft kept. Check again with Ctrl+S.",
-                        "Tạm dừng ước tính CA vì chưa xác minh được dữ liệu FM, kể cả giá trị chưa làm tròn và các trường khác. Đã giữ bản nháp. Nhấn Ctrl+S để kiểm tra lại.",
+                        "Game data changed — draft kept. Press Ctrl+S to re-check.",
+                        "Dữ liệu trong game đã thay đổi — bản nháp vẫn được giữ. Nhấn Ctrl+S để kiểm tra lại.",
                     )))
                 } else {
                     root

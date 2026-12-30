@@ -513,8 +513,8 @@ impl AppView {
         let mut panel = div().flex().flex_col().gap_3();
         if roster.mode() != ObservationMode::EditorPreview {
             return panel.child(self.t(
-                "Attribute comparison is restricted to Editor Preview mode.",
-                "So sánh thuộc tính chỉ khả dụng trong chế độ Xem trước Editor.",
+                "Switch to Editor mode to compare attributes.",
+                "Chuyển sang chế độ Editor để so sánh chỉ số.",
             ));
         }
         let uid = player.uid();
@@ -584,8 +584,8 @@ impl AppView {
         let Some(other_uid) = self.live.analysis.compare_uid else {
             return panel.child(div().text_sm().text_color(cx.theme().muted_foreground).child(
                 self.t(
-                    "Pin a player from this live observation, then select another player to compare attributes and RCA side-by-side.",
-                    "Ghim một cầu thủ từ quan sát trực tiếp này, sau đó chọn cầu thủ khác để so sánh chỉ số và RCA.",
+                    "Pin a player, then open another player to compare attributes and RCA side-by-side.",
+                    "Ghim một cầu thủ, sau đó mở cầu thủ khác để so sánh chỉ số và RCA.",
                 ),
             ));
         };
@@ -597,8 +597,8 @@ impl AppView {
         }
         let Some(other) = self.live.analysis.resolve_compare(key, roster, uid) else {
             return panel.child(self.t(
-                "Pinned baseline is from another observation or no longer present.",
-                "Cầu thủ ghim thuộc lượt quan sát khác hoặc không còn tồn tại.",
+                "Pinned player is no longer in the active save.",
+                "Cầu thủ đã ghim không còn trong bản save hiện tại.",
             ));
         };
         panel = panel.child(self.compare_duty(observation, player, other, cx));

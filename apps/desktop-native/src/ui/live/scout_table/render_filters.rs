@@ -587,6 +587,43 @@ impl AppView {
                         }),
                     )
                     .child(div().w(px(8.)))
+                    .when(st.has_womens_world, |row| {
+                        let wf = st.world_filter;
+                        let aw = st.active_world;
+                        row.children(
+                            [
+                                (
+                                    super::filters::WorldFilter::Men,
+                                    self.t("Men", "Nam"),
+                                    wf.resolved_is_men(aw),
+                                ),
+                                (
+                                    super::filters::WorldFilter::Women,
+                                    self.t("Women", "Nữ"),
+                                    wf.resolved_is_women(aw),
+                                ),
+                                (
+                                    super::filters::WorldFilter::All,
+                                    self.t("Both", "Cả hai"),
+                                    wf == super::filters::WorldFilter::All,
+                                ),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (target, lbl, on))| {
+                                let btn = Button::new(("dyn-world-f", i))
+                                    .xsmall()
+                                    .label(lbl)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.scout_table.world_filter = target;
+                                        this.live.scout_table.offset = 0;
+                                        cx.notify();
+                                    }));
+                                if on { btn.primary() } else { btn.ghost() }
+                            }),
+                        )
+                        .child(div().w(px(8.)))
+                    })
                     .children([1u8, 2, 3, 4, 5].into_iter().map(|ss| {
                         let on = st.squad_status_filter == Some(ss);
                         let short_lbl = match ss {

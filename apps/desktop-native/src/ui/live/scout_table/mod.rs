@@ -14,7 +14,7 @@ pub(in crate::ui::live) use index::best_role_for_position;
 use super::*;
 use filters::{
     AttributeRule, ContractHorizon, DynamicFilterInputs, FilterSubPicker, PosMatchMode,
-    parse_opt_i16, parse_opt_i32, parse_opt_u8,
+    WorldFilter, parse_opt_i16, parse_opt_i32, parse_opt_u8,
 };
 use gpui_kit::component::input::InputEvent;
 use std::collections::BTreeSet;
@@ -127,6 +127,7 @@ pub(in crate::ui::live) struct ScoutRow {
     pub(in crate::ui::live) contract_months_left: Option<i32>,
     pub(in crate::ui::live) is_free_agent: bool,
     pub(in crate::ui::live) squad_status: Option<u8>,
+    pub(in crate::ui::live) world: managerhub_fm_live::FootballWorld,
     pub(in crate::ui::live) attrs: [u8; 49],
     pub(in crate::ui::live) ppm_mask: u64,
 }
@@ -161,6 +162,9 @@ pub(in crate::ui::live) struct ScoutTableState {
     excluded_ppm_mask: u64,
     pub(in crate::ui::live) pro_only: bool,
     pub(in crate::ui::live) shortlist_only: bool,
+    pub(in crate::ui::live) world_filter: WorldFilter,
+    pub(in crate::ui::live) active_world: managerhub_fm_live::FootballWorld,
+    pub(in crate::ui::live) has_womens_world: bool,
     pub(in crate::ui::live) sort: ScoutSort,
     pub(in crate::ui::live) offset: usize,
     pub(in crate::ui::live) rows: Vec<ScoutRow>,
@@ -260,6 +264,9 @@ impl ScoutTableState {
             excluded_ppm_mask: 0,
             pro_only: false,
             shortlist_only: false,
+            world_filter: WorldFilter::ActiveWorld,
+            active_world: managerhub_fm_live::FootballWorld::Men,
+            has_womens_world: false,
             sort: ScoutSort::PaDesc,
             offset: 0,
             rows: Vec::new(),
@@ -335,6 +342,7 @@ impl ScoutTableState {
         self.excluded_ppm_mask = 0;
         self.pro_only = false;
         self.shortlist_only = false;
+        self.world_filter = WorldFilter::ActiveWorld;
         self.offset = 0;
     }
 
@@ -532,6 +540,9 @@ impl ScoutTableState {
             if val < rule.min || val > rule.max {
                 return false;
             }
+        }
+        if !self.world_filter.matches(row.world, self.active_world) {
+            return false;
         }
         match self.contract_horizon {
             ContractHorizon::FreeAgent => {

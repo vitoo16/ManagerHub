@@ -726,8 +726,12 @@ pub(super) fn recommend_staff_hires(
         .collect();
     let mut ranked = Vec::<StaffRecruitmentCandidate>::new();
 
+    let active_world = roster.active_world();
     for s in roster.standalone_staff() {
         if human_uids.contains(&s.uid()) {
+            continue;
+        }
+        if s.is_board_executive() || !s.world().available_in(active_world) {
             continue;
         }
         if s.club().is_some_and(|c| c.club().uid() == club_uid) {

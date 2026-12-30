@@ -56,10 +56,13 @@ pub(crate) const STAFF_CURR_REP_OFF: u64 = 0xD6;
 pub(crate) const STAFF_WORLD_REP_OFF: u64 = 0xD8;
 pub(crate) const STAFF_CA_OFF: u64 = 0xDA;
 pub(crate) const STAFF_PA_OFF: u64 = 0xDC;
+pub(crate) const STAFF_ROLE_CLASS_OFF: u64 = 0xDE;
+pub(crate) const STAFF_WORLD_MASK_OFF: u64 = 0xEA;
 
-// Verified FM26 writable FULL_CONTRACT offsets.
+// Verified FM26 writable FULL_CONTRACT offsets & Board/Executive contract vtable RVA.
 pub(crate) const CONTRACT_WAGE_OFF: u64 = 0x20;
 pub(crate) const CONTRACT_EXPIRY_DATE_OFF: u64 = 0x48;
+pub(crate) const BOARD_CONTRACT_VTABLE_RVA: u32 = 0x0433_5368;
 
 // Verified FM26 writable CLUB & CLUB_FINANCE offsets.
 pub(crate) const CLUB_REP_OFF: u64 = 0x168;
@@ -186,10 +189,14 @@ pub(crate) fn read_remote_64(process: &OwnedHandle, address: u64, out: &mut [u8]
     ok != 0 && read == out.len()
 }
 
-/// Fast 64 KiB page cache used strictly inside a single `observe` scan and dropped immediately.
+/// Fast region-clamped 64 KiB chunk cache used strictly inside a single `observe` scan and dropped immediately.
+///
+/// Windows OS virtual memory regions are 4 KiB-aligned, NOT 64 KiB-aligned. Querying at the exact
+/// `cursor` and clamping `[chunk_start, chunk_end)` to both the 64 KiB window and `[rbase, rend)`
+/// guarantees every readable 4 KiB page is served cleanly without cross-region truncation.
 pub(crate) struct PageCache<'a> {
     process: &'a OwnedHandle,
-    pages: HashMap<u64, Box<[u8]>>,
+    chunks: BTreeMap<u64, Box<[u8]>>,
     attempted_bytes: u64,
 }
 
@@ -197,7 +204,7 @@ impl<'a> PageCache<'a> {
     pub(crate) fn new(process: &'a OwnedHandle) -> Self {
         Self {
             process,
-            pages: HashMap::with_capacity(512),
+            chunks: BTreeMap::new(),
             attempted_bytes: 0,
         }
     }
@@ -206,54 +213,62 @@ impl<'a> PageCache<'a> {
         self.attempted_bytes
     }
 
+    fn lookup_cached(&self, cursor: u64) -> Option<(usize, &[u8])> {
+        let (&start, buf) = self.chunks.range(..=cursor).next_back()?;
+        let offset = usize::try_from(cursor.checked_sub(start)?).ok()?;
+        (offset < buf.len()).then_some((offset, buf.as_ref()))
+    }
+
     #[allow(unsafe_code)]
-    fn fetch_page(&mut self, page_base: u64) -> Option<&[u8]> {
-        if !self.pages.contains_key(&page_base) {
-            if self.pages.len() >= MAX_CACHED_PAGES {
-                self.pages.clear();
-            }
-            let region = query_region_64(self.process, page_base)?;
-            if region.State != MEM_COMMIT
-                || !matches!(
-                    region.Protect & 0xFF,
-                    PAGE_READONLY
-                        | PAGE_READWRITE
-                        | PAGE_WRITECOPY
-                        | PAGE_EXECUTE_READ
-                        | PAGE_EXECUTE_READWRITE
-                        | PAGE_EXECUTE_WRITECOPY
-                )
-            {
-                return None;
-            }
-            let rbase = region.BaseAddress as u64;
-            let rend = rbase.saturating_add(region.RegionSize as u64);
-            let len = (rend.saturating_sub(page_base)).min(PAGE_SIZE) as usize;
-            if len == 0 {
-                return None;
-            }
-            let mut buf = vec![0u8; len].into_boxed_slice();
-            let mut read = 0usize;
-            // SAFETY: validated committed readable region range and writable boxed buffer.
-            let ok = unsafe {
-                ReadProcessMemory(
-                    self.process.as_raw_handle(),
-                    page_base as usize as *const _,
-                    buf.as_mut_ptr().cast(),
-                    len,
-                    &mut read,
-                )
-            };
-            self.attempted_bytes = self.attempted_bytes.saturating_add(read as u64);
-            if ok == 0 || read == 0 {
-                return None;
-            }
-            if read < len {
-                buf = buf[..read].to_vec().into_boxed_slice();
-            }
-            self.pages.insert(page_base, buf);
+    fn fetch_chunk_containing(&mut self, cursor: u64) -> bool {
+        if self.chunks.len() >= MAX_CACHED_PAGES {
+            self.chunks.clear();
         }
-        self.pages.get(&page_base).map(|b| b.as_ref())
+        let Some(region) = query_region_64(self.process, cursor) else {
+            return false;
+        };
+        if region.State != MEM_COMMIT
+            || !matches!(
+                region.Protect & 0xFF,
+                PAGE_READONLY
+                    | PAGE_READWRITE
+                    | PAGE_WRITECOPY
+                    | PAGE_EXECUTE_READ
+                    | PAGE_EXECUTE_READWRITE
+                    | PAGE_EXECUTE_WRITECOPY
+            )
+        {
+            return false;
+        }
+        let rbase = region.BaseAddress as u64;
+        let rend = rbase.saturating_add(region.RegionSize as u64);
+        let Some((chunk_start, len)) = clamped_chunk_bounds(cursor, rbase, rend) else {
+            return false;
+        };
+        let mut buf = vec![0u8; len].into_boxed_slice();
+        let mut read = 0usize;
+        // SAFETY: validated committed readable region range and writable boxed buffer.
+        let ok = unsafe {
+            ReadProcessMemory(
+                self.process.as_raw_handle(),
+                chunk_start as usize as *const _,
+                buf.as_mut_ptr().cast(),
+                len,
+                &mut read,
+            )
+        };
+        self.attempted_bytes = self.attempted_bytes.saturating_add(read as u64);
+        if ok == 0 || read == 0 {
+            return false;
+        }
+        if read < len {
+            buf = buf[..read].to_vec().into_boxed_slice();
+        }
+        let covered = cursor
+            .checked_sub(chunk_start)
+            .is_some_and(|off| (off as usize) < buf.len());
+        self.chunks.insert(chunk_start, buf);
+        covered
     }
 
     pub(crate) fn read(&mut self, address: u64, out: &mut [u8]) -> bool {
@@ -263,16 +278,14 @@ impl<'a> PageCache<'a> {
         let mut cursor = address;
         let mut written = 0usize;
         while written < out.len() {
-            let page_base = cursor & !(PAGE_SIZE - 1);
-            let offset = (cursor - page_base) as usize;
-            let Some(page) = self.fetch_page(page_base) else {
-                return false;
-            };
-            if offset >= page.len() {
+            if self.lookup_cached(cursor).is_none() && !self.fetch_chunk_containing(cursor) {
                 return false;
             }
-            let take = (out.len() - written).min(page.len() - offset);
-            out[written..written + take].copy_from_slice(&page[offset..offset + take]);
+            let Some((offset, chunk)) = self.lookup_cached(cursor) else {
+                return false;
+            };
+            let take = (out.len() - written).min(chunk.len() - offset);
+            out[written..written + take].copy_from_slice(&chunk[offset..offset + take]);
             cursor = cursor.saturating_add(take as u64);
             written += take;
         }
@@ -435,5 +448,115 @@ pub(crate) fn record_team_squad_members(
                 })
                 .or_insert(membership);
         }
+    }
+}
+
+pub(crate) fn decode_fm26_staff_world_and_board(
+    read: &mut impl FnMut(u64, &mut [u8]) -> bool,
+    staff_base: u64,
+    person_flag: u8,
+    contract_ptr: u64,
+    vt_board_contract: u64,
+) -> (crate::FootballWorld, crate::StaffBoardRole) {
+    let mut sb = [0u8; 0x10];
+    let (role_class, world) = if read(staff_base.wrapping_add(STAFF_ROLE_CLASS_OFF), &mut sb) {
+        let rc = sb[0];
+        let wm = sb[(STAFF_WORLD_MASK_OFF - STAFF_ROLE_CLASS_OFF) as usize];
+        let w = if matches!(wm & 0b11, 1..=3) {
+            crate::FootballWorld::from_mask(wm)
+        } else {
+            crate::FootballWorld::from_person_flag(person_flag)
+        };
+        (Some(rc), w)
+    } else {
+        (None, crate::FootballWorld::from_person_flag(person_flag))
+    };
+
+    let board_role = if let Some(cp) = valid_ptr64(contract_ptr) {
+        let mut cb = [0u8; 0x28];
+        if read(cp, &mut cb)
+            && u64::from_le_bytes(cb[0..8].try_into().unwrap_or([0; 8])) == vt_board_contract
+        {
+            match cb[0x24] {
+                1 => crate::StaffBoardRole::Chairman,
+                _ => crate::StaffBoardRole::Director,
+            }
+        } else {
+            classify_board_role_class(role_class)
+        }
+    } else {
+        classify_board_role_class(role_class)
+    };
+    (world, board_role)
+}
+
+const fn classify_board_role_class(role_class: Option<u8>) -> crate::StaffBoardRole {
+    match role_class {
+        Some(0x04) => crate::StaffBoardRole::Chairman,
+        Some(0x06) => crate::StaffBoardRole::Director,
+        _ => crate::StaffBoardRole::FootballStaff,
+    }
+}
+
+fn clamped_chunk_bounds(cursor: u64, rbase: u64, rend: u64) -> Option<(u64, usize)> {
+    if cursor < rbase || cursor >= rend {
+        return None;
+    }
+    let window_start = cursor & !(PAGE_SIZE - 1);
+    let window_end = window_start.saturating_add(PAGE_SIZE);
+    let chunk_start = window_start.max(rbase);
+    let chunk_end = window_end.min(rend);
+    let len = usize::try_from(chunk_end.checked_sub(chunk_start)?).ok()?;
+    (len > 0).then_some((chunk_start, len))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clamped_chunk_bounds, classify_board_role_class};
+    use crate::{FootballWorld, StaffBoardRole};
+
+    #[test]
+    fn football_world_and_board_role_classification_match_fm26_semantics() {
+        assert_eq!(FootballWorld::from_person_flag(0x00), FootballWorld::Men);
+        assert_eq!(FootballWorld::from_person_flag(0x12), FootballWorld::Women);
+        assert_eq!(FootballWorld::from_mask(1), FootballWorld::Men);
+        assert_eq!(FootballWorld::from_mask(2), FootballWorld::Women);
+        assert_eq!(FootballWorld::from_mask(3), FootballWorld::Both);
+        assert!(FootballWorld::Both.available_in(FootballWorld::Men));
+        assert!(FootballWorld::Both.available_in(FootballWorld::Women));
+        assert!(!FootballWorld::Women.available_in(FootballWorld::Men));
+        assert!(!FootballWorld::Men.available_in(FootballWorld::Women));
+        assert_eq!(
+            classify_board_role_class(Some(0x04)),
+            StaffBoardRole::Chairman
+        );
+        assert_eq!(
+            classify_board_role_class(Some(0x06)),
+            StaffBoardRole::Director
+        );
+        assert_eq!(
+            classify_board_role_class(Some(0x10)),
+            StaffBoardRole::FootballStaff
+        );
+    }
+
+    #[test]
+    fn clamped_chunk_bounds_covers_split_4k_region_inside_64k_window() {
+        // Reproduces real FM26 heap layout where a 64 KiB window crosses a 4 KiB region boundary
+        // (e.g., [..2E0000, ..2EC000) followed by [..2EC000, ..2F4000), cursor at ..2EEF50).
+        let (start, len) =
+            clamped_chunk_bounds(0x0220_A22E_EF50, 0x0220_A22E_C000, 0x0220_A22F_4000).unwrap();
+        assert_eq!(start, 0x0220_A22E_C000);
+        assert_eq!(len, 0x4000);
+        assert!(0x0220_A22E_EF50 >= start && 0x0220_A22E_EF50 < start + len as u64);
+
+        let (start_a, len_a) =
+            clamped_chunk_bounds(0x0220_A22E_1000, 0x0220_A22E_0000, 0x0220_A22E_C000).unwrap();
+        assert_eq!(start_a, 0x0220_A22E_0000);
+        assert_eq!(len_a, 0xC000);
+
+        assert!(
+            clamped_chunk_bounds(0x0220_A22E_EF50, 0x0220_A22E_0000, 0x0220_A22E_C000).is_none()
+        );
     }
 }

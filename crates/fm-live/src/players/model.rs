@@ -183,6 +183,62 @@ pub const fn team_type_short_label(team_type: u8, max_age: Option<u8>, vi: bool)
     }
 }
 
+/// Football world availability mask (`Men` = 1, `Women` = 2, `Both` = 3).
+/// FM2013 records default to `Men`; FM2026 decodes from `PERSON + 0x19` (players)
+/// and `STAFF_BASE + 0xEA` (staff).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FootballWorld {
+    #[default]
+    Men,
+    Women,
+    Both,
+}
+
+impl FootballWorld {
+    pub const fn from_mask(mask: u8) -> Self {
+        match mask & 0b11 {
+            2 => Self::Women,
+            3 => Self::Both,
+            _ => Self::Men,
+        }
+    }
+
+    pub const fn from_person_flag(flag: u8) -> Self {
+        if (flag & 0x10) != 0 {
+            Self::Women
+        } else {
+            Self::Men
+        }
+    }
+
+    pub const fn available_in(self, target: Self) -> bool {
+        matches!(
+            (self, target),
+            (Self::Both, _) | (_, Self::Both) | (Self::Men, Self::Men) | (Self::Women, Self::Women)
+        )
+    }
+
+    pub const fn is_women_only(self) -> bool {
+        matches!(self, Self::Women)
+    }
+}
+
+/// Distinguishes hirable football/backroom staff from club board executives
+/// (Chairmen, Owners, Directors) who cannot be hired via FM's in-game Staff Search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StaffBoardRole {
+    #[default]
+    FootballStaff,
+    Chairman,
+    Director,
+}
+
+impl StaffBoardRole {
+    pub const fn is_board_executive(self) -> bool {
+        !matches!(self, Self::FootballStaff)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidatePlayer {
     pub(crate) uid: u32,
@@ -190,6 +246,7 @@ pub struct CandidatePlayer {
     pub(crate) kind: CandidateKind,
     pub(crate) club: Option<ClubLink>,
     pub(crate) team: Option<PlayerTeamMembership>,
+    pub(crate) world: FootballWorld,
     pub(crate) season_stats: Option<Box<PlayerSeasonStats>>,
     pub(crate) editor: Option<Box<EditorValues>>,
 }
@@ -555,6 +612,10 @@ impl CandidatePlayer {
         self.team
     }
 
+    pub fn world(&self) -> FootballWorld {
+        self.world
+    }
+
     pub fn season_stats(&self) -> Option<&PlayerSeasonStats> {
         self.season_stats.as_deref()
     }
@@ -635,6 +696,8 @@ pub struct ObservedStaff {
     pub(crate) name: String,
     pub(crate) club: Option<ClubLink>,
     pub(crate) team: Option<PlayerTeamMembership>,
+    pub(crate) world: FootballWorld,
+    pub(crate) board_role: StaffBoardRole,
     pub(crate) editor: Option<StaffEditorValues>,
 }
 
@@ -650,6 +713,15 @@ impl ObservedStaff {
     }
     pub fn team_membership(&self) -> Option<PlayerTeamMembership> {
         self.team
+    }
+    pub fn world(&self) -> FootballWorld {
+        self.world
+    }
+    pub fn board_role(&self) -> StaffBoardRole {
+        self.board_role
+    }
+    pub fn is_board_executive(&self) -> bool {
+        self.board_role.is_board_executive()
     }
 }
 

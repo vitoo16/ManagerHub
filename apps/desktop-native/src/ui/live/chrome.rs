@@ -489,7 +489,7 @@ impl AppView {
                                 format!(
                                     "{} {}",
                                     managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT,
-                                    self.t("Verified Fields", "trường đã xác minh")
+                                    self.t("Editable Fields", "chỉ số chỉnh sửa")
                                 )
                                 .into(),
                                 self.t(
@@ -500,10 +500,10 @@ impl AppView {
                             ))
                             .child(feature_item(
                                 IconName::Undo2,
-                                self.t("CAS Safe & Undo", "Đối chiếu CAS & Hoàn tác").into(),
+                                self.t("Safe Apply & Undo", "An toàn & Hoàn tác 1 chạm").into(),
                                 self.t(
-                                    "Every live edit is verified and reversible; FM saves your file.",
-                                    "Mọi lần ghi đều đối chiếu & hoàn tác nguyên byte; FM tự lưu.",
+                                    "Every edit is reversible in 1 click; save normally inside FM.",
+                                    "Mọi thay đổi đều hoàn tác 1 chạm; lưu game bình thường trong FM.",
                                 ),
                                 cx,
                             )),

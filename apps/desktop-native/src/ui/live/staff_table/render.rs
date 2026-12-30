@@ -252,7 +252,7 @@ impl AppView {
                         .text_color(cx.theme().primary)
                         .child(format!(
                             "{selected_count} {}",
-                            self.t("staff selected (Live CAS)", "nhân sự đang chọn (Ghi Live)")
+                            self.t("staff selected", "nhân sự đang chọn")
                         )),
                 )
                 .child(
@@ -479,10 +479,13 @@ impl AppView {
                     }
                 })
                 .unwrap_or_else(|| "—".to_owned());
-            let club_label = row
-                .club_name
-                .clone()
-                .unwrap_or_else(|| self.t("Free Agent", "Tự do").to_owned());
+            let club_label = row.club_name.clone().unwrap_or_else(|| {
+                if row.board_role.is_board_executive() {
+                    self.t("Board", "Ban lãnh đạo").to_owned()
+                } else {
+                    self.t("Free Agent", "Tự do").to_owned()
+                }
+            });
             let c_uid_opt = row.club_uid;
 
             rows_col = rows_col.child(

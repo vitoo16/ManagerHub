@@ -357,7 +357,7 @@ impl AppView {
                     if report.is_complete() {
                         Ok(report.compensation_receipt())
                     } else {
-                        Err("Injury days CAS write incomplete".to_owned())
+                        Err("Could not clear injury days".to_owned())
                     }
                 })
                 .await;
@@ -470,7 +470,7 @@ impl AppView {
                     if report.is_complete() {
                         Ok(report.compensation_receipt())
                     } else {
-                        Err("Active ban removal CAS write incomplete".to_owned())
+                        Err("Could not clear active bans".to_owned())
                     }
                 })
                 .await;
@@ -749,8 +749,8 @@ impl AppView {
         self.busy = true;
         self.live.apply_notice = Some(
             self.t(
-                "Restoring original squad fitness & morale bytes…",
-                "Đang hoàn tác nguyên byte thể lực & tinh thần gốc…",
+                "Undoing squad fitness & morale changes…",
+                "Đang hoàn tác thay đổi thể lực & tinh thần…",
             )
             .to_owned(),
         );
@@ -779,10 +779,7 @@ impl AppView {
                 this.live.apply_notice = Some(if failed == 0 {
                     format!(
                         "✓ {} {restored}/{total} {}.",
-                        this.t(
-                            "Restored exact pre-write bytes for",
-                            "Đã hoàn tác nguyên byte gốc cho"
-                        ),
+                        this.t("Undid changes for", "Đã hoàn tác cho"),
                         this.t("player(s)", "cầu thủ")
                     )
                 } else {

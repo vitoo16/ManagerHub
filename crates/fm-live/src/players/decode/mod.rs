@@ -830,6 +830,7 @@ pub(crate) fn candidate_profiled(
             kind,
             club,
             team,
+            world: crate::FootballWorld::Men,
             season_stats,
             editor,
         },

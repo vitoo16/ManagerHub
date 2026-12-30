@@ -46,8 +46,8 @@ impl AppView {
                 .text_xs()
                 .text_color(cx.theme().muted_foreground)
                 .child(self.t(
-                    "No home stadium record is linked to this club in the current FM2013 memory snapshot.",
-                    "Không tìm thấy dữ liệu sân nhà liên kết với CLB này trong bộ nhớ FM2013 hiện hành.",
+                    "No home stadium linked to this club in the current save.",
+                    "CLB này chưa có dữ liệu sân nhà trong bản save hiện tại.",
                 ));
         };
         let st_uid = st.uid();
@@ -143,8 +143,8 @@ impl AppView {
                         .text_xs()
                         .text_color(cx.theme().muted_foreground)
                         .child(self.t(
-                            "Not present in FM2013 memory for this club (non-playable league or club without an active finance block).",
-                            "Không có dữ liệu tài chính/CSVC trong bộ nhớ FM2013 cho CLB này (giải không mở hoặc CLB không có khối tài chính).",
+                            "No finance or facility data available for this club (inactive league).",
+                            "Không có dữ liệu tài chính/CSVC cho CLB này (giải đấu chưa mở).",
                         )),
                 )
                 .children(

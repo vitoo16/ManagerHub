@@ -12,7 +12,7 @@ use crate::ui::live::staff::{staff_role_rank, staff_role_short};
 use chrono::Datelike;
 use filters::{STAFF_ATTR_CATALOG, StaffSort};
 use managerhub_domain::search_text::fold_search_text;
-use managerhub_fm_live::{CandidateKind, StaffJobCategory, StaffKind};
+use managerhub_fm_live::{CandidateKind, StaffBoardRole, StaffJobCategory, StaffKind};
 use std::collections::BTreeSet;
 
 pub(in crate::ui::live) use filters::{StaffTableState, StaffViewMode};
@@ -27,6 +27,7 @@ pub(super) struct StaffRow {
     pub club_uid: Option<u32>,
     pub is_human: bool,
     pub is_dual: bool,
+    pub board_role: StaffBoardRole,
     pub age: Option<u32>,
     pub ca: Option<i16>,
     pub pa: Option<i16>,
@@ -46,6 +47,7 @@ pub(super) fn collect_filtered_staff(
     cx: &gpui_kit::gpui::App,
 ) -> (Vec<StaffRow>, usize) {
     let roster = observation.roster();
+    let active_world = roster.active_world();
     let game_date = observation.candidate_game_date();
     let vi = app.language == Language::Vietnamese;
     let raw_query = state.inputs.query.read(cx).value().trim().to_owned();
@@ -79,10 +81,25 @@ pub(super) fn collect_filtered_staff(
         };
         total_observed += 1;
 
+        if !is_human && !state.world_filter.matches(facet.world(), active_world) {
+            return;
+        }
+        if !state.include_board && facet.is_board_executive() {
+            return;
+        }
         if state.dual_only && facet.kind() != StaffKind::PlayerStaff {
             return;
         }
-        let (role_label, role_cat) = staff_role_short(facet, vi);
+        let (mut role_label, role_cat) = staff_role_short(facet, vi);
+        match facet.board_role() {
+            StaffBoardRole::Chairman => {
+                role_label = if vi { "Chủ tịch" } else { "Chairman" }.to_owned();
+            }
+            StaffBoardRole::Director => {
+                role_label = if vi { "HĐQT" } else { "Director" }.to_owned();
+            }
+            StaffBoardRole::FootballStaff => {}
+        }
         let role_rank = staff_role_rank(facet);
         if !state.job_category.matches(role_cat) {
             return;
@@ -219,6 +236,7 @@ pub(super) fn collect_filtered_staff(
             club_uid,
             is_human,
             is_dual: facet.kind() == StaffKind::PlayerStaff,
+            board_role: facet.board_role(),
             age,
             ca,
             pa,

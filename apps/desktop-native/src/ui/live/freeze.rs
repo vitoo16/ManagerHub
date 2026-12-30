@@ -446,11 +446,8 @@ impl AppView {
         let guard_on = self.live.freeze.guard.enabled;
         let entries: Vec<FreezeEntry> = self.live.freeze.entries.values().cloned().collect();
         let status_meta = self.live.freeze.last_summary.clone().unwrap_or_else(|| {
-            self.t(
-                "Monitoring live every 5s via CAS",
-                "Đang canh trực tiếp mỗi 5 giây bằng CAS",
-            )
-            .to_owned()
+            self.t("Auto-refreshing every 5s", "Tự động cập nhật mỗi 5 giây")
+                .to_owned()
         });
 
         Some(

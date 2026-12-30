@@ -276,7 +276,7 @@ impl AppView {
                             .text_color(cx.theme().primary)
                             .child(format!(
                                 "{selected_count} {}",
-                                self.t("staff selected (Live CAS)", "nhân sự đang chọn (Ghi Live)")
+                                self.t("staff selected", "nhân sự đang chọn")
                             )),
                     )
                     .child(
@@ -348,8 +348,8 @@ impl AppView {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "No staff linked to this club were observed in FM2013 memory.",
-                        "Không quan sát thấy nhân sự nào thuộc CLB này trong bộ nhớ FM2013.",
+                        "No staff found for this club.",
+                        "Chưa có nhân sự nào thuộc CLB này.",
                     )),
             );
         }

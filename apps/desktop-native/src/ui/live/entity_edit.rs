@@ -209,14 +209,14 @@ impl AppView {
                 .into(),
             EntityWriteError::SessionInvalid(_) => self
                 .t(
-                    "FM2013 session changed or expired. Refresh live session.",
-                    "Phiên FM2013 đã đổi ngày hoặc hết hạn. Hãy làm mới phiên Live.",
+                    "Game session changed or expired. Refresh to reconnect.",
+                    "Phiên game đã đổi ngày hoặc hết hạn. Hãy làm mới kết nối.",
                 )
                 .into(),
             EntityWriteError::UnsupportedTarget => self
                 .t(
-                    "Target entity is no longer valid in FM2013 memory.",
-                    "Đối tượng không còn hợp lệ trong bộ nhớ FM2013.",
+                    "This record is no longer available in the active game.",
+                    "Đối tượng này không còn tồn tại trong phiên game hiện tại.",
                 )
                 .into(),
             other => format!(
@@ -341,10 +341,7 @@ impl AppView {
         self.live.entity_editor.busy = true;
         self.live.entity_editor.notice = Some(format!(
             "{} {ed_name}…",
-            self.t(
-                "Restoring previous bytes in",
-                "Đang hoàn tác byte gốc trong"
-            ),
+            self.t("Undoing changes in", "Đang hoàn tác thay đổi trong"),
         ));
         cx.notify();
 
@@ -364,10 +361,7 @@ impl AppView {
                             this.live.club_meta_cache = None;
                             let msg = format!(
                                 "✓ {} {ed_name} ({}).",
-                                this.t(
-                                    "Restored original values in",
-                                    "Đã khôi phục nguyên trạng giá trị gốc trong",
-                                ),
+                                this.t("Undid changes in", "Đã hoàn tác thay đổi trong"),
                                 report.fields_applied,
                             );
                             this.live.entity_editor.notice = Some(msg.clone());
@@ -436,8 +430,8 @@ impl AppView {
                 "{count} {} · {}",
                 self.t("unsaved live edit(s)", "chỉnh sửa chờ ghi"),
                 self.t(
-                    "Verified CAS write with bit-exact Undo",
-                    "Ghi kiểm chứng CAS kèm Hoàn tác nguyên byte",
+                    "Ready to apply (reversible)",
+                    "Sẵn sàng lưu vào FM (có thể hoàn tác)",
                 ),
             )
         } else {

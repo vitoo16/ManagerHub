@@ -265,10 +265,7 @@ impl AppView {
         self.busy = true;
         self.live.apply_notice = Some(format!(
             "{} ({total_targets} {})…",
-            self.t(
-                "Applying live mass edit with CAS verification",
-                "Đang áp dụng sửa hàng loạt có kiểm tra CAS"
-            ),
+            self.t("Applying mass edit", "Đang áp dụng sửa hàng loạt"),
             self.t("players", "cầu thủ")
         ));
         cx.notify();
@@ -338,15 +335,15 @@ impl AppView {
                             format!(
                                 "✓ {} {updated} {} ({total_fields} {}, {unchanged} {}) — {}",
                                 this.t(
-                                    "Live in FM2013 · Mass Edit applied to",
-                                    "Đã ghi thẳng vào FM2013 · Sửa hàng loạt"
+                                    "Applied in FM · Mass Edit",
+                                    "Đã lưu vào FM · Sửa hàng loạt"
                                 ),
                                 this.t("player(s)", "cầu thủ"),
-                                this.t("fields", "trường"),
+                                this.t("fields", "chỉ số"),
                                 this.t("unchanged", "không đổi"),
                                 this.t(
-                                    "No Ctrl+S needed · Save Game in FM2013 to keep on disk.",
-                                    "Không cần Ctrl+S · Lưu game trong FM2013 để giữ xuống đĩa."
+                                    "Use Save Game in FM to keep.",
+                                    "Bấm Save Game trong FM để lưu."
                                 )
                             )
                         } else {
@@ -449,8 +446,8 @@ impl AppView {
                                         .text_xs()
                                         .text_color(cx.theme().muted_foreground)
                                         .child(self.t(
-                                            "Full CAS + Readback + 1-Click Batch Undo",
-                                            "Kiểm tra CAS + Đọc đối chứng + Hoàn tác 1 chạm",
+                                            "Instant apply · 1-Click Undo",
+                                            "Lưu ngay · Hoàn tác 1 chạm",
                                         )),
                                 ),
                         )
