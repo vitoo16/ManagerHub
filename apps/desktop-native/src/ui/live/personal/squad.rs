@@ -770,6 +770,11 @@ impl AppView {
                                     .truncate()
                                     .child(player.name().to_owned()),
                             )
+                            .child(self.copy_name_button(
+                                ("squad-copy-nm", p_uid as usize),
+                                player.name().to_owned(),
+                                cx,
+                            ))
                             .when_some(
                                 (active_tier == squad_map::SquadTierTab::All)
                                     .then(|| player.team_membership())

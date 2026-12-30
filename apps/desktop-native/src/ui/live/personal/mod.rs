@@ -207,6 +207,13 @@ impl AppView {
                                             |h| h.name().to_owned(),
                                         ),
                                     ))
+                                    .when_some(human, |row, h| {
+                                        row.child(self.copy_name_button(
+                                            ("personal-copy-mgr", h.uid() as usize),
+                                            h.name().to_owned(),
+                                            cx,
+                                        ))
+                                    })
                                     .child(
                                         div()
                                             .px_2()

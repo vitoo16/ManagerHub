@@ -624,6 +624,13 @@ impl AppView {
                                     }))
                                     .child(cand.name.clone()),
                             )
+                            .child(self.copy_name_button(
+                                SharedString::from(format!(
+                                    "sqmap-copy-{club_uid}-{slot_id}-{uid}-{is_shift_section}"
+                                )),
+                                cand.name.clone(),
+                                cx,
+                            ))
                             .child(
                                 div()
                                     .flex_none()

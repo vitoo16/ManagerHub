@@ -601,9 +601,19 @@ impl AppView {
                     this.live.object = object;
                     this.live.compact_detail = false;
                     this.live.recruitment.request = None;
-                    if object == LiveObject::Assistant {
-                        this.ensure_assistant_report(cx);
-                        this.ensure_scout_index(cx);
+                    match object {
+                        LiveObject::Player => {
+                            this.live.player_view_mode = scout_table::PlayerViewMode::ScoutTable;
+                            this.ensure_scout_index(cx);
+                        }
+                        LiveObject::Staff => {
+                            this.live.staff_view_mode = staff_table::StaffViewMode::FilterTable;
+                        }
+                        LiveObject::Assistant => {
+                            this.ensure_assistant_report(cx);
+                            this.ensure_scout_index(cx);
+                        }
+                        _ => {}
                     }
                     if (object == LiveObject::Player && this.live.tab == LiveTab::Season)
                         || (object == LiveObject::Club && this.live.club_tab == ClubTab::Season)

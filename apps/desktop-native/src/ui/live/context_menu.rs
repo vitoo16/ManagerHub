@@ -55,6 +55,24 @@ impl AppView {
         cx.notify();
     }
 
+    /// Reusable 1-click Copy Name icon button (`📋`) safe inside clickable rows/headers.
+    pub(super) fn copy_name_button(
+        &self,
+        id: impl Into<ElementId>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .xsmall()
+            .ghost()
+            .label("📋")
+            .tooltip(self.t("Copy name", "Sao chép tên"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.copy_text_with_notice(name.clone(), "Copied name", "Đã sao chép tên", cx);
+            }))
+    }
+
     /// Floating right-click context menu overlay for any Player, Staff, Club, or Stadium.
     pub(in crate::ui) fn live_entity_context_menu_overlay(
         &self,

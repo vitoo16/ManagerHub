@@ -386,9 +386,27 @@ impl AppView {
 
                     results_box = results_box.child(
                         div()
+                            .id(("asst-target-row", uid as usize))
                             .py(px(4.))
                             .border_t_1()
                             .border_color(cx.theme().border.opacity(0.5))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(cx.theme().accent))
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_entity_context_menu(
+                                        super::super::context_menu::ContextMenuTarget::Player(uid),
+                                        ev,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.open_player(uid);
+                                cx.notify();
+                            }))
                             .flex()
                             .items_center()
                             .gap_2()
@@ -397,9 +415,21 @@ impl AppView {
                                 div()
                                     .flex_1()
                                     .min_w(px(160.))
-                                    .truncate()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(format!("{} · {}", r.name, r.best_pos)),
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(format!("{} · {}", r.name, r.best_pos)),
+                                    )
+                                    .child(self.copy_name_button(
+                                        ("asst-tgt-copy", uid as usize),
+                                        r.name.clone(),
+                                        cx,
+                                    )),
                             )
                             .child(
                                 div()

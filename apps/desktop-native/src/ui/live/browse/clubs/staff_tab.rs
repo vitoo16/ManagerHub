@@ -505,8 +505,13 @@ impl AppView {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .truncate()
-                                    .child(row.name),
+                                    .child(row.name.clone()),
                             )
+                            .child(self.copy_name_button(
+                                ("club-staff-copy-nm", s_uid as usize),
+                                row.name,
+                                cx,
+                            ))
                             .when(row.is_human, |r| {
                                 r.child(
                                     div()

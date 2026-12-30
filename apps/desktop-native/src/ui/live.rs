@@ -304,9 +304,9 @@ impl LiveControls {
             team_selected: None,
             stats: super::live_stats::StatsControls::new(window, cx),
             object: LiveObject::Player,
-            player_view_mode: scout_table::PlayerViewMode::Profile,
+            player_view_mode: scout_table::PlayerViewMode::ScoutTable,
             scout_table: scout_table::ScoutTableState::new(window, cx),
-            staff_view_mode: staff_table::StaffViewMode::Profile,
+            staff_view_mode: staff_table::StaffViewMode::FilterTable,
             staff_table: staff_table::StaffTableState::new(window, cx),
             quick_search: quick_search::QuickSearchState::new(window, cx),
             audit_log: audit_log::LiveAuditState::default(),
@@ -665,7 +665,8 @@ impl LiveControls {
         self.analysis.invalidate();
         self.reset_club();
         self.reset_staff();
-        self.staff_view_mode = staff_table::StaffViewMode::Profile;
+        self.player_view_mode = scout_table::PlayerViewMode::ScoutTable;
+        self.staff_view_mode = staff_table::StaffViewMode::FilterTable;
         self.staff_table.clear_selection();
         self.reset_stadium();
         self.reset_nation();

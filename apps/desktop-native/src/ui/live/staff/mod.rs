@@ -13,13 +13,10 @@ pub(in crate::ui::live) use roles::{
 };
 
 use super::*;
-use crate::ui::live::scout_table::filters::ContractHorizon;
 use crate::ui::live::squad_ops::{
     build_staff_model_pro_patches, build_staff_peak_patches, compute_extended_expiry_i32,
 };
-use crate::ui::live::staff_table::filters::{
-    StaffAttrRule, StaffSort, StaffSpecialtyFilter, StaffViewMode, staff_attr_index,
-};
+use crate::ui::live::staff_table::filters::StaffViewMode;
 use managerhub_fm_live::writer::entity_writer::{EntityField, EntityTarget, StaffField};
 use managerhub_fm_live::{StaffFacet, StaffKind};
 use std::num::NonZeroU32;
@@ -462,225 +459,26 @@ impl AppView {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        if self.live.staff_view_mode == StaffViewMode::FilterTable {
+        if self.live.staff_view_mode == StaffViewMode::FilterTable
+            || self.live.staff_selected.is_none()
+        {
             return self.live_staff_table_view(observation, cx);
         }
-
         let roster = observation.roster();
-        let search = self.live.staff_search.read(cx).value().to_string();
-        let active_filters = self.live.staff_table.active_filter_count(cx);
-        let filter_label = if active_filters > 0 {
-            format!("{} ({active_filters})", self.t("Filters", "Bộ lọc"))
+        let detail = if let Some(staff) = self.live.staff_selected.and_then(|uid| roster.staff(uid))
+        {
+            self.live_staff_detail(observation, staff, compact, cx)
+                .into_any_element()
         } else {
-            self.t("Filters", "Bộ lọc").to_owned()
+            self.live_staff_table_view(observation, cx)
+                .into_any_element()
         };
-
-        let quick_filter_strip = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .pb_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child({
-                let btn = Button::new("staff-open-filters")
-                    .xsmall()
-                    .icon(IconName::Settings2)
-                    .label(filter_label)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let typed = this.live.staff_search.read(cx).value().trim().to_owned();
-                        if !typed.is_empty() {
-                            this.live.staff_table.inputs.query.update(cx, |input, cx| {
-                                input.set_value(typed, window, cx);
-                            });
-                        }
-                        this.live.staff_view_mode = StaffViewMode::FilterTable;
-                        cx.notify();
-                    }));
-                if active_filters > 0 {
-                    btn.primary()
-                } else {
-                    btn.outline()
-                }
-            })
-            .child(
-                Button::new("staff-quick-coaches")
-                    .xsmall()
-                    .ghost()
-                    .label(self.t("5★ Coaches", "HLV 5★"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.live.staff_table.clear_state_only();
-                        this.live.staff_table.inputs.clear_all(window, cx);
-                        this.live.staff_table.specialty = StaffSpecialtyFilter::Coaching;
-                        this.live.staff_table.min_spec_score = Some(16);
-                        this.live.staff_table.sort = StaffSort::SpecDesc;
-                        this.live.staff_view_mode = StaffViewMode::FilterTable;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("staff-quick-scouts")
-                    .xsmall()
-                    .ghost()
-                    .label(self.t("Scouts", "Tuyển trạch"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.live.staff_table.clear_state_only();
-                        this.live.staff_table.inputs.clear_all(window, cx);
-                        if let Some(jpa) = staff_attr_index("judging_ability") {
-                            this.live.staff_table.attr_rules.push(StaffAttrRule {
-                                attr_idx: jpa,
-                                at_least: true,
-                                value: 16,
-                            });
-                        }
-                        if let Some(jpp) = staff_attr_index("judging_potential") {
-                            this.live.staff_table.attr_rules.push(StaffAttrRule {
-                                attr_idx: jpp,
-                                at_least: true,
-                                value: 16,
-                            });
-                        }
-                        this.live.staff_table.sort = StaffSort::SpecDesc;
-                        this.live.staff_view_mode = StaffViewMode::FilterTable;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("staff-quick-free")
-                    .xsmall()
-                    .ghost()
-                    .label(self.t("Free", "Tự do"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.live.staff_table.clear_state_only();
-                        this.live.staff_table.inputs.clear_all(window, cx);
-                        this.live.staff_table.contract_horizon = ContractHorizon::FreeAgent;
-                        this.live.staff_table.sort = StaffSort::CaDesc;
-                        this.live.staff_view_mode = StaffViewMode::FilterTable;
-                        cx.notify();
-                    })),
-            );
-
-        let mut list = div()
+        div()
+            .flex_1()
+            .min_w_0()
             .min_h_0()
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.t("Staff", "Ban huấn luyện & Nhân sự")),
-            )
-            .child(quick_filter_strip)
-            .child(Input::new(&self.live.staff_search).disabled(self.busy));
-        if let Some(page) = roster.browse_staff(&search, self.live.staff_offset, LIVE_PAGE_SIZE) {
-            let total = page.total;
-            let offset = page.offset;
-            list = list
-                .child(div().text_sm().child(format!(
-                    "{}–{} / {total}",
-                    if total == 0 { 0 } else { offset + 1 },
-                    (offset + LIVE_PAGE_SIZE).min(total)
-                )))
-                .child(
-                    div()
-                        .id("live-staff-rows")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .pb_2()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .children(page.rows.into_iter().map(|staff| {
-                            let uid = staff.uid();
-                            let vi = self.language == Language::Vietnamese;
-                            let (role_short, _) = staff_role_short(staff, vi);
-                            let ca_tag = staff
-                                .ability_and_ratings()
-                                .map(|a| format!("CA {}", a.current_ability))
-                                .unwrap_or_else(|| format!("#{uid}"));
-                            Self::entity_list_row(
-                                ("live-staff-row", uid as usize),
-                                staff.name().to_owned(),
-                                format!("{role_short} · {ca_tag}"),
-                                self.live.staff_selected == Some(uid),
-                                cx,
-                            )
-                            .on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.open_entity_context_menu(
-                                        context_menu::ContextMenuTarget::Staff(uid),
-                                        ev,
-                                        cx,
-                                    );
-                                }),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if !this.busy {
-                                        this.live.open_staff(uid);
-                                        cx.notify();
-                                    }
-                                },
-                            ))
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("live-staff-prev")
-                                .small()
-                                .label(self.t("Previous", "Trước"))
-                                .disabled(self.busy || offset == 0)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.staff_offset = offset.saturating_sub(LIVE_PAGE_SIZE);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("live-staff-next")
-                                .small()
-                                .label(self.t("Next", "Sau"))
-                                .disabled(self.busy || offset + LIVE_PAGE_SIZE >= total)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.staff_offset = offset + LIVE_PAGE_SIZE;
-                                    cx.notify();
-                                })),
-                        ),
-                );
-        } else {
-            list = list.child(self.t("Search is too long.", "Nội dung tìm kiếm quá dài."));
-        }
-        let detail = self
-            .live
-            .staff_selected
-            .and_then(|uid| roster.staff(uid))
-            .map_or_else(
-                || {
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(self.t(
-                            "Select a staff member from the list or click Filters to search by CA/PA and 26 attributes.",
-                            "Chọn nhân sự từ danh sách hoặc bấm Bộ lọc để lọc theo CA/PA và 26 chỉ số.",
-                        ))
-                        .into_any_element()
-                },
-                |staff| {
-                    self.live_staff_detail(observation, staff, compact, cx)
-                        .into_any_element()
-                },
-            );
-        self.live_split(list, detail, compact, cx)
+            .child(detail)
     }
 }
