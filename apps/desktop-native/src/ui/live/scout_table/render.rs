@@ -631,6 +631,11 @@ impl AppView {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(row.name.clone()),
                                 )
+                                .child(self.copy_name_button(
+                                    ("scout-copy-nm", uid as usize),
+                                    row.name.clone(),
+                                    cx,
+                                ))
                                 .when(row.pro_mentality, |r| {
                                     r.child(
                                         div()

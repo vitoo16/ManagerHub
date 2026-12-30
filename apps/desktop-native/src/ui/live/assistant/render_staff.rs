@@ -673,6 +673,11 @@ impl AppView {
                                                     .text_color(cx.theme().foreground)
                                                     .child(c.name.clone()),
                                             )
+                                            .child(self.copy_name_button(
+                                                ("asst-staff-copy", uid as usize),
+                                                c.name.clone(),
+                                                cx,
+                                            ))
                                             .when_some(c.age, |r, age| {
                                                 r.child(
                                                     div()

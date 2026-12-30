@@ -509,8 +509,25 @@ impl AppView {
                                         div()
                                             .text_xl()
                                             .font_weight(FontWeight::BOLD)
+                                            .cursor_context_menu()
+                                            .on_mouse_down(
+                                                gpui::MouseButton::Right,
+                                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.open_entity_context_menu(
+                                                        super::super::context_menu::ContextMenuTarget::Club(uid),
+                                                        ev,
+                                                        cx,
+                                                    );
+                                                }),
+                                            )
                                             .child(club_name_owned.clone()),
                                     )
+                                    .child(self.copy_name_button(
+                                        ("club-hdr-copy-nm", uid as usize),
+                                        club_name_owned.clone(),
+                                        cx,
+                                    ))
                                     .when(is_my_club, |r| {
                                         r.child(
                                             div()

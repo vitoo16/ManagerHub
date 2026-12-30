@@ -177,7 +177,7 @@ fn readonly_live_fm26_and_multi_edition_discovery() {
     assert_eq!(projected.rows()[0].uid(), sample_uid);
     assert!(projected.rows()[0].editor_values().is_some());
 
-    // Review double-read verification
+    // Review double-read verification (both extended and PlayerFields::ALL used by Ctrl+S preflight)
     let review_fields = PlayerFields::RATINGS
         .with(PlayerFields::ABILITY)
         .with(PlayerFields::PERSONALITY);
@@ -188,6 +188,45 @@ fn readonly_live_fm26_and_multi_edition_discovery() {
         .read_for_review(&cancel)
         .expect("FM26 review read");
     assert_eq!(reviewed.rows().len(), 1);
+    let all_review_job = obs
+        .prepare_players(&[sample_uid], PlayerFields::ALL)
+        .expect("prepare FM26 PlayerFields::ALL review");
+    let all_reviewed = all_review_job
+        .read_for_review(&cancel)
+        .expect("FM26 PlayerFields::ALL review read");
+    assert_eq!(all_reviewed.rows().len(), 1);
+
+    // Verify PageCache 4 KiB region clamping, FootballWorld separation, and Board Executive classification
+    if let Some(enzo) = obs.roster().player(14_229_525) {
+        eprintln!(
+            "Enzo check: {} club={:?} world={:?}",
+            enzo.name(),
+            enzo.club().map(|c| c.club().name()),
+            enzo.world()
+        );
+        assert!(
+            enzo.club().is_some(),
+            "Enzo Fernández must resolve his employing club cleanly across 4 KiB region boundaries"
+        );
+    }
+    assert!(
+        obs.roster().has_womens_world(),
+        "FM26 should detect Women's football world"
+    );
+    let board_count = obs
+        .roster()
+        .standalone_staff()
+        .iter()
+        .filter(|s| s.is_board_executive())
+        .count();
+    eprintln!(
+        "FM26 active_world={:?} board_executives={board_count}",
+        obs.roster().active_world()
+    );
+    assert!(
+        board_count > 100,
+        "expected >100 FM26 board executives classified"
+    );
 
     // Heartbeat verification
     assert_eq!(

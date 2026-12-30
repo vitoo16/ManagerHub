@@ -3,8 +3,7 @@
 use super::super::*;
 use super::collect_filtered_staff;
 use super::filters::{
-    STAFF_PAGE_SIZE, StaffAttrRule, StaffSort, StaffSpecialtyFilter, StaffViewMode,
-    staff_attr_index,
+    STAFF_PAGE_SIZE, StaffAttrRule, StaffSort, StaffSpecialtyFilter, staff_attr_index,
 };
 use crate::ui::live::scout_table::filters::ContractHorizon;
 use crate::ui::live::squad_ops::StaffBulkOp;
@@ -51,24 +50,10 @@ impl AppView {
                     .items_center()
                     .gap_2()
                     .child(
-                        Button::new("staff-table-back")
-                            .xsmall()
-                            .outline()
-                            .icon(IconName::Settings2)
-                            .label(self.t("← Staff Profile", "← Hồ sơ Nhân sự"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.staff_view_mode = StaffViewMode::Profile;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
                         div()
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.t(
-                                "Staff Search & Custom Filters",
-                                "Tìm kiếm & Bộ lọc Nhân sự tùy chỉnh",
-                            )),
+                            .child(self.t("Staff Search", "Tìm kiếm Nhân sự")),
                     )
                     .child(
                         div()
@@ -550,6 +535,11 @@ impl AppView {
                                     .truncate()
                                     .child(row.name.clone()),
                             )
+                            .child(self.copy_name_button(
+                                ("staff-copy-nm", s_uid as usize),
+                                row.name.clone(),
+                                cx,
+                            ))
                             .when(row.is_human, |r| {
                                 r.child(
                                     div()

@@ -161,7 +161,9 @@ impl PlayerProjectionJob {
                 self.targets.len()
             };
             if self.ticket.mode() != ObservationMode::EditorPreview
-                || (self.fields != basic && self.fields != extended)
+                || (self.fields != basic
+                    && self.fields != extended
+                    && self.fields != PlayerFields::ALL)
                 || target_count != 1
             {
                 return Err(LiveError::AccessDenied);

@@ -139,21 +139,46 @@ impl AppView {
                                 .flex()
                                 .flex_col()
                                 .gap_3()
-                                .child(
+                                .child({
+                                    let s_uid = stadium.uid();
+                                    let s_name = stadium.name().to_owned();
                                     profiles::identity_surface(cx)
                                         .child(
                                             div()
-                                                .text_xl()
-                                                .font_weight(FontWeight::BOLD)
-                                                .child(stadium.name().to_owned()),
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xl()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .cursor_context_menu()
+                                                        .on_mouse_down(
+                                                            gpui::MouseButton::Right,
+                                                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                                                cx.stop_propagation();
+                                                                this.open_entity_context_menu(
+                                                                    super::super::context_menu::ContextMenuTarget::Stadium(s_uid),
+                                                                    ev,
+                                                                    cx,
+                                                                );
+                                                            }),
+                                                        )
+                                                        .child(s_name.clone()),
+                                                )
+                                                .child(self.copy_name_button(
+                                                    ("stad-hdr-copy-nm", s_uid as usize),
+                                                    s_name,
+                                                    cx,
+                                                )),
                                         )
                                         .child(
                                             div()
                                                 .text_xs()
                                                 .text_color(cx.theme().muted_foreground)
-                                                .child(format!("UID #{}", stadium.uid())),
-                                        ),
-                                )
+                                                .child(format!("UID #{s_uid}")),
+                                        )
+                                })
                                 .child(self.live_stadium_editor(roster, stadium, cx)),
                         )
                         .into_any_element()
