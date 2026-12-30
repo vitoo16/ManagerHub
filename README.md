@@ -18,7 +18,6 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0284c7?style=flat-square)](https://github.com/vitoo16/ManagerHub/releases/latest)
 [![Stack](https://img.shields.io/badge/Rust%202024-GPUI%20Kit%200.12-f59e0b?style=flat-square)](#architecture)
 [![Languages](https://img.shields.io/badge/Languages-English%20%7C%20Ti%E1%BA%BFng%20Vi%E1%BB%87t-6366f1?style=flat-square)](#key-features)
-[![Made by](https://img.shields.io/badge/Crafted%20by-OwerHappiness.-944418?style=flat-square)](https://www.owerhappiness.id.vn)
 
 <p>
   <a href="https://github.com/vitoo16/ManagerHub/releases/latest"><strong>Download Multi-Edition Installer (v0.2.5)</strong></a> ·
@@ -37,7 +36,7 @@
 
 > *"One more match before bed."* — Every Football Manager player at 2:30 AM.
 
-Hi, I'm **Mac Viet Thong** ([OwerHappiness.](https://www.owerhappiness.id.vn)) — a full-stack developer and a **lifelong Football Manager fanatic**.
+ManagerHub is built by a **lifelong Football Manager fanatic** — out of pure passion for the game.
 
 From classic late-night saves in **Football Manager 2013** to building new dynasties in **Football Manager 26**, Football Manager has always been more than a game to me — it's an obsession with tactical puzzles, scouring South America for a 17-year-old wonderkid, nursing an injury crisis before a Champions League quarter-final, and watching a youth graduate lift a trophy ten seasons later.
 
@@ -159,4 +158,3 @@ node scripts/gpui-stage-release.mjs --smoke --installed-smoke
 - [**Brand Guidelines**](docs/BRAND-GUIDELINES.md) — Visual identity, Radar Crest geometry, typography, and WCAG AA Studio palettes.
 - [**Live Editor Architecture ADR 43**](docs/implementation/43-live-editor-architecture-adr.md) & [**Acceptance Ledger**](docs/implementation/05-feature-acceptance-ledger.md) — Live session trust boundaries and verification evidence.
 - [**Commercial Signing & Offline Licensing Runbook**](docs/release/COMMERCIAL-SIGNING-AND-LICENSING.md) — Authenticode & Ed25519 key lifecycle.
-- [**Author & Portfolio — OwerHappiness.**](https://www.owerhappiness.id.vn) — More apps & experiments by Mac Viet Thong.
