@@ -148,7 +148,7 @@ cargo test --workspace --locked
 # Stage a clean-source Windows NSIS installer + run 5/5 Portable & 5/5 Installed Smoke (QA account)
 $env:MAKENSIS = "C:\path\to\makensis.exe"
 $env:MANAGERHUB_QA_INSTALL = "1"
-node scripts/gpui-stage-release.mjs --output-dir .local-ci/stage --smoke-portable --smoke-installed --with-nsis
+node scripts/gpui-stage-release.mjs --smoke --installed-smoke
 ```
 
 ---
