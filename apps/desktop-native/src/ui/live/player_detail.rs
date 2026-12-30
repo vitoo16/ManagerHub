@@ -630,40 +630,6 @@ impl AppView {
                             })),
                     )
                     .child(
-                        Button::new("player-preset-two-footed")
-                            .disabled(
-                                roster.mode() != ObservationMode::EditorPreview
-                                    || roster.ratings(p_uid).is_none(),
-                            )
-                            .xsmall()
-                            .outline()
-                            .label(self.t("Two-Footed 20/20", "Thuận 2 chân 20/20"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(Admission::Observed(obs)) = &this.live_admission
-                                    && let Some(p) = obs.roster().player(p_uid)
-                                {
-                                    let edits = presets::PlayerQuickPreset::TwoFooted
-                                        .build_edits(obs.roster(), p);
-                                    let changed =
-                                        this.live.apply_player_quick_preset(p_uid, &edits);
-                                    if changed > 0 {
-                                        this.live.apply_notice = Some(format!(
-                                            "UID {p_uid} · {} ({changed}) · {}",
-                                            this.t(
-                                                "Both feet set to 20 in draft",
-                                                "Đã đặt 2 chân = 20 trong bản nháp"
-                                            ),
-                                            this.t(
-                                                "Press Ctrl+S to verify & apply.",
-                                                "Nhấn Ctrl+S để kiểm tra & ghi vào FM."
-                                            ),
-                                        ));
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
                         Button::new("player-custom-presets")
                             .disabled(roster.mode() != ObservationMode::EditorPreview)
                             .xsmall()
@@ -838,85 +804,14 @@ impl AppView {
                         "CA estimate paused. FM inputs could not be verified, including unrounded values and other fields. Draft kept. Check again with Ctrl+S.",
                         "Tạm dừng ước tính CA vì chưa xác minh được dữ liệu FM, kể cả giá trị chưa làm tròn và các trường khác. Đã giữ bản nháp. Nhấn Ctrl+S để kiểm tra lại.",
                     )))
-                } else if can_review && matches!(self.live.tab, LiveTab::Overview | LiveTab::Attributes | LiveTab::Tactics)
-                    && let Some((preview,decision)) = self.live.preview_ability(observation, player)
-                {
-                    root.child(self.ability_preview_card(p_uid, &preview, decision, cx))
                 } else {
                     root
                 };
-                let title = format!("{} ({draft_count})", self.t("Local changes", "Thay đổi cục bộ"));
-                let (root, heading) = if can_review && let Some(table) = self.live_field_review(p_uid, cx) {
-                    (root.child(table), title)
+                if can_review && let Some(table) = self.live_field_review(p_uid, cx) {
+                    root.child(table)
                 } else {
-                    let summary = self.local_draft_summary(p_uid, draft_count);
-                    (root, format!("{title} · {summary}"))
-                };
-                root.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .rounded(cx.theme().radius)
-                        .bg(cx.theme().primary.opacity(if self.dark { 0.14 } else { 0.10 }))
-                        .border_1()
-                        .border_color(cx.theme().primary.opacity(0.6))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().primary)
-                                        .child(heading),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t(
-                                            "Local draft only. Switching career or disconnecting clears these changes.",
-                                            "Bản nháp cục bộ. Khi đổi phiên hoặc ngắt kết nối, các thay đổi này sẽ bị xóa.",
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .flex_wrap()
-                                .gap_2()
-                                .when(draft_count > 0, |bar| {
-                                    bar.child(
-                                        Button::new("save-player-drafts")
-                                            .small()
-                                            .primary()
-                                            .disabled(self.live.review.pending() || self.busy)
-                                            .label(self.t("Review (Ctrl+S)", "Kiểm tra (Ctrl+S)"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.check_live_apply(cx);
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Button::new("reset-player-drafts")
-                                        .small()
-                                        .outline()
-                                        .label(self.t("Clear local overrides", "Xóa điều chỉnh cục bộ"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.clear_player_all_edits(p_uid);
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                )
+                    root
+                }
             })
             .child(
                 div()

@@ -950,11 +950,6 @@ impl LiveControls {
         self.draft_text_edits.retain(|(id, _), _| *id != uid);
     }
 
-    pub(super) fn clear_player_all_edits(&mut self, uid: u32) {
-        self.clear_player_drafts(uid);
-        self.apply_notice = None;
-    }
-
     /// Applies a verified live-writable player preset as one atomic undo step while preserving
     /// each field's true original observation for `Ctrl+S` preflight and `LiveWriter` CAS guards.
     pub(super) fn apply_player_quick_preset(

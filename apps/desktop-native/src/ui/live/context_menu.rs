@@ -419,6 +419,25 @@ impl AppView {
                                 this.toggle_freeze_player_fitness(p_uid, cx);
                             }),
                             cx,
+                        ))
+                        .child(item(
+                            "ctx-p-two-footed",
+                            IconName::Star,
+                            self.t("Stage Two-Footed 20/20", "Nạp Thuận 2 chân 20/20")
+                                .to_owned(),
+                            !self.busy,
+                            false,
+                            Box::new(move |this, _| {
+                                if let Some(Admission::Observed(obs)) = &this.live_admission
+                                    && let Some(p) = obs.roster().player(p_uid)
+                                {
+                                    let edits = presets::PlayerQuickPreset::TwoFooted
+                                        .build_edits(obs.roster(), p);
+                                    this.live.open_player(p_uid);
+                                    this.live.apply_player_quick_preset(p_uid, &edits);
+                                }
+                            }),
+                            cx,
                         ));
                 }
             }

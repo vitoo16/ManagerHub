@@ -15,7 +15,6 @@ impl AppView {
         staff: StaffFacet<'_>,
         target: Option<EntityTarget>,
         sa_opt: Option<StaffAbilityAndRatings>,
-        pers_opt: Option<managerhub_fm_live::PersonalityAttributes>,
         first_wage: Option<i32>,
         first_expiry: Option<NaiveDate>,
         editor: bool,
@@ -380,9 +379,6 @@ impl AppView {
             );
         }
 
-        // Column 3: Compact Live Personality (1–20) with 7-tier colored badges
-        let col3 = self.live_staff_personality_card(target, pers_opt, editor, cx);
-
         // Spoken Languages & Relations cards (from dual PlayerProjection or lazy Staff cache)
         let generation = observation.ticket().generation();
         let (langs, rels): (
@@ -401,23 +397,16 @@ impl AppView {
             (&[], &[])
         };
 
-        let mut root = div()
+        // Column 3: Staff Roles (1–20) + Spoken Languages & Relations (Personality lives once in Attributes & Presets)
+        let mut col3 = div()
+            .flex_1()
+            .min_w(px(260.))
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_stretch()
-                    .gap_3()
-                    .child(col1)
-                    .child(col2)
-                    .child(col3),
-            )
             .child(self.live_staff_roles_overview_card(staff, target, editor, cx));
         if editor {
-            root = root.child(self.live_person_meta_cards(
+            col3 = col3.child(self.live_person_meta_cards(
                 roster,
                 langs,
                 rels,
@@ -426,6 +415,14 @@ impl AppView {
                 cx,
             ));
         }
-        root
+
+        div()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap_3()
+            .child(col1)
+            .child(col2)
+            .child(col3)
     }
 }

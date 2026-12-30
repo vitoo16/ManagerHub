@@ -134,18 +134,6 @@ impl AppView {
             (None, Some(d)) => d.to_string(),
             (None, None) => self.missing_live().to_owned(),
         };
-        let foot_bases: Option<(i32, i32)> = roster.ratings(p_uid).and_then(|iter| {
-            let mut left = None;
-            let mut right = None;
-            for (def, val) in iter {
-                match def.key() {
-                    "leftFoot" => left = Some(i32::from(val)),
-                    "rightFoot" => right = Some(i32::from(val)),
-                    _ => {}
-                }
-            }
-            left.zip(right)
-        });
 
         let mut col1_info = card_shell(self.t("PERSONAL INFORMATION", "THÔNG TIN CÁ NHÂN"), cx)
             .child(kv_row(
@@ -286,9 +274,6 @@ impl AppView {
             .flex_col()
             .gap_2()
             .child(col1_info)
-            .when_some(foot_bases, |col, (l_base, r_base)| {
-                col.child(self.live_player_foot_card(p_uid, l_base, r_base, true, cx))
-            })
             .when_some(
                 self.live_player_overview_pitch_map(observation, player, cx),
                 |col, pitch| col.child(pitch),
