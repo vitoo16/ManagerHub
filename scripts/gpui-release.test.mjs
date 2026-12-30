@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource, sha256, PACKAGE } from './gpui-release-lib.mjs';
+import { checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource, resolveCommercialBuild, resolveSigningConfig, buildSignToolArgs, DEFAULT_TIMESTAMP_URL, sha256, PACKAGE } from './gpui-release-lib.mjs';
 import { prepareSmokeHost, smokeHostEnvironment, smokeHostPath, validateSmokeHost } from './gpui-smoke-host.mjs';
 
 const pe = () => {
@@ -164,3 +164,56 @@ test('missing explicitly selected smoke host fails before packaging without impl
       }), /selected smoke PowerShell executable is unavailable/u);
     } finally { rmdirSync(directory); }
   });
+
+test('commercial build resolution defaults disabled and requires production pubkey when enabled', () => {
+  assert.deepEqual(resolveCommercialBuild({}), { enabled: false, pubkeyHex: null });
+  assert.deepEqual(resolveCommercialBuild({ MANAGERHUB_COMMERCIAL_BUILD: '0' }), { enabled: false, pubkeyHex: null });
+  assert.throws(() => resolveCommercialBuild({ MANAGERHUB_COMMERCIAL_BUILD: 'yes' }), /Invalid MANAGERHUB_COMMERCIAL_BUILD/u);
+  assert.throws(() => resolveCommercialBuild({ MANAGERHUB_COMMERCIAL_BUILD: '1' }), /MANAGERHUB_LICENSE_PUBKEY_HEX/u);
+  assert.throws(() => resolveCommercialBuild({
+    MANAGERHUB_COMMERCIAL_BUILD: '1',
+    MANAGERHUB_LICENSE_PUBKEY_HEX: 'not-hex',
+  }), /MANAGERHUB_LICENSE_PUBKEY_HEX/u);
+  const pubkey = 'a'.repeat(64);
+  assert.deepEqual(resolveCommercialBuild({
+    MANAGERHUB_COMMERCIAL_BUILD: '1',
+    MANAGERHUB_LICENSE_PUBKEY_HEX: pubkey.toUpperCase(),
+  }), { enabled: true, pubkeyHex: pubkey });
+});
+
+test('Authenticode signing config defaults unsigned, validates thumbprint/PFX, and rejects malformed inputs', () => {
+  assert.equal(resolveSigningConfig({}), null);
+  const thumb = '0123456789abcdef0123456789abcdef01234567';
+  const thumbCfg = resolveSigningConfig({ MANAGERHUB_SIGN_THUMBPRINT: thumb });
+  assert.deepEqual(thumbCfg, {
+    mode: 'thumbprint',
+    thumbprint: thumb.toUpperCase(),
+    timestampUrl: DEFAULT_TIMESTAMP_URL,
+    signtool: 'signtool.exe',
+  });
+  assert.deepEqual(buildSignToolArgs(thumbCfg, 'C:\\app.exe'), [
+    'sign', '/fd', 'SHA256', '/sha1', thumb.toUpperCase(), '/tr', DEFAULT_TIMESTAMP_URL, '/td', 'SHA256', 'C:\\app.exe',
+  ]);
+  const pfxCfg = resolveSigningConfig({
+    MANAGERHUB_SIGN_PFX: 'D:\\Vault\\codesign.pfx',
+    MANAGERHUB_SIGN_PASSWORD: 'secret',
+    MANAGERHUB_TIMESTAMP_URL: 'https://timestamp.sectigo.com',
+  });
+  assert.equal(pfxCfg.mode, 'pfx');
+  assert.equal(pfxCfg.timestampUrl, 'https://timestamp.sectigo.com');
+  assert.deepEqual(buildSignToolArgs(pfxCfg, 'C:\\setup.exe'), [
+    'sign', '/fd', 'SHA256', '/f', 'D:\\Vault\\codesign.pfx', '/p', 'secret', '/tr', 'https://timestamp.sectigo.com', '/td', 'SHA256', 'C:\\setup.exe',
+  ]);
+  assert.throws(() => resolveSigningConfig({
+    MANAGERHUB_SIGN_THUMBPRINT: thumb,
+    MANAGERHUB_SIGN_PFX: 'D:\\Vault\\codesign.pfx',
+    MANAGERHUB_SIGN_PASSWORD: 'secret',
+  }), /Ambiguous signing config/u);
+  assert.throws(() => resolveSigningConfig({ MANAGERHUB_SIGN_THUMBPRINT: 'bad' }), /40-char SHA-1/u);
+  assert.throws(() => resolveSigningConfig({ MANAGERHUB_SIGN_PFX: 'relative.pfx', MANAGERHUB_SIGN_PASSWORD: 'pw' }), /absolute Windows/u);
+  assert.throws(() => resolveSigningConfig({ MANAGERHUB_SIGN_PFX: 'D:\\Vault\\codesign.pfx' }), /MANAGERHUB_SIGN_PASSWORD/u);
+  assert.throws(() => resolveSigningConfig({
+    MANAGERHUB_SIGN_THUMBPRINT: thumb,
+    MANAGERHUB_TIMESTAMP_URL: 'ftp://invalid.example',
+  }), /MANAGERHUB_TIMESTAMP_URL/u);
+});

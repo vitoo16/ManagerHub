@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFile
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { TARGET, PACKAGE, NSIS_VERSION, sha256, checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource } from './gpui-release-lib.mjs';
+import { TARGET, PACKAGE, NSIS_VERSION, sha256, checkNativePe, parseCargoTree, parseNativeDllImports, selectNativeArtifact, collectNotices, assertSameSource, resolveCommercialBuild, resolveSigningConfig, buildSignToolArgs } from './gpui-release-lib.mjs';
 import { prepareSmokeHost } from './gpui-smoke-host.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,9 +22,11 @@ const source = () => ({
   lockSha256: sha256(read('Cargo.lock')),
   toolchainSha256: sha256(read('rust-toolchain.toml')),
 });
-async function cargoBuild() {
-  const child = spawn('cargo', ['build', '--release', '--locked', '-p', PACKAGE,
-    '--target', TARGET, '--message-format=json-render-diagnostics'], {
+async function cargoBuild(commercial) {
+  const buildArgs = ['build', '--release', '--locked', '-p', PACKAGE,
+    '--target', TARGET, '--message-format=json-render-diagnostics'];
+  if (commercial.enabled) buildArgs.push('--features', 'commercial-licensing');
+  const child = spawn('cargo', buildArgs, {
     cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exit = new Promise((done, reject) => {
@@ -44,10 +46,21 @@ async function cargoBuild() {
   if (result.code !== 0) throw new Error('Native Cargo build failed: ' + (result.signal ?? result.code));
   return events;
 }
+function signArtifact(targetPath, signing) {
+  if (!signing) return;
+  execFileSync(signing.signtool, buildSignToolArgs(signing, targetPath), {
+    cwd: root, windowsHide: true, stdio: 'inherit',
+  });
+  execFileSync(signing.signtool, ['verify', '/pa', targetPath], {
+    cwd: root, windowsHide: true, stdio: 'inherit',
+  });
+}
 async function main() {
   if (process.platform !== 'win32' || process.arch !== 'x64') {
     throw new Error('BLOCKED: x64 Windows with the pinned Rust/MSVC and NSIS toolchains is required.');
   }
+  const commercial = resolveCommercialBuild(process.env);
+  const signing = resolveSigningConfig(process.env);
   const args = process.argv.slice(2);
   const installedSmoke = args.includes('--installed-smoke');
   if (args.some(arg => !['--smoke', '--installed-smoke'].includes(arg)) ||
@@ -76,12 +89,14 @@ async function main() {
   if (!new RegExp('^v?' + NSIS_VERSION.replaceAll('.', '\\.') + '$', 'u').test(nsisVersion)) {
     throw new Error('Requires NSIS ' + NSIS_VERSION + '; found ' + nsisVersion);
   }
-  const rawGraph = command('cargo', ['tree', '--locked', '-p', PACKAGE, '--target', TARGET,
-    '-e', 'normal', '--prefix', 'none', '--format', '{p}|{l}']);
+  const treeArgs = ['tree', '--locked', '-p', PACKAGE, '--target', TARGET,
+    '-e', 'normal', '--prefix', 'none', '--format', '{p}|{l}'];
+  if (commercial.enabled) treeArgs.push('--features', 'commercial-licensing');
+  const rawGraph = command('cargo', treeArgs);
   const graph = parseCargoTree(rawGraph);
   const version = graph.find(row => row.name === PACKAGE).version;
   if (!/^\d+\.\d+\.\d+$/u.test(version)) throw new Error('Unsupported installer package version');
-  const events = await cargoBuild();
+  const events = await cargoBuild(commercial);
   const exe = selectNativeArtifact(events, join(root, 'apps/desktop-native/Cargo.toml'));
   const binary = readFileSync(exe);
   checkNativePe(binary);
@@ -93,7 +108,9 @@ async function main() {
   const stage = mkdtempSync(join(directory, before.head.slice(0, 12) + '-'));
   const payload = join(stage, 'payload');
   mkdirSync(payload);
-  writeFileSync(join(payload, PACKAGE + '.exe'), binary, { flag: 'wx' });
+  const stagedExe = join(payload, PACKAGE + '.exe');
+  writeFileSync(stagedExe, binary, { flag: 'wx' });
+  signArtifact(stagedExe, signing);
   writeFileSync(join(payload, 'THIRD-PARTY-NOTICES.txt'), notices, { flag: 'wx' });
   copyFileSync(join(root, 'apps/desktop-native/assets/fonts/OFL.txt'), join(payload, 'BeVietnamPro-OFL.txt'));
   const files = [PACKAGE + '.exe', 'THIRD-PARTY-NOTICES.txt', 'BeVietnamPro-OFL.txt'].map(name => {
@@ -102,7 +119,10 @@ async function main() {
   });
   const manifest = {
     schema: 'managerhub.gpui-candidate.v1',
-    kind: 'LOCAL_UNSIGNED_NATIVE_CANDIDATE_ONLY',
+    kind: signing ? 'SIGNED_NATIVE_CANDIDATE' : 'LOCAL_UNSIGNED_NATIVE_CANDIDATE_ONLY',
+    signed: Boolean(signing),
+    signingMode: signing ? signing.mode : 'unsigned',
+    commercialLicensing: commercial.enabled,
     productionAccepted: false,
     distributionLicenseReview: false,
     source: before, version, target: TARGET, rust, nsisVersion,
@@ -120,6 +140,7 @@ async function main() {
   copyFileSync(join(root, 'apps/desktop-native/assets/brand/nsis-header.bmp'), join(stage, 'nsis-header.bmp'));
   console.log(command(nsis, ['/V2', '/WX', '/DVERSION=' + version, 'setup.nsi'], stage));
   const setup = join(stage, 'ManagerHub-Native-Setup.exe');
+  signArtifact(setup, signing);
   const setupBytes = readFileSync(setup);
   if (setupBytes.length < 1024 || setupBytes.toString('ascii', 0, 2) !== 'MZ') {
     throw new Error('NSIS did not create a Windows installer');
@@ -129,7 +150,10 @@ async function main() {
   // stages do not have one and must never be considered a signed release.
   writeFileSync(join(stage, 'candidate-receipt.json'), JSON.stringify({
     schema: 'managerhub.gpui-candidate-receipt.v1',
-    kind: manifest.kind, productionAccepted: false, source: before,
+    kind: manifest.kind,
+    signed: Boolean(signing),
+    commercialLicensing: commercial.enabled,
+    productionAccepted: false, source: before,
     installer: { name: 'ManagerHub-Native-Setup.exe', bytes: statSync(setup).size, sha256: sha256(setupBytes) },
     manifestSha256: sha256(readFileSync(manifestPath)),
     runtimeAcceptance: 'not-run',

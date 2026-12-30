@@ -92,3 +92,58 @@ export function assertSameSource(before, after) {
     throw new Error('The committed source or locked inputs changed during candidate build');
   }
 }
+
+export const DEFAULT_TIMESTAMP_URL = 'http://timestamp.digicert.com';
+
+export function resolveCommercialBuild(env = process.env) {
+  const raw = env.MANAGERHUB_COMMERCIAL_BUILD?.trim() ?? '';
+  if (raw === '' || raw === '0') return { enabled: false, pubkeyHex: null };
+  if (raw !== '1') {
+    throw new Error('Invalid MANAGERHUB_COMMERCIAL_BUILD value (expected "1", "0", or unset)');
+  }
+  const pubkey = env.MANAGERHUB_LICENSE_PUBKEY_HEX?.trim() ?? '';
+  if (!/^[0-9a-fA-F]{64}$/u.test(pubkey)) {
+    throw new Error(
+      'Commercial build requires MANAGERHUB_LICENSE_PUBKEY_HEX (64 hex chars for production Ed25519 public key)',
+    );
+  }
+  return { enabled: true, pubkeyHex: pubkey.toLowerCase() };
+}
+
+export function resolveSigningConfig(env = process.env) {
+  const thumbprint = env.MANAGERHUB_SIGN_THUMBPRINT?.trim() ?? '';
+  const pfx = env.MANAGERHUB_SIGN_PFX?.trim() ?? '';
+  if (!thumbprint && !pfx) return null;
+  if (thumbprint && pfx) {
+    throw new Error('Ambiguous signing config: set either MANAGERHUB_SIGN_THUMBPRINT or MANAGERHUB_SIGN_PFX, not both');
+  }
+  const timestampUrl = env.MANAGERHUB_TIMESTAMP_URL?.trim() || DEFAULT_TIMESTAMP_URL;
+  if (!/^https?:\/\/[^\s]+$/iu.test(timestampUrl)) {
+    throw new Error('Invalid MANAGERHUB_TIMESTAMP_URL (expected http:// or https:// URL)');
+  }
+  const signtool = env.MANAGERHUB_SIGNTOOL?.trim() || 'signtool.exe';
+  if (thumbprint) {
+    if (!/^[0-9a-fA-F]{40}$/u.test(thumbprint)) {
+      throw new Error('Invalid MANAGERHUB_SIGN_THUMBPRINT (expected 40-char SHA-1 hex thumbprint)');
+    }
+    return { mode: 'thumbprint', thumbprint: thumbprint.toUpperCase(), timestampUrl, signtool };
+  }
+  if (!/^[A-Za-z]:[\\/].+\.(?:pfx|p12)$/iu.test(pfx)) {
+    throw new Error('Invalid MANAGERHUB_SIGN_PFX (expected absolute Windows .pfx or .p12 path)');
+  }
+  const password = env.MANAGERHUB_SIGN_PASSWORD ?? '';
+  if (!password) {
+    throw new Error('MANAGERHUB_SIGN_PFX requires MANAGERHUB_SIGN_PASSWORD');
+  }
+  return { mode: 'pfx', pfx, password, timestampUrl, signtool };
+}
+
+export function buildSignToolArgs(config, targetPath) {
+  if (config.mode === 'thumbprint') {
+    return ['sign', '/fd', 'SHA256', '/sha1', config.thumbprint, '/tr', config.timestampUrl, '/td', 'SHA256', targetPath];
+  }
+  if (config.mode === 'pfx') {
+    return ['sign', '/fd', 'SHA256', '/f', config.pfx, '/p', config.password, '/tr', config.timestampUrl, '/td', 'SHA256', targetPath];
+  }
+  throw new Error('Unsupported signing mode: ' + config.mode);
+}

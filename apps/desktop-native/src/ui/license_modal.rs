@@ -194,16 +194,26 @@ impl AppView {
                 cx.theme().danger,
                 self.license_error_text(*err).to_owned(),
             ),
-            LicenseStatus::CommunityFree if !COMMERCIAL_ENFORCEMENT => (
-                self.t("Studio Unlocked (Open / QA Build)", "Mở khóa đầy đủ (Bản Open / QA)")
+            LicenseStatus::CommunityFree if !COMMERCIAL_ENFORCEMENT => {
+                let n = managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT;
+                (
+                    self.t(
+                        "Studio Unlocked (Open / QA Build)",
+                        "Mở khóa đầy đủ (Bản Open / QA)",
+                    )
                     .to_owned(),
-                cx.theme().primary,
-                self.t(
-                    "All 164 live fields, presets, backups and tactical tools are unlocked in this build. You can still test offline Ed25519 Pro keys below.",
-                    "Toàn bộ 164 trường live, preset, sao lưu và công cụ chiến thuật đang mở khóa ở bản này. Bạn vẫn có thể kiểm tra kích hoạt mã Pro Ed25519 ngoại tuyến bên dưới.",
+                    cx.theme().primary,
+                    if self.vi() {
+                        format!(
+                            "Toàn bộ {n} trường live, preset, sao lưu và công cụ chiến thuật đang mở khóa ở bản này. Bạn vẫn có thể kiểm tra kích hoạt mã Pro Ed25519 ngoại tuyến bên dưới."
+                        )
+                    } else {
+                        format!(
+                            "All {n} live fields, presets, backups and tactical tools are unlocked in this build. You can still test offline Ed25519 Pro keys below."
+                        )
+                    },
                 )
-                .to_owned(),
-            ),
+            }
             LicenseStatus::CommunityFree => (
                 LicenseTier::Community.label(self.vi()).to_owned(),
                 rgb(0xeab308).into(),
@@ -215,7 +225,7 @@ impl AppView {
             ),
         };
 
-        let tier_card = |title: &'static str, accent: Hsla, items: &[&'static str], cx: &App| {
+        let tier_card = |title: &'static str, accent: Hsla, items: &[String], cx: &App| {
             div()
                 .flex_1()
                 .p_3()
@@ -364,15 +374,18 @@ impl AppView {
                             self.t(
                                 "Live FM2013 Scouting & 8-Axis Radar",
                                 "Tuyển trạch trực tiếp & Radar 8 trục",
-                            ),
+                            )
+                            .to_owned(),
                             self.t(
                                 "Best XI, Tactics & Development Simulator",
                                 "Tối ưu đội hình, Chiến thuật & Mô phỏng phát triển",
-                            ),
+                            )
+                            .to_owned(),
                             self.t(
                                 "1-Click SHA-256 Save Backup & Diagnostics",
                                 "Sao lưu Save SHA-256 & Gói chẩn đoán",
-                            ),
+                            )
+                            .to_owned(),
                         ],
                         cx,
                     ))
@@ -384,18 +397,24 @@ impl AppView {
                             rgb(0xb45309).into()
                         },
                         &[
-                            self.t(
-                                "164-Field CAS Live Editor & Multi-Step Undo",
-                                "Chỉnh trực tiếp 164 trường CAS & Hoàn tác đa bước",
-                            ),
+                            {
+                                let n = managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT;
+                                if self.vi() {
+                                    format!("Chỉnh trực tiếp {n} trường CAS & Hoàn tác đa bước")
+                                } else {
+                                    format!("{n}-Field CAS Live Editor & Multi-Step Undo")
+                                }
+                            },
                             self.t(
                                 "Freeze Stats, Matchday Guard & Mass Squad Ops",
                                 "Đóng băng chỉ số, Matchday Guard & Chỉnh hàng loạt",
-                            ),
+                            )
+                            .to_owned(),
                             self.t(
                                 "Player Clone, Custom JSON Presets & Staff Roles",
                                 "Sao chép cầu thủ, Preset JSON & Vai trò Nhân sự",
-                            ),
+                            )
+                            .to_owned(),
                         ],
                         cx,
                     )),
