@@ -4,6 +4,7 @@
 //! shares the exact same rich Squad Table (`live_unified_squad_table`), Club Staff tab,
 //! embedded Home Stadium editor, Finance, Facilities, Best XI & Set Pieces, and Season Stats.
 
+mod dashboard;
 mod staff_tab;
 
 pub(in crate::ui::live) use staff_tab::staff_best_specialty;
@@ -173,22 +174,6 @@ impl AppView {
                     .find(|h| h.club().is_some_and(|c| c.club().uid() == uid))
                     .map(|h| h.name().to_owned());
                 let sample_players = roster.club_players(uid, 0, 12);
-                let fmt_gbp = |amount: i32| -> String {
-                    let s = amount.unsigned_abs().to_string();
-                    let mut out = String::new();
-                    for (idx, ch) in s.chars().rev().enumerate() {
-                        if idx > 0 && idx % 3 == 0 {
-                            out.push(',');
-                        }
-                        out.push(ch);
-                    }
-                    let formatted: String = out.chars().rev().collect();
-                    if amount < 0 {
-                        format!("-£{formatted}")
-                    } else {
-                        format!("£{formatted}")
-                    }
-                };
                 let nation_name = details
                     .and_then(|d| d.nation_uid)
                     .and_then(|n_uid| roster.nation(n_uid))
@@ -230,13 +215,6 @@ impl AppView {
                         card.child(property(
                             self.t("Year Founded", "Năm thành lập").into(),
                             year.to_string(),
-                            cx,
-                        ))
-                    })
-                    .when_some(details.and_then(|d| d.reputation), |card, rep| {
-                        card.child(property(
-                            self.t("Reputation", "Danh tiếng").into(),
-                            format!("{rep} / 10,000"),
                             cx,
                         ))
                     })
@@ -283,29 +261,6 @@ impl AppView {
                                     })),
                             ),
                     );
-                }
-                if let Some(fin) = details.and_then(|d| d.finance) {
-                    left = left
-                        .child(property(
-                            self.t("Cash Balance", "Số dư quỹ").into(),
-                            fmt_gbp(fin.balance_gbp),
-                            cx,
-                        ))
-                        .child(property(
-                            self.t("Transfer Budget", "Ngân sách chuyển nhượng").into(),
-                            fmt_gbp(fin.remaining_transfer_budget_gbp),
-                            cx,
-                        ))
-                        .child(property(
-                            self.t("Weekly Wage Budget", "Ngân sách lương tuần").into(),
-                            format!(
-                                "{} ({} {})",
-                                fmt_gbp(fin.weekly_wage_budget_gbp),
-                                self.t("used", "đang dùng"),
-                                fmt_gbp(fin.weekly_wage_used_gbp)
-                            ),
-                            cx,
-                        ));
                 }
                 if let Some(fac) = details.and_then(|d| d.facilities) {
                     left = left.child(property(
@@ -437,6 +392,7 @@ impl AppView {
                     .flex()
                     .flex_col()
                     .gap_3()
+                    .child(self.live_club_overview_dashboard(observation, club, cx))
                     .child(
                         div()
                             .flex()
@@ -497,65 +453,72 @@ impl AppView {
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.))
+                            .items_center()
+                            .gap_3()
+                            .child(self.club_logo(uid, &club_name_owned, 44.0, cx))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
+                                    .flex_col()
+                                    .gap(px(2.))
                                     .child(
                                         div()
-                                            .text_xl()
-                                            .font_weight(FontWeight::BOLD)
-                                            .cursor_context_menu()
-                                            .on_mouse_down(
-                                                gpui::MouseButton::Right,
-                                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_entity_context_menu(
-                                                        super::super::context_menu::ContextMenuTarget::Club(uid),
-                                                        ev,
-                                                        cx,
-                                                    );
-                                                }),
+                                            .flex()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .text_xl()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .cursor_context_menu()
+                                                    .on_mouse_down(
+                                                        gpui::MouseButton::Right,
+                                                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.open_entity_context_menu(
+                                                                super::super::context_menu::ContextMenuTarget::Club(uid),
+                                                                ev,
+                                                                cx,
+                                                            );
+                                                        }),
+                                                    )
+                                                    .child(club_name_owned.clone()),
                                             )
-                                            .child(club_name_owned.clone()),
+                                            .child(self.copy_name_button(
+                                                ("club-hdr-copy-nm", uid as usize),
+                                                club_name_owned.clone(),
+                                                cx,
+                                            ))
+                                            .when(is_my_club, |r| {
+                                                r.child(
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(1.))
+                                                        .rounded_sm()
+                                                        .bg(cx.theme().primary.opacity(if self.dark {
+                                                            0.18
+                                                        } else {
+                                                            0.12
+                                                        }))
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(cx.theme().primary)
+                                                        .child(self.t("My Club", "CLB của tôi")),
+                                                )
+                                            }),
                                     )
-                                    .child(self.copy_name_button(
-                                        ("club-hdr-copy-nm", uid as usize),
-                                        club_name_owned.clone(),
-                                        cx,
-                                    ))
-                                    .when(is_my_club, |r| {
-                                        r.child(
-                                            div()
-                                                .px_2()
-                                                .py(px(1.))
-                                                .rounded_sm()
-                                                .bg(cx.theme().primary.opacity(if self.dark {
-                                                    0.18
-                                                } else {
-                                                    0.12
-                                                }))
-                                                .text_xs()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(cx.theme().primary)
-                                                .child(self.t("My Club", "CLB của tôi")),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "UID #{uid} · {} {} · {staff_count} {}{stadium_meta}",
-                                        club.observed_links(),
-                                        self.t("players", "cầu thủ"),
-                                        self.t("staff", "nhân sự"),
-                                    )),
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "UID #{uid} · {} {} · {staff_count} {}{stadium_meta}",
+                                                club.observed_links(),
+                                                self.t("players", "cầu thủ"),
+                                                self.t("staff", "nhân sự"),
+                                            )),
+                                    ),
                             ),
                     )
                     .when(is_editor, |hdr| {

@@ -7,6 +7,7 @@
 
 use super::{short_surname, status_accent, status_badge_text};
 use crate::ui::AppView;
+use gpui_kit::StyledImage;
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::gpui::{
     Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder,
@@ -412,40 +413,66 @@ impl AppView {
             rgb(0xfda4af).into()
         };
 
-        // Jersey Position Disc + Floating Headcount Badge
+        // Jersey Position Disc (or starter Facepack portrait when installed) + Floating Headcount Badge
+        let starter_face = slot
+            .starter
+            .as_ref()
+            .and_then(|st| self.assets_pack.index.faces.get(&st.uid))
+            .cloned();
+        let disc_inner = if let Some(face_path) = starter_face {
+            div()
+                .w(px(32.))
+                .h(px(32.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(Hsla::from(rgb(0x07150e)))
+                .border_2()
+                .border_color(if selected {
+                    rgb(0xffffff).into()
+                } else {
+                    accent
+                })
+                .shadow_sm()
+                .child(
+                    gpui_kit::gpui::img(face_path)
+                        .w(px(32.))
+                        .h(px(32.))
+                        .object_fit(gpui_kit::gpui::ObjectFit::Cover),
+                )
+        } else {
+            div()
+                .w(px(30.))
+                .h(px(30.))
+                .rounded_full()
+                .bg(if selected {
+                    accent
+                } else {
+                    Hsla::from(rgb(0x07150e)).opacity(0.90)
+                })
+                .border_2()
+                .border_color(if selected {
+                    rgb(0xffffff).into()
+                } else {
+                    accent
+                })
+                .shadow_sm()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(10.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(if selected { 0x04130c } else { 0xf8fafc }))
+                        .child(slot.spec.short_label),
+                )
+        };
         let jersey_disc = div()
             .relative()
             .flex()
             .items_center()
             .justify_center()
-            .child(
-                div()
-                    .w(px(30.))
-                    .h(px(30.))
-                    .rounded_full()
-                    .bg(if selected {
-                        accent
-                    } else {
-                        Hsla::from(rgb(0x07150e)).opacity(0.90)
-                    })
-                    .border_2()
-                    .border_color(if selected {
-                        rgb(0xffffff).into()
-                    } else {
-                        accent
-                    })
-                    .shadow_sm()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(if selected { 0x04130c } else { 0xf8fafc }))
-                            .child(slot.spec.short_label),
-                    ),
-            )
+            .child(disc_inner)
             // Floating Depth Count Bubble (e.g. "✓2", "✕1", "+4")
             .child(
                 div()

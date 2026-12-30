@@ -1,15 +1,14 @@
-//! Column 3 of Live Player Overview: Contract Snapshot, International Record, 8-Axis Radar, and Key Attributes.
+//! Column 3 of Live Player Overview: Contract Snapshot, International Record, and Key Attributes.
 use super::super::super::direct_inputs::NumericParseMode;
 use super::super::*;
 use super::{overview_card_shell as card_shell, overview_kv_row as kv_row};
-use managerhub_fm_live::{EditorValues, RosterObservation};
+use managerhub_fm_live::EditorValues;
 
 type RankedSummary<'a> = (Vec<(&'a str, &'a str, u8)>, Vec<(&'a str, &'a str, u8)>);
 
 impl AppView {
     pub(super) fn live_player_overview_col3(
         &self,
-        roster: &RosterObservation,
         player: &CandidatePlayer,
         values: &EditorValues,
         sw: Option<RankedSummary<'_>>,
@@ -171,12 +170,7 @@ impl AppView {
             );
         }
 
-        // 8-Axis Attribute Radar Card (GPUI native vector canvas)
-        if let Some(radar_card) = self.live_player_radar_card(roster, player, cx) {
-            col3 = col3.child(radar_card);
-        }
-
-        // Strengths & Weaknesses pills
+        // Strengths & Weaknesses pills (8-Axis Radar now lives once in the Player Hero Header)
         if let Some((strengths, weaknesses)) = sw {
             let palette = if self.dark { DARK_TIERS } else { LIGHT_TIERS };
             let pill_row = |items: Vec<(&str, &str, u8)>, cx: &App| {

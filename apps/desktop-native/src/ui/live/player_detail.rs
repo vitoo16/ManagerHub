@@ -3,6 +3,7 @@ use super::*;
 
 mod attributes;
 mod foot_card;
+mod hero;
 mod overview;
 mod tactics;
 
@@ -328,124 +329,15 @@ impl AppView {
         }
 
         let identity_card = profiles::identity_surface(cx)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .id(("player-hdr-name", p_uid as usize))
-                                    .cursor_pointer()
-                                    .text_2xl()
-                                    .font_weight(FontWeight::BOLD)
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Right,
-                                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                            cx.stop_propagation();
-                                            this.open_entity_context_menu(
-                                                context_menu::ContextMenuTarget::Player(p_uid),
-                                                ev,
-                                                cx,
-                                            );
-                                        }),
-                                    )
-                                    .child(player.name().to_owned()),
-                            )
-                            .child({
-                                let copy_name = player.name().to_owned();
-                                Button::new(("player-hdr-copy-name", p_uid as usize))
-                                    .xsmall()
-                                    .ghost()
-                                    .icon(IconName::Copy)
-                                    .tooltip(self.t(
-                                        "Copy player name (Right-click name for quick menu)",
-                                        "Sao chép tên cầu thủ (Chuột phải vào tên để mở menu nhanh)",
-                                    ))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.copy_text_with_notice(
-                                            copy_name.clone(),
-                                            "Copied name",
-                                            "Đã sao chép tên",
-                                            cx,
-                                        );
-                                    }))
-                            })
-                            .children(best_positions.into_iter().map(|(code, val)| {
-                                div()
-                                    .px_2()
-                                    .py(px(2.))
-                                    .rounded_sm()
-                                    .bg(cx.theme().primary.opacity(if val == 20 {
-                                        0.24
-                                    } else {
-                                        0.14
-                                    }))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(cx.theme().primary)
-                                    .child(code)
-                            }))
-                            .when_some(club_name.clone(), |row, cname| {
-                                if let Some(c_uid) = club_uid_link {
-                                    row.child(
-                                        Button::new("live-hero-club-pill")
-                                            .xsmall()
-                                            .outline()
-                                            .label(format!("{cname} ↗"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.live.open_club(c_uid);
-                                                cx.notify();
-                                            })),
-                                    )
-                                } else {
-                                    row.child(
-                                        div()
-                                            .px_2()
-                                            .py(px(2.))
-                                            .rounded_sm()
-                                            .bg(cx.theme().muted)
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(cname),
-                                    )
-                                }
-                            })
-                            .when_some(nation_name, |row, nat| {
-                                row.child(
-                                    div()
-                                        .px_2()
-                                        .py(px(2.))
-                                        .rounded_sm()
-                                        .bg(cx.theme().muted)
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(nat),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!(
-                                "UID #{p_uid} · {}",
-                                if player.kind() == CandidateKind::PlayerStaff {
-                                    self.t("Player & Staff", "Cầu thủ kiêm nhân sự")
-                                } else {
-                                    self.t("Player", "Cầu thủ")
-                                }
-                            )),
-                    ),
-            )
+            .child(self.live_player_hero_band(
+                observation,
+                player,
+                best_positions,
+                club_name.clone(),
+                club_uid_link,
+                nation_name,
+                cx,
+            ))
             .when(has_bio_chips, |card| card.child(bio_strip))
             .child(
                 div()

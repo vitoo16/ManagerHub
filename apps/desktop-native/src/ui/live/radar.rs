@@ -133,8 +133,8 @@ fn paint_radar_canvas(
 }
 
 impl AppView {
-    /// Compact 8-axis Attribute Radar card for Player Overview.
-    pub(super) fn live_player_radar_card(
+    /// Compact 8-axis Attribute Radar designed for the right side of the Player Hero Header.
+    pub(super) fn live_player_hero_radar(
         &self,
         roster: &managerhub_fm_live::RosterObservation,
         player: &CandidatePlayer,
@@ -146,83 +146,70 @@ impl AppView {
         let primary_col = cx.theme().primary;
         let amber: Hsla = rgb(0xf59e0b).into();
 
-        let axis_grid = div()
-            .flex_1()
-            .min_w(px(140.))
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .children(profile.axes.into_iter().map(|axis| {
-                let label = self.t(axis.en, axis.vi);
-                let high = axis.score >= 14.0;
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .text_xs()
-                    .child(div().text_color(cx.theme().muted_foreground).child(label))
-                    .child(
-                        div()
-                            .font_weight(if high {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::SEMIBOLD
-                            })
-                            .text_color(if high {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().foreground
-                            })
-                            .child(format!("{:.1}", axis.score)),
-                    )
-            }));
-
-        Some(
+        let axis_col = |slice: &[managerhub_domain::radar::RadarAxis]| {
             div()
-                .p_3()
-                .rounded(cx.theme().radius)
-                .bg(cx.theme().sidebar)
-                .border_1()
-                .border_color(cx.theme().border)
                 .flex()
                 .flex_col()
-                .gap_2()
-                .child(
+                .gap(px(2.))
+                .w(px(88.))
+                .children(slice.iter().map(|axis| {
+                    let short = self.t(axis.en, axis.vi);
+                    let high = axis.score >= 14.0;
                     div()
-                        .pb_1()
-                        .border_b_1()
-                        .border_color(cx.theme().border)
                         .flex()
                         .items_center()
                         .justify_between()
+                        .gap_1()
+                        .text_size(px(10.5))
                         .child(
                             div()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(cx.theme().primary)
-                                .child(if profile.is_goalkeeper {
-                                    self.t("GOALKEEPER RADAR (0–20)", "BIỂU ĐỒ THỦ MÔN (0–20)")
+                                .truncate()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(short),
+                        )
+                        .child(
+                            div()
+                                .font_weight(if high {
+                                    FontWeight::BOLD
                                 } else {
-                                    self.t("ATTRIBUTE RADAR (0–20)", "BIỂU ĐỒ 8 TRỤC (0–20)")
-                                }),
-                        ),
-                )
+                                    FontWeight::SEMIBOLD
+                                })
+                                .text_color(if high {
+                                    cx.theme().primary
+                                } else {
+                                    cx.theme().foreground
+                                })
+                                .child(format!("{:.1}", axis.score)),
+                        )
+                }))
+        };
+
+        Some(
+            div()
+                .flex_none()
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(8.))
+                .bg(cx.theme().muted.opacity(0.45))
+                .border_1()
+                .border_color(cx.theme().border.opacity(0.65))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(paint_radar_canvas(
+                    scores,
+                    None,
+                    grid_col,
+                    primary_col,
+                    amber,
+                    108.0,
+                ))
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
                         .gap_3()
-                        .child(paint_radar_canvas(
-                            scores,
-                            None,
-                            grid_col,
-                            primary_col,
-                            amber,
-                            154.0,
-                        ))
-                        .child(axis_grid),
+                        .child(axis_col(&profile.axes[0..4]))
+                        .child(axis_col(&profile.axes[4..8])),
                 ),
         )
     }

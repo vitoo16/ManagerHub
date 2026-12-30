@@ -3,6 +3,7 @@
 //! - Best Role Fit (`/100`), Bargain Score (`0..=100`), Pro Mentality & Foot filters (`mod.rs`)
 //! - Starred Shortlist (`★`), Multi-Select Mass Edit, and Formula-Safe CSV Export (`render.rs`).
 
+pub(in crate::ui::live) mod columns;
 pub(in crate::ui::live) mod filters;
 mod index;
 mod persistence;
@@ -179,6 +180,8 @@ pub(in crate::ui::live) struct ScoutTableState {
     saved_filters: Vec<persistence::SavedScoutFilter>,
     pub(in crate::ui::live) save_filter_input: Entity<InputState>,
     pub(in crate::ui::live) mass_panel_open: bool,
+    pub(in crate::ui::live) col_picker_open: bool,
+    pub(in crate::ui::live) squad_col_picker_open: bool,
 }
 
 impl ScoutTableState {
@@ -281,6 +284,8 @@ impl ScoutTableState {
             saved_filters: library.saved_filters,
             save_filter_input,
             mass_panel_open: false,
+            col_picker_open: false,
+            squad_col_picker_open: false,
         }
     }
 

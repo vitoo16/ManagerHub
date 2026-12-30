@@ -192,6 +192,123 @@ impl AppView {
                     )
                     .child(self.studio_theme_picker_row("about-theme-preset", cx)),
             )
+            // Local Facepack / Logopack Folder
+            .child({
+                let face_count = self.assets_pack.index.faces.len();
+                let logo_count = self.assets_pack.index.logos.len();
+                let root_count = self.assets_pack.index.scanned_roots.len();
+                let scanning = self.assets_pack.scanning;
+                let has_custom = self
+                    .studio_settings
+                    .custom_graphics_dir
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(8.))
+                    .bg(cx.theme().muted.opacity(0.4))
+                    .border_1()
+                    .border_color(cx.theme().border.opacity(0.75))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cx.theme().primary)
+                                    .child(self.t(
+                                        "FACEPACK & LOGOPACK (LOCAL GRAPHICS)",
+                                        "FACEPACK & LOGOPACK (ẢNH CỤC BỘ)",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(if scanning {
+                                        self.t("Scanning config.xml…", "Đang quét config.xml…")
+                                            .to_owned()
+                                    } else {
+                                        format!(
+                                            "{face_count} {} · {logo_count} {} ({root_count} {})",
+                                            self.t("faces", "ảnh mặt"),
+                                            self.t("logos", "logo CLB"),
+                                            self.t("folders", "thư mục")
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.assets_pack.path_input).xsmall()),
+                            )
+                            .child(
+                                Button::new("about-graphics-save-rescan")
+                                    .xsmall()
+                                    .primary()
+                                    .disabled(scanning)
+                                    .label(self.t("Save & Rescan", "Lưu & Quét lại"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let raw = this
+                                            .assets_pack
+                                            .path_input
+                                            .read(cx)
+                                            .value()
+                                            .trim()
+                                            .to_owned();
+                                        this.studio_settings.custom_graphics_dir =
+                                            (!raw.is_empty()).then_some(raw);
+                                        let _ = crate::studio_settings::save_studio_settings(
+                                            &this.studio_settings,
+                                        );
+                                        this.scan_graphics_packs_async(cx);
+                                        cx.notify();
+                                    })),
+                            )
+                            .when(has_custom, |row| {
+                                row.child(
+                                    Button::new("about-graphics-reset-auto")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(self.t("Auto", "Mặc định"))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.studio_settings.custom_graphics_dir = None;
+                                            let _ = crate::studio_settings::save_studio_settings(
+                                                &this.studio_settings,
+                                            );
+                                            this.assets_pack.path_input.update(cx, |inp, cx| {
+                                                inp.set_value("", window, cx);
+                                            });
+                                            this.scan_graphics_packs_async(cx);
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "Auto-scans Documents\\Sports Interactive\\Football Manager 2026 & 2013\\graphics. Leave blank for auto-detection or paste a custom graphics folder.",
+                                "Tự động quét Documents\\Sports Interactive\\Football Manager 2026 & 2013\\graphics. Để trống để dùng mặc định hoặc dán đường dẫn thư mục graphics tùy chỉnh.",
+                            )),
+                    )
+            })
             // Keyboard Shortcuts Cheat Sheet
             .child(
                 div()
