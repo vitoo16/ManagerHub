@@ -173,9 +173,42 @@ pub(crate) fn apply_preset(preset: ThemePreset, cx: &mut App) {
     });
 }
 
+// ── Semantic Status & Accent Colors (WCAG AA ≥ 4.5:1 on both Dark & Light surfaces) ──
+const AMBER_DARK: u32 = 0xf59e0b;
+const AMBER_LIGHT: u32 = 0xb45309;
+const SKY_DARK: u32 = 0x38bdf8;
+const SKY_LIGHT: u32 = 0x0369a1;
+const EMERALD_DARK: u32 = 0x10b981;
+const EMERALD_LIGHT: u32 = 0x047857;
+const ROSE_DARK: u32 = 0xf43f5e;
+const ROSE_LIGHT: u32 = 0xbe123c;
+
+#[must_use]
+pub(crate) fn amber_accent(dark: bool) -> Hsla {
+    rgb(if dark { AMBER_DARK } else { AMBER_LIGHT }).into()
+}
+
+#[must_use]
+pub(crate) fn sky_accent(dark: bool) -> Hsla {
+    rgb(if dark { SKY_DARK } else { SKY_LIGHT }).into()
+}
+
+#[must_use]
+pub(crate) fn emerald_accent(dark: bool) -> Hsla {
+    rgb(if dark { EMERALD_DARK } else { EMERALD_LIGHT }).into()
+}
+
+#[must_use]
+pub(crate) fn rose_accent(dark: bool) -> Hsla {
+    rgb(if dark { ROSE_DARK } else { ROSE_LIGHT }).into()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{EDITORIAL_SLATE, EUROPEAN_NIGHT, OBSIDIAN_PITCH, Palette, TOUCHLINE_GOLD};
+    use super::{
+        AMBER_DARK, AMBER_LIGHT, EDITORIAL_SLATE, EMERALD_DARK, EMERALD_LIGHT, EUROPEAN_NIGHT,
+        OBSIDIAN_PITCH, Palette, ROSE_DARK, ROSE_LIGHT, SKY_DARK, SKY_LIGHT, TOUCHLINE_GOLD,
+    };
 
     fn relative_luminance(hex: u32) -> f64 {
         let channel = |shift: u32| -> f64 {
@@ -220,5 +253,33 @@ mod tests {
         assert_wcag_aa("TOUCHLINE_GOLD", &TOUCHLINE_GOLD);
         assert_wcag_aa("EUROPEAN_NIGHT", &EUROPEAN_NIGHT);
         assert_wcag_aa("EDITORIAL_SLATE", &EDITORIAL_SLATE);
+    }
+
+    #[test]
+    fn semantic_accents_meet_wcag_aa_on_dark_and_light_surfaces() {
+        for (name, hex) in [
+            ("amber_dark", AMBER_DARK),
+            ("sky_dark", SKY_DARK),
+            ("emerald_dark", EMERALD_DARK),
+            ("rose_dark", ROSE_DARK),
+        ] {
+            assert!(
+                contrast_ratio(hex, OBSIDIAN_PITCH.surface) >= 4.5,
+                "{name} contrast on dark surface too low: {:.2}",
+                contrast_ratio(hex, OBSIDIAN_PITCH.surface)
+            );
+        }
+        for (name, hex) in [
+            ("amber_light", AMBER_LIGHT),
+            ("sky_light", SKY_LIGHT),
+            ("emerald_light", EMERALD_LIGHT),
+            ("rose_light", ROSE_LIGHT),
+        ] {
+            assert!(
+                contrast_ratio(hex, EDITORIAL_SLATE.surface) >= 4.5,
+                "{name} contrast on light surface too low: {:.2}",
+                contrast_ratio(hex, EDITORIAL_SLATE.surface)
+            );
+        }
     }
 }

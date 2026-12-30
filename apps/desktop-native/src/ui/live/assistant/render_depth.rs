@@ -71,13 +71,15 @@ impl AppView {
                     .child(div().w(px(110.)).child(self.t("Action", "Thao tác"))),
             );
 
+        let amber = crate::theme::amber_accent(self.dark);
+        let rose = crate::theme::rose_accent(self.dark);
         for slot in &report.slots {
             let slot_idx = slot.slot_idx;
             let fit = slot.starter.as_ref().map_or(0, |s| s.fit);
             let fit_ratio = f32::from(fit.min(100)) / 100.0;
             let bar_color: Hsla = match slot.severity {
-                GapSeverity::Critical => rgb(0xef4444).into(),
-                GapSeverity::Watch => rgb(0xf59e0b).into(),
+                GapSeverity::Critical => rose,
+                GapSeverity::Watch => amber,
                 GapSeverity::Solid => cx.theme().primary,
             };
 
@@ -105,8 +107,9 @@ impl AppView {
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(format!(
-                                "{}t · {}/{}",
+                                "{} {} · {}/{}",
                                 st.age.map_or_else(|| "—".into(), |a| a.to_string()),
+                                self.t("yo", "t"),
                                 st.ca.map_or_else(|| "—".into(), |c| c.to_string()),
                                 st.pa.map_or_else(|| "—".into(), |p| p.to_string()),
                             )),
@@ -116,7 +119,7 @@ impl AppView {
                     .flex_1()
                     .min_w(px(170.))
                     .text_xs()
-                    .text_color(rgb(0xef4444))
+                    .text_color(rose)
                     .child(self.t("No natural starter", "Thiếu đá chính"))
             };
 
@@ -150,10 +153,10 @@ impl AppView {
                         .px_2()
                         .py(px(1.))
                         .rounded_sm()
-                        .bg(rgb(0xef4444).opacity(0.15))
+                        .bg(rose.opacity(0.15))
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(0xef4444))
+                        .text_color(rose)
                         .child(self.t("No natural cover", "Thiếu dự bị")),
                 )
             };

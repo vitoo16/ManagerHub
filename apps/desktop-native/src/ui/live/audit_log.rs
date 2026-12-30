@@ -354,8 +354,8 @@ impl AppView {
         let generation = observation.ticket().generation();
         let active_count = self.live.audit_log.active_count_for_generation(generation);
         let latest_id = self.live.audit_log.latest_active_id(generation);
-        let emerald: Hsla = rgb(0x10B981).into();
-        let amber: Hsla = rgb(0xF59E0B).into();
+        let emerald = crate::theme::emerald_accent(self.dark);
+        let amber = crate::theme::amber_accent(self.dark);
 
         let rows: Vec<Div> = self
             .live

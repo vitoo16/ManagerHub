@@ -10,6 +10,7 @@ use super::*;
 pub(super) struct HudRowMetrics {
     pub uid: u32,
     pub name: String,
+    pub pos_code: String,
     pub cond_pct: u8,
     pub sharp_pct: u8,
     pub morale: u8,
@@ -85,9 +86,10 @@ impl AppView {
             .and_then(|uid| roster.clubs().club(uid))
             .or_else(|| roster.clubs().rows().first());
 
-        let emerald: Hsla = rgb(0x10B981).into();
-        let amber: Hsla = rgb(0xF59E0B).into();
-        let rose: Hsla = rgb(0xF43F5E).into();
+        let emerald = crate::theme::emerald_accent(self.dark);
+        let amber = crate::theme::amber_accent(self.dark);
+        let rose = crate::theme::rose_accent(self.dark);
+        let sky = crate::theme::sky_accent(self.dark);
 
         let Some(club) = active_club else {
             return div()
@@ -121,7 +123,7 @@ impl AppView {
 
         let c_uid = club.club().uid();
         let c_name = club.club().name().to_owned();
-        let squad_page = roster.club_players(c_uid, 0, 50);
+        let squad_page = roster.club_players(c_uid, 0, 100);
 
         let mut rows: Vec<HudRowMetrics> = squad_page
             .as_ref()
@@ -132,6 +134,11 @@ impl AppView {
                         let cached = self.live.squad_cache.get(&p.uid()).unwrap_or(p);
                         let ev = cached.editor_values()?;
                         let dyn_i = ev.dynamic()?;
+                        let pos_code = roster
+                            .familiarity_for(cached)
+                            .and_then(|iter| iter.max_by_key(|(_, v)| *v))
+                            .map(|(d, _)| d.native_code().to_owned())
+                            .unwrap_or_else(|| "—".to_owned());
                         let primary_inj = ev
                             .active_injuries()
                             .first()
@@ -139,6 +146,7 @@ impl AppView {
                         Some(HudRowMetrics {
                             uid: p.uid(),
                             name: p.name().to_owned(),
+                            pos_code,
                             cond_pct: (dyn_i.condition_x100.clamp(0, 10_000) / 100) as u8,
                             sharp_pct: (dyn_i.match_sharpness_x100.clamp(0, 10_000) / 100) as u8,
                             morale: dyn_i.morale,
@@ -336,6 +344,12 @@ impl AppView {
                     } else {
                         rose
                     };
+                    let pos_color = match r.pos_code.as_str() {
+                        "GK" => amber,
+                        "SW" | "DL" | "DC" | "DR" | "WBL" | "WBR" => sky,
+                        "DM" | "ML" | "MC" | "MR" => emerald,
+                        _ => rose,
+                    };
                     div()
                         .px_3()
                         .py(px(7.))
@@ -359,8 +373,20 @@ impl AppView {
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .min_w(px(180.))
+                                .min_w(px(210.))
                                 .flex_1()
+                                .child(
+                                    div()
+                                        .w(px(34.))
+                                        .py(px(1.))
+                                        .rounded(px(4.))
+                                        .bg(pos_color.opacity(if self.dark { 0.18 } else { 0.12 }))
+                                        .text_center()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(pos_color)
+                                        .child(r.pos_code.clone()),
+                                )
                                 .child(
                                     Button::new(("hud-open-player", uid as usize))
                                         .xsmall()
@@ -502,6 +528,7 @@ mod tests {
             HudRowMetrics {
                 uid: 1,
                 name: "Fit Player".into(),
+                pos_code: "MC".into(),
                 cond_pct: 98,
                 sharp_pct: 96,
                 morale: 18,
@@ -512,6 +539,7 @@ mod tests {
             HudRowMetrics {
                 uid: 2,
                 name: "Tired Mid".into(),
+                pos_code: "DM".into(),
                 cond_pct: 72,
                 sharp_pct: 84,
                 morale: 14,
@@ -522,6 +550,7 @@ mod tests {
             HudRowMetrics {
                 uid: 3,
                 name: "Injured Striker".into(),
+                pos_code: "ST".into(),
                 cond_pct: 64,
                 sharp_pct: 70,
                 morale: 10,
@@ -532,6 +561,7 @@ mod tests {
             HudRowMetrics {
                 uid: 4,
                 name: "Banned CB".into(),
+                pos_code: "DC".into(),
                 cond_pct: 94,
                 sharp_pct: 90,
                 morale: 16,

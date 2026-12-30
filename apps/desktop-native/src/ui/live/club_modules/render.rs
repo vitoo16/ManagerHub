@@ -415,7 +415,7 @@ impl AppView {
                                         "GỢI Ý NÂNG CẤP (VỊ TRÍ YẾU NHẤT ĐỘI HÌNH)",
                                     )),
                             )
-                            .child(div().flex().flex_wrap().gap_1().children(
+                            .child(div().flex().flex_wrap().gap_2().children(
                                 weakest.iter().take(2).enumerate().map(
                                     |(w_idx, &(_, pos, cur_score))| {
                                         let pos_str = pos.to_owned();

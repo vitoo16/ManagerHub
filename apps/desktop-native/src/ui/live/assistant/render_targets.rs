@@ -228,10 +228,11 @@ impl AppView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(match starter {
                                 Some(s) => format!(
-                                    "{}: {} · {}t · CA {} / PA {} · Fit {}/100",
+                                    "{}: {} · {} {} · CA {} / PA {} · Fit {}/100",
                                     self.t("Current Starter", "Đá chính hiện tại"),
                                     s.name,
                                     s.age.map_or_else(|| "—".into(), |a| a.to_string()),
+                                    self.t("yo", "t"),
                                     s.ca.map_or_else(|| "—".into(), |c| c.to_string()),
                                     s.pa.map_or_else(|| "—".into(), |p| p.to_string()),
                                     s.fit

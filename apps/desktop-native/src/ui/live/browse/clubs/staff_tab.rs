@@ -430,7 +430,7 @@ impl AppView {
             let spec_color: Hsla = if row.spec_score >= 16 {
                 cx.theme().primary
             } else if row.spec_score >= 13 {
-                rgb(0x38bdf8).into()
+                crate::theme::sky_accent(self.dark)
             } else {
                 cx.theme().muted_foreground
             };
