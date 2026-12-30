@@ -8,11 +8,10 @@
 use crate::ui::live::club_modules::{
     SetPieceRoutineSummary, native_pos_to_exact_squad_slot, set_pieces_for_xi,
 };
-use crate::ui::live::contract_date_is_unset;
 use crate::ui::live::scout_table::ScoutRow;
-use chrono::{Months, NaiveDate};
+use chrono::NaiveDate;
 use managerhub_domain::squad::{self, Formation, Optimizer, Plan};
-use managerhub_fm_live::{CandidatePlayer, ContractObservation, ObservedClub, RosterObservation};
+use managerhub_fm_live::{CandidatePlayer, ObservedClub, RosterObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,35 +44,20 @@ pub(super) struct XiDepthSlot {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct MatchdayRiskPlayer {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) best_pos: String,
-    pub(super) cond_pct: u8,
-    pub(super) morale: u8,
-    pub(super) injury_text: Option<String>,
-    pub(super) ban_count: u8,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct ExpiringContractAlert {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) ca: Option<i16>,
-    pub(super) expiry: NaiveDate,
-    pub(super) weekly_wage: Option<i32>,
-}
-
-#[derive(Clone, Debug)]
 pub(super) struct InternalSuccessor {
+    #[allow(dead_code)]
     pub(super) name: String,
+    #[allow(dead_code)]
     pub(super) age: u32,
+    #[allow(dead_code)]
     pub(super) pa: Option<i16>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct AgingStarterAlert {
+    #[allow(dead_code)]
     pub(super) slot_idx: usize,
+    pub(super) starter_uid: u32,
     pub(super) position: String,
     pub(super) starter_name: String,
     pub(super) starter_age: u32,
@@ -104,10 +88,7 @@ pub(super) struct ClubAssistantReport {
     pub(super) weak_slot_count: usize,
     pub(super) slots: Vec<XiDepthSlot>,
     pub(super) priority_upgrades: Vec<usize>,
-    pub(super) injured: Vec<MatchdayRiskPlayer>,
-    pub(super) fitness_risks: Vec<MatchdayRiskPlayer>,
-    pub(super) expiring: Vec<ExpiringContractAlert>,
-    pub(super) aging_starters: Vec<AgingStarterAlert>,
+    pub(super) doctor: super::club_doctor::ClubDoctorReport,
     pub(super) academy_gems: Vec<AcademyGem>,
     pub(super) set_pieces: Vec<SetPieceRoutineSummary>,
     pub(super) staff_weak_count: usize,
@@ -258,9 +239,6 @@ pub(super) fn build_assistant_report(
     let club_uid = club.club().uid();
     let club_name = club.club().name().to_owned();
     let finance = club.details().and_then(|d| d.finance);
-    let cutoff_12m = game_date
-        .checked_add_months(Months::new(12))
-        .unwrap_or(game_date);
 
     let plan = Plan {
         formation,
@@ -414,12 +392,8 @@ pub(super) fn build_assistant_report(
         priority_upgrades.truncate(4);
     }
 
-    // Matchday risks, expiring contracts, U21 gems
-    let mut injured = Vec::new();
-    let mut fitness_risks = Vec::new();
-    let mut expiring = Vec::new();
+    // U21 academy gems (medical, contracts, dressing room & aging alerts are unified in Club Doctor).
     let mut academy_gems = Vec::new();
-
     for p in squad_players {
         let ev = p.editor_values();
         let best_pos = roster
@@ -427,69 +401,8 @@ pub(super) fn build_assistant_report(
             .and_then(|iter| iter.max_by_key(|(_, v)| *v))
             .map(|(d, _)| d.native_code().to_owned())
             .unwrap_or_else(|| "—".to_owned());
-
-        if let Some(d) = ev.and_then(|e| e.dynamic()) {
-            let cond_pct = (d.condition_x100.clamp(0, 10_000) / 100) as u8;
-            let active_inj = ev
-                .map(|e| e.active_injuries())
-                .into_iter()
-                .flatten()
-                .find(|inj| !inj.is_recovered());
-            if let Some(inj) = active_inj {
-                injured.push(MatchdayRiskPlayer {
-                    uid: p.uid(),
-                    name: p.name().to_owned(),
-                    best_pos: best_pos.clone(),
-                    cond_pct,
-                    morale: d.morale,
-                    injury_text: Some(format!(
-                        "{} ({}–{}d)",
-                        inj.name,
-                        inj.minimum_days.max(0),
-                        inj.extra_days.max(inj.minimum_days).max(0)
-                    )),
-                    ban_count: d.ban_count,
-                });
-            } else if d.injury_count > 0 {
-                injured.push(MatchdayRiskPlayer {
-                    uid: p.uid(),
-                    name: p.name().to_owned(),
-                    best_pos: best_pos.clone(),
-                    cond_pct,
-                    morale: d.morale,
-                    injury_text: Some(format!("{} inj", d.injury_count)),
-                    ban_count: d.ban_count,
-                });
-            } else if cond_pct < 85 || d.morale <= 8 || d.ban_count > 0 {
-                fitness_risks.push(MatchdayRiskPlayer {
-                    uid: p.uid(),
-                    name: p.name().to_owned(),
-                    best_pos: best_pos.clone(),
-                    cond_pct,
-                    morale: d.morale,
-                    injury_text: None,
-                    ban_count: d.ban_count,
-                });
-            }
-        }
-
         let age = ev.and_then(|e| e.calendar_age(game_date));
         let ab = ev.and_then(|e| e.ability());
-        if let Some(ContractObservation::Observed(rows)) = ev.map(|e| e.contracts())
-            && let Some(c) = rows.first()
-            && let Some(exp) = c
-                .expiry_date()
-                .filter(|d| !contract_date_is_unset(*d) && *d <= cutoff_12m)
-        {
-            expiring.push(ExpiringContractAlert {
-                uid: p.uid(),
-                name: p.name().to_owned(),
-                ca: ab.map(|a| a.current_ability),
-                expiry: exp,
-                weekly_wage: c.weekly_wage_gbp(),
-            });
-        }
-
         if let (Some(a), Some(ability)) = (age, ab)
             && a <= 21
             && ability.potential_ability > 0
@@ -505,13 +418,6 @@ pub(super) fn build_assistant_report(
             });
         }
     }
-
-    fitness_risks.sort_by(|a, b| {
-        a.cond_pct
-            .cmp(&b.cond_pct)
-            .then_with(|| a.morale.cmp(&b.morale))
-    });
-    expiring.sort_by(|a, b| b.ca.cmp(&a.ca).then_with(|| a.expiry.cmp(&b.expiry)));
     academy_gems.sort_by(|a, b| b.pa.cmp(&a.pa).then_with(|| b.headroom.cmp(&a.headroom)));
     academy_gems.truncate(6);
 
@@ -553,6 +459,7 @@ pub(super) fn build_assistant_report(
             .map(|(_, _, succ)| succ);
         aging_starters.push(AgingStarterAlert {
             slot_idx: s.slot_idx,
+            starter_uid: st.uid,
             position: s.position.clone(),
             starter_name: st.name.clone(),
             starter_age: age,
@@ -560,6 +467,12 @@ pub(super) fn build_assistant_report(
         });
     }
 
+    let doctor = super::club_doctor::build_club_doctor_report(
+        roster,
+        squad_players,
+        &aging_starters,
+        game_date,
+    );
     let set_pieces = set_pieces_for_xi(roster, &solution, |uid| by_uid.get(&uid).copied());
     let staff_weak_count =
         super::staff_advisor::audit_club_three_tier_staff(roster, club_uid, is_fm13)
@@ -577,10 +490,7 @@ pub(super) fn build_assistant_report(
         weak_slot_count,
         slots,
         priority_upgrades,
-        injured,
-        fitness_risks,
-        expiring,
-        aging_starters,
+        doctor,
         academy_gems,
         set_pieces,
         staff_weak_count,
