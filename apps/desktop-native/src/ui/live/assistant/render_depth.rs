@@ -211,7 +211,10 @@ impl AppView {
                             )
                             .child(
                                 div()
-                                    .w(px(28.))
+                                    .min_w(px(34.))
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .text_right()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(format!("{fit}")),

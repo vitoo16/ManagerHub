@@ -332,155 +332,166 @@ impl AppView {
                 cx,
             ));
 
-        let list_rows: Vec<Div> =
-            rows.into_iter()
-                .map(|r| {
-                    let uid = r.uid;
-                    let frozen = self.live.freeze.is_fitness_frozen(uid);
-                    let cond_color = if r.cond_pct >= 88 {
-                        emerald
-                    } else if r.cond_pct >= 75 {
-                        amber
+        let list_rows: Vec<Div> = rows
+            .into_iter()
+            .map(|r| {
+                let uid = r.uid;
+                let frozen = self.live.freeze.is_fitness_frozen(uid);
+                let cond_color = if r.cond_pct >= 88 {
+                    emerald
+                } else if r.cond_pct >= 75 {
+                    amber
+                } else {
+                    rose
+                };
+                let pos_color = match r.pos_code.as_str() {
+                    "GK" => amber,
+                    "SW" | "DL" | "DC" | "DR" | "WBL" | "WBR" => sky,
+                    "DM" | "ML" | "MC" | "MR" => emerald,
+                    _ => rose,
+                };
+                div()
+                    .px_3()
+                    .py(px(7.))
+                    .rounded(px(6.))
+                    .bg(cx.theme().sidebar)
+                    .border_1()
+                    .border_color(if r.injury_days.is_some() {
+                        rose.opacity(0.55)
+                    } else if r.cond_pct < 80 {
+                        amber.opacity(0.45)
                     } else {
-                        rose
-                    };
-                    let pos_color = match r.pos_code.as_str() {
-                        "GK" => amber,
-                        "SW" | "DL" | "DC" | "DR" | "WBL" | "WBR" => sky,
-                        "DM" | "ML" | "MC" | "MR" => emerald,
-                        _ => rose,
-                    };
-                    div()
-                        .px_3()
-                        .py(px(7.))
-                        .rounded(px(6.))
-                        .bg(cx.theme().sidebar)
-                        .border_1()
-                        .border_color(if r.injury_days.is_some() {
-                            rose.opacity(0.55)
-                        } else if r.cond_pct < 80 {
-                            amber.opacity(0.45)
-                        } else {
-                            cx.theme().border
-                        })
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .min_w(px(210.))
-                                .flex_1()
-                                .child(
+                        cx.theme().border
+                    })
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w(px(210.))
+                            .flex_1()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .min_w(px(38.))
+                                    .px_1()
+                                    .py(px(1.))
+                                    .rounded(px(4.))
+                                    .bg(pos_color.opacity(if self.dark { 0.18 } else { 0.12 }))
+                                    .text_center()
+                                    .whitespace_nowrap()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(pos_color)
+                                    .child(r.pos_code.clone()),
+                            )
+                            .child(
+                                Button::new(("hud-open-player", uid as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .label(r.name.clone())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.live.matchday_hud = false;
+                                        this.live.open_player(uid);
+                                        cx.notify();
+                                    })),
+                            )
+                            .when_some(r.injury_days, |row, days| {
+                                let label = r
+                                    .injury_name
+                                    .as_deref()
+                                    .map(|n| format!("INJ {days}d · {n}"))
+                                    .unwrap_or_else(|| format!("INJ {days}d"));
+                                row.child(
                                     div()
-                                        .w(px(34.))
+                                        .px(px(6.))
                                         .py(px(1.))
-                                        .rounded(px(4.))
-                                        .bg(pos_color.opacity(if self.dark { 0.18 } else { 0.12 }))
-                                        .text_center()
+                                        .rounded_sm()
+                                        .bg(rose.opacity(0.18))
                                         .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(pos_color)
-                                        .child(r.pos_code.clone()),
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rose)
+                                        .child(label),
                                 )
-                                .child(
-                                    Button::new(("hud-open-player", uid as usize))
-                                        .xsmall()
-                                        .ghost()
-                                        .label(r.name.clone())
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.matchday_hud = false;
-                                            this.live.open_player(uid);
-                                            cx.notify();
-                                        })),
-                                )
-                                .when_some(r.injury_days, |row, days| {
-                                    let label = r
-                                        .injury_name
-                                        .as_deref()
-                                        .map(|n| format!("INJ {days}d · {n}"))
-                                        .unwrap_or_else(|| format!("INJ {days}d"));
-                                    row.child(
-                                        div()
-                                            .px(px(6.))
-                                            .py(px(1.))
-                                            .rounded_sm()
-                                            .bg(rose.opacity(0.18))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(rose)
-                                            .child(label),
-                                    )
-                                })
-                                .when(r.ban_count > 0, |row| {
-                                    row.child(
-                                        div()
-                                            .px(px(6.))
-                                            .py(px(1.))
-                                            .rounded_sm()
-                                            .bg(amber.opacity(0.18))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(amber)
-                                            .child(format!("BAN ×{}", r.ban_count)),
-                                    )
-                                }),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_3()
-                                .text_xs()
-                                .child(
+                            })
+                            .when(r.ban_count > 0, |row| {
+                                row.child(
                                     div()
-                                        .w(px(68.))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(cond_color)
-                                        .child(format!("{} {}%", self.t("Cond", "TL"), r.cond_pct)),
+                                        .px(px(6.))
+                                        .py(px(1.))
+                                        .rounded_sm()
+                                        .bg(amber.opacity(0.18))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(amber)
+                                        .child(format!("BAN ×{}", r.ban_count)),
                                 )
-                                .child(
-                                    div().w(px(68.)).text_color(cx.theme().foreground).child(
-                                        format!("{} {}%", self.t("Sharp", "CB"), r.sharp_pct),
-                                    ),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(58.))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(format!("{} {}", self.t("Mor", "TT"), r.morale)),
-                                )
-                                .child(
-                                    Button::new(("hud-heal-one", uid as usize))
-                                        .xsmall()
-                                        .outline()
-                                        .disabled(self.busy || !is_editor)
-                                        .label(self.t("Heal", "Hồi 100%"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.heal_single_player_live(uid, cx);
-                                        })),
-                                )
-                                .child({
-                                    let btn = Button::new(("hud-freeze-one", uid as usize))
-                                        .xsmall()
-                                        .disabled(self.busy || !is_editor)
-                                        .label(if frozen {
-                                            self.t("Frozen ●", "Đang khóa ●")
-                                        } else {
-                                            self.t("Freeze", "Khóa TL")
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle_freeze_player_fitness(uid, cx);
-                                        }));
-                                    if frozen { btn.primary() } else { btn.ghost() }
-                                }),
-                        )
-                })
-                .collect();
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .min_w(px(72.))
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(cond_color)
+                                    .child(format!("{} {}%", self.t("Cond", "TL"), r.cond_pct)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .min_w(px(72.))
+                                    .whitespace_nowrap()
+                                    .text_color(cx.theme().foreground)
+                                    .child(format!("{} {}%", self.t("Sharp", "CB"), r.sharp_pct)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .min_w(px(62.))
+                                    .whitespace_nowrap()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(format!("{} {}", self.t("Mor", "TT"), r.morale)),
+                            )
+                            .child(
+                                Button::new(("hud-heal-one", uid as usize))
+                                    .xsmall()
+                                    .outline()
+                                    .disabled(self.busy || !is_editor)
+                                    .label(self.t("Heal", "Hồi 100%"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.heal_single_player_live(uid, cx);
+                                    })),
+                            )
+                            .child({
+                                let btn = Button::new(("hud-freeze-one", uid as usize))
+                                    .xsmall()
+                                    .disabled(self.busy || !is_editor)
+                                    .label(if frozen {
+                                        self.t("Frozen ●", "Đang khóa ●")
+                                    } else {
+                                        self.t("Freeze", "Khóa TL")
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_freeze_player_fitness(uid, cx);
+                                    }));
+                                if frozen { btn.primary() } else { btn.ghost() }
+                            }),
+                    )
+            })
+            .collect();
 
         div()
             .flex_1()

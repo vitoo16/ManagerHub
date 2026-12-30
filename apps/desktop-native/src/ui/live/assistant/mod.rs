@@ -10,11 +10,13 @@ mod render_briefing;
 mod render_depth;
 mod render_staff;
 mod render_targets;
+mod staff_advisor;
 
 use super::*;
 use analysis::{ClubAssistantReport, build_assistant_report};
 use managerhub_domain::squad::Formation;
 use managerhub_fm_live::PlayerFields;
+use staff_advisor::{StaffAdvisorScope, StaffDeptId, StaffHireFilter};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(in crate::ui::live) enum AssistantTab {
@@ -33,6 +35,10 @@ pub(in crate::ui::live) struct AssistantState {
     pub(super) u23_only: bool,
     pub(super) expiring_only: bool,
     pub(super) outside_club: bool,
+    pub(super) staff_scope: StaffAdvisorScope,
+    pub(super) staff_dept: Option<StaffDeptId>,
+    pub(super) staff_hire_filter: StaffHireFilter,
+    pub(super) staff_youth_wwy_only: bool,
     report_key: Option<(u64, u32, Formation)>,
     loading: bool,
     cancel: Option<Arc<AtomicBool>>,
@@ -49,6 +55,10 @@ impl Default for AssistantState {
             u23_only: false,
             expiring_only: false,
             outside_club: true,
+            staff_scope: StaffAdvisorScope::FirstTeam,
+            staff_dept: None,
+            staff_hire_filter: StaffHireFilter::All,
+            staff_youth_wwy_only: false,
             report_key: None,
             loading: false,
             cancel: None,
@@ -74,6 +84,10 @@ impl AssistantState {
         self.u23_only = false;
         self.expiring_only = false;
         self.outside_club = true;
+        self.staff_scope = StaffAdvisorScope::FirstTeam;
+        self.staff_dept = None;
+        self.staff_hire_filter = StaffHireFilter::All;
+        self.staff_youth_wwy_only = false;
     }
 }
 
@@ -170,12 +184,14 @@ impl AppView {
                         }
                     }
                     let club_ref = obs_clone.roster().clubs().club(club_uid)?;
+                    let is_fm13 = obs_clone.edition() == managerhub_fm_live::GameEdition::Fm2013;
                     Some(build_assistant_report(
                         obs_clone.roster(),
                         club_ref,
                         &rows,
                         formation,
                         game_date,
+                        is_fm13,
                     ))
                 })
                 .await;
@@ -342,7 +358,7 @@ impl AppView {
             .map(|n| format!(" ({n})"))
             .unwrap_or_default();
         let staff_weak = report
-            .map(|r| r.staff_departments.iter().filter(|d| d.weak).count())
+            .map(|r| r.staff_weak_count)
             .filter(|&n| n > 0)
             .map(|n| format!(" ({n})"))
             .unwrap_or_default();
@@ -392,7 +408,9 @@ impl AppView {
                 AssistantTab::Targets => self
                     .render_assistant_targets(observation, report, cx)
                     .into_any_element(),
-                AssistantTab::Staff => self.render_assistant_staff(report, cx).into_any_element(),
+                AssistantTab::Staff => self
+                    .render_assistant_staff(observation, report, cx)
+                    .into_any_element(),
             }
         } else {
             div()

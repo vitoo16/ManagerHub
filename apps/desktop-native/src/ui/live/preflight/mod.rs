@@ -89,7 +89,11 @@ impl LiveControls {
             &self.review.originals,
             &self.draft_edits,
         )?;
-        Some(rca::inspect_fm2013_draft(&draft, obs.build()))
+        Some(rca::inspect_edition_draft(
+            &draft,
+            obs.edition().short_name(),
+            obs.build(),
+        ))
     }
 }
 

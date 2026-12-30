@@ -2,6 +2,7 @@
 use super::*;
 
 mod attributes;
+mod foot_card;
 mod overview;
 mod tactics;
 
