@@ -95,7 +95,18 @@ impl AppView {
         let cache_matches_club =
             self.live.squad_cache_key == Some((observation.ticket().generation(), c_uid));
 
-        // Gather all club players, enriching from `squad_cache` when projected for this club.
+        let partition = squad_map::ClubSquadPartition::build(roster, club, self.vi());
+        let requested_tier = self
+            .live
+            .squad_map
+            .selected_tiers
+            .get(&c_uid)
+            .copied()
+            .unwrap_or(squad_map::SquadTierTab::FirstTeam);
+        let active_tier = partition.resolve_tab(requested_tier);
+        let active_uids = partition.uids_for(active_tier);
+
+        // Gather active squad-tier players, enriching from `squad_cache` when projected for this club.
         struct SquadItem<'a> {
             base: &'a CandidatePlayer,
             rich: &'a CandidatePlayer,
@@ -109,8 +120,7 @@ impl AppView {
             value_gbp: i32,
         }
 
-        let mut items: Vec<SquadItem<'_>> = club
-            .player_uids()
+        let mut items: Vec<SquadItem<'_>> = active_uids
             .iter()
             .filter_map(|&uid| roster.player(uid))
             .map(|base| {
@@ -214,22 +224,22 @@ impl AppView {
             .border_1()
             .border_color(cx.theme().border)
             .child(
-                Button::new("unified-squad-mode-list")
-                    .xsmall()
-                    .label(self.t("Squad List", "Danh sách"))
-                    .map(|b| if !map_mode { b.primary() } else { b.ghost() })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.live.squad_map.view_mode = squad_map::SquadViewMode::List;
-                        cx.notify();
-                    })),
-            )
-            .child(
                 Button::new("unified-squad-mode-map")
                     .xsmall()
                     .label(self.t("Tactical Map", "Bản đồ chiến thuật"))
                     .map(|b| if map_mode { b.primary() } else { b.ghost() })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.live.squad_map.view_mode = squad_map::SquadViewMode::TacticalMap;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("unified-squad-mode-list")
+                    .xsmall()
+                    .label(self.t("Squad List", "Danh sách"))
+                    .map(|b| if !map_mode { b.primary() } else { b.ghost() })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live.squad_map.view_mode = squad_map::SquadViewMode::List;
                         cx.notify();
                     })),
             );
@@ -358,8 +368,22 @@ impl AppView {
                     ),
             );
 
+        panel = panel.child(self.render_squad_tier_tabs(
+            c_uid,
+            &partition,
+            active_tier,
+            is_personal_view,
+            cx,
+        ));
+
         if map_mode {
-            return panel.child(self.live_squad_tactical_map_panel(observation, club, cx));
+            return panel.child(self.live_squad_tactical_map_panel(
+                observation,
+                club,
+                active_uids,
+                active_tier,
+                cx,
+            ));
         }
 
         // Bulk Operations Strip when >= 1 squad player is selected
@@ -726,6 +750,24 @@ impl AppView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .truncate()
                                     .child(player.name().to_owned()),
+                            )
+                            .when_some(
+                                (active_tier == squad_map::SquadTierTab::All)
+                                    .then(|| player.team_membership())
+                                    .flatten(),
+                                |r, m| {
+                                    r.child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(4.))
+                                            .rounded_sm()
+                                            .bg(cx.theme().primary.opacity(0.14))
+                                            .text_size(px(10.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(m.short_label(self.vi())),
+                                    )
+                                },
                             )
                             .when(is_dual, |r| {
                                 r.child(

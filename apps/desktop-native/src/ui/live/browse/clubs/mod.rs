@@ -18,7 +18,7 @@ impl AppView {
             ClubTab::Staff => self.t("Staff", "Nhân sự"),
             ClubTab::Stadium => self.t("Stadium", "Sân vận động"),
             ClubTab::Overview => self.t("Information", "Thông tin"),
-            ClubTab::Squad => self.t("Best XI & Set Pieces", "Đội hình tối ưu"),
+            ClubTab::Squad => self.t("Set Pieces & Youth", "Cố định & Tuyển trẻ"),
             ClubTab::Finance => self.t("Finance", "Tài chính"),
             ClubTab::Facilities => self.t("Facilities", "Cơ sở vật chất"),
             ClubTab::Season => self.t("Season Stats", "Thống kê mùa"),

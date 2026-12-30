@@ -172,12 +172,17 @@ pub struct TacticalDepthReport {
 pub struct DepthAnalysisOptions {
     /// Minimum familiarity (`10` = Competent+, `15` = Accomplished+) to list a player in a slot.
     pub min_familiarity: u8,
+    /// When `true` (combined club view), low-CA U20 players are separated into `youth_count`
+    /// rather than triggering false Surplus alarms; set `false` when inspecting an isolated
+    /// First Team, U23/U21, or U18 squad tab.
+    pub separate_u20_academy: bool,
 }
 
 impl Default for DepthAnalysisOptions {
     fn default() -> Self {
         Self {
             min_familiarity: 10,
+            separate_u20_academy: true,
         }
     }
 }
@@ -270,7 +275,7 @@ pub fn analyze_tactical_depth(
             &primary_group_for_player,
             pinned_starters,
             xi_median_ca,
-            options.min_familiarity,
+            options,
         );
         match report.status {
             DepthStatus::Shortage => shortage_slots += 1,
@@ -308,8 +313,9 @@ fn build_slot_report(
     primary_group_for_player: &BTreeMap<usize, &'static str>,
     pinned_starters: &BTreeMap<String, u32>,
     xi_median_ca: Option<i16>,
-    min_fam: u8,
+    options: DepthAnalysisOptions,
 ) -> SlotDepthReport {
+    let min_fam = options.min_familiarity;
     let pos = spec.position_code;
     let (ideal_min, ideal_max) = ideal_headcount_range(pos, spec.shared_group_size);
     let pinned_uid = pinned_starters.get(spec.slot_id).copied();
@@ -368,7 +374,7 @@ fn build_slot_report(
         let p = &players[p_idx];
         let fam = p.fam(pos);
         let eff = slot_ability_score(p, pos);
-        let is_youth = is_youth_academy_only(p, xi_median_ca);
+        let is_youth = options.separate_u20_academy && is_youth_academy_only(p, xi_median_ca);
         let is_pinned = pinned_uid == Some(p.uid);
         let starter_meta = starter_of_player.get(&p_idx).copied();
 

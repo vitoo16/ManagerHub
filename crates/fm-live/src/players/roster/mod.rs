@@ -723,6 +723,7 @@ impl RosterObservation {
                         club: LinkedObject { uid, name },
                         relation,
                     }),
+                    team: None,
                     season_stats: f.season_stats.map(Box::new),
                     editor,
                 }

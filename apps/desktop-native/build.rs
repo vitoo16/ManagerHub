@@ -26,6 +26,9 @@ fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
+        // Reserve an 8 MiB main-thread stack on Windows (matching macOS/Linux & Zed/GPUI)
+        // so deep GPUI element trees + taffy layout never overflow Windows' 1 MiB default.
+        println!("cargo:rustc-link-arg-bin=managerhub-desktop-native=/STACK:8388608");
         embed_windows_resources();
     }
 }

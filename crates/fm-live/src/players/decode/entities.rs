@@ -406,10 +406,22 @@ pub(crate) fn team_record_with_club_ptr(
         return None;
     }
     let club_uid = word(read, club_ptr.checked_add(20)?)?;
+    let mut type_byte = [0u8; 1];
+    let team_type = object
+        .checked_add(44)
+        .and_then(|addr| read(addr, &mut type_byte).then_some(type_byte[0]));
     let mut repeat = [0u8; 36];
     if club_uid == 0 || club_uid > i32::MAX as u32 || !read(object, &mut repeat) || repeat != header
     {
         return None;
     }
-    Some((ObservedTeam { uid, club_uid }, club_ptr))
+    Some((
+        ObservedTeam {
+            uid,
+            club_uid,
+            team_type,
+            max_age: None,
+        },
+        club_ptr,
+    ))
 }

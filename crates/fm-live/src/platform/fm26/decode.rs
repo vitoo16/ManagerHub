@@ -9,7 +9,7 @@ use super::{
         Fm26Anchors, Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor, Fm26StaffAnchor,
         HUMAN_PERSON_OFFSET, PLAYER_PERSON_OFFSET, PageCache, STAFF_PERSON_OFFSET,
         decode_fm26_date, read_db_table_ptrs, read_name_obj, read_si_string, read_u64_direct,
-        scale5_display, valid_ptr64,
+        record_team_squad_members, scale5_display, valid_ptr64,
     },
     profile::Fm26Profile,
 };
@@ -18,8 +18,8 @@ use crate::{
     ClubIndex, ClubLink, ClubRelation, CompetitionDetails, ContractObservation, EditorValues,
     GraphDiagnostics, HiddenAttributes, LinkedObject, LiveError, ObservationMode,
     ObservedCompetition, ObservedContract, ObservedNation, ObservedStadium, ObservedStaff,
-    ObservedTeam, PersonalityAttributes, PlayerDynamic, PlayerFields, PlayerVitals,
-    RosterObservation, ScanStop, ScanTiming, StadiumDetails, StaffAbilityAndRatings,
+    ObservedTeam, PersonalityAttributes, PlayerDynamic, PlayerFields, PlayerTeamMembership,
+    PlayerVitals, RosterObservation, ScanStop, ScanTiming, StadiumDetails, StaffAbilityAndRatings,
     StaffEditorValues, check_cancel,
 };
 use sha2::{Digest, Sha256};
@@ -671,6 +671,7 @@ pub(crate) fn scan_fm26_tables(
         read_db_table_ptrs(process, game_plugin_base, profile.roots.team_table_rva)?;
     let mut teams = Vec::with_capacity(team_ptrs.len().min(65_536));
     let mut managed_club_by_human = HashMap::<u64, ClubLink>::new();
+    let mut team_by_player_base = HashMap::<u64, PlayerTeamMembership>::with_capacity(56_000);
     for ptr in team_ptrs {
         diag.team.encountered += 1;
         let mut buf = [0u8; 0x90];
@@ -681,6 +682,8 @@ pub(crate) fn scan_fm26_tables(
             continue;
         }
         let uid = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]);
+        let team_type = buf[0x28];
+        let max_age = (15..=100).contains(&buf[0x2C]).then_some(buf[0x2C]);
         let cptr = u64::from_le_bytes(buf[0x30..0x38].try_into().unwrap_or([0; 8]));
         if let Some(club) = club_by_ptr.get(&cptr) {
             club_by_team.entry(ptr).or_insert_with(|| club.clone());
@@ -694,9 +697,17 @@ pub(crate) fn scan_fm26_tables(
                     });
             }
             if uid != 0 {
+                let membership = PlayerTeamMembership {
+                    team_uid: uid,
+                    team_type,
+                    max_age,
+                };
+                record_team_squad_members(&mut cache, &buf, membership, &mut team_by_player_base);
                 teams.push(ObservedTeam {
                     uid,
                     club_uid: club.uid,
+                    team_type: Some(team_type),
+                    max_age,
                 });
                 diag.team.accepted += 1;
             }
@@ -797,6 +808,7 @@ pub(crate) fn scan_fm26_tables(
                     name,
                     kind: anchor.kind,
                     club,
+                    team: team_by_player_base.get(&base).copied(),
                     season_stats: None,
                     editor,
                 },

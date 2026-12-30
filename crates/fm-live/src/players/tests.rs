@@ -226,6 +226,7 @@ fn roster_search_is_bounded_and_does_not_publish_editor_values_in_public_mode() 
                 name: format!("Cầu thủ {uid}"),
                 kind: CandidateKind::Player,
                 club: None,
+                team: None,
                 season_stats: None,
                 editor: None,
             })
@@ -362,6 +363,7 @@ fn club_index_excludes_conflicts_and_pages_linked_cohort() {
             },
             relation,
         }),
+        team: None,
         season_stats: None,
         editor: None,
     })
@@ -456,6 +458,7 @@ fn staff_facet_is_dual_only_bounded_and_mode_gated() {
                     CandidateKind::PlayerStaff
                 },
                 club: None,
+                team: None,
                 season_stats: None,
                 editor: Some(Box::new(editor.clone())),
             })
@@ -788,6 +791,7 @@ fn cross_class_duplicate_attribution_and_remaining_potential_semantics() {
         name: format!("P{uid}"),
         kind,
         club: None,
+        team: None,
         season_stats: None,
         editor: None,
     };
@@ -887,6 +891,7 @@ fn unicode_search_and_pagination_match_reference_semantics() {
                 name: "Nguyễn Công Phượng".into(),
                 kind: CandidateKind::Player,
                 club: None,
+                team: None,
                 season_stats: None,
                 editor: None,
             },
@@ -895,6 +900,7 @@ fn unicode_search_and_pagination_match_reference_semantics() {
                 name: "Łukasz Piszczek".into(),
                 kind: CandidateKind::PlayerStaff,
                 club: None,
+                team: None,
                 season_stats: None,
                 editor: None,
             },
@@ -935,10 +941,14 @@ fn unicode_search_and_pagination_match_reference_semantics() {
             ObservedTeam {
                 uid: 300,
                 club_uid: 55,
+                team_type: Some(0),
+                max_age: Some(100),
             },
             ObservedTeam {
                 uid: 301,
                 club_uid: 55,
+                team_type: Some(12),
+                max_age: Some(18),
             },
         ],
         clubs: ClubIndex::default(),

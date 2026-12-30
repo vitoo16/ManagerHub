@@ -400,3 +400,40 @@ pub(crate) fn read_db_table_ptrs(
         .collect();
     Ok((table_ptr, ptrs))
 }
+
+/// Reads an FM26 `TEAM`'s live squad player-base pointer vector (`team + 0x38..+0x48`)
+/// and records `base_ptr -> PlayerTeamMembership`, preferring senior tiers on duplicates.
+pub(crate) fn record_team_squad_members(
+    cache: &mut PageCache<'_>,
+    team_buf: &[u8; 0x90],
+    membership: crate::PlayerTeamMembership,
+    out: &mut HashMap<u64, crate::PlayerTeamMembership>,
+) {
+    let pbeg = u64::from_le_bytes(team_buf[0x38..0x40].try_into().unwrap_or([0; 8]));
+    let pend = u64::from_le_bytes(team_buf[0x40..0x48].try_into().unwrap_or([0; 8]));
+    let (Some(b), Some(e)) = (valid_ptr64(pbeg), valid_ptr64(pend)) else {
+        return;
+    };
+    let Some(bytes) = e.checked_sub(b) else {
+        return;
+    };
+    if bytes == 0 || !bytes.is_multiple_of(8) || bytes > 128 * 8 {
+        return;
+    }
+    let count = (bytes / 8) as usize;
+    let mut raw = vec![0u8; count * 8];
+    if !cache.read(b, &mut raw) {
+        return;
+    }
+    for chunk in raw.as_chunks::<8>().0 {
+        if let Some(base_ptr) = valid_ptr64(u64::from_le_bytes(*chunk)) {
+            out.entry(base_ptr)
+                .and_modify(|existing| {
+                    if membership.tier() < existing.tier() {
+                        *existing = membership;
+                    }
+                })
+                .or_insert(membership);
+        }
+    }
+}
