@@ -230,17 +230,8 @@ impl AppView {
                     cx,
                 ));
             }
-        } else {
-            pers_card = pers_card.child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t(
-                        "Personality block unavailable for this manager.",
-                        "Không đọc được khối tính cách cho HLV này.",
-                    )),
-            );
         }
+        let has_pers = facet.and_then(|f| f.personality()).is_some() && target.is_some();
 
         // Full 31-field Staff Coaching + CA/PA + 3 Reputations Live Editor right below!
         if let Some(f) = facet.copied() {
@@ -253,7 +244,7 @@ impl AppView {
                 .items_start()
                 .gap_3()
                 .child(info_card)
-                .child(pers_card),
+                .when(has_pers, |row| row.child(pers_card)),
         );
         panel
     }

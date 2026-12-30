@@ -20,10 +20,7 @@ use crate::ui::live::squad_ops::{
 use crate::ui::live::staff_table::filters::{
     StaffAttrRule, StaffSort, StaffSpecialtyFilter, StaffViewMode, staff_attr_index,
 };
-use managerhub_fm_live::writer::{
-    PersonalityField,
-    entity_writer::{EntityField, EntityTarget, StaffField},
-};
+use managerhub_fm_live::writer::entity_writer::{EntityField, EntityTarget, StaffField};
 use managerhub_fm_live::{StaffFacet, StaffKind};
 use std::num::NonZeroU32;
 
@@ -35,116 +32,6 @@ impl AppView {
             StaffTab::Contract => self.t("Contract", "Hợp đồng"),
             StaffTab::Season => self.t("Season Stats", "Thống kê mùa"),
         }
-    }
-
-    fn live_staff_personality_card(
-        &self,
-        target: Option<EntityTarget>,
-        personality: Option<managerhub_fm_live::PersonalityAttributes>,
-        is_editor: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let mut card = div()
-            .flex_1()
-            .min_w(px(260.))
-            .p_3()
-            .rounded(cx.theme().radius)
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border)
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(
-                div()
-                    .pb_1()
-                    .mb(px(2.))
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().primary)
-                    .child(self.t("PERSONALITY (LIVE 1–20)", "TÍNH CÁCH (LIVE 1–20)")),
-            );
-        if let (Some(p), Some(t)) = (personality, target) {
-            for (id_key, pf, label, value) in [
-                (
-                    "stf-ov-p-adp",
-                    PersonalityField::Adaptability,
-                    self.t("Adaptability", "Thích nghi"),
-                    p.adaptability,
-                ),
-                (
-                    "stf-ov-p-amb",
-                    PersonalityField::Ambition,
-                    self.t("Ambition", "Tham vọng"),
-                    p.ambition,
-                ),
-                (
-                    "stf-ov-p-loy",
-                    PersonalityField::Loyalty,
-                    self.t("Loyalty", "Trung thành"),
-                    p.loyalty,
-                ),
-                (
-                    "stf-ov-p-pre",
-                    PersonalityField::Pressure,
-                    self.t("Pressure", "Chịu áp lực"),
-                    p.pressure,
-                ),
-                (
-                    "stf-ov-p-pro",
-                    PersonalityField::Professionalism,
-                    self.t("Professionalism", "Chuyên nghiệp"),
-                    p.professionalism,
-                ),
-                (
-                    "stf-ov-p-spo",
-                    PersonalityField::Sportsmanship,
-                    self.t("Sportsmanship", "Tinh thần thể thao"),
-                    p.sportsmanship,
-                ),
-                (
-                    "stf-ov-p-tmp",
-                    PersonalityField::Temperament,
-                    self.t("Temperament", "Kiềm chế"),
-                    p.temperament,
-                ),
-                (
-                    "stf-ov-p-con",
-                    PersonalityField::Controversy,
-                    self.t("Controversy", "Gây tranh cãi"),
-                    p.controversy,
-                ),
-            ] {
-                card = card.child(self.entity_stepper(
-                    id_key,
-                    t,
-                    EntityField::Staff(StaffField::Personality(pf)),
-                    label,
-                    i32::from(value),
-                    1,
-                    |v| v.to_string(),
-                    is_editor,
-                    cx,
-                ));
-            }
-        } else {
-            card = card.child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(if is_editor {
-                        self.t(
-                            "Personality data unavailable.",
-                            "Không có dữ liệu tính cách.",
-                        )
-                    } else {
-                        self.t("Visible in Editor mode.", "Hiển thị trong Chế độ Editor.")
-                    }),
-            );
-        }
-        card
     }
 
     fn live_staff_detail(
@@ -179,7 +66,6 @@ impl AppView {
                 staff,
                 target,
                 sa_opt,
-                pers_opt,
                 first_wage,
                 first_expiry,
                 editor,
