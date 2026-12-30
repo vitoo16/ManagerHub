@@ -561,7 +561,7 @@ impl AppView {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
             .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
-            .child(div().w(px(26.)).flex_none().child("#"))
+            .child(div().w(px(30.)).flex_none().whitespace_nowrap().child("#"))
             .child(div().flex_1().min_w(px(124.)).child(sort_hdr(
                 "sq-sort-name",
                 self.t("Player", "Cầu thủ"),
@@ -583,13 +583,20 @@ impl AppView {
                     .truncate()
                     .child(self.t("Best Role", "Vai trò tốt nhất")),
             )
-            .child(div().w(px(32.)).flex_none().text_right().child(sort_hdr(
-                "sq-sort-age",
-                self.t("Age", "Tuổi"),
-                SquadSort::AgeAsc,
-                sort_mode == SquadSort::AgeAsc,
-                cx,
-            )))
+            .child(
+                div()
+                    .w(px(36.))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .child(sort_hdr(
+                        "sq-sort-age",
+                        self.t("Age", "Tuổi"),
+                        SquadSort::AgeAsc,
+                        sort_mode == SquadSort::AgeAsc,
+                        cx,
+                    )),
+            )
             .child(div().w(px(52.)).flex_none().text_right().child(sort_hdr(
                 "sq-sort-cond",
                 self.t("Cond", "Thể lực"),
@@ -728,8 +735,9 @@ impl AppView {
                     })
                     .child(
                         div()
-                            .w(px(26.))
+                            .w(px(30.))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_color(cx.theme().muted_foreground)
                             .child(
                                 squad_num
@@ -809,8 +817,9 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(32.))
+                            .w(px(36.))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(
@@ -821,8 +830,9 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(52.))
+                            .w(px(54.))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cond_color)
@@ -834,8 +844,9 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(46.))
+                            .w(px(48.))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(
@@ -846,8 +857,9 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(40.))
+                            .w(px(44.))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(match morale {
@@ -863,8 +875,9 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(62.))
+                            .w(px(66.))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(

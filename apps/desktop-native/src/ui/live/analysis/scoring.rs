@@ -75,7 +75,12 @@ pub(in crate::ui::live) fn inspect_live_ability(
     build: &str,
 ) -> Option<AbilitySnapshot> {
     let input = build_rca_input(roster, player)?;
-    Some(rca::inspect_ability(&input, Some("FM2013"), Some(build)))
+    let edition = if build.starts_with("26.") {
+        "FM2026"
+    } else {
+        "FM2013"
+    };
+    Some(rca::inspect_edition_ability(&input, edition, build))
 }
 
 pub(in crate::ui::live) type RankedAttribute<'a> = (&'a str, &'a str, u8);

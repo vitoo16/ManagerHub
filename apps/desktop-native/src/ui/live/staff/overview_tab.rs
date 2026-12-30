@@ -231,6 +231,36 @@ impl AppView {
                         ),
                 );
         if editor && let Some(sa) = sa_opt {
+            let inferred_role = super::presets_tab::infer_staff_preset_role(staff, &sa);
+            let rca_snap = super::presets_tab::live_staff_rca(
+                &self.live.entity_editor,
+                target,
+                &sa,
+                inferred_role,
+            );
+            let cur_ca = target.map_or(i32::from(sa.current_ability), |t| {
+                self.live.entity_editor.current_value(
+                    t,
+                    managerhub_fm_live::writer::entity_writer::EntityField::Staff(
+                        managerhub_fm_live::writer::entity_writer::StaffField::CurrentAbility,
+                    ),
+                    i32::from(sa.current_ability),
+                )
+            });
+            let cur_pa = target.map_or(i32::from(sa.potential_ability), |t| {
+                self.live.entity_editor.current_value(
+                    t,
+                    managerhub_fm_live::writer::entity_writer::EntityField::Staff(
+                        managerhub_fm_live::writer::entity_writer::StaffField::PotentialAbility,
+                    ),
+                    i32::from(sa.potential_ability),
+                )
+            });
+            let rca_label = if rca_snap.delta_from_ca != 0 {
+                format!("{} ({:+})", rca_snap.advisory_rca, rca_snap.delta_from_ca)
+            } else {
+                rca_snap.advisory_rca.to_string()
+            };
             let kpi_box = |lbl: &'static str, val: String, accent: bool, cx: &App| {
                 div()
                     .flex_1()
@@ -249,12 +279,14 @@ impl AppView {
                     .items_center()
                     .child(
                         div()
+                            .whitespace_nowrap()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
                             .child(lbl),
                     )
                     .child(
                         div()
+                            .whitespace_nowrap()
                             .text_sm()
                             .font_weight(FontWeight::BOLD)
                             .text_color(if accent {
@@ -270,10 +302,11 @@ impl AppView {
                     div()
                         .flex()
                         .gap_2()
-                        .child(kpi_box("CA", sa.current_ability.to_string(), false, cx))
-                        .child(kpi_box("PA", sa.potential_ability.to_string(), true, cx))
+                        .child(kpi_box("CA", cur_ca.to_string(), false, cx))
+                        .child(kpi_box("PA", cur_pa.to_string(), true, cx))
+                        .child(kpi_box("RCA", rca_label, true, cx))
                         .child(kpi_box(
-                            self.t("World Rep", "Danh tiếng TG"),
+                            self.t("World Rep", "DT Thế giới"),
                             sa.world_reputation.to_string(),
                             false,
                             cx,

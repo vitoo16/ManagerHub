@@ -634,6 +634,7 @@ pub struct ObservedStaff {
     pub(crate) uid: u32,
     pub(crate) name: String,
     pub(crate) club: Option<ClubLink>,
+    pub(crate) team: Option<PlayerTeamMembership>,
     pub(crate) editor: Option<StaffEditorValues>,
 }
 
@@ -646,6 +647,9 @@ impl ObservedStaff {
     }
     pub fn club(&self) -> Option<&ClubLink> {
         self.club.as_ref()
+    }
+    pub fn team_membership(&self) -> Option<PlayerTeamMembership> {
+        self.team
     }
 }
 

@@ -162,10 +162,22 @@ impl AppView {
 
         if let Some(ratings) = roster.ratings(p_uid) {
             let ratings: Vec<_> = ratings.collect();
+            let mut left_foot_base: Option<i32> = None;
+            let mut right_foot_base: Option<i32> = None;
+            for (field, value) in &ratings {
+                match field.key() {
+                    "leftFoot" => left_foot_base = Some(i32::from(*value)),
+                    "rightFoot" => right_foot_base = Some(i32::from(*value)),
+                    _ => {}
+                }
+            }
             let category_card = |category: AttributeCategory, cx: &mut Context<Self>| {
                 let items: Vec<_> = ratings
                     .iter()
-                    .filter(|(field, _)| field.category() == category)
+                    .filter(|(field, _)| {
+                        field.category() == category
+                            && !matches!(field.key(), "leftFoot" | "rightFoot")
+                    })
                     .map(|(field, value)| {
                         (
                             field.key().to_owned(),
@@ -317,8 +329,13 @@ impl AppView {
                     .child(physical),
             );
 
-            // Row 2: Goalkeeping | Hidden (5) | Personality (8)
-            let mut secondary_row = div().flex().flex_wrap().items_start().gap_2().child(gk);
+            // Row 2: Preferred Foot (Visual L/R) | Goalkeeping | Hidden (5) | Personality (8)
+            let mut secondary_row = div().flex().flex_wrap().items_start().gap_2();
+            if let (Some(l_base), Some(r_base)) = (left_foot_base, right_foot_base) {
+                secondary_row = secondary_row
+                    .child(self.live_player_foot_card(p_uid, l_base, r_base, false, cx));
+            }
+            secondary_row = secondary_row.child(gk);
             if let Some(hidden) = editor.and_then(|values| values.hidden()) {
                 let rows = [
                     (

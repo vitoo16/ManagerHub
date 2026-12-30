@@ -339,6 +339,7 @@ impl AppView {
             let clickable = target_slot.is_some();
             div()
                 .id(SharedString::from(format!("sqmap-kpi-{club_uid}-{id}")))
+                .flex_none()
                 .px_2()
                 .py(px(3.))
                 .rounded_full()
@@ -362,6 +363,8 @@ impl AppView {
                 .gap_1()
                 .child(
                     div()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
                         .text_color(accent)
@@ -369,6 +372,8 @@ impl AppView {
                 )
                 .child(
                     div()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .text_xs()
                         .text_color(cx.theme().foreground)
                         .child(label),

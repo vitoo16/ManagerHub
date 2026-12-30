@@ -12,10 +12,7 @@ use crate::ui::live::contract_date_is_unset;
 use crate::ui::live::scout_table::ScoutRow;
 use chrono::{Months, NaiveDate};
 use managerhub_domain::squad::{self, Formation, Optimizer, Plan};
-use managerhub_fm_live::{
-    CandidateKind, CandidatePlayer, ContractObservation, ObservedClub, RosterObservation,
-    StaffAbilityAndRatings,
-};
+use managerhub_fm_live::{CandidatePlayer, ContractObservation, ObservedClub, RosterObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -94,31 +91,6 @@ pub(super) struct AcademyGem {
     pub(super) headroom: i16,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct StaffDepartmentAudit {
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(super) id: &'static str,
-    pub(super) label_en: &'static str,
-    pub(super) label_vi: &'static str,
-    pub(super) peak_rating: u8,
-    pub(super) stars_x10: u8,
-    pub(super) specialist_uid: Option<u32>,
-    pub(super) specialist_name: Option<String>,
-    pub(super) weak: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct ClubStaffRow {
-    pub(super) uid: u32,
-    pub(super) name: String,
-    pub(super) is_human: bool,
-    pub(super) ca: Option<i16>,
-    pub(super) pa: Option<i16>,
-    pub(super) best_dept_en: &'static str,
-    pub(super) best_dept_vi: &'static str,
-    pub(super) best_score: u8,
-}
-
 #[derive(Clone)]
 pub(super) struct ClubAssistantReport {
     pub(super) club_uid: u32,
@@ -138,8 +110,7 @@ pub(super) struct ClubAssistantReport {
     pub(super) aging_starters: Vec<AgingStarterAlert>,
     pub(super) academy_gems: Vec<AcademyGem>,
     pub(super) set_pieces: Vec<SetPieceRoutineSummary>,
-    pub(super) staff_departments: Vec<StaffDepartmentAudit>,
-    pub(super) club_staff: Vec<ClubStaffRow>,
+    pub(super) staff_weak_count: usize,
 }
 
 pub(super) struct TargetFilter<'a> {
@@ -228,123 +199,6 @@ pub(super) fn classify_slot_gap(
     (GapSeverity::Solid, "Well covered", "Ổn định & có dự bị")
 }
 
-/// Evaluates all 9 coaching/scouting/medical departments from live club staff ratings.
-pub(super) fn audit_staff_departments(
-    staff: &[(u32, String, bool, StaffAbilityAndRatings)],
-) -> (Vec<StaffDepartmentAudit>, Vec<ClubStaffRow>) {
-    type DeptSpec = (
-        &'static str,
-        &'static str,
-        &'static str,
-        fn(&StaffAbilityAndRatings) -> u8,
-    );
-    const DEPTS: [DeptSpec; 9] = [
-        ("attacking", "Attacking", "Tấn công", |r| {
-            ((u16::from(r.attacking) * 2 + u16::from(r.tactical)) / 3) as u8
-        }),
-        ("defending", "Defending", "Phòng ngự", |r| {
-            ((u16::from(r.defending) * 2 + u16::from(r.tactical)) / 3) as u8
-        }),
-        ("tactics", "Tactics", "Chiến thuật", |r| {
-            ((u16::from(r.tactical) + u16::from(r.tactical_knowledge)) / 2) as u8
-        }),
-        (
-            "ball_control",
-            "Technical / Ball Control",
-            "Kỹ thuật & Kiểm soát",
-            |r| ((u16::from(r.technical) * 2 + u16::from(r.mental)) / 3) as u8,
-        ),
-        (
-            "fitness",
-            "Strength & Aerobic",
-            "Thể lực & Sức bền",
-            |r| r.fitness,
-        ),
-        (
-            "goalkeeping",
-            "Goalkeeping",
-            "Huấn luyện Thủ môn",
-            |r| r.goalkeepers,
-        ),
-        ("youth", "Youth Development", "Đào tạo trẻ", |r| {
-            ((u16::from(r.working_with_youngsters) * 2 + u16::from(r.player_coaching)) / 3) as u8
-        }),
-        (
-            "scouting",
-            "Scouting (JPA / JPP)",
-            "Tuyển trạch (JPA / JPP)",
-            |r| {
-                ((u16::from(r.judging_player_ability) + u16::from(r.judging_player_potential)) / 2)
-                    as u8
-            },
-        ),
-        (
-            "medical",
-            "Medical / Physiotherapy",
-            "Y tế & Hồi phục",
-            |r| r.physiotherapy,
-        ),
-    ];
-
-    let mut departments = Vec::with_capacity(DEPTS.len());
-    for (id, label_en, label_vi, score_fn) in DEPTS {
-        let mut best: Option<(u32, String, u8)> = None;
-        for (uid, name, _, ratings) in staff {
-            let s = score_fn(ratings).min(20);
-            if best.as_ref().is_none_or(|b| s > b.2) {
-                best = Some((*uid, name.clone(), s));
-            }
-        }
-        let peak_rating = best.as_ref().map_or(0, |b| b.2);
-        // Transparent linear mapping: 20 -> 5.0 stars (50), 12 -> 3.0 stars (30), 4 -> 1.0 star (10)
-        let stars_x10 = ((u16::from(peak_rating) * 50) / 20).clamp(0, 50) as u8;
-        departments.push(StaffDepartmentAudit {
-            id,
-            label_en,
-            label_vi,
-            peak_rating,
-            stars_x10,
-            specialist_uid: best.as_ref().map(|b| b.0),
-            specialist_name: best.map(|b| b.1),
-            weak: peak_rating < 13,
-        });
-    }
-
-    let mut rows: Vec<ClubStaffRow> = staff
-        .iter()
-        .map(|(uid, name, is_human, r)| {
-            let mut best_en = DEPTS[0].1;
-            let mut best_vi = DEPTS[0].2;
-            let mut best_score = 0u8;
-            for (_, en, vi, score_fn) in DEPTS {
-                let s = score_fn(r).min(20);
-                if s > best_score {
-                    best_score = s;
-                    best_en = en;
-                    best_vi = vi;
-                }
-            }
-            ClubStaffRow {
-                uid: *uid,
-                name: name.clone(),
-                is_human: *is_human,
-                ca: (r.current_ability > 0).then_some(r.current_ability),
-                pa: (r.potential_ability > 0).then_some(r.potential_ability),
-                best_dept_en: best_en,
-                best_dept_vi: best_vi,
-                best_score,
-            }
-        })
-        .collect();
-    rows.sort_by(|a, b| {
-        b.best_score
-            .cmp(&a.best_score)
-            .then_with(|| b.ca.cmp(&a.ca))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    (departments, rows)
-}
-
 /// Rank upgrade candidates for a formation slot from the shared Scout index.
 pub(super) fn rank_slot_upgrade_targets<'a>(
     rows: &'a [ScoutRow],
@@ -397,6 +251,7 @@ pub(super) fn build_assistant_report(
     squad_players: &[CandidatePlayer],
     formation: Formation,
     game_date: NaiveDate,
+    is_fm13: bool,
 ) -> ClubAssistantReport {
     let club_uid = club.club().uid();
     let club_name = club.club().name().to_owned();
@@ -704,37 +559,9 @@ pub(super) fn build_assistant_report(
     }
 
     let set_pieces = set_pieces_for_xi(roster, &solution, |uid| by_uid.get(&uid).copied());
-
-    // Collect club staff (human managers + standalone staff + dual PlayerStaff at club_uid).
-    let mut staff_seen = BTreeSet::new();
-    let mut club_staff_inputs: Vec<(u32, String, bool, StaffAbilityAndRatings)> = Vec::new();
-    for h in roster.human_managers() {
-        if h.club().is_some_and(|c| c.club().uid() == club_uid)
-            && let Some(r) = roster.staff(h.uid()).and_then(|f| f.ability_and_ratings())
-            && staff_seen.insert(h.uid())
-        {
-            club_staff_inputs.push((h.uid(), h.name().to_owned(), true, r));
-        }
-    }
-    for s in roster.standalone_staff() {
-        if s.club().is_some_and(|c| c.club().uid() == club_uid)
-            && let Some(r) = roster.staff(s.uid()).and_then(|f| f.ability_and_ratings())
-            && staff_seen.insert(s.uid())
-        {
-            club_staff_inputs.push((s.uid(), s.name().to_owned(), false, r));
-        }
-    }
-    for p in roster.players() {
-        if p.kind() == CandidateKind::PlayerStaff
-            && p.club().is_some_and(|c| c.club().uid() == club_uid)
-            && let Some(facet) = roster.staff(p.uid())
-            && let Some(r) = facet.ability_and_ratings()
-            && staff_seen.insert(p.uid())
-        {
-            club_staff_inputs.push((p.uid(), p.name().to_owned(), false, r));
-        }
-    }
-    let (staff_departments, club_staff) = audit_staff_departments(&club_staff_inputs);
+    let staff_weak_count =
+        super::staff_advisor::audit_club_three_tier_staff(roster, club_uid, is_fm13)
+            .total_weak_depts();
 
     ClubAssistantReport {
         club_uid,
@@ -754,8 +581,7 @@ pub(super) fn build_assistant_report(
         aging_starters,
         academy_gems,
         set_pieces,
-        staff_departments,
-        club_staff,
+        staff_weak_count,
     }
 }
 
@@ -763,34 +589,6 @@ pub(super) fn build_assistant_report(
 mod tests {
     use super::*;
     use crate::ui::live::scout_table::FootFilter;
-
-    fn sample_ratings(att: u8, def: u8, phy: u8, gk: u8) -> StaffAbilityAndRatings {
-        StaffAbilityAndRatings {
-            current_ability: 140,
-            potential_ability: 155,
-            home_reputation: 5000,
-            current_reputation: 5000,
-            world_reputation: 4000,
-            attacking: att,
-            defending: def,
-            fitness: 15,
-            goalkeepers: gk,
-            man_management: 14,
-            mental: 14,
-            player_coaching: 14,
-            tactical: 15,
-            technical: 16,
-            working_with_youngsters: 17,
-            adaptability: 13,
-            determination: 16,
-            judging_player_ability: 15,
-            judging_player_potential: 16,
-            level_of_discipline: 15,
-            motivating: 16,
-            physiotherapy: phy,
-            tactical_knowledge: 15,
-        }
-    }
 
     #[test]
     fn gap_severity_flags_missing_cover_and_below_average_fit() {
@@ -830,30 +628,6 @@ mod tests {
             classify_slot_gap(Some(&aging), Some(&backup), 68).0,
             GapSeverity::Watch
         );
-    }
-
-    #[test]
-    fn staff_department_audit_ranks_all_nine_departments_from_live_ratings() {
-        let staff = vec![
-            (
-                10,
-                "Attack Coach".into(),
-                false,
-                sample_ratings(19, 8, 5, 4),
-            ),
-            (11, "Head Physio".into(), false, sample_ratings(5, 6, 19, 3)),
-        ];
-        let (depts, rows) = audit_staff_departments(&staff);
-        assert_eq!(depts.len(), 9);
-        let att = depts.iter().find(|d| d.id == "attacking").unwrap();
-        assert_eq!(att.specialist_uid, Some(10));
-        assert!(!att.weak);
-        let med = depts.iter().find(|d| d.id == "medical").unwrap();
-        assert_eq!(med.specialist_uid, Some(11));
-        assert_eq!(med.peak_rating, 19);
-        let gk = depts.iter().find(|d| d.id == "goalkeeping").unwrap();
-        assert!(gk.weak);
-        assert_eq!(rows.len(), 2);
     }
 
     #[test]

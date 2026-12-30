@@ -277,7 +277,7 @@ fn club_from_team(
     (word(read, slot)? == club).then_some(value)
 }
 
-fn team_membership_from_team(
+pub(super) fn team_membership_from_team(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     team: u32,
 ) -> Option<PlayerTeamMembership> {

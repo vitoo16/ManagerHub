@@ -3,12 +3,17 @@
 //! Pure, edition-agnostic domain module supporting BOTH FM2013 and FM2026 live squads:
 //! - 8 canonical football formations (`formations.rs`)
 //! - Auto best-fit tactic detection & exact Hungarian unique-XI solver (`solver.rs`)
-//! - First-Team vs Youth Academy depth separation, paired-slot aware thresholds,
-//!   Starter / Co-Starter / Rotation / Backup / Surplus tier classification,
-//!   and explicit criteria checks + actionable transfer/loan verdicts.
+//! - Multi-position aware depth classification:
+//!   - Dedicated First-Team Starters & Rotation (`primary_home == pos`)
+//!   - Shared Bench Rotation (`fam >= 15`, NOT starting elsewhere, e.g. Amad covering AML from bench)
+//!   - Versatile XI Shift Cover (already starting elsewhere, e.g. Cunha at ST with AML 17/20)
+//!   - Youth U20 Academy separation (only on combined `All Squads` view)
+//!   - Transparent 4-state verdict (`Shortage`, `QualityGap`, `Optimal`, `Surplus`).
 
 pub mod formations;
 mod solver;
+#[cfg(test)]
+mod tests;
 
 pub use formations::{FormationSlotSpec, PitchRow, TacticalFormation, ideal_headcount_range};
 pub use solver::rank_formations_for_squad;
@@ -47,6 +52,20 @@ impl SquadPlayerInput {
             .filter(|&(_, &v)| v >= 10)
             .map(|(k, _)| k.as_str())
     }
+
+    /// Up to 3 other accomplished/natural (`>= 15`) positions excluding `exclude_pos`.
+    #[must_use]
+    pub fn other_strong_positions(&self, exclude_pos: &str) -> Vec<(String, u8)> {
+        let mut out: Vec<(String, u8)> = self
+            .familiarity
+            .iter()
+            .filter(|(k, v)| k.as_str() != exclude_pos && k.as_str() != "SW" && **v >= 15)
+            .map(|(k, &v)| (k.clone(), v))
+            .collect();
+        out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        out.truncate(3);
+        out
+    }
 }
 
 /// Depth role assigned to each candidate player inside a tactical slot.
@@ -56,26 +75,28 @@ pub enum SquadRoleTier {
     Starter,
     /// First-choice XI starter assigned to a sibling slot of the SAME position code (e.g. partner CB).
     CoStarter,
-    /// Dedicated first-team rotation option competing behind the starter(s).
+    /// Dedicated first-team rotation option whose primary home is this position.
     Rotation,
-    /// First-team backup or developing youth prospect (`U21`).
+    /// Bench player (NOT starting anywhere in XI) with `Fam >= 15` who shares cover across 2+ positions.
+    SharedRotation,
+    /// First-team backup or developing youth prospect (`U20`).
     BackupYouth,
     /// Excess senior option beyond the healthy tactical depth ceiling (Sell / Loan candidate).
     Surplus,
-    /// Versatile player starting in or dedicated to another slot who can cover in an emergency.
+    /// Versatile player starting in a DIFFERENT tactical slot (or low-familiarity `<15` bench emergency).
     VersatileCover,
 }
 
 /// Overall tactical health verdict for a pitch slot / position group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DepthStatus {
-    /// Missing a viable starter or fewer first-team players than minimum tactical requirement.
+    /// Missing a viable starter or insufficient combined first-team + bench rotation cover.
     Shortage,
-    /// Enough first-team bodies, but starter quality, familiarity, rotation drop-off, or succession fails criteria.
+    /// Covered on paper, but thin dedicated count (relying on shared bench), weak starter, big drop-off, or aging risk.
     QualityGap,
-    /// Meets both headcount and quality/rotation standards.
+    /// Meets both dedicated headcount and quality/rotation standards.
     Optimal,
-    /// Too many first-team players competing for the same tactical slot(s) — bloated wages / morale risk.
+    /// Too many dedicated first-team players competing for the same tactical slot(s) — bloated wages / morale risk.
     Surplus,
 }
 
@@ -112,8 +133,12 @@ pub struct RankedSlotCandidate {
     pub tier: SquadRoleTier,
     pub is_pinned_starter: bool,
     pub is_youth_prospect: bool,
-    /// If this player starts in another slot, its short label (e.g. `"ST"` or `"DC"`).
+    /// If this player starts in another slot, its short label (e.g. `"ST"` for Cunha when viewing `AML`).
     pub starter_slot_label: Option<&'static str>,
+    /// If this player is a `SharedRotation` bench player, their primary formation position (e.g. `"AMR"` for Amad).
+    pub shared_bench_home: Option<&'static str>,
+    /// Other strong (`>= 15`) positions this player covers (e.g. `[("ST", 20)]`).
+    pub secondary_positions: Vec<(String, u8)>,
     /// Effective slot ability score used to rank candidates transparently.
     pub effective_score: i32,
 }
@@ -126,7 +151,12 @@ pub struct SlotDepthReport {
     pub starter: Option<RankedSlotCandidate>,
     pub rotation: Option<RankedSlotCandidate>,
     pub candidates: Vec<RankedSlotCandidate>,
+    /// Dedicated first-team players whose primary home is this position group.
     pub first_team_count: usize,
+    /// Non-starting bench players with `Fam >= 15` who can rotate here (sharing cover with another slot).
+    pub shared_rotation_count: usize,
+    /// Starters assigned elsewhere who can shift into this slot if needed (e.g. Cunha ST -> AML).
+    pub xi_shift_cover_count: usize,
     pub youth_count: usize,
     pub versatile_cover_count: usize,
     pub ideal_min: usize,
@@ -172,9 +202,8 @@ pub struct TacticalDepthReport {
 pub struct DepthAnalysisOptions {
     /// Minimum familiarity (`10` = Competent+, `15` = Accomplished+) to list a player in a slot.
     pub min_familiarity: u8,
-    /// When `true` (combined club view), low-CA U20 players are separated into `youth_count`
-    /// rather than triggering false Surplus alarms; set `false` when inspecting an isolated
-    /// First Team, U23/U21, or U18 squad tab.
+    /// When `true` (combined club view), low-CA U20 players are separated into `youth_count`;
+    /// set `false` when inspecting an isolated First Team, U23/U21, or U18 squad tab.
     pub separate_u20_academy: bool,
 }
 
@@ -334,6 +363,7 @@ fn build_slot_report(
         }
     }
 
+    // Order: 0 Starter -> 1 CoStarter -> 2 Dedicated Bench -> 3 Shared Bench (Fam >= 15) -> 4 Bench Emergency (<15) -> 5 Starter Elsewhere
     let bucket = |p_idx: usize| -> u8 {
         if assigned_starter == Some(p_idx) {
             return 0;
@@ -342,13 +372,15 @@ fn build_slot_report(
             return if other_idx != slot_idx && other_spec.position_code == pos {
                 1
             } else {
-                4
+                5
             };
         }
         if primary_group_for_player.get(&p_idx).copied() == Some(pos) {
             2
-        } else {
+        } else if players[p_idx].fam(pos) >= 15 {
             3
+        } else {
+            4
         }
     };
 
@@ -363,6 +395,8 @@ fn build_slot_report(
     });
 
     let mut first_team_count = 0usize;
+    let mut shared_rotation_count = 0usize;
+    let mut xi_shift_cover_count = 0usize;
     let mut youth_count = 0usize;
     let mut versatile_cover_count = 0usize;
     let mut candidates = Vec::with_capacity(raw_indices.len());
@@ -377,41 +411,52 @@ fn build_slot_report(
         let is_youth = options.separate_u20_academy && is_youth_academy_only(p, xi_median_ca);
         let is_pinned = pinned_uid == Some(p.uid);
         let starter_meta = starter_of_player.get(&p_idx).copied();
+        let primary_home = primary_group_for_player.get(&p_idx).copied();
 
-        let (tier, starter_slot_label) = if assigned_starter == Some(p_idx) {
+        let (tier, starter_slot_label, shared_bench_home) = if assigned_starter == Some(p_idx) {
             if fam >= 10 {
                 first_team_count += 1;
             }
-            (SquadRoleTier::Starter, Some(spec.short_label))
+            (SquadRoleTier::Starter, Some(spec.short_label), None)
         } else if let Some((_, other_spec)) = starter_meta {
             if other_spec.position_code == pos {
                 if fam >= 10 {
                     first_team_count += 1;
                 }
-                (SquadRoleTier::CoStarter, Some(other_spec.short_label))
+                (SquadRoleTier::CoStarter, Some(other_spec.short_label), None)
             } else {
+                xi_shift_cover_count += 1;
                 versatile_cover_count += 1;
-                (SquadRoleTier::VersatileCover, Some(other_spec.short_label))
+                (
+                    SquadRoleTier::VersatileCover,
+                    Some(other_spec.short_label),
+                    None,
+                )
             }
-        } else if primary_group_for_player.get(&p_idx).copied() == Some(pos) {
+        } else if primary_home == Some(pos) {
             if is_youth {
                 youth_count += 1;
-                (SquadRoleTier::BackupYouth, None)
+                (SquadRoleTier::BackupYouth, None, None)
             } else {
                 first_team_count += 1;
                 if first_team_count > ideal_max {
                     surplus_uids.push(p.uid);
-                    (SquadRoleTier::Surplus, None)
+                    (SquadRoleTier::Surplus, None, None)
                 } else if rotation_assigned < max_rotations {
                     rotation_assigned += 1;
-                    (SquadRoleTier::Rotation, None)
+                    (SquadRoleTier::Rotation, None, None)
                 } else {
-                    (SquadRoleTier::BackupYouth, None)
+                    (SquadRoleTier::BackupYouth, None, None)
                 }
             }
+        } else if !is_youth && fam >= 15 {
+            // Accomplished/Natural bench player (NOT starting elsewhere!) who shares backup duty here
+            shared_rotation_count += 1;
+            versatile_cover_count += 1;
+            (SquadRoleTier::SharedRotation, None, primary_home)
         } else {
             versatile_cover_count += 1;
-            (SquadRoleTier::VersatileCover, None)
+            (SquadRoleTier::VersatileCover, None, primary_home)
         };
 
         candidates.push(RankedSlotCandidate {
@@ -428,6 +473,8 @@ fn build_slot_report(
             is_pinned_starter: is_pinned,
             is_youth_prospect: is_youth,
             starter_slot_label,
+            shared_bench_home,
+            secondary_positions: p.other_strong_positions(pos),
             effective_score: eff,
         });
     }
@@ -438,7 +485,12 @@ fn build_slot_report(
         .cloned();
     let rotation = candidates
         .iter()
-        .find(|c| c.tier == SquadRoleTier::Rotation)
+        .find(|c| {
+            matches!(
+                c.tier,
+                SquadRoleTier::Rotation | SquadRoleTier::SharedRotation
+            )
+        })
         .or_else(|| {
             candidates
                 .iter()
@@ -454,6 +506,7 @@ fn build_slot_report(
     let (status, criteria) = evaluate_slot_criteria(
         spec,
         first_team_count,
+        shared_rotation_count,
         ideal_min,
         ideal_max,
         starter.as_ref(),
@@ -463,8 +516,14 @@ fn build_slot_report(
     );
 
     let recommended_min_ca = xi_median_ca.map(|med| (med - 8).max(60));
-    let (summary_en, summary_vi, action_en, action_vi) =
-        build_slot_verdict_copy(status, pos, first_team_count, ideal_min, ideal_max);
+    let (summary_en, summary_vi, action_en, action_vi) = build_slot_verdict_copy(
+        status,
+        pos,
+        first_team_count,
+        shared_rotation_count,
+        ideal_min,
+        ideal_max,
+    );
 
     SlotDepthReport {
         spec,
@@ -473,6 +532,8 @@ fn build_slot_report(
         rotation,
         candidates,
         first_team_count,
+        shared_rotation_count,
+        xi_shift_cover_count,
         youth_count,
         versatile_cover_count,
         ideal_min,
@@ -491,6 +552,7 @@ fn build_slot_report(
 fn evaluate_slot_criteria(
     spec: FormationSlotSpec,
     first_team_count: usize,
+    shared_rotation_count: usize,
     ideal_min: usize,
     ideal_max: usize,
     starter: Option<&RankedSlotCandidate>,
@@ -505,44 +567,58 @@ fn evaluate_slot_criteria(
     let mut has_quality_gap = false;
 
     if first_team_count < ideal_min {
-        has_shortage = true;
-        criteria.push(DepthCriterion {
-            grade: CriterionGrade::Fail,
-            label_en: "Squad Depth".into(),
-            label_vi: "Quân số đội 1".into(),
-            detail_en: format!(
-                "{first_team_count} first-team (target {ideal_min}–{ideal_max} for {}×{pos})",
-                spec.shared_group_size
-            ),
-            detail_vi: format!(
-                "{first_team_count} người đội 1 (cần {ideal_min}–{ideal_max} cho {}×{pos})",
-                spec.shared_group_size
-            ),
-        });
+        if first_team_count + shared_rotation_count >= ideal_min {
+            // Covered by accomplished bench player(s) sharing rotation with another slot!
+            has_quality_gap = true;
+            criteria.push(DepthCriterion {
+                grade: CriterionGrade::Warn,
+                label_en: "Squad Depth".into(),
+                label_vi: "Quân số vị trí".into(),
+                detail_en: format!(
+                    "{first_team_count} dedicated + {shared_rotation_count} shared bench (target {ideal_min}–{ideal_max})"
+                ),
+                detail_vi: format!(
+                    "{first_team_count} chuyên trách + {shared_rotation_count} dự bị đa năng (chuẩn {ideal_min}–{ideal_max})"
+                ),
+            });
+        } else {
+            has_shortage = true;
+            criteria.push(DepthCriterion {
+                grade: CriterionGrade::Fail,
+                label_en: "Squad Depth".into(),
+                label_vi: "Quân số vị trí".into(),
+                detail_en: format!(
+                    "{first_team_count} dedicated (target {ideal_min}–{ideal_max} for {}×{pos})",
+                    spec.shared_group_size
+                ),
+                detail_vi: format!(
+                    "{first_team_count} chuyên trách (cần {ideal_min}–{ideal_max} cho {}×{pos})",
+                    spec.shared_group_size
+                ),
+            });
+        }
     } else if first_team_count > ideal_max {
         has_surplus = true;
         let excess = first_team_count - ideal_max;
         criteria.push(DepthCriterion {
             grade: CriterionGrade::Warn,
             label_en: "Squad Depth".into(),
-            label_vi: "Quân số đội 1".into(),
+            label_vi: "Quân số vị trí".into(),
             detail_en: format!(
-                "{first_team_count} first-team (+{excess} over target {ideal_min}–{ideal_max})"
+                "{first_team_count} dedicated (+{excess} over {ideal_min}–{ideal_max})"
             ),
             detail_vi: format!(
-                "{first_team_count} người đội 1 (dư +{excess} so với mức {ideal_min}–{ideal_max})"
+                "{first_team_count} chuyên trách (dư +{excess} so với {ideal_min}–{ideal_max})"
             ),
         });
     } else {
         criteria.push(DepthCriterion {
             grade: CriterionGrade::Pass,
             label_en: "Squad Depth".into(),
-            label_vi: "Quân số đội 1".into(),
-            detail_en: format!(
-                "{first_team_count} first-team (meets {ideal_min}–{ideal_max} target)"
-            ),
+            label_vi: "Quân số vị trí".into(),
+            detail_en: format!("{first_team_count} dedicated (meets {ideal_min}–{ideal_max})"),
             detail_vi: format!(
-                "{first_team_count} người đội 1 (đạt chuẩn {ideal_min}–{ideal_max})"
+                "{first_team_count} chuyên trách (đạt chuẩn {ideal_min}–{ideal_max})"
             ),
         });
     }
@@ -564,7 +640,7 @@ fn evaluate_slot_criteria(
                 grade: CriterionGrade::Fail,
                 label_en: "Starter Quality".into(),
                 label_vi: "Chất lượng đá chính".into(),
-                detail_en: format!("{} is out of position (Fam {}/20)", st.name, st.familiarity),
+                detail_en: format!("{} out of position (Fam {}/20)", st.name, st.familiarity),
                 detail_vi: format!("{} đá trái sở trường (Quen {}/20)", st.name, st.familiarity),
             });
         }
@@ -573,7 +649,7 @@ fn evaluate_slot_criteria(
             if low_ca || st.familiarity < 15 {
                 has_quality_gap = true;
                 let ca_note = match (st.ca, xi_median_ca) {
-                    (Some(ca), Some(med)) => format!("CA {ca} vs XI med {med}"),
+                    (Some(ca), Some(med)) => format!("CA {ca} vs XI {med}"),
                     _ => format!("Fam {}/20", st.familiarity),
                 };
                 criteria.push(DepthCriterion {
@@ -581,10 +657,7 @@ fn evaluate_slot_criteria(
                     label_en: "Starter Quality".into(),
                     label_vi: "Chất lượng đá chính".into(),
                     detail_en: format!("Below XI standard ({ca_note}, Fam {}/20)", st.familiarity),
-                    detail_vi: format!(
-                        "Thấp hơn mặt bằng XI ({ca_note}, Quen {}/20)",
-                        st.familiarity
-                    ),
+                    detail_vi: format!("Dưới chuẩn XI ({ca_note}, Quen {}/20)", st.familiarity),
                 });
             } else {
                 let ca_note = st.ca.map_or_else(
@@ -603,28 +676,44 @@ fn evaluate_slot_criteria(
     }
 
     match (starter, rotation) {
-        (Some(st), Some(rot)) if rot.tier == SquadRoleTier::Rotation => {
+        (Some(st), Some(rot))
+            if matches!(
+                rot.tier,
+                SquadRoleTier::Rotation | SquadRoleTier::SharedRotation
+            ) =>
+        {
             let drop = match (st.ca, rot.ca) {
                 (Some(s_ca), Some(r_ca)) => s_ca - r_ca,
                 _ => 0,
             };
+            let shared_note_en = rot
+                .shared_bench_home
+                .map_or(String::new(), |h| format!(" · shared w/{h}"));
+            let shared_note_vi = rot
+                .shared_bench_home
+                .map_or(String::new(), |h| format!(" · chung {h}"));
             if drop > 22 {
                 has_quality_gap = true;
                 criteria.push(DepthCriterion {
                     grade: CriterionGrade::Warn,
                     label_en: "Rotation Drop-off".into(),
                     label_vi: "Chênh lệch xoay tua".into(),
-                    detail_en: format!("{} is -{drop} CA behind starter", rot.name),
-                    detail_vi: format!("{} kém đá chính -{drop} CA", rot.name),
+                    detail_en: format!("{} (-{drop} CA{shared_note_en})", rot.name),
+                    detail_vi: format!("{} (kém -{drop} CA{shared_note_vi})", rot.name),
                 });
             } else {
                 let rot_ca = rot.ca.map_or_else(|| "—".into(), |c| c.to_string());
+                let grade = if rot.tier == SquadRoleTier::SharedRotation {
+                    CriterionGrade::Warn
+                } else {
+                    CriterionGrade::Pass
+                };
                 criteria.push(DepthCriterion {
-                    grade: CriterionGrade::Pass,
+                    grade,
                     label_en: "Rotation Cover".into(),
                     label_vi: "Phương án xoay tua".into(),
-                    detail_en: format!("{} (CA {rot_ca}, Δ{:+})", rot.name, -drop),
-                    detail_vi: format!("{} (CA {rot_ca}, chênh {:+})", rot.name, -drop),
+                    detail_en: format!("{} (CA {rot_ca}, Δ{:+}{shared_note_en})", rot.name, -drop),
+                    detail_vi: format!("{} (CA {rot_ca}, {:+}{shared_note_vi})", rot.name, -drop),
                 });
             }
         }
@@ -632,12 +721,15 @@ fn evaluate_slot_criteria(
             if !has_shortage {
                 has_quality_gap = true;
             }
+            let note = cover
+                .starter_slot_label
+                .map_or(String::new(), |s| format!(" · XI {s}"));
             criteria.push(DepthCriterion {
                 grade: CriterionGrade::Warn,
                 label_en: "Rotation Cover".into(),
                 label_vi: "Phương án xoay tua".into(),
-                detail_en: format!("Only backup/versatile cover ({})", cover.name),
-                detail_vi: format!("Chỉ có dự bị trẻ/kiêm nhiệm ({})", cover.name),
+                detail_en: format!("Only XI-shift/emergency ({}{note})", cover.name),
+                detail_vi: format!("Chỉ có đá chính vị trí khác ({}{note})", cover.name),
             });
         }
         _ => {
@@ -671,14 +763,8 @@ fn evaluate_slot_criteria(
                 grade: CriterionGrade::Warn,
                 label_en: "Succession Plan".into(),
                 label_vi: "Kế thừa độ tuổi".into(),
-                detail_en: format!(
-                    "Starter is {}yo with no U24 high-PA successor",
-                    st.age.unwrap_or(31)
-                ),
-                detail_vi: format!(
-                    "Đá chính đã {} tuổi, chưa có U24 kế thừa đủ PA",
-                    st.age.unwrap_or(31)
-                ),
+                detail_en: format!("Starter {}yo, no U24 high-PA heir", st.age.unwrap_or(31)),
+                detail_vi: format!("Đá chính {}t, chưa có U24 kế thừa", st.age.unwrap_or(31)),
             });
         }
     }
@@ -699,6 +785,7 @@ fn build_slot_verdict_copy(
     status: DepthStatus,
     pos: &str,
     first_team_count: usize,
+    shared_rotation_count: usize,
     ideal_min: usize,
     ideal_max: usize,
 ) -> (String, String, String, String) {
@@ -707,252 +794,53 @@ fn build_slot_verdict_copy(
             let need = ideal_min.saturating_sub(first_team_count).max(1);
             (
                 format!(
-                    "Thin position ({first_team_count}/{ideal_min}–{ideal_max} senior {pos}). Risk of fatigue or out-of-position fill."
+                    "Thin {pos} ({first_team_count}/{ideal_min}–{ideal_max} dedicated, no bench backup)."
                 ),
                 format!(
-                    "Vị trí đang bị thưa ({first_team_count}/{ideal_min}–{ideal_max} {pos} đội 1). Rủi ro quá tải hoặc phải vá trái sở trường."
+                    "Thiếu {pos} ({first_team_count}/{ideal_min}–{ideal_max} chuyên trách, chưa có dự bị thuần)."
                 ),
-                format!("Sign or promote {need} natural {pos} player(s)."),
-                format!("Nên chiêu mộ hoặc đôn lên {need} cầu thủ {pos} thuần."),
+                format!("Sign or promote {need} natural {pos}."),
+                format!("Chiêu mộ hoặc đôn lên {need} cầu thủ {pos} thuần."),
             )
         }
         DepthStatus::Surplus => {
             let excess = first_team_count.saturating_sub(ideal_max);
             (
                 format!(
-                    "Overstocked ({first_team_count} senior {pos} vs {ideal_min}–{ideal_max} target). Playing-time friction & wage bloat."
+                    "Overstocked {pos} ({first_team_count} vs {ideal_min}–{ideal_max} target)."
                 ),
-                format!(
-                    "Vị trí đang bị thừa người ({first_team_count} {pos} đội 1, chuẩn {ideal_min}–{ideal_max}). Dễ bất mãn thời gian ra sân và phình quỹ lương."
-                ),
-                format!("Sell or loan {excess} lower-ranked senior {pos} player(s)."),
-                format!("Đề xuất bán hoặc cho mượn {excess} cầu thủ {pos} xếp dưới."),
+                format!("Thừa {pos} ({first_team_count} người, chuẩn {ideal_min}–{ideal_max})."),
+                format!("Sell or loan {excess} lower-ranked {pos}."),
+                format!("Nên bán hoặc cho mượn {excess} cầu thủ {pos} xếp dưới."),
             )
         }
+        DepthStatus::QualityGap if first_team_count < ideal_min && shared_rotation_count > 0 => (
+            format!(
+                "Covered via {shared_rotation_count} shared bench cover, only {first_team_count} dedicated {pos}."
+            ),
+            format!(
+                "Đang dùng chung {shared_rotation_count} dự bị đa năng (chỉ có {first_team_count} {pos} chuyên trách)."
+            ),
+            format!("Optional: add 1 specialist {pos} for congested fixtures."),
+            format!("Có thể bổ sung thêm 1 {pos} thuần nếu đá lịch dày."),
+        ),
         DepthStatus::QualityGap => (
             format!(
-                "Headcount OK ({first_team_count} senior {pos}), but starter quality, familiarity, or rotation gap falls below XI standard."
+                "Quantity OK ({first_team_count}), but starter quality or rotation gap trails XI."
             ),
             format!(
-                "Đủ số lượng ({first_team_count} {pos} đội 1), nhưng chất lượng đá chính, độ quen vị trí hoặc khoảng cách xoay tua chưa đạt chuẩn XI."
+                "Đủ số lượng ({first_team_count}), nhưng chất lượng đá chính/xoay tua chưa đạt chuẩn XI."
             ),
-            format!("Target a higher-CA natural {pos} upgrade or U23 heir."),
-            format!("Nên tìm {pos} chất lượng cao hơn mặt bằng XI hoặc U23 kế thừa."),
+            format!("Scout a higher-CA natural {pos} upgrade or U23 heir."),
+            format!("Nên tìm {pos} CA cao hơn mặt bằng XI hoặc U23 kế thừa."),
         ),
         DepthStatus::Optimal => (
+            format!("Balanced {pos} ({first_team_count}, target {ideal_min}–{ideal_max})."),
             format!(
-                "Balanced tactical depth ({first_team_count} senior {pos}, target {ideal_min}–{ideal_max}). Starter & rotation meet criteria."
+                "Đạt đầy đủ tiêu chí {pos} ({first_team_count}, chuẩn {ideal_min}–{ideal_max})."
             ),
-            format!(
-                "Đạt đầy đủ tiêu chí ({first_team_count} {pos} đội 1, chuẩn {ideal_min}–{ideal_max}). Đá chính và xoay tua đều đảm bảo chất lượng."
-            ),
-            "No urgent transfer required — monitor fitness & contracts.".into(),
-            "Chưa cần bổ sung gấp — duy trì thể lực và kiểm tra hạn hợp đồng.".into(),
+            "No urgent transfer needed.".into(),
+            "Chưa cần bổ sung gấp — duy trì thể lực & hợp đồng.".into(),
         ),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn player(
-        uid: u32,
-        name: &str,
-        age: u8,
-        ca: i16,
-        pa: i16,
-        fams: &[(&str, u8)],
-    ) -> SquadPlayerInput {
-        SquadPlayerInput {
-            uid,
-            name: name.into(),
-            age: Some(age),
-            ca: Some(ca),
-            pa: Some(pa),
-            condition_pct: Some(100),
-            market_value_gbp: Some(5_000_000),
-            best_role: "Role".into(),
-            familiarity: fams.iter().map(|&(k, v)| (k.to_owned(), v)).collect(),
-        }
-    }
-
-    fn balanced_433_squad() -> Vec<SquadPlayerInput> {
-        vec![
-            player(1, "GK1", 27, 150, 155, &[("GK", 20)]),
-            player(2, "GK2", 25, 138, 145, &[("GK", 20)]),
-            player(3, "DL1", 25, 148, 155, &[("DL", 20)]),
-            player(4, "DL2", 23, 136, 148, &[("DL", 18)]),
-            player(5, "DC1", 26, 154, 160, &[("DC", 20)]),
-            player(6, "DC2", 24, 150, 160, &[("DC", 20)]),
-            player(7, "DC3", 23, 142, 155, &[("DC", 19)]),
-            player(8, "DC4", 22, 138, 150, &[("DC", 18)]),
-            player(9, "DR1", 26, 149, 155, &[("DR", 20)]),
-            player(10, "DR2", 23, 137, 145, &[("DR", 18)]),
-            player(11, "DM1", 27, 152, 156, &[("DM", 20), ("MC", 15)]),
-            player(12, "DM2", 24, 140, 150, &[("DM", 19)]),
-            player(13, "MC1", 25, 153, 160, &[("MC", 20)]),
-            player(14, "MC2", 26, 150, 156, &[("MC", 20)]),
-            player(15, "MC3", 22, 141, 158, &[("MC", 18)]),
-            player(16, "MC4", 23, 139, 152, &[("MC", 18)]),
-            player(17, "AML1", 24, 155, 165, &[("AML", 20)]),
-            player(18, "AML2", 22, 142, 155, &[("AML", 18)]),
-            player(19, "AMR1", 25, 154, 162, &[("AMR", 20)]),
-            player(20, "AMR2", 23, 141, 155, &[("AMR", 18)]),
-            player(21, "ST1", 26, 156, 162, &[("ST", 20)]),
-            player(22, "ST2", 23, 144, 158, &[("ST", 19)]),
-        ]
-    }
-
-    #[test]
-    fn balanced_433_is_auto_detected_and_all_slots_meet_criteria() {
-        let squad = balanced_433_squad();
-        let report = analyze_tactical_depth(
-            &squad,
-            None,
-            &BTreeMap::new(),
-            DepthAnalysisOptions::default(),
-        );
-
-        assert_eq!(
-            report.auto_detected_formation,
-            TacticalFormation::FourThreeThree
-        );
-        assert!(report.is_auto_detected);
-        assert_eq!(report.xi_natural_count, 11);
-        assert_eq!(report.optimal_slots, 11);
-        assert_eq!(report.shortage_slots, 0);
-        assert_eq!(report.surplus_slots, 0);
-
-        let starter_uids: BTreeSet<u32> = report
-            .slots
-            .iter()
-            .filter_map(|s| s.starter.as_ref().map(|p| p.uid))
-            .collect();
-        assert_eq!(starter_uids.len(), 11);
-    }
-
-    #[test]
-    fn detects_shortage_surplus_and_ignores_u18_academy_bloat() {
-        let mut squad = balanced_433_squad();
-        squad.retain(|p| p.uid != 4);
-        squad.push(player(101, "U18 DC A", 17, 55, 130, &[("DC", 20)]));
-        squad.push(player(102, "U18 DC B", 18, 60, 125, &[("DC", 20)]));
-        squad.push(player(103, "U18 DC C", 17, 52, 120, &[("DC", 20)]));
-        squad.push(player(104, "ST3 Senior", 28, 138, 140, &[("ST", 20)]));
-        squad.push(player(105, "ST4 Senior", 29, 132, 135, &[("ST", 19)]));
-
-        let report = analyze_tactical_depth(
-            &squad,
-            Some(TacticalFormation::FourThreeThree),
-            &BTreeMap::new(),
-            DepthAnalysisOptions::default(),
-        );
-
-        let dl = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "DL")
-            .expect("DL");
-        assert_eq!(dl.status, DepthStatus::Shortage);
-        assert_eq!(dl.first_team_count, 1);
-
-        let dc = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "DC_L")
-            .expect("DC_L");
-        assert_eq!(dc.status, DepthStatus::Optimal);
-        assert_eq!(dc.first_team_count, 4);
-        assert_eq!(dc.youth_count, 3);
-
-        let st = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "ST")
-            .expect("ST");
-        assert_eq!(st.status, DepthStatus::Surplus);
-        assert_eq!(st.first_team_count, 4);
-        assert_eq!(st.surplus_uids, vec![105]);
-    }
-
-    #[test]
-    fn exact_matching_avoids_greedy_suboptimal_versatile_trap() {
-        let mut squad = balanced_433_squad();
-        for p in &mut squad {
-            if p.uid == 21 {
-                p.ca = Some(120);
-            } else if p.uid == 22 {
-                p.ca = Some(150);
-            } else if p.uid == 19 {
-                p.ca = Some(175);
-                p.familiarity.insert("ST".into(), 20);
-            } else if p.uid == 20 {
-                p.ca = Some(122);
-            }
-        }
-        let report = analyze_tactical_depth(
-            &squad,
-            Some(TacticalFormation::FourThreeThree),
-            &BTreeMap::new(),
-            DepthAnalysisOptions::default(),
-        );
-        let amr = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "AMR")
-            .expect("AMR");
-        let st = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "ST")
-            .expect("ST");
-        assert_eq!(amr.starter.as_ref().map(|p| p.uid), Some(19));
-        assert_eq!(st.starter.as_ref().map(|p| p.uid), Some(22));
-    }
-
-    #[test]
-    fn pinned_starter_override_rebalances_xi_cleanly() {
-        let squad = balanced_433_squad();
-        let mut pins = BTreeMap::new();
-        pins.insert("ST".to_owned(), 22);
-        let report = analyze_tactical_depth(
-            &squad,
-            Some(TacticalFormation::FourThreeThree),
-            &pins,
-            DepthAnalysisOptions::default(),
-        );
-        let st = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "ST")
-            .expect("ST");
-        assert_eq!(st.starter.as_ref().map(|p| p.uid), Some(22));
-        assert!(st.starter.as_ref().is_some_and(|p| p.is_pinned_starter));
-        assert_eq!(st.rotation.as_ref().map(|p| p.uid), Some(21));
-    }
-
-    #[test]
-    fn detects_quality_gap_when_headcount_ok_but_starter_weak_or_big_dropoff() {
-        let mut squad = balanced_433_squad();
-        for p in &mut squad {
-            if p.uid == 3 {
-                p.ca = Some(125);
-            } else if p.uid == 4 {
-                p.ca = Some(120);
-            }
-        }
-        let report = analyze_tactical_depth(
-            &squad,
-            Some(TacticalFormation::FourThreeThree),
-            &BTreeMap::new(),
-            DepthAnalysisOptions::default(),
-        );
-        let dl = report
-            .slots
-            .iter()
-            .find(|s| s.spec.slot_id == "DL")
-            .expect("DL");
-        assert_eq!(dl.status, DepthStatus::QualityGap);
     }
 }

@@ -227,6 +227,15 @@ impl<'a> StaffFacet<'a> {
         }
     }
 
+    /// Real in-game team assignment (`First Team` / `U23-U21-Reserves` / `U18-U19`),
+    /// decoded directly from the staff member's contracted `TEAM` object.
+    pub fn team_membership(self) -> Option<PlayerTeamMembership> {
+        match self.source {
+            StaffSource::Dual(p) => p.team_membership(),
+            StaffSource::Standalone(s) => s.team_membership(),
+        }
+    }
+
     pub fn birth_date(self) -> Option<NaiveDate> {
         if self.mode != ObservationMode::EditorPreview {
             return None;

@@ -911,6 +911,7 @@ fn unicode_search_and_pagination_match_reference_semantics() {
             uid: 3,
             name: "Đặng Văn Lâm".into(),
             club: None,
+            team: None,
             editor: None,
         }],
         stadiums: vec![

@@ -671,6 +671,7 @@ pub(crate) fn scan_fm26_tables(
         read_db_table_ptrs(process, game_plugin_base, profile.roots.team_table_rva)?;
     let mut teams = Vec::with_capacity(team_ptrs.len().min(65_536));
     let mut managed_club_by_human = HashMap::<u64, ClubLink>::new();
+    let mut team_info_by_ptr = HashMap::<u64, PlayerTeamMembership>::with_capacity(16_384);
     let mut team_by_player_base = HashMap::<u64, PlayerTeamMembership>::with_capacity(56_000);
     for ptr in team_ptrs {
         diag.team.encountered += 1;
@@ -702,6 +703,7 @@ pub(crate) fn scan_fm26_tables(
                     team_type,
                     max_age,
                 };
+                team_info_by_ptr.insert(ptr, membership);
                 record_team_squad_members(&mut cache, &buf, membership, &mut team_by_player_base);
                 teams.push(ObservedTeam {
                     uid,
@@ -841,6 +843,10 @@ pub(crate) fn scan_fm26_tables(
                 continue;
             };
             let cptr = u64::from_le_bytes(pbuf[0xA8..0xB0].try_into().unwrap_or([0; 8]));
+            let team = valid_ptr64(cptr)
+                .filter(|&cp| cache.read_u64(cp) == Some(vt_contract))
+                .and_then(|cp| cache.read_u64(cp + 0x10))
+                .and_then(|tp| team_info_by_ptr.get(&tp).copied());
             let contract = decode_contract(
                 &mut |a, b| cache.read(a, b),
                 cptr,
@@ -894,6 +900,7 @@ pub(crate) fn scan_fm26_tables(
                 uid,
                 name,
                 club,
+                team,
                 editor,
             };
             if is_human {

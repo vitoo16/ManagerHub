@@ -224,19 +224,26 @@ fn non_player_person(
     }
     let before = identity(read, person, None)?;
     let contract_slot = person.checked_add(156)?;
-    let club = contract_vector_at(read, contract_slot).and_then(|vector| {
+    let (club, team) = match contract_vector_at(read, contract_slot).and_then(|vector| {
         let first = *vector.slots.first()?;
         let fields = contract_fields(read, first)?;
         if fields.person != person {
             return None;
         }
-        let team = pointer(fields.team)?;
-        let club = club_from_team(read, team)?;
-        (contract_fields(read, first)? == fields).then_some(ClubLink {
-            club,
-            relation: ClubRelation::FirstContractTeam,
-        })
-    });
+        let team_ptr = pointer(fields.team)?;
+        let club = club_from_team(read, team_ptr)?;
+        let membership = team_membership_from_team(read, team_ptr);
+        (contract_fields(read, first)? == fields).then_some((
+            ClubLink {
+                club,
+                relation: ClubRelation::FirstContractTeam,
+            },
+            membership,
+        ))
+    }) {
+        Some((c, t)) => (Some(c), t),
+        None => (None, None),
+    };
     let editor = if mode == ObservationMode::EditorPreview {
         Some(StaffEditorValues {
             birth_date: birth_date(read, person, &profile.biography),
@@ -259,6 +266,7 @@ fn non_player_person(
         uid: before.uid,
         name: format!("{} {}", before.first, before.last),
         club,
+        team,
         editor,
     })
 }

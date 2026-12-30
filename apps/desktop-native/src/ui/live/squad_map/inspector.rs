@@ -1,9 +1,11 @@
 //! Selected-Slot Tactical Depth Inspector Panel:
-//! - Status verdict banner + actionable transfer/loan recommendation
-//! - 1-click `Scout Upgrade ↗` launcher pre-filtering Scout Table for this exact position & CA
-//! - Explainable Criteria Checklist (Headcount, Starter Quality, Rotation Drop-off, Succession)
-//! - Ability-ranked player list with explicit Starter / Co-Starter / Rotation / Youth / Surplus
-//!   badges, interactive `Pin Starter` override, and 1-click Starter-vs-Rotation Compare (`⇄`).
+//! - Crisp header with verdict pill & 1-click `Scout Upgrade ↗` launcher
+//! - Transparent 3-stat strip (Dedicated · Shared Bench Rotation · XI Shift Cover)
+//! - Compact Criteria Checklist (zero redundant prose)
+//! - Two clean ability-ranked sections separating:
+//!   1) **Starters & Bench Options** (`Starter`, `Co-Starter`, `Rotation`, `SharedRotation`, `Backup/Youth`, `Surplus`)
+//!   2) **Starters Elsewhere (Can Shift Here)** (e.g. Cunha starting ST with AML 17/20, 1-click `Shift XI`)
+//! - Strict `.flex_none().whitespace_nowrap()` on all ranks (`#10`), CA/PA, ages, and badges.
 
 use super::{fmt_value_compact, status_accent, status_badge_text};
 use crate::ui::AppView;
@@ -52,6 +54,14 @@ fn tier_style(tier: SquadRoleTier, dark: bool, vi: bool) -> (&'static str, Hsla)
             if vi { "Xoay tua" } else { "Rotation" },
             crate::theme::sky_accent(dark),
         ),
+        SquadRoleTier::SharedRotation => (
+            if vi {
+                "Dự bị đa năng"
+            } else {
+                "Bench Cover"
+            },
+            crate::theme::sky_accent(dark),
+        ),
         SquadRoleTier::BackupYouth => (
             if vi {
                 "Dự bị / Trẻ"
@@ -65,7 +75,11 @@ fn tier_style(tier: SquadRoleTier, dark: bool, vi: bool) -> (&'static str, Hsla)
             crate::theme::rose_accent(dark),
         ),
         SquadRoleTier::VersatileCover => (
-            if vi { "Kiêm nhiệm" } else { "Versatile" },
+            if vi {
+                "Vá tạm (dự bị)"
+            } else {
+                "Emergency Cover"
+            },
             crate::theme::amber_accent(dark),
         ),
     }
@@ -115,7 +129,7 @@ impl AppView {
         let rec_min_ca = slot.recommended_min_ca;
         let starter_uid = slot.starter.as_ref().map(|s| s.uid);
 
-        // ── Header + Depth Count Summary Pills ──
+        // ── Header + Status Verdict + Scout CTA ──
         let header = div()
             .pb_2()
             .border_b_1()
@@ -132,6 +146,8 @@ impl AppView {
                     .gap_2()
                     .child(
                         div()
+                            .flex_none()
+                            .whitespace_nowrap()
                             .px_2()
                             .py(px(2.))
                             .rounded(px(6.))
@@ -152,84 +168,23 @@ impl AppView {
             )
             .child(
                 div()
-                    .px_2()
-                    .py(px(2.))
-                    .rounded_full()
-                    .bg(accent.opacity(0.18))
-                    .border_1()
-                    .border_color(accent.opacity(0.5))
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(accent)
-                    .child(format!("{icon} {status_label}")),
-            );
-
-        let depth_counts = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(self.depth_kpi_chip(
-                self.t("First-Team", "Đội 1"),
-                format!(
-                    "{} ({}–{})",
-                    slot.first_team_count, slot.ideal_min, slot.ideal_max
-                ),
-                accent,
-                cx,
-            ))
-            .child(self.depth_kpi_chip(
-                self.t("Youth U20", "Trẻ U20"),
-                slot.youth_count.to_string(),
-                cx.theme().muted_foreground,
-                cx,
-            ))
-            .child(self.depth_kpi_chip(
-                self.t("Versatile Cover", "Đa năng vá"),
-                slot.versatile_cover_count.to_string(),
-                cx.theme().muted_foreground,
-                cx,
-            ));
-
-        // ── Actionable Recommendation Box ──
-        let verdict_box = div()
-            .p_2()
-            .rounded(px(8.))
-            .bg(accent.opacity(if self.dark { 0.12 } else { 0.08 }))
-            .border_1()
-            .border_color(accent.opacity(0.42))
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().foreground)
-                    .child(if vi {
-                        slot.summary_vi.clone()
-                    } else {
-                        slot.summary_en.clone()
-                    }),
-            )
-            .child(
-                div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
-                    .justify_between()
                     .gap_2()
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(180.))
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .px_2()
+                            .py(px(2.))
+                            .rounded_full()
+                            .bg(accent.opacity(0.18))
+                            .border_1()
+                            .border_color(accent.opacity(0.5))
                             .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(accent)
-                            .child(format!(
-                                "→ {}",
-                                if vi { &slot.action_vi } else { &slot.action_en }
-                            )),
+                            .child(format!("{icon} {status_label}")),
                     )
                     .when(is_editor, |row| {
                         let need_upgrade =
@@ -247,7 +202,7 @@ impl AppView {
                                 .label(if need_upgrade {
                                     self.t("Scout Upgrade ↗", "Tìm nâng cấp ↗")
                                 } else {
-                                    self.t("Scout Position ↗", "Quét vị trí ↗")
+                                    self.t("Scout ↗", "Quét ↗")
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.launch_scout_for_position(
@@ -263,22 +218,60 @@ impl AppView {
                     }),
             );
 
-        // ── Criteria Checklist ──
+        // ── 3-Stat Depth Strip (Dedicated · Shared Bench · XI Shift) ──
+        let depth_counts = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(self.depth_kpi_chip(
+                self.t("Dedicated", "Chuyên trách"),
+                format!(
+                    "{} ({}–{})",
+                    slot.first_team_count, slot.ideal_min, slot.ideal_max
+                ),
+                accent,
+                cx,
+            ))
+            .child(self.depth_kpi_chip(
+                self.t("Bench Cover", "Dự bị đa năng"),
+                slot.shared_rotation_count.to_string(),
+                if slot.shared_rotation_count > 0 {
+                    crate::theme::sky_accent(self.dark)
+                } else {
+                    cx.theme().muted_foreground
+                },
+                cx,
+            ))
+            .child(self.depth_kpi_chip(
+                self.t("XI Shift", "Đảo từ XI"),
+                slot.xi_shift_cover_count.to_string(),
+                cx.theme().muted_foreground,
+                cx,
+            ));
+
+        // ── Compact Verdict + Criteria Card (single cohesive block, zero redundant copy) ──
         let mut criteria_box = div()
             .p_2()
             .rounded(px(8.))
-            .bg(cx.theme().muted.opacity(0.45))
+            .bg(accent.opacity(if self.dark { 0.08 } else { 0.06 }))
             .border_1()
-            .border_color(cx.theme().border)
+            .border_color(accent.opacity(0.35))
             .flex()
             .flex_col()
-            .gap(px(4.))
+            .gap(px(5.))
             .child(
                 div()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t("CRITERIA EVALUATION", "ĐÁNH GIÁ TIÊU CHÍ VỊ TRÍ")),
+                    .pb_1()
+                    .border_b_1()
+                    .border_color(cx.theme().border.opacity(0.5))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(accent)
+                    .child(format!(
+                        "→ {}",
+                        if vi { &slot.action_vi } else { &slot.action_en }
+                    )),
             );
 
         for c in &slot.criteria {
@@ -290,6 +283,7 @@ impl AppView {
             criteria_box = criteria_box.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_2()
@@ -299,6 +293,8 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_1()
+                            .flex_none()
+                            .whitespace_nowrap()
                             .child(
                                 div()
                                     .font_weight(FontWeight::BOLD)
@@ -324,22 +320,29 @@ impl AppView {
             );
         }
 
-        // ── Ability-Ranked Player Roster ──
-        let mut roster_list = div().flex().flex_col().gap(px(4.)).child(
+        // ── Split Candidates cleanly into: (1) Starters & Bench Options vs (2) Starters Elsewhere ──
+        let (primary_cands, shift_cands): (Vec<&RankedSlotCandidate>, Vec<&RankedSlotCandidate>) =
+            slot.candidates.iter().partition(|c| {
+                !matches!(c.tier, SquadRoleTier::VersatileCover) || c.starter_slot_label.is_none()
+            });
+
+        let mut roster_list = div().flex().flex_col().gap(px(5.)).child(
             div()
                 .pt_1()
                 .flex()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
+                .gap_1()
                 .child(
                     div()
                         .text_size(px(11.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(cx.theme().foreground)
                         .child(format!(
                             "{} ({})",
-                            self.t("RANKED BY ABILITY", "XẾP HẠNG THEO NĂNG LỰC"),
-                            slot.candidates.len()
+                            self.t("STARTERS & BENCH OPTIONS", "ĐÁ CHÍNH & DỰ BỊ VỊ TRÍ NÀY"),
+                            primary_cands.len()
                         )),
                 )
                 .child(
@@ -347,54 +350,94 @@ impl AppView {
                         .text_size(px(10.5))
                         .text_color(cx.theme().muted_foreground)
                         .child(self.t(
-                            "Click name to edit · Pin to swap Starter",
-                            "Bấm tên để chỉnh · Ghim để đổi đá chính",
+                            "Click name to edit · Set XI to swap",
+                            "Bấm tên để sửa · Đá chính để đổi",
                         )),
                 ),
         );
 
-        if slot.candidates.is_empty() {
+        if primary_cands.is_empty() {
             roster_list = roster_list.child(
                 div()
-                    .p_3()
-                    .rounded(px(8.))
+                    .p_2()
+                    .rounded(px(7.))
                     .bg(cx.theme().muted.opacity(0.4))
                     .text_xs()
                     .text_color(crate::theme::rose_accent(self.dark))
                     .child(self.t(
-                        "No players in this club meet the familiarity threshold for this slot.",
-                        "Không có cầu thủ nào trong CLB đạt độ quen vị trí cho vị trí này.",
+                        "No dedicated or bench players available here.",
+                        "Không có cầu thủ chuyên trách hay dự bị sẵn sàng ở vị trí này.",
                     )),
             );
         } else {
-            for (rank_idx, cand) in slot.candidates.iter().take(16).enumerate() {
+            for (idx, cand) in primary_cands.iter().take(12).enumerate() {
                 roster_list = roster_list.child(self.render_candidate_row(
                     club_uid,
                     slot,
-                    rank_idx + 1,
+                    idx + 1,
                     cand,
                     starter_uid,
                     is_editor,
+                    false,
                     cx,
                 ));
             }
-            if slot.candidates.len() > 16 {
-                roster_list = roster_list.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(format!(
-                            "+{} {}",
-                            slot.candidates.len() - 16,
-                            self.t("more youth/depth options", "cầu thủ dự bị/trẻ khác")
-                        )),
-                );
+        }
+
+        // Section 2: Multi-position starters assigned to OTHER XI slots (e.g. Cunha at ST!)
+        if !shift_cands.is_empty() {
+            roster_list = roster_list.child(
+                div()
+                    .pt_2()
+                    .mt_1()
+                    .border_t_1()
+                    .border_color(cx.theme().border.opacity(0.7))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(cx.theme().muted_foreground)
+                            .child(format!(
+                                "{} ({})",
+                                self.t(
+                                    "STARTERS ELSEWHERE (CAN SHIFT HERE)",
+                                    "ĐA NĂNG ĐANG ĐÁ CHÍNH VỊ TRÍ KHÁC"
+                                ),
+                                shift_cands.len()
+                            )),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(cx.theme().muted_foreground)
+                            .child(self.t(
+                                "Shifting rebalances XI automatically",
+                                "Kéo sang sẽ tự cân bằng lại XI",
+                            )),
+                    ),
+            );
+            for (idx, cand) in shift_cands.iter().take(8).enumerate() {
+                roster_list = roster_list.child(self.render_candidate_row(
+                    club_uid,
+                    slot,
+                    idx + 1,
+                    cand,
+                    starter_uid,
+                    is_editor,
+                    true,
+                    cx,
+                ));
             }
         }
 
         div()
             .flex_1()
-            .min_w(px(400.))
+            .min_w(px(410.))
             .p_3()
             .rounded(cx.theme().radius)
             .bg(cx.theme().sidebar)
@@ -405,7 +448,6 @@ impl AppView {
             .gap_2()
             .child(header)
             .child(depth_counts)
-            .child(verdict_box)
             .child(criteria_box)
             .child(roster_list)
     }
@@ -418,6 +460,8 @@ impl AppView {
         cx: &Context<Self>,
     ) -> Div {
         div()
+            .flex_none()
+            .whitespace_nowrap()
             .px_2()
             .py(px(3.))
             .rounded(px(6.))
@@ -429,12 +473,16 @@ impl AppView {
             .gap_1()
             .child(
                 div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("{label}:")),
             )
             .child(
                 div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(value_color)
@@ -451,6 +499,7 @@ impl AppView {
         cand: &RankedSlotCandidate,
         starter_uid: Option<u32>,
         is_editor: bool,
+        is_shift_section: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let vi = self.vi();
@@ -460,9 +509,16 @@ impl AppView {
         let is_starter = cand.tier == SquadRoleTier::Starter;
         let is_pinned = cand.is_pinned_starter;
 
-        let tier_text = match (cand.tier, cand.starter_slot_label) {
-            (SquadRoleTier::VersatileCover, Some(other)) => format!("{tier_label} ({other})"),
-            (SquadRoleTier::Starter, _) if is_pinned => format!("● {tier_label}"),
+        let tier_text = match (cand.tier, cand.starter_slot_label, cand.shared_bench_home) {
+            (SquadRoleTier::VersatileCover, Some(other), _) => format!("{tier_label} {other}"),
+            (SquadRoleTier::SharedRotation, _, Some(home)) => {
+                if vi {
+                    format!("{tier_label} (chung {home})")
+                } else {
+                    format!("{tier_label} ({home})")
+                }
+            }
+            (SquadRoleTier::Starter, _, _) if is_pinned => format!("● {tier_label}"),
             _ => tier_label.to_owned(),
         };
 
@@ -484,6 +540,17 @@ impl AppView {
             .map_or_else(|| "—".into(), |c| format!("{c}%"));
         let val_str = fmt_value_compact(cand.market_value_gbp);
         let fam_col = fam_color(cand.familiarity, self.dark);
+        let other_pos_str = if cand.secondary_positions.is_empty() {
+            None
+        } else {
+            Some(
+                cand.secondary_positions
+                    .iter()
+                    .map(|(p, v)| format!("{p} {v}"))
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            )
+        };
 
         div()
             .px_2()
@@ -501,15 +568,14 @@ impl AppView {
                 cx.theme().border.opacity(0.7)
             })
             .flex()
-            .flex_wrap()
             .items_center()
             .justify_between()
             .gap_2()
-            // Left: Rank + Name + Tier + Best Role
+            // Left: Rank + Name + Tier + Compact meta
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(175.))
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -518,9 +584,12 @@ impl AppView {
                             .flex()
                             .items_center()
                             .gap_1()
+                            .min_w_0()
                             .child(
                                 div()
-                                    .w(px(20.))
+                                    .min_w(px(28.))
+                                    .flex_none()
+                                    .whitespace_nowrap()
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(cx.theme().muted_foreground)
@@ -529,7 +598,7 @@ impl AppView {
                             .child(
                                 div()
                                     .id(SharedString::from(format!(
-                                        "sqmap-open-{club_uid}-{slot_id}-{uid}"
+                                        "sqmap-open-{club_uid}-{slot_id}-{uid}-{is_shift_section}"
                                     )))
                                     .cursor_pointer()
                                     .truncate()
@@ -546,7 +615,8 @@ impl AppView {
                             .child(
                                 div()
                                     .flex_none()
-                                    .px(px(5.))
+                                    .whitespace_nowrap()
+                                    .px(px(6.))
                                     .py(px(1.))
                                     .rounded_full()
                                     .bg(tier_col.opacity(0.18))
@@ -558,16 +628,18 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .pl(px(24.))
+                            .pl(px(32.))
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
                             .text_size(px(10.5))
                             .text_color(cx.theme().muted_foreground)
-                            .child(age_str)
+                            .child(div().flex_none().whitespace_nowrap().child(age_str))
                             .child(
                                 div()
+                                    .flex_none()
+                                    .whitespace_nowrap()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(fam_col)
                                     .child(format!(
@@ -576,20 +648,36 @@ impl AppView {
                                         cand.familiarity
                                     )),
                             )
-                            .child(format!("{} {cond_str}", self.t("Cond", "TL")))
-                            .when(cand.best_role != "—", |r| r.child(cand.best_role.clone()))
-                            .child(val_str),
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .child(format!("{} {cond_str}", self.t("Cond", "TL"))),
+                            )
+                            .when_some(other_pos_str, |r, ops| {
+                                r.child(
+                                    div()
+                                        .flex_none()
+                                        .whitespace_nowrap()
+                                        .text_color(cx.theme().foreground.opacity(0.72))
+                                        .child(format!("{}: {ops}", self.t("Also", "Kiêm"))),
+                                )
+                            })
+                            .child(div().flex_none().whitespace_nowrap().child(val_str)),
                     ),
             )
-            // Right: CA/PA + Interactive Actions (Pin Starter / Compare)
+            // Right: CA/PA + Interactive Actions (never wraps!)
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap_1()
                     .when(is_editor, |r| {
                         r.child(
                             div()
+                                .flex_none()
+                                .whitespace_nowrap()
                                 .px(px(6.))
                                 .py(px(2.))
                                 .rounded(px(5.))
@@ -603,11 +691,19 @@ impl AppView {
                         )
                     })
                     .when(!is_starter, |r| {
+                        let pin_id = (club_uid as usize)
+                            ^ (uid as usize)
+                            ^ (rank << 4)
+                            ^ usize::from(is_shift_section);
                         r.child(
-                            Button::new(("sqmap-pin", (club_uid as usize) ^ (uid as usize) ^ rank))
+                            Button::new(("sqmap-pin", pin_id))
                                 .xsmall()
                                 .outline()
-                                .label(self.t("Set XI", "Đá chính"))
+                                .label(if is_shift_section {
+                                    self.t("Shift XI", "Kéo sang XI")
+                                } else {
+                                    self.t("Set XI", "Đá chính")
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.live.squad_map.pin_starter(club_uid, slot_id, uid);
                                     cx.notify();

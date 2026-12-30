@@ -94,10 +94,32 @@ impl LiveControls {
 
     pub(super) fn active_profile(&self) -> Option<OpenTab> {
         match self.object {
-            LiveObject::Player => self.selected.map(OpenTab::Player),
-            LiveObject::Staff => self.staff_selected.map(OpenTab::Staff),
-            LiveObject::Club => self.club_selected.map(OpenTab::Club),
-            LiveObject::Stadium => self.stadium_selected.map(OpenTab::Stadium),
+            LiveObject::Player => {
+                if self.player_view_mode == scout_table::PlayerViewMode::ScoutTable
+                    || self.selected.is_none()
+                {
+                    Some(OpenTab::Search(LiveObject::Player))
+                } else {
+                    self.selected.map(OpenTab::Player)
+                }
+            }
+            LiveObject::Staff => {
+                if self.staff_view_mode == staff_table::StaffViewMode::FilterTable
+                    || self.staff_selected.is_none()
+                {
+                    Some(OpenTab::Search(LiveObject::Staff))
+                } else {
+                    self.staff_selected.map(OpenTab::Staff)
+                }
+            }
+            LiveObject::Club => Some(
+                self.club_selected
+                    .map_or(OpenTab::Search(LiveObject::Club), OpenTab::Club),
+            ),
+            LiveObject::Stadium => Some(
+                self.stadium_selected
+                    .map_or(OpenTab::Search(LiveObject::Stadium), OpenTab::Stadium),
+            ),
             _ => None,
         }
     }
@@ -111,6 +133,7 @@ fn tab_window(count: usize, active: Option<usize>, compact: bool) -> std::ops::R
 
 fn tab_badge_color(tab: OpenTab) -> Hsla {
     match tab {
+        OpenTab::Search(_) => rgb(0x14B8A6).into(),  // Teal
         OpenTab::Player(_) => rgb(0x10B981).into(),  // Emerald
         OpenTab::Staff(_) => rgb(0x38BDF8).into(),   // Sky
         OpenTab::Club(_) => rgb(0xF59E0B).into(),    // Amber
@@ -233,6 +256,22 @@ impl AppView {
             target.map_or(0, |t| self.live.entity_editor.count_for(t))
         };
         let (kind, uid, name, sub, drafts) = match tab {
+            OpenTab::Search(obj) => {
+                let title = match obj {
+                    LiveObject::Player => self.t("Player Search", "Tìm Cầu thủ"),
+                    LiveObject::Staff => self.t("Staff Search", "Tìm Nhân sự"),
+                    LiveObject::Club => self.t("Club Search", "Tìm CLB"),
+                    LiveObject::Stadium => self.t("Stadium Search", "Tìm Sân VĐ"),
+                    _ => self.t("Search", "Tìm kiếm"),
+                };
+                (
+                    "🔍",
+                    0,
+                    Some(title.to_owned()),
+                    Some(self.t("Search & Filter", "Bảng lọc & tìm kiếm").to_owned()),
+                    0,
+                )
+            }
             OpenTab::Player(id) => (
                 self.t("P", "CT"),
                 id,

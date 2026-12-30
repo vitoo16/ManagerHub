@@ -323,6 +323,7 @@ impl AppView {
         };
 
         // Header Live Quick Presets Strip (100% parity with Player Header)
+        let vi = self.language == Language::Vietnamese;
         let can_peak = sa_opt.is_some_and(|sa| {
             sa.current_ability < sa.potential_ability && sa.potential_ability > 0
         });
@@ -330,14 +331,45 @@ impl AppView {
         let can_renew = first_expiry
             .and_then(|d| compute_extended_expiry_i32(d, 3))
             .is_some();
+        let detected_role = sa_opt.map(|sa| presets_tab::infer_staff_preset_role(staff, &sa));
+        let roles_opt = staff.roles();
 
         let mut header_actions = div().flex().flex_wrap().items_center().gap_1();
         if editor && let Some(t) = target {
+            if let (Some(sa), Some(role)) = (sa_opt, detected_role) {
+                let role_lbl = role.label(vi);
+                header_actions = header_actions.child(
+                    Button::new("staff-hdr-full-20-role")
+                        .xsmall()
+                        .primary()
+                        .disabled(self.busy)
+                        .label(format!(
+                            "★ {} ({role_lbl})",
+                            self.t("Full 20", "Full 20")
+                        ))
+                        .tooltip(self.t(
+                            "Stage Full 20/20 for all key ratings of this staff member's role + CA/PA 200. Press Ctrl+S to apply.",
+                            "Nạp Full 20/20 toàn bộ chỉ số cốt lõi theo đúng vai trò của nhân sự này + CA/PA 200. Nhấn Ctrl+S để ghi.",
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.live.staff_preset_role = role;
+                            presets_tab::stage_staff_role_full_20(
+                                &mut this.live.entity_editor,
+                                t,
+                                role,
+                                &sa,
+                                pers_opt.as_ref(),
+                                roles_opt.as_ref(),
+                            );
+                            cx.notify();
+                        })),
+                );
+            }
             header_actions = header_actions
                 .child(
                     Button::new("staff-hdr-peak")
                         .xsmall()
-                        .primary()
+                        .outline()
                         .disabled(!can_peak || self.busy)
                         .label(self.t("Peak CA = PA", "Đạt đỉnh CA = PA"))
                         .on_click(cx.listener(move |this, _, _, cx| {

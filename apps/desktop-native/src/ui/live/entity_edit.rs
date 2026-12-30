@@ -562,7 +562,8 @@ impl AppView {
         let val_el = if is_rating_20 {
             div()
                 .flex_none()
-                .w(px(30.))
+                .min_w(px(32.))
+                .px_1()
                 .h(px(22.))
                 .rounded_sm()
                 .bg(badge_bg)
@@ -570,12 +571,15 @@ impl AppView {
                 .flex()
                 .items_center()
                 .justify_center()
+                .whitespace_nowrap()
                 .text_xs()
                 .font_weight(FontWeight::BOLD)
                 .text_color(tier_color)
                 .child(display_fn(cur))
         } else {
             div()
+                .flex_none()
+                .whitespace_nowrap()
                 .text_xs()
                 .font_weight(if modified {
                     FontWeight::BOLD

@@ -128,7 +128,7 @@ enum LiveTab {
     Contract,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::ui) enum LiveObject {
     Personal,
     #[default]
@@ -175,6 +175,7 @@ enum TacticsSubTab {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::ui) enum OpenTab {
+    Search(LiveObject),
     Player(u32),
     Staff(u32),
     Club(u32),
@@ -184,6 +185,7 @@ pub(in crate::ui) enum OpenTab {
 impl OpenTab {
     pub(super) fn uid(self) -> u32 {
         match self {
+            Self::Search(_) => 0,
             Self::Player(id) | Self::Staff(id) | Self::Club(id) | Self::Stadium(id) => id,
         }
     }
@@ -600,6 +602,7 @@ impl LiveControls {
             self.stadium_selected = None;
         }
         self.open_tabs.retain(|tab| match *tab {
+            OpenTab::Search(_) => true,
             OpenTab::Player(uid) => roster.player(uid).is_some(),
             OpenTab::Staff(uid) => roster.staff(uid).is_some(),
             OpenTab::Club(uid) => roster.clubs().club(uid).is_some(),
@@ -683,14 +686,59 @@ impl LiveControls {
         }
     }
 
+    /// Preserves the active Search / Browse screen as its own tab before opening a clicked
+    /// entity profile in a new tab beside it (so Search results are never overwritten).
+    fn preserve_search_tab(&mut self) {
+        let search_tab = match self.object {
+            LiveObject::Player
+                if self.player_view_mode == scout_table::PlayerViewMode::ScoutTable
+                    || self.selected.is_none() =>
+            {
+                Some(OpenTab::Search(LiveObject::Player))
+            }
+            LiveObject::Staff
+                if self.staff_view_mode == staff_table::StaffViewMode::FilterTable
+                    || self.staff_selected.is_none() =>
+            {
+                Some(OpenTab::Search(LiveObject::Staff))
+            }
+            LiveObject::Club if self.club_selected.is_none() => {
+                Some(OpenTab::Search(LiveObject::Club))
+            }
+            LiveObject::Stadium if self.stadium_selected.is_none() => {
+                Some(OpenTab::Search(LiveObject::Stadium))
+            }
+            _ => None,
+        };
+        if let Some(tab) = search_tab {
+            self.push_tab(tab);
+        }
+    }
+
     fn activate_tab(&mut self, tab: OpenTab) {
         self.tab_context_menu = None;
         self.queries.cancel_pending_open();
         if self.active_profile() == Some(tab) {
-            self.compact_detail = true;
+            self.compact_detail = !matches!(tab, OpenTab::Search(_));
             return;
         }
         match tab {
+            OpenTab::Search(obj) => {
+                self.stats.cancel();
+                self.object = obj;
+                self.compact_detail = false;
+                match obj {
+                    LiveObject::Player => {
+                        self.player_view_mode = scout_table::PlayerViewMode::ScoutTable;
+                    }
+                    LiveObject::Staff => {
+                        self.staff_view_mode = staff_table::StaffViewMode::FilterTable;
+                    }
+                    LiveObject::Club => self.club_selected = None,
+                    LiveObject::Stadium => self.stadium_selected = None,
+                    _ => {}
+                }
+            }
             OpenTab::Player(uid) => self.open_player(uid),
             OpenTab::Staff(uid) => self.open_staff(uid),
             OpenTab::Club(uid) => self.open_club(uid),
@@ -777,6 +825,7 @@ impl LiveControls {
     }
 
     fn open_club(&mut self, uid: u32) {
+        self.preserve_search_tab();
         let changed = self.club_selected != Some(uid);
         self.compact_detail = true;
         self.stats.cancel();
@@ -793,6 +842,7 @@ impl LiveControls {
     }
 
     fn open_staff(&mut self, uid: u32) {
+        self.preserve_search_tab();
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Staff;
@@ -803,6 +853,7 @@ impl LiveControls {
     }
 
     fn open_stadium(&mut self, uid: u32) {
+        self.preserve_search_tab();
         self.compact_detail = true;
         self.stats.cancel();
         self.object = LiveObject::Stadium;
@@ -811,6 +862,7 @@ impl LiveControls {
     }
 
     fn open_player(&mut self, uid: u32) {
+        self.preserve_search_tab();
         if self.selected != Some(uid) {
             self.draft_changed();
         }

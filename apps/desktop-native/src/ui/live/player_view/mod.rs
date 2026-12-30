@@ -98,8 +98,11 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(30.))
+                            .min_w(px(32.))
                             .h(px(22.))
+                            .px(px(4.))
+                            .flex_none()
+                            .whitespace_nowrap()
                             .rounded_sm()
                             .bg(badge_bg)
                             .border_1()
