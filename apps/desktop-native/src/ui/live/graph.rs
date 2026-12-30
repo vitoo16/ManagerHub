@@ -186,121 +186,237 @@ impl AppView {
                             );
                         }
                     }
-                    let nation_editor_card =
-                        if let (Some(nd), Some(nz)) = (nation.details(), NonZeroU32::new(uid)) {
-                            let target = EntityTarget::Nation(nz);
-                            let is_editor = roster.mode() == ObservationMode::EditorPreview;
-                            let pos_int = NumericParseMode::Integer {
-                                allow_negative: false,
-                            };
-                            let dev_label = match nd.development {
-                                1 => self.t("Developed", "Phát triển"),
-                                2 => self.t("Developing", "Đang phát triển"),
-                                _ => self.t("Emerging", "Mới nổi"),
-                            };
-                            let yrs_unit = self.t("yrs", "năm");
-                            let imp_labels = [
-                                self.t("Very Important", "Rất quan trọng"),
-                                self.t("Important", "Quan trọng"),
-                                self.t("Unimportant", "Ít quan trọng"),
-                                self.t("Minimal", "Rất thấp"),
-                            ];
-                            let card = div()
-                                .p_3()
-                                .rounded(cx.theme().radius)
-                                .bg(cx.theme().sidebar)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .pb_1()
-                                        .border_b_1()
-                                        .border_color(cx.theme().border)
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(cx.theme().primary)
-                                                .child(self.t(
-                                                    "NATION PROFILE & LIVE EDITOR",
-                                                    "HỒ SƠ QUỐC GIA & CHỈNH TRỰC TIẾP",
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(cx.theme().muted_foreground)
-                                                .child(format!(
-                                                    "FIFA #{} ({} pts) · {dev_label}",
-                                                    nd.fifa_position, nd.fifa_score
-                                                )),
-                                        ),
-                                )
-                                .child(self.entity_direct_input_row(
-                                    "nation-youth-rating",
-                                    target,
-                                    EntityField::Nation(NationField::YouthRating),
-                                    self.t("Youth Rating (1–200)", "Chỉ số đào tạo trẻ (1–200)"),
-                                    i32::from(nd.youth_rating),
-                                    pos_int,
-                                    |v| format!("{v}/200"),
-                                    self.live.direct_inputs.nation_youth_rating.clone(),
-                                    82.0,
-                                    is_editor,
-                                    cx,
-                                ))
-                                .child(self.entity_stepper(
-                                    "nation-economy",
-                                    target,
-                                    EntityField::Nation(NationField::Economy),
-                                    self.t("Economy (1–20)", "Kinh tế (1–20)"),
-                                    i32::from(nd.economy.max(1)),
-                                    1,
-                                    |v| format!("{v}/20"),
-                                    is_editor,
-                                    cx,
-                                ))
-                                .child(self.entity_stepper(
-                                    "nation-importance",
-                                    target,
-                                    EntityField::Nation(NationField::GameImportance),
-                                    self.t("Game Importance (1–4)", "Tầm quan trọng bóng đá (1–4)"),
-                                    i32::from(nd.game_importance),
-                                    1,
-                                    move |v| {
-                                        let idx = (v.clamp(1, 4) - 1) as usize;
-                                        format!("{v} ({})", imp_labels[idx])
-                                    },
-                                    is_editor,
-                                    cx,
-                                ))
-                                .child(self.entity_direct_input_row(
-                                    "nation-years-nat",
-                                    target,
-                                    EntityField::Nation(NationField::YearsToGainNationality),
-                                    self.t(
-                                        "Years to Gain Nationality (0–50)",
-                                        "Số năm nhập tịch (0–50)",
-                                    ),
-                                    i32::from(nd.years_to_gain_nationality.max(0)),
-                                    pos_int,
-                                    move |v| format!("{v} {yrs_unit}"),
-                                    self.live.direct_inputs.nation_years_nat.clone(),
-                                    72.0,
-                                    is_editor,
-                                    cx,
-                                ))
-                                .child(self.entity_action_bar("nation", target, is_editor, cx));
-                            Some(card)
-                        } else {
-                            None
+                    let nation_editor_card = if let (Some(nd), Some(nz)) =
+                        (nation.details(), NonZeroU32::new(uid))
+                    {
+                        let target = EntityTarget::Nation(nz);
+                        let is_editor = roster.mode() == ObservationMode::EditorPreview;
+                        let pos_int = NumericParseMode::Integer {
+                            allow_negative: false,
                         };
+                        let dev_label = match nd.development {
+                            1 => self.t("Developed", "Phát triển"),
+                            2 => self.t("Developing", "Đang phát triển"),
+                            _ => self.t("Emerging", "Mới nổi"),
+                        };
+                        let yrs_unit = self.t("yrs", "năm");
+                        let imp_labels = [
+                            self.t("Very Important", "Rất quan trọng"),
+                            self.t("Important", "Quan trọng"),
+                            self.t("Unimportant", "Ít quan trọng"),
+                            self.t("Minimal", "Rất thấp"),
+                        ];
+                        let dev_base = i32::from(nd.development);
+                        let dev_cur = self.live.entity_editor.current_value(
+                            target,
+                            EntityField::Nation(NationField::Development),
+                            dev_base,
+                        );
+                        let dev_opts: [(i32, &str, &str); 3] = [
+                            (1, "Developed", "Phát triển"),
+                            (2, "Developing", "Đang phát triển"),
+                            (3, "Emerging", "Mới nổi"),
+                        ];
+                        let card = div()
+                            .p_3()
+                            .rounded(cx.theme().radius)
+                            .bg(cx.theme().sidebar)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .pb_1()
+                                    .border_b_1()
+                                    .border_color(cx.theme().border)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(cx.theme().primary)
+                                            .child(self.t(
+                                                "NATION PROFILE & LIVE EDITOR (10 FIELDS)",
+                                                "HỒ SƠ QUỐC GIA & CHỈNH TRỰC TIẾP (10 TRƯỜNG)",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(format!(
+                                                "FIFA #{} ({} pts) · {dev_label}",
+                                                nd.fifa_position, nd.fifa_score
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(
+                                                self.t("Development State", "Mức độ phát triển"),
+                                            ),
+                                    )
+                                    .child(div().flex().flex_wrap().gap_1().children(
+                                        dev_opts.into_iter().map(|(val, en, vi_l)| {
+                                            let active = dev_cur == val;
+                                            let btn = Button::new(("nat-dev", val as usize))
+                                                .xsmall()
+                                                .disabled(!is_editor || self.busy)
+                                                .label(self.t(en, vi_l))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.live.entity_editor.stage(
+                                                        target,
+                                                        EntityField::Nation(
+                                                            NationField::Development,
+                                                        ),
+                                                        dev_base,
+                                                        val,
+                                                    );
+                                                    cx.notify();
+                                                }));
+                                            if active { btn.primary() } else { btn.outline() }
+                                        }),
+                                    )),
+                            )
+                            .child(self.entity_direct_input_row(
+                                "nation-youth-rating",
+                                target,
+                                EntityField::Nation(NationField::YouthRating),
+                                self.t("Youth Rating (1–200)", "Chỉ số đào tạo trẻ (1–200)"),
+                                i32::from(nd.youth_rating),
+                                pos_int,
+                                |v| format!("{v}/200"),
+                                self.live.direct_inputs.nation_youth_rating.clone(),
+                                82.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_stepper(
+                                "nation-economy",
+                                target,
+                                EntityField::Nation(NationField::Economy),
+                                self.t("Economy (1–20)", "Kinh tế (1–20)"),
+                                i32::from(nd.economy.max(1)),
+                                1,
+                                |v| format!("{v}/20"),
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_stepper(
+                                "nation-importance",
+                                target,
+                                EntityField::Nation(NationField::GameImportance),
+                                self.t("Game Importance (1–4)", "Tầm quan trọng bóng đá (1–4)"),
+                                i32::from(nd.game_importance),
+                                1,
+                                move |v| {
+                                    let idx = (v.clamp(1, 4) - 1) as usize;
+                                    format!("{v} ({})", imp_labels[idx])
+                                },
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_stepper(
+                                "nation-league-imp",
+                                target,
+                                EntityField::Nation(NationField::LeagueImportance),
+                                self.t("League Standard (1–4)", "Tầm quan trọng giải VĐQG (1–4)"),
+                                i32::from(nd.league_importance.clamp(1, 4)),
+                                1,
+                                move |v| {
+                                    let idx = (v.clamp(1, 4) - 1) as usize;
+                                    format!("{v} ({})", imp_labels[idx])
+                                },
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_stepper(
+                                "nation-fa-fin",
+                                target,
+                                EntityField::Nation(NationField::FaFinancialPower),
+                                self.t(
+                                    "FA Financial Power (0–20)",
+                                    "Tiềm lực tài chính LĐBĐ (0–20)",
+                                ),
+                                i32::from(nd.fa_financial_power),
+                                1,
+                                |v| format!("{v}/20"),
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_stepper(
+                                "nation-fa-pat",
+                                target,
+                                EntityField::Nation(NationField::FaPatience),
+                                self.t("FA Patience (0–20)", "Độ kiên nhẫn LĐBĐ (0–20)"),
+                                i32::from(nd.fa_patience),
+                                1,
+                                |v| format!("{v}/20"),
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_direct_input_row(
+                                "nation-years-nat",
+                                target,
+                                EntityField::Nation(NationField::YearsToGainNationality),
+                                self.t(
+                                    "Years to Gain Nationality (0–50)",
+                                    "Số năm nhập tịch (0–50)",
+                                ),
+                                i32::from(nd.years_to_gain_nationality.max(0)),
+                                pos_int,
+                                move |v| format!("{v} {yrs_unit}"),
+                                self.live.direct_inputs.nation_years_nat.clone(),
+                                72.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_direct_input_row(
+                                "nation-fifa-pos",
+                                target,
+                                EntityField::Nation(NationField::FifaPosition),
+                                self.t("FIFA World Rank (1–220)", "Thứ hạng FIFA (1–220)"),
+                                i32::from(nd.fifa_position.clamp(1, 220)),
+                                pos_int,
+                                |v| format!("#{v}"),
+                                self.live.direct_inputs.nation_fifa_pos.clone(),
+                                72.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_direct_input_row(
+                                "nation-fifa-score",
+                                target,
+                                EntityField::Nation(NationField::FifaScore),
+                                self.t(
+                                    "FIFA Ranking Points (0–2,500)",
+                                    "Điểm bảng xếp hạng FIFA (0–2,500)",
+                                ),
+                                i32::from(nd.fifa_score.clamp(0, 2_500)),
+                                pos_int,
+                                |v| format!("{v} pts"),
+                                self.live.direct_inputs.nation_fifa_score.clone(),
+                                82.0,
+                                is_editor,
+                                cx,
+                            ))
+                            .child(self.entity_action_bar("nation", target, is_editor, cx));
+                        Some(card)
+                    } else {
+                        None
+                    };
                     div()
                         .id(("nation-detail", uid as usize))
                         .flex_1()
@@ -454,6 +570,12 @@ impl AppView {
                             self.t("International / Continental", "Quốc tế / Châu lục")
                                 .into()
                         });
+                    let rgb_hex = |c: [u8; 3]| {
+                        ((u32::from(c[0])) << 16) | ((u32::from(c[1])) << 8) | u32::from(c[2])
+                    };
+                    let comp_colors = comp
+                        .details()
+                        .and_then(|d| d.bg_rgb.map(|bg| (bg, d.fg_rgb)));
                     let mut detail = div()
                         .id(("comp-detail", uid as usize))
                         .flex_1()
@@ -468,9 +590,35 @@ impl AppView {
                             profiles::identity_surface(cx)
                                 .child(
                                     div()
-                                        .text_xl()
-                                        .font_weight(FontWeight::BOLD)
-                                        .child(comp.name().to_owned()),
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .when_some(comp_colors, |row, (bg, fg)| {
+                                            let fg_c = fg.map_or(0xffffff, rgb_hex);
+                                            row.child(
+                                                div()
+                                                    .px_2()
+                                                    .py(px(2.))
+                                                    .rounded_sm()
+                                                    .bg(rgb(rgb_hex(bg)))
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(rgb(fg_c))
+                                                    .child(
+                                                        comp.short_name()
+                                                            .unwrap_or("COMP")
+                                                            .chars()
+                                                            .take(8)
+                                                            .collect::<String>(),
+                                                    ),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_xl()
+                                                .font_weight(FontWeight::BOLD)
+                                                .child(comp.name().to_owned()),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -557,7 +705,26 @@ impl AppView {
                                 can_edit,
                                 cx,
                             ))
-                            .child(self.entity_action_bar("comp", target, can_edit, cx));
+                            .child(self.entity_stepper(
+                                "comp-prev-rep",
+                                target,
+                                EntityField::Competition(CompetitionField::PreviousReputation),
+                                self.t(
+                                    "Previous Reputation (0–200)",
+                                    "Danh tiếng mùa trước (0–200)",
+                                ),
+                                i32::from(cd.previous_reputation),
+                                1,
+                                |v| format!("{v}/200"),
+                                roster.mode() == ObservationMode::EditorPreview,
+                                cx,
+                            ))
+                            .child(self.entity_action_bar(
+                                "comp",
+                                target,
+                                roster.mode() == ObservationMode::EditorPreview,
+                                cx,
+                            ));
                         detail = detail.child(rep_card);
                     }
                     detail.into_any_element()

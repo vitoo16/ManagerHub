@@ -8,7 +8,7 @@
 use crate::ObservationMode;
 #[cfg(any(windows, test))]
 use crate::players::{header_name, pointer, word};
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 
 /// Live active injury entry decoded from `*(base + 236)` -> `*(inj_box + 0)` vector.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +117,14 @@ pub struct ClubFinance {
     pub max_wage_gbp: i32,
     pub weekly_wage_used_gbp: i32,
     pub corporate_facilities: u8,
+    /// Sugar Daddy mode (`fin + 74`, `u8`: `0=None, 1=Foreground, 2=Background, 3=Underwriter`).
+    pub sugar_daddy: u8,
+    /// Active transfer embargo start date (`fin + 52`, `None` when unset).
+    pub embargo_start_date: Option<NaiveDate>,
+    /// Active transfer embargo end date (`fin + 60`, `None` when unset).
+    pub embargo_end_date: Option<NaiveDate>,
+    /// Active transfer embargo appeal date (`fin + 68`, `None` when unset).
+    pub embargo_appeal_date: Option<NaiveDate>,
 }
 
 /// Live Club training, youth, and attendance metadata.
@@ -139,6 +147,7 @@ pub struct ClubDetails {
     pub stadium_uid: Option<u32>,
     pub year_founded: Option<i16>,
     pub reputation: Option<i16>,
+    pub chairman_status: Option<u16>,
     pub status: Option<u8>,
     pub morale: Option<u8>,
     pub facilities: Option<ClubFacilities>,
@@ -170,10 +179,16 @@ pub struct NationDetails {
     pub development: u8,
     /// Game importance (`1..=4`, `object + 1366`, `u8`: 1=Very Important..4=Completely Useless).
     pub game_importance: u8,
+    /// Domestic league standard / importance (`1..=20`, `object + 1367`, `u8`).
+    pub league_importance: u8,
     /// Economy factor (`1..=20`, `object + 1368`, `u8`).
     pub economy: u8,
+    /// FA Financial Power (`1..=20`, `object + 1369`, `u8`).
+    pub fa_financial_power: u8,
     /// Years required to gain nationality (`0..=50`, `object + 1370`, `i8`).
     pub years_to_gain_nationality: i8,
+    /// FA Patience (`1..=20`, `object + 1382`, `u8`).
+    pub fa_patience: u8,
     /// FIFA world ranking position (`object + 576`, `u8`).
     pub fifa_position: u8,
     /// FIFA ranking points (`object + 578`, `i16` LE).
@@ -187,6 +202,12 @@ pub struct CompetitionDetails {
     pub reputation: i16,
     /// Previous competition reputation (`0..=200`, `object + 62`, `u8`).
     pub previous_reputation: u8,
+    /// Competition foreground colour RGB (`object + 120`, 3 bytes).
+    pub fg_rgb: Option<[u8; 3]>,
+    /// Competition background colour RGB (`object + 124`, 3 bytes).
+    pub bg_rgb: Option<[u8; 3]>,
+    /// Competition trim colour RGB (`object + 128`, 3 bytes).
+    pub trim_rgb: Option<[u8; 3]>,
 }
 
 impl StadiumDetails {
@@ -559,8 +580,9 @@ fn decode_club_finance(
     let fin_ptr = pointer(fin_ptr)?;
     let bal_addr = fin_ptr.checked_add(12)?;
     let raw_bal_1 = word(read, bal_addr)?;
-    let mut mid1 = [0u8; 24];
-    if !read(fin_ptr.checked_add(74)?, &mut mid1) {
+    // Single 46-byte contiguous read covering +52..+98 (embargo dates, sugar_daddy, corporate, budgets, rev%)
+    let mut mid1 = [0u8; 46];
+    if !read(fin_ptr.checked_add(52)?, &mut mid1) {
         return None;
     }
     let mut wage1 = [0u8; 12];
@@ -568,22 +590,31 @@ fn decode_club_finance(
         return None;
     }
     let raw_bal_2 = word(read, bal_addr)?;
-    let mut mid2 = [0u8; 24];
+    let mut mid2 = [0u8; 46];
     let mut wage2 = [0u8; 12];
     if raw_bal_1 != raw_bal_2
-        || !read(fin_ptr.checked_add(74)?, &mut mid2)
+        || !read(fin_ptr.checked_add(52)?, &mut mid2)
         || mid1 != mid2
         || !read(fin_ptr.checked_add(248)?, &mut wage2)
         || wage1 != wage2
     {
         return None;
     }
+    let dt = |off: usize| {
+        crate::decode_date([mid1[off], mid1[off + 1], mid1[off + 2], mid1[off + 3]])
+            .ok()
+            .filter(|d| d.year() > 1901)
+    };
+    let embargo_start_date = dt(0); // 52 - 52
+    let embargo_end_date = dt(8); // 60 - 52
+    let embargo_appeal_date = dt(16); // 68 - 52
     let balance_gbp = decode_balance_mode3(raw_bal_1, bal_addr);
-    let corporate_facilities = mid1[3]; // 77 - 74
+    let sugar_daddy = mid1[22].min(3); // 74 - 52
+    let corporate_facilities = mid1[25]; // 77 - 52
     let remaining_transfer_budget_gbp =
-        i32::from_le_bytes([mid1[14], mid1[15], mid1[16], mid1[17]]); // 88 - 74
-    let season_transfer_budget_gbp = i32::from_le_bytes([mid1[18], mid1[19], mid1[20], mid1[21]]); // 92 - 74
-    let transfer_revenue_pct = mid1[22] as i8; // 96 - 74
+        i32::from_le_bytes([mid1[36], mid1[37], mid1[38], mid1[39]]); // 88 - 52
+    let season_transfer_budget_gbp = i32::from_le_bytes([mid1[40], mid1[41], mid1[42], mid1[43]]); // 92 - 52
+    let transfer_revenue_pct = mid1[44] as i8; // 96 - 52
     let weekly_wage_budget_gbp = i32::from_le_bytes([wage1[0], wage1[1], wage1[2], wage1[3]]);
     let max_wage_gbp = i32::from_le_bytes([wage1[4], wage1[5], wage1[6], wage1[7]]);
     let weekly_wage_used_gbp = i32::from_le_bytes([wage1[8], wage1[9], wage1[10], wage1[11]]);
@@ -606,6 +637,10 @@ fn decode_club_finance(
         max_wage_gbp,
         weekly_wage_used_gbp,
         corporate_facilities,
+        sugar_daddy,
+        embargo_start_date,
+        embargo_end_date,
+        embargo_appeal_date,
     })
 }
 
@@ -655,17 +690,20 @@ pub(crate) fn decode_club_details_with_anchor(
         .then(|| i16::from_le_bytes([yf1[0], yf1[1]]))
         .filter(|&y| (1800..=2100).contains(&y));
 
-    // Status (+622), Morale (+623), Training ground (+626)
-    let mut st1 = [0u8; 5];
-    let mut st2 = [0u8; 5];
+    // ChairmanStatus (+620), Status (+622), Morale (+623), Training ground (+626)
+    let mut st1 = [0u8; 7];
+    let mut st2 = [0u8; 7];
     let st_ok = club_ptr
-        .checked_add(622)
+        .checked_add(620)
         .is_some_and(|a| read(a, &mut st1) && read(a, &mut st2) && st1 == st2);
-    let status = st_ok.then_some(st1[0]);
-    let morale = st_ok.then_some(st1[1]).filter(|&m| m <= 20);
+    let chairman_status = st_ok
+        .then(|| u16::from_le_bytes([st1[0], st1[1]]))
+        .filter(|&v| v <= 10_000);
+    let status = st_ok.then_some(st1[2]);
+    let morale = st_ok.then_some(st1[3]).filter(|&m| m <= 20);
 
     let facilities = if yf_ok && st_ok {
-        let training = st1[4];
+        let training = st1[6];
         let youth = yf1[2];
         let recruitment = yf1[3];
         let junior = yf1[5];
@@ -728,6 +766,7 @@ pub(crate) fn decode_club_details_with_anchor(
             stadium_uid,
             year_founded,
             reputation,
+            chairman_status,
             status,
             morale,
             facilities,
@@ -811,16 +850,19 @@ pub(crate) fn decode_nation_details(
         return None;
     }
 
-    let mut d1 = [0u8; 7]; // +1364..+1371 (dev=0, imp=2, eco=4, yrs=6)
-    let mut d2 = [0u8; 7];
+    let mut d1 = [0u8; 19]; // +1364..+1383 (dev=0, imp=2, league_imp=3, eco=4, fa_fin=5, yrs=6, fa_pat=18)
+    let mut d2 = [0u8; 19];
     let d_addr = object.checked_add(1364)?;
     if !read(d_addr, &mut d1) || !read(d_addr, &mut d2) || d1 != d2 {
         return None;
     }
     let development = d1[0];
     let game_importance = d1[2];
+    let league_importance = d1[3].min(20);
     let economy = d1[4];
+    let fa_financial_power = d1[5].min(20);
     let years_to_gain_nationality = d1[6] as i8;
+    let fa_patience = d1[18].min(20);
     if !(1..=3).contains(&development)
         || !(1..=4).contains(&game_importance)
         || economy > 20
@@ -842,22 +884,26 @@ pub(crate) fn decode_nation_details(
         youth_rating,
         development,
         game_importance,
+        league_importance,
         economy,
+        fa_financial_power,
         years_to_gain_nationality,
+        fa_patience,
         fifa_position,
         fifa_score,
     })
 }
 
-/// Decode live Competition reputation (`+60` mode-3 `PA` codec) and previous reputation (`+62`).
+/// Decode live Competition reputation (`+60` mode-3 `PA` codec), previous reputation (`+62`),
+/// and competition colour swatches (`+120..+132`) in one single 72-byte contiguous read.
 #[cfg(any(windows, test))]
 pub(crate) fn decode_competition_details(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     object: u32,
 ) -> Option<CompetitionDetails> {
     let addr = object.checked_add(60)?;
-    let mut b1 = [0u8; 3];
-    let mut b2 = [0u8; 3];
+    let mut b1 = [0u8; 72];
+    let mut b2 = [0u8; 72];
     if !read(addr, &mut b1) || !read(addr, &mut b2) || b1 != b2 {
         return None;
     }
@@ -867,9 +913,17 @@ pub(crate) fn decode_competition_details(
     if !(0..=200).contains(&reputation) || previous_reputation > 200 {
         return None;
     }
+    let color = |off: usize| -> Option<[u8; 3]> {
+        // FM2013 stores competition colour quads in BGR order (e.g. Premier League navy `[96, 32, 0]` -> `#002060`).
+        let rgb = [b1[off + 2], b1[off + 1], b1[off]];
+        (rgb != [0, 0, 0]).then_some(rgb)
+    };
     Some(CompetitionDetails {
         reputation,
         previous_reputation,
+        fg_rgb: color(60),   // 120 - 60
+        bg_rgb: color(64),   // 124 - 60
+        trim_rgb: color(68), // 128 - 60
     })
 }
 

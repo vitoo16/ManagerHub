@@ -16,6 +16,7 @@ mod assistant;
 mod audit_log;
 mod browse;
 mod chrome;
+mod club_meta_panel;
 mod club_modules;
 mod custom_presets;
 mod direct_inputs;
@@ -233,6 +234,8 @@ pub(super) struct LiveControls {
     squad_cache_loading: bool,
     staff_meta_cache: Option<(u64, u32, managerhub_fm_live::PersonMeta)>,
     staff_meta_loading: Option<(u64, u32)>,
+    club_meta_cache: Option<(u64, u32, managerhub_fm_live::ClubMeta)>,
+    club_meta_loading: Option<(u64, u32)>,
     pub(super) batch_receipts: Vec<managerhub_fm_live::writer::CompensationReceipt>,
     club_offset: usize,
     club_selected: Option<u32>,
@@ -315,6 +318,8 @@ impl LiveControls {
             squad_cache_loading: false,
             staff_meta_cache: None,
             staff_meta_loading: None,
+            club_meta_cache: None,
+            club_meta_loading: None,
             batch_receipts: Vec::new(),
             club_offset: 0,
             club_selected: None,
@@ -544,6 +549,8 @@ impl LiveControls {
         self.squad_cache_key = None;
         self.staff_meta_cache = None;
         self.staff_meta_loading = None;
+        self.club_meta_cache = None;
+        self.club_meta_loading = None;
         self.assistant.reset();
         self.squad_cache_loading = false;
         self.scout_table.invalidate();
@@ -619,6 +626,8 @@ impl LiveControls {
         self.squad_cache_key = None;
         self.staff_meta_cache = None;
         self.staff_meta_loading = None;
+        self.club_meta_cache = None;
+        self.club_meta_loading = None;
         self.assistant.reset();
         self.squad_cache_loading = false;
         self.scout_table.invalidate();
