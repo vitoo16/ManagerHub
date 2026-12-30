@@ -4,6 +4,7 @@ use super::*;
 mod attributes;
 mod foot_card;
 mod hero;
+mod intelligence;
 mod overview;
 mod tactics;
 
@@ -572,6 +573,28 @@ impl AppView {
                         if frozen { btn.primary() } else { btn.outline() }
                     })
                     .child({
+                        let sim_open = self.live.scout_table.similar_panel_uid == Some(p_uid);
+                        let btn = Button::new("player-find-similar")
+                            .disabled(roster.ratings(p_uid).is_none())
+                            .xsmall()
+                            .icon(IconName::Search)
+                            .label(self.t("Similar Players", "Tìm truyền nhân"))
+                            .tooltip(self.t(
+                                "Find Top 20 similar players & successors by attribute profile across the live save",
+                                "Tìm Top 20 bản sao & truyền nhân có bộ chỉ số giống nhất trong toàn bộ save",
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.live.scout_table.similar_panel_uid == Some(p_uid) {
+                                    this.live.scout_table.similar_panel_uid = None;
+                                } else {
+                                    this.live.scout_table.similar_panel_uid = Some(p_uid);
+                                    this.ensure_scout_index(cx);
+                                }
+                                cx.notify();
+                            }));
+                        if sim_open { btn.primary() } else { btn.outline() }
+                    })
+                    .child({
                         let starred = self.live.scout_table.is_shortlisted(p_uid);
                         let btn = Button::new("player-toggle-shortlist")
                             .xsmall()
@@ -683,6 +706,10 @@ impl AppView {
             );
         let header = div().min_w_0().flex().flex_col().gap_2()
             .child(identity_card)
+            .when_some(
+                self.live_player_similar_panel(observation, player, cx),
+                |root, panel| root.child(panel),
+            )
             .when(self.live.review.history.has(p_uid), |root| root.child(self.undo_draft_button(cx)))
             .when(draft_count > 0, |root| {
                 let can_review = roster.mode() == ObservationMode::EditorPreview

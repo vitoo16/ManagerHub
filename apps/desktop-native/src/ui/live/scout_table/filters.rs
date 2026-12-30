@@ -58,16 +58,16 @@ pub(super) enum AttrGroup {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct AttrFilterDef {
+pub(in crate::ui::live) struct AttrFilterDef {
     pub key: &'static str,
     pub en: &'static str,
     pub vi: &'static str,
     #[allow(dead_code)]
-    pub group: AttrGroup,
+    pub(super) group: AttrGroup,
 }
 
 /// All 49 FM2013 live-observed player attributes in canonical index order (`0..49`).
-pub(super) const ATTR_FILTER_CATALOG: [AttrFilterDef; 49] = [
+pub(in crate::ui::live) const ATTR_FILTER_CATALOG: [AttrFilterDef; 49] = [
     // Technical (14)
     AttrFilterDef {
         key: "corners",
@@ -368,7 +368,7 @@ pub(super) const ATTR_FILTER_CATALOG: [AttrFilterDef; 49] = [
     },
 ];
 
-pub(super) fn attr_index_by_key(key: &str) -> Option<usize> {
+pub(in crate::ui::live) fn attr_index_by_key(key: &str) -> Option<usize> {
     ATTR_FILTER_CATALOG.iter().position(|d| d.key == key)
 }
 

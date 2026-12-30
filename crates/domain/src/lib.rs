@@ -5,6 +5,8 @@ pub mod draft_presets;
 pub mod drafts;
 
 pub mod development;
+pub mod meta_score;
+pub mod peak_ca;
 pub mod peak_growth;
 pub mod radar;
 pub mod rca;
@@ -13,6 +15,7 @@ pub mod rca_staff;
 pub mod recruitment;
 pub mod search_text;
 pub mod set_piece;
+pub mod similarity;
 pub mod squad;
 pub mod tactical;
 pub mod tactical_depth;

@@ -523,7 +523,15 @@ impl AppView {
                 .gap_3()
                 .child(self.live_player_roles_tab(observation, player, Some(&active_code), cx))
                 .when_some(sw_strip, |col, strip| col.child(strip)),
-            TacticsSubTab::Development => self.live_player_development_tab(observation, player, cx),
+            TacticsSubTab::Development => div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .when_some(
+                    self.live_player_peak_ca_card(observation, player, cx),
+                    |col, card| col.child(card),
+                )
+                .child(self.live_player_development_tab(observation, player, cx)),
         };
 
         let right_col = div()

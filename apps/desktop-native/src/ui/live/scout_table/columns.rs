@@ -22,6 +22,11 @@ pub(in crate::ui::live) const SCOUT_TOGGLE_COLS: &[TableColSpec] = &[
         vi: "Độ phù hợp",
     },
     TableColSpec {
+        key: "scout.meta",
+        en: "Meta",
+        vi: "Meta",
+    },
+    TableColSpec {
         key: "scout.gem",
         en: "Gem",
         vi: "Món hời",

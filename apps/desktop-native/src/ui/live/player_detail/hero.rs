@@ -141,6 +141,21 @@ impl AppView {
             player,
             &self.live,
         );
+        let meta_report = roster.ratings(p_uid).and_then(|ratings| {
+            let map: BTreeMap<&str, u8> = ratings
+                .map(|(def, val)| {
+                    let cur = self
+                        .live
+                        .draft_value(p_uid, def.key(), i32::from(val))
+                        .clamp(1, 20) as u8;
+                    (def.key(), cur)
+                })
+                .collect();
+            let is_gk = best_positions.first().is_some_and(|(code, _)| code == "GK");
+            let ca = ca_pa.map(|(c, _)| c as i16);
+            managerhub_domain::meta_score::compute_meta_score(is_gk, ca, |k| map.get(k).copied())
+        });
+        let vi = self.vi();
 
         // Left block: Circular Facepack Avatar + Large CA / PA Studio Badge
         let left_identity = div()
@@ -331,20 +346,60 @@ impl AppView {
                             )),
                     ),
             )
-            .when(!top_roles.is_empty(), |col| {
+            .when(!top_roles.is_empty() || meta_report.is_some(), |col| {
                 col.child(
                     div()
                         .flex()
                         .flex_wrap()
                         .items_center()
                         .gap_1()
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(self.t("Best Roles:", "Vai trò mạnh:")),
-                        )
+                        .when_some(meta_report, |row, meta| {
+                            let col_m: Hsla = match meta.tier {
+                                managerhub_domain::meta_score::MetaTier::MetaMonster => {
+                                    rgb(0xf59e0b).into()
+                                }
+                                managerhub_domain::meta_score::MetaTier::Overperformer => {
+                                    cx.theme().primary
+                                }
+                                managerhub_domain::meta_score::MetaTier::CaBloat => {
+                                    cx.theme().danger
+                                }
+                                managerhub_domain::meta_score::MetaTier::Balanced => {
+                                    cx.theme().muted_foreground
+                                }
+                            };
+                            let tier_lbl = if vi {
+                                meta.tier.label_vi()
+                            } else {
+                                meta.tier.label_en()
+                            };
+                            let gap_str = meta
+                                .efficiency_gap
+                                .map(|g| format!(" ({g:+})"))
+                                .unwrap_or_default();
+                            row.child(
+                                div()
+                                    .px(px(7.))
+                                    .py(px(2.))
+                                    .rounded(px(5.))
+                                    .bg(col_m.opacity(if self.dark { 0.20 } else { 0.13 }))
+                                    .border_1()
+                                    .border_color(col_m.opacity(0.5))
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(col_m)
+                                    .child(format!("Meta {}{gap_str} · {tier_lbl}", meta.score)),
+                            )
+                        })
+                        .when(!top_roles.is_empty(), |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(self.t("Best Roles:", "Vai trò mạnh:")),
+                            )
+                        })
                         .children(top_roles.into_iter().enumerate().map(|(idx, r)| {
                             let is_top = idx == 0;
                             div()

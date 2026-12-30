@@ -648,6 +648,8 @@ mod tests {
             best_role_label: "Playmaker".into(),
             best_role_duty: "Playmaker (S)".into(),
             best_fit: Some(fit),
+            meta_score: None,
+            meta_tier: None,
             bargain_score: 70,
             pro_mentality: true,
             foot: FootFilter::Right,

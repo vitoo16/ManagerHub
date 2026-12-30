@@ -9,6 +9,7 @@ mod index;
 mod persistence;
 mod render;
 mod render_filters;
+mod row;
 
 pub(in crate::ui::live) use index::best_role_for_position;
 
@@ -87,6 +88,7 @@ pub(in crate::ui::live) enum ScoutSort {
     PaDesc,
     CaDesc,
     FitDesc,
+    MetaDesc,
     BargainDesc,
     PosAsc,
     PosDesc,
@@ -112,6 +114,8 @@ pub(in crate::ui::live) struct ScoutRow {
     pub(in crate::ui::live) best_role_label: String,
     pub(in crate::ui::live) best_role_duty: String,
     pub(in crate::ui::live) best_fit: Option<u8>,
+    pub(in crate::ui::live) meta_score: Option<u8>,
+    pub(in crate::ui::live) meta_tier: Option<managerhub_domain::meta_score::MetaTier>,
     pub(in crate::ui::live) bargain_score: u8,
     pub(in crate::ui::live) pro_mentality: bool,
     pub(in crate::ui::live) foot: FootFilter,
@@ -182,6 +186,10 @@ pub(in crate::ui::live) struct ScoutTableState {
     pub(in crate::ui::live) mass_panel_open: bool,
     pub(in crate::ui::live) col_picker_open: bool,
     pub(in crate::ui::live) squad_col_picker_open: bool,
+    pub(in crate::ui::live) similar_panel_uid: Option<u32>,
+    pub(in crate::ui::live) similar_max_age: Option<u8>,
+    pub(in crate::ui::live) similar_min_pa: Option<i16>,
+    pub(in crate::ui::live) similar_expiring_only: bool,
 }
 
 impl ScoutTableState {
@@ -286,6 +294,10 @@ impl ScoutTableState {
             mass_panel_open: false,
             col_picker_open: false,
             squad_col_picker_open: false,
+            similar_panel_uid: None,
+            similar_max_age: Some(25),
+            similar_min_pa: None,
+            similar_expiring_only: false,
         }
     }
 
@@ -604,6 +616,12 @@ impl ScoutTableState {
                 rows[b]
                     .best_fit
                     .cmp(&rows[a].best_fit)
+                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::MetaDesc => indices.sort_by(|&a, &b| {
+                rows[b]
+                    .meta_score
+                    .cmp(&rows[a].meta_score)
                     .then_with(|| rows[b].pa.cmp(&rows[a].pa))
             }),
             ScoutSort::BargainDesc => indices.sort_by(|&a, &b| {
