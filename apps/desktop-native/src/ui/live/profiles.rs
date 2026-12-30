@@ -680,7 +680,7 @@ impl AppView {
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().foreground)
-                            .child(title),
+                            .child(title.clone()),
                     )
                     .child(
                         div()
@@ -748,10 +748,22 @@ impl AppView {
                     .bg(cx.theme().border.opacity(0.65)),
             )
             .child(menu_item(
+                "tab-ctx-copy-name",
+                IconName::Copy,
+                self.t("Copy Name", "Sao chép tên").to_owned(),
+                !matches!(tab, OpenTab::Search(_)),
+                false,
+                Box::new(move |this, cx| {
+                    this.live.tab_context_menu = None;
+                    this.copy_text_with_notice(title.clone(), "Copied name", "Đã sao chép tên", cx);
+                }),
+                cx,
+            ))
+            .child(menu_item(
                 "tab-ctx-copy-uid",
                 IconName::Copy,
                 format!("{} (#{uid})", self.t("Copy UID", "Sao chép UID")),
-                true,
+                !matches!(tab, OpenTab::Search(_)),
                 false,
                 Box::new(move |this, cx| {
                     let uid_str = tab.uid().to_string();

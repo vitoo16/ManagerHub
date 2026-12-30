@@ -15,8 +15,8 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
 };
 use gpui_kit::gpui::{
-    Context, Div, FontWeight, Hsla, InteractiveElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    Context, Div, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_kit::prelude::FluentBuilder;
 use managerhub_domain::tactical_depth::{
@@ -501,7 +501,7 @@ impl AppView {
         is_editor: bool,
         is_shift_section: bool,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> impl IntoElement {
         let vi = self.vi();
         let (tier_label, tier_col) = tier_style(cand.tier, self.dark, vi);
         let uid = cand.uid;
@@ -553,6 +553,7 @@ impl AppView {
         };
 
         div()
+            .id(("sqmap-cand-row", uid as usize))
             .px_2()
             .py(px(6.))
             .rounded(px(7.))
@@ -567,6 +568,17 @@ impl AppView {
             } else {
                 cx.theme().border.opacity(0.7)
             })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.open_entity_context_menu(
+                        super::super::context_menu::ContextMenuTarget::Player(uid),
+                        ev,
+                        cx,
+                    );
+                }),
+            )
             .flex()
             .items_center()
             .justify_between()

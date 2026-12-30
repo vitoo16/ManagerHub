@@ -613,12 +613,24 @@ impl AppView {
 
             panel = panel.child(
                 div()
+                    .id(("asst-hire-row", uid as usize))
                     .px_2()
                     .py(px(6.))
                     .rounded(px(6.))
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.5))
                     .hover(|s| s.bg(cx.theme().accent.opacity(0.35)))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_entity_context_menu(
+                                super::super::context_menu::ContextMenuTarget::Staff(uid),
+                                ev,
+                                cx,
+                            );
+                        }),
+                    )
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -802,9 +814,22 @@ impl AppView {
             let st_color = stars_color(m.best_stars_x10, self.dark);
             table = table.child(
                 div()
+                    .id(("asst-roster-row", uid as usize))
                     .py(px(5.))
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.5))
+                    .hover(|s| s.bg(cx.theme().accent.opacity(0.28)))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_entity_context_menu(
+                                super::super::context_menu::ContextMenuTarget::Staff(uid),
+                                ev,
+                                cx,
+                            );
+                        }),
+                    )
                     .flex()
                     .flex_wrap()
                     .items_center()

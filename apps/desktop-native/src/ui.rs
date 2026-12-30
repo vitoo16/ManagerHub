@@ -279,7 +279,7 @@ impl Render for AppView {
         self.sync_live_queries(cx);
         self.sync_personal_squad_cache(cx);
         self.ensure_scout_index(cx);
-        let (quick_overlay, audit_overlay, presets_overlay, tab_menu_overlay) =
+        let (quick_overlay, audit_overlay, presets_overlay, tab_menu_overlay, entity_menu_overlay) =
             match &self.live_admission {
                 Some(managerhub_fm_live::Admission::Observed(obs))
                     if self.selection.is_none() && !obs.ticket().expired() =>
@@ -289,9 +289,10 @@ impl Render for AppView {
                         self.live_audit_log_overlay(obs, cx),
                         self.live_custom_presets_overlay(obs, cx),
                         self.live_tab_context_menu_overlay(obs, window, cx),
+                        self.live_entity_context_menu_overlay(obs, window, cx),
                     )
                 }
-                _ => (None, None, None, None),
+                _ => (None, None, None, None, None),
             };
         div()
             .id("managerhub-workspace")
@@ -419,6 +420,7 @@ impl Render for AppView {
                     .when_some(presets_overlay, |root, overlay| root.child(overlay))
                     .when_some(quick_overlay, |root, overlay| root.child(overlay))
                     .when_some(tab_menu_overlay, |root, overlay| root.child(overlay))
+                    .when_some(entity_menu_overlay, |root, overlay| root.child(overlay))
                     .when_some(self.live_game_switcher_modal(cx), |root, overlay| {
                         root.child(overlay)
                     })

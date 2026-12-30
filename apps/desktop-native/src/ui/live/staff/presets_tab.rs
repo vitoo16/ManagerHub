@@ -112,7 +112,7 @@ const ALL_STAFF_RATING_FIELDS: [StaffField; 18] = [
 
 /// Automatically infer the best matching [`StaffPresetRole`] from the staff member's live
 /// contract job (FM2013), 10-role proficiency (FM2013), or highest attribute profile (FM2013 & FM2026).
-pub(super) fn infer_staff_preset_role(
+pub(in crate::ui::live) fn infer_staff_preset_role(
     staff: StaffFacet<'_>,
     sa: &StaffAbilityAndRatings,
 ) -> StaffPresetRole {
@@ -204,7 +204,7 @@ fn role_proficiency_field(
 
 /// Stage Full-20/20 attributes + CA/PA 200 + Professionalism/Ambition 20 + Role proficiency 20
 /// tailored to `role` into `EntityEditorState` (ready for CAS `Ctrl+S` + Undo).
-pub(super) fn stage_staff_role_full_20(
+pub(in crate::ui::live) fn stage_staff_role_full_20(
     editor: &mut super::super::entity_edit::EntityEditorState,
     target: EntityTarget,
     role: StaffPresetRole,
@@ -258,7 +258,7 @@ pub(super) fn stage_staff_role_full_20(
 }
 
 /// Stage ALL 18 non-playing ratings to 20/20 + CA/PA 200.
-pub(super) fn stage_staff_all_20(
+pub(in crate::ui::live) fn stage_staff_all_20(
     editor: &mut super::super::entity_edit::EntityEditorState,
     target: EntityTarget,
     sa: &StaffAbilityAndRatings,

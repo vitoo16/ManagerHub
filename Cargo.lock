@@ -4385,7 +4385,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-desktop"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "managerhub-save-session",
  "tauri",
@@ -4396,7 +4396,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-desktop-native"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "chrono",
  "dirs 7.0.0",
@@ -4413,7 +4413,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-domain"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "ring",
  "serde",
@@ -4423,7 +4423,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-fm-live"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "chrono",
  "serde",
@@ -4434,7 +4434,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-fm-save"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "aes",
  "ctr",
@@ -4446,7 +4446,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-save-session"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "html5ever 0.27.0",
  "icu_normalizer",
@@ -4463,7 +4463,7 @@ dependencies = [
 
 [[package]]
 name = "managerhub-windows-fixture-ops"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "windows-sys 0.61.2",
 ]
