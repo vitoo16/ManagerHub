@@ -119,23 +119,12 @@ impl AppView {
                     Button::new("personal-jump-tactical-map")
                         .small()
                         .outline()
+                        .icon(IconName::Star)
                         .label(self.t("Tactical Map", "Bản đồ chiến thuật"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.live.personal_tab = PersonalTab::MySquad;
                             this.live.squad_map.view_mode =
                                 super::squad_map::SquadViewMode::TacticalMap;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("personal-jump-club-squad")
-                        .small()
-                        .outline()
-                        .icon(IconName::Star)
-                        .label(self.t("Best XI", "Đội hình tối ưu"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.open_club(c_uid);
-                            this.live.club_tab = ClubTab::Squad;
                             cx.notify();
                         })),
                 )

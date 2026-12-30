@@ -277,24 +277,49 @@ fn club_from_team(
     (word(read, slot)? == club).then_some(value)
 }
 
+fn team_membership_from_team(
+    read: &mut impl FnMut(u32, &mut [u8]) -> bool,
+    team: u32,
+) -> Option<PlayerTeamMembership> {
+    let mut buf = [0u8; 48];
+    if !read(team, &mut buf) {
+        return None;
+    }
+    let uid = u32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]);
+    let uid2 = u32::from_le_bytes([buf[28], buf[29], buf[30], buf[31]]);
+    if uid == 0 || uid > i32::MAX as u32 || uid != uid2 {
+        return None;
+    }
+    let team_type = buf[44];
+    Some(PlayerTeamMembership {
+        team_uid: uid,
+        team_type,
+        max_age: None,
+    })
+}
+
 fn club_link(
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
     base: u32,
     person: u32,
     kind: CandidateKind,
-) -> Option<ClubLink> {
+) -> Option<(ClubLink, Option<PlayerTeamMembership>)> {
     let team = team_pointer(read, base, person, kind)?;
     let value = club_from_team(read, team)?;
+    let membership = team_membership_from_team(read, team);
     if team_pointer(read, base, person, kind)? != team {
         return None;
     }
-    Some(ClubLink {
-        club: value,
-        relation: match kind {
-            CandidateKind::Player => ClubRelation::PlayerTeam,
-            CandidateKind::PlayerStaff => ClubRelation::FirstContractTeam,
+    Some((
+        ClubLink {
+            club: value,
+            relation: match kind {
+                CandidateKind::Player => ClubRelation::PlayerTeam,
+                CandidateKind::PlayerStaff => ClubRelation::FirstContractTeam,
+            },
         },
-    })
+        membership,
+    ))
 }
 
 mod entities;
@@ -644,12 +669,15 @@ pub(crate) fn candidate_profiled(
         return None;
     }
     let fields = fields.for_mode(mode);
-    let club = timed(
+    let (club, team) = match timed(
         timing
             .as_deref_mut()
             .map(|scan| &mut scan.player_club_links),
         || club_link(read, base, person, kind),
-    );
+    ) {
+        Some((c, t)) => (Some(c), t),
+        None => (None, None),
+    };
     let season = fields.contains(PlayerFields::SEASON);
     let season_stats = if season || fields.contains(PlayerFields::COMPETITIVE) {
         decode_season_stats(read, base, marker, kind, !season).map(Box::new)
@@ -801,6 +829,7 @@ pub(crate) fn candidate_profiled(
             name: format!("{} {}", before.first, before.last),
             kind,
             club,
+            team,
             season_stats,
             editor,
         },

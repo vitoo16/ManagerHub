@@ -16,7 +16,7 @@ pub(in crate::ui::live) use super::staff_bulk_ops::{
 };
 
 const MAX_SQUAD_BATCH_PLAYERS: usize = 80;
-const MAX_SQUAD_CACHE_PLAYERS: usize = 100;
+const MAX_SQUAD_CACHE_PLAYERS: usize = 150;
 
 impl AppView {
     /// Lazily fetches `PlayerFields::ALL` + Best Role for the ENTIRE active club squad

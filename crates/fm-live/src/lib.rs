@@ -50,9 +50,9 @@ pub use players::{
     FamilyCoverage, FamilyDiagnostics, GraphDiagnostics, HiddenAttributes, LinkedObject,
     NationPage, ObjectFamily, ObservedCompetition, ObservedContract, ObservedNation,
     ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes, PlayerFields, PlayerOrder,
-    PlayerPage, PlayerSearch, PlayerSearchResult, PlayerSeasonStats, PlayerUidLookup, PlayerVitals,
-    PositionDefinition, RosterObservation, ScanStop, SeasonStatLine, StadiumPage,
-    StaffEditorValues, StaffFacet, StaffKind, StaffPage, TeamPage,
+    PlayerPage, PlayerSearch, PlayerSearchResult, PlayerSeasonStats, PlayerTeamMembership,
+    PlayerUidLookup, PlayerVitals, PositionDefinition, RosterObservation, ScanStop, SeasonStatLine,
+    SquadTier, StadiumPage, StaffEditorValues, StaffFacet, StaffKind, StaffPage, TeamPage,
 };
 #[cfg(any(windows, test))]
 pub(crate) use projection::fold_bounded_player_batches;

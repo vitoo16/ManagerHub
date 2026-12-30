@@ -9,6 +9,9 @@
 
 mod inspector;
 mod pitch;
+mod teams;
+
+pub(in crate::ui::live) use teams::{ClubSquadPartition, SquadTierTab};
 
 use super::*;
 use managerhub_domain::tactical_depth::{
@@ -17,18 +20,20 @@ use managerhub_domain::tactical_depth::{
 };
 use std::collections::BTreeMap;
 
-/// View toggle inside the unified Squad workspace (`Squad List` vs `Tactical Depth Map`).
+/// View toggle inside the unified Squad workspace (`Tactical Depth Map` default vs `Squad List`).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::ui::live) enum SquadViewMode {
     #[default]
-    List,
     TacticalMap,
+    List,
 }
 
-/// Interactive per-club state for the Tactical Depth Map.
+/// Interactive per-club state for the Tactical Depth Map & Squad-Tier tabs.
 #[derive(Default)]
 pub(in crate::ui::live) struct SquadMapState {
     pub(in crate::ui::live) view_mode: SquadViewMode,
+    /// Per-club active squad tier tab (`First Team`, `U23/U21/Reserves`, `U18/U19`, `All`).
+    pub(in crate::ui::live) selected_tiers: BTreeMap<u32, SquadTierTab>,
     /// Per-club user-chosen formation override (`None` = auto-detected best-fit formation).
     pub(in crate::ui::live) formation_overrides: BTreeMap<u32, TacticalFormation>,
     /// Per-club selected pitch slot ID (`"ST"`, `"DC_L"`, ...).
@@ -41,6 +46,7 @@ pub(in crate::ui::live) struct SquadMapState {
 
 impl SquadMapState {
     pub(in crate::ui::live) fn reset_for_new_session(&mut self) {
+        self.selected_tiers.clear();
         self.formation_overrides.clear();
         self.selected_slots.clear();
         self.pinned_starters.clear();
@@ -113,16 +119,39 @@ pub(super) fn short_surname(full_name: &str) -> String {
     }
     let parts: Vec<&str> = trimmed.split_whitespace().collect();
     if parts.len() <= 1 {
-        trimmed.to_owned()
-    } else if let Some(&last) = parts.last() {
-        if last.chars().count() >= 3 {
-            last.to_owned()
-        } else {
-            format!("{} {last}", parts[parts.len() - 2])
-        }
-    } else {
-        trimmed.to_owned()
+        return trimmed.to_owned();
     }
+    let is_particle = |w: &str| {
+        matches!(
+            w.to_ascii_lowercase().as_str(),
+            "de" | "da"
+                | "di"
+                | "del"
+                | "dos"
+                | "das"
+                | "van"
+                | "von"
+                | "der"
+                | "den"
+                | "el"
+                | "al"
+                | "la"
+                | "le"
+                | "st"
+                | "san"
+                | "mac"
+                | "mc"
+        )
+    };
+    let mut start = parts.len() - 1;
+    // Include leading football surname particles (e.g. "de Ligt", "van de Ven", "Di María").
+    while start > 1 && (is_particle(parts[start - 1]) || parts[start].chars().count() < 3) {
+        start -= 1;
+    }
+    if start == 1 && is_particle(parts[0]) {
+        start = 0;
+    }
+    parts[start..].join(" ")
 }
 
 pub(super) fn fmt_value_compact(gbp: Option<i32>) -> String {
@@ -135,11 +164,13 @@ pub(super) fn fmt_value_compact(gbp: Option<i32>) -> String {
 }
 
 impl AppView {
-    /// Entry point rendered when the user switches the unified Squad view to `Tactical Depth Map`.
+    /// Entry point rendered when the unified Squad view is in `TacticalMap` mode (default).
     pub(in crate::ui::live) fn live_squad_tactical_map_panel(
         &self,
         observation: &Observation,
         club: &ObservedClub,
+        active_uids: &[u32],
+        active_tier: SquadTierTab,
         cx: &mut Context<Self>,
     ) -> Div {
         let roster = observation.roster();
@@ -149,9 +180,8 @@ impl AppView {
         let cache_matches_club =
             self.live.squad_cache_key == Some((observation.ticket().generation(), club_uid));
 
-        // Build edition-agnostic inputs from cached rich rows (FM2013) or immediate rows (FM2026).
-        let players: Vec<SquadPlayerInput> = club
-            .player_uids()
+        // Build edition-agnostic inputs from the active squad tier's players (First Team / U23 / U18 / All).
+        let players: Vec<SquadPlayerInput> = active_uids
             .iter()
             .filter_map(|&uid| roster.player(uid))
             .map(|base| {
@@ -211,6 +241,9 @@ impl AppView {
             } else {
                 10
             },
+            // Only separate low-CA U20 players when inspecting the combined All Squads view;
+            // explicit First Team / U23-U21 / U18 tabs already come cleanly partitioned from FM!
+            separate_u20_academy: active_tier == SquadTierTab::All,
         };
         let report = analyze_tactical_depth(&players, selected_formation, &pins, options);
 

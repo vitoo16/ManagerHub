@@ -86,12 +86,110 @@ pub struct PlayerSeasonStats {
     pub friendlies: Option<SeasonStatLine>,
 }
 
+/// Real in-game club squad tier decoded from SI `TEAM.team_type` (and `max_age` on FM26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SquadTier {
+    /// Senior First Team (`team_type == 0`).
+    FirstTeam,
+    /// Development / Reserve / B / II / U23 / U21 / U20 squad.
+    ReserveOrU23,
+    /// Youth academy squad (`U19`, `U18`, `U17`, `U16`).
+    YouthU18,
+}
+
+/// Verified in-game team assignment decoded from live FM2013/FM2026 `TEAM` memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayerTeamMembership {
+    pub team_uid: u32,
+    pub team_type: u8,
+    pub max_age: Option<u8>,
+}
+
+impl PlayerTeamMembership {
+    /// Classifies an SI `TEAM` record into First Team, U23/U21/Reserves, or U18/U19 Youth.
+    #[must_use]
+    pub const fn tier(self) -> SquadTier {
+        classify_team_tier(self.team_type, self.max_age)
+    }
+
+    /// Concise authentic team label derived strictly from decoded SI `team_type` / `max_age`.
+    #[must_use]
+    pub const fn short_label(self, vi: bool) -> &'static str {
+        team_type_short_label(self.team_type, self.max_age, vi)
+    }
+}
+
+/// Classifies SI `team_type` + optional `max_age` into one of three squad tiers.
+#[must_use]
+pub const fn classify_team_tier(team_type: u8, max_age: Option<u8>) -> SquadTier {
+    match team_type {
+        0 => SquadTier::FirstTeam,
+        11..=14 => SquadTier::YouthU18,
+        1 | 2 | 3 | 9 | 10 | 15 | 16 | 18 | 21 => SquadTier::ReserveOrU23,
+        _ => match max_age {
+            Some(age) if age <= 19 => SquadTier::YouthU18,
+            Some(age) if age <= 23 => SquadTier::ReserveOrU23,
+            _ => SquadTier::ReserveOrU23,
+        },
+    }
+}
+
+/// Human-readable short team label (`First Team`, `U23`, `U21`, `U20`, `U19`, `U18`, `B Team`, `Reserves`).
+#[must_use]
+pub const fn team_type_short_label(team_type: u8, max_age: Option<u8>, vi: bool) -> &'static str {
+    match team_type {
+        0 => {
+            if vi {
+                "Đội 1"
+            } else {
+                "First Team"
+            }
+        }
+        9 => "U23",
+        10 | 21 => "U21",
+        18 => "U20",
+        11 => "U19",
+        12 => "U18",
+        13 => "U17",
+        14 => "U16",
+        2 | 3 | 15 => {
+            if vi {
+                "Đội B / II"
+            } else {
+                "B / II"
+            }
+        }
+        1 | 16 => {
+            if vi {
+                "Dự bị"
+            } else {
+                "Reserves"
+            }
+        }
+        _ => match max_age {
+            Some(23) => "U23",
+            Some(21) => "U21",
+            Some(20) => "U20",
+            Some(19) => "U19",
+            Some(18) => "U18",
+            _ => {
+                if vi {
+                    "Dự bị"
+                } else {
+                    "Reserves"
+                }
+            }
+        },
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CandidatePlayer {
     pub(crate) uid: u32,
     pub(crate) name: String,
     pub(crate) kind: CandidateKind,
     pub(crate) club: Option<ClubLink>,
+    pub(crate) team: Option<PlayerTeamMembership>,
     pub(crate) season_stats: Option<Box<PlayerSeasonStats>>,
     pub(crate) editor: Option<Box<EditorValues>>,
 }
@@ -453,6 +551,10 @@ impl CandidatePlayer {
         self.club.as_ref()
     }
 
+    pub fn team_membership(&self) -> Option<PlayerTeamMembership> {
+        self.team
+    }
+
     pub fn season_stats(&self) -> Option<&PlayerSeasonStats> {
         self.season_stats.as_deref()
     }
@@ -634,6 +736,8 @@ pub struct CompetitionPage<'a> {
 pub struct ObservedTeam {
     pub(crate) uid: u32,
     pub(crate) club_uid: u32,
+    pub(crate) team_type: Option<u8>,
+    pub(crate) max_age: Option<u8>,
 }
 
 impl ObservedTeam {
@@ -642,6 +746,16 @@ impl ObservedTeam {
     }
     pub fn club_uid(self) -> u32 {
         self.club_uid
+    }
+    pub fn team_type(self) -> Option<u8> {
+        self.team_type
+    }
+    pub fn max_age(self) -> Option<u8> {
+        self.max_age
+    }
+    pub fn tier(self) -> Option<SquadTier> {
+        self.team_type
+            .map(|tt| classify_team_tier(tt, self.max_age))
     }
 }
 
