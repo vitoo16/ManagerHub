@@ -20,12 +20,30 @@ pub const LICENSE_PREFIX: &str = "MHPRO-";
 /// True only when compiled with `--features commercial-licensing`.
 pub const COMMERCIAL_ENFORCEMENT: bool = cfg!(feature = "commercial-licensing");
 
-/// Default ManagerHub release Ed25519 public key (32 bytes).
-/// The corresponding private signing key is held strictly offline and is never stored in source.
+/// Default ManagerHub fallback Ed25519 public key (32 bytes).
+/// Production retail builds override this at compile time via `MANAGERHUB_LICENSE_PUBKEY_HEX`
+/// (`crates/domain/build.rs`); the corresponding private signing key is held strictly offline.
 pub const DEFAULT_PUBLIC_KEY: [u8; 32] = [
     0x7c, 0x3b, 0x91, 0x4e, 0x20, 0x8a, 0xd4, 0x55, 0x19, 0x62, 0xa8, 0xc3, 0x0f, 0xe7, 0x44, 0x9b,
     0x51, 0x2d, 0x86, 0xbe, 0x37, 0x70, 0xc9, 0x14, 0x6a, 0xfa, 0x22, 0x8d, 0x49, 0x05, 0xb3, 0x6e,
 ];
+
+include!(concat!(env!("OUT_DIR"), "/license_pubkey.rs"));
+
+/// Parses a 64-character hex string into a 32-byte Ed25519 public key.
+#[must_use]
+pub fn parse_pubkey_hex(hex: &str) -> Option<[u8; 32]> {
+    let trimmed = hex.trim();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, chunk) in trimmed.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let pair = std::str::from_utf8(chunk).ok()?;
+        out[i] = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(out)
+}
 
 /// License tier encoded inside a signed [`LicensePayload`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,13 +133,13 @@ pub fn live_write_allowed(status: &LicenseStatus, commercial_enforcement: bool) 
     matches!(status, LicenseStatus::Active(p) if p.tier.unlocks_pro_writes())
 }
 
-/// Verifies an optional saved license key against [`DEFAULT_PUBLIC_KEY`].
+/// Verifies an optional saved license key against [`ACTIVE_PUBLIC_KEY`].
 #[must_use]
 pub fn verify_saved_license(token: Option<&str>, now_unix: u64) -> LicenseStatus {
     let Some(raw) = token.map(str::trim).filter(|s| !s.is_empty()) else {
         return LicenseStatus::CommunityFree;
     };
-    verify_license_token(raw, &DEFAULT_PUBLIC_KEY, now_unix)
+    verify_license_token(raw, &ACTIVE_PUBLIC_KEY, now_unix)
 }
 
 /// Verifies a signed ManagerHub offline license key using RFC 8032 Ed25519.
@@ -372,5 +390,15 @@ mod tests {
             let decoded = b64url_decode(&encoded).unwrap();
             assert_eq!(decoded, sample);
         }
+    }
+
+    #[test]
+    fn parse_pubkey_hex_validates_length_and_hex() {
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let bytes = parse_pubkey_hex(hex).expect("valid 64-hex key");
+        assert_eq!(bytes[0], 0x01);
+        assert_eq!(bytes[7], 0xef);
+        assert!(parse_pubkey_hex("abcd").is_none());
+        assert!(parse_pubkey_hex(&"z".repeat(64)).is_none());
     }
 }

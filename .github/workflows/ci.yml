@@ -53,3 +53,22 @@ jobs:
           name: playwright-results
           path: test-results/
           retention-days: 7
+
+  rust-native:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Strict Clippy (default features)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Strict Clippy (commercial-licensing)
+        run: cargo clippy -p managerhub-desktop-native --features commercial-licensing --all-targets --locked -- -D warnings
+      - name: Rust workspace tests
+        run: cargo test --workspace --locked
+      - name: GPUI release gate script tests
+        run: node --test scripts/gpui-release.test.mjs
