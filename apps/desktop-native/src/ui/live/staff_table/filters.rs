@@ -214,7 +214,7 @@ pub(in crate::ui::live) struct StaffAttrRule {
     pub value: u8,
 }
 
-pub(super) struct StaffAttrDef {
+pub(in crate::ui::live) struct StaffAttrDef {
     pub key: &'static str,
     pub en: &'static str,
     pub vi: &'static str,
@@ -222,7 +222,7 @@ pub(super) struct StaffAttrDef {
     pub extract: fn(Option<&StaffAbilityAndRatings>, Option<&PersonalityAttributes>) -> Option<u8>,
 }
 
-pub(super) const STAFF_ATTR_CATALOG: &[StaffAttrDef] = &[
+pub(in crate::ui::live) const STAFF_ATTR_CATALOG: &[StaffAttrDef] = &[
     // Coaching (10)
     StaffAttrDef {
         key: "attacking",

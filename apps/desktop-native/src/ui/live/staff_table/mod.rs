@@ -51,14 +51,17 @@ pub(super) fn collect_filtered_staff(
     let game_date = observation.candidate_game_date();
     let vi = app.language == Language::Vietnamese;
     let raw_query = state.inputs.query.read(cx).value().trim().to_owned();
-    let query_uid = raw_query
+    let smart_staff =
+        crate::ui::live::scout_table::smart_query::parse_staff_smart_query(&raw_query);
+    let text_query = &smart_staff.text_raw;
+    let query_uid = text_query
         .strip_prefix("uid:")
-        .or_else(|| raw_query.strip_prefix("UID:"))
-        .unwrap_or(&raw_query)
+        .or_else(|| text_query.strip_prefix("UID:"))
+        .unwrap_or(text_query)
         .trim()
         .parse::<u32>()
         .ok();
-    let folded_query = fold_search_text(&raw_query);
+    let folded_query = fold_search_text(text_query);
 
     let min_age = state.parsed_min_age(app, cx);
     let max_age = state.parsed_max_age(cx);
@@ -223,6 +226,62 @@ pub(super) fn collect_filtered_staff(
                 }
             } else if actual > rule.value {
                 return;
+            }
+        }
+
+        // Smart Query shorthand clauses (`ca>=150 att>=16 jpa>=16 free exp<=12m`)
+        use crate::ui::live::scout_table::smart_query::StaffQueryClause;
+        for cl in &smart_staff.clauses {
+            match *cl {
+                StaffQueryClause::Ca(op, v) => {
+                    if ca.is_none_or(|a| !op.matches_i32(i32::from(a), i32::from(v))) {
+                        return;
+                    }
+                }
+                StaffQueryClause::Pa(op, v) => {
+                    if pa.is_none_or(|a| !op.matches_i32(i32::from(a), i32::from(v))) {
+                        return;
+                    }
+                }
+                StaffQueryClause::Age(op, v) => {
+                    if age.is_none_or(|a| !op.matches_i32(a as i32, v as i32)) {
+                        return;
+                    }
+                }
+                StaffQueryClause::WageGbp(op, v) => {
+                    if weekly_wage.is_none_or(|a| !op.matches_i32(a, v)) {
+                        return;
+                    }
+                }
+                StaffQueryClause::ContractMonths(op, m) => {
+                    let actual = if is_free_agent {
+                        Some(0)
+                    } else {
+                        expiry.map(|d| {
+                            (d.year() - game_date.year()) * 12
+                                + (d.month() as i32 - game_date.month() as i32)
+                        })
+                    };
+                    if actual.is_none_or(|a| !op.matches_i32(a, m)) {
+                        return;
+                    }
+                }
+                StaffQueryClause::FreeAgent => {
+                    if !is_free_agent {
+                        return;
+                    }
+                }
+                StaffQueryClause::Attr(idx, op, v) => {
+                    let Some(def) = STAFF_ATTR_CATALOG.get(idx) else {
+                        continue;
+                    };
+                    let Some(actual) = (def.extract)(sa.as_ref(), pers.as_ref()) else {
+                        return;
+                    };
+                    if !op.matches_i32(i32::from(actual), i32::from(v)) {
+                        return;
+                    }
+                }
             }
         }
 

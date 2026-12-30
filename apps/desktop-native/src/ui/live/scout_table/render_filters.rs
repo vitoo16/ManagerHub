@@ -20,7 +20,10 @@ impl AppView {
         let vi = self.language == Language::Vietnamese;
         let active_count = st.active_filter_count();
 
-        // Compact Top Strip: Name/Club Search + Expand/Collapse Filters + Foot/Pro toggles
+        // Compact Top Strip: Name/Club/Smart Query Search + Expand/Collapse Filters + Foot/Pro toggles
+        let raw_q = st.filter_input.read(cx).value().trim().to_owned();
+        let smart_q = super::smart_query::parse_player_smart_query(&raw_q);
+        let smart_chips = smart_q.preview_chips(vi);
         let top_row = div()
             .flex()
             .flex_wrap()
@@ -35,7 +38,7 @@ impl AppView {
                     .gap_2()
                     .child(
                         div()
-                            .w(px(230.))
+                            .w(px(290.))
                             .child(Input::new(&st.filter_input).small()),
                     )
                     .child({
@@ -133,6 +136,25 @@ impl AppView {
                 .child(format!("{text} ×"))
                 .into_any_element()
         };
+
+        for (i, chip_txt) in smart_chips.into_iter().enumerate() {
+            let sky: Hsla = rgb(0x38bdf8).into();
+            chips.push(
+                div()
+                    .id(("smart-q-chip", i))
+                    .px_2()
+                    .py(px(2.))
+                    .rounded_sm()
+                    .bg(sky.opacity(if self.dark { 0.18 } else { 0.12 }))
+                    .border_1()
+                    .border_color(sky.opacity(0.45))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(sky)
+                    .child(format!("⚡ {chip_txt}"))
+                    .into_any_element(),
+            );
+        }
 
         if st.selected_pos_mask != 0 {
             let names: Vec<&str> = ALL_15_POSITIONS
