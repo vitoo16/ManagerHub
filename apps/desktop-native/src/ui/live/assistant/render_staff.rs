@@ -13,7 +13,7 @@ use super::staff_advisor::{
 };
 use managerhub_fm_live::GameEdition;
 
-fn stars_color(stars_x10: u8, dark: bool) -> Hsla {
+pub(super) fn stars_color(stars_x10: u8, dark: bool) -> Hsla {
     if stars_x10 >= 45 {
         crate::theme::emerald_accent(dark)
     } else if stars_x10 >= 40 {
@@ -25,7 +25,7 @@ fn stars_color(stars_x10: u8, dark: bool) -> Hsla {
     }
 }
 
-fn fmt_stars(stars_x10: u8) -> String {
+pub(super) fn fmt_stars(stars_x10: u8) -> String {
     if stars_x10 == 0 {
         "0.0 ★".into()
     } else {
@@ -79,8 +79,10 @@ impl AppView {
             12,
         );
 
+        let is_editor = roster.mode() == ObservationMode::EditorPreview;
         let tier_strip = self.render_staff_tier_strip(&audit, scope, cx);
-        let dept_grid = self.render_staff_dept_grid(active_tier, selected_dept, cx);
+        let summary_strip = self.render_staff_summary_strip(active_tier, cx);
+        let dept_grid = self.render_staff_dept_card_grid(active_tier, selected_dept, is_editor, cx);
         let recruit_panel = self.render_staff_recruit_panel(
             active_tier,
             selected_dept,
@@ -97,6 +99,7 @@ impl AppView {
             .flex_col()
             .gap_3()
             .child(tier_strip)
+            .child(summary_strip)
             .child(dept_grid)
             .child(recruit_panel)
             .child(club_roster)
@@ -268,137 +271,6 @@ impl AppView {
                     ),
             )
             .child(row)
-    }
-
-    fn render_staff_dept_grid(
-        &self,
-        tier: &TierStaffAudit,
-        selected_dept: StaffDeptId,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let vi = self.vi();
-        const COLS: usize = 4;
-        let mut grid = div().flex().flex_col().gap_2();
-
-        for (row_idx, chunk) in tier.departments.chunks(COLS).enumerate() {
-            let mut row = div().flex().flex_wrap().gap_2();
-            for (col_idx, d) in chunk.iter().enumerate() {
-                let dept = d.dept;
-                let selected = dept == selected_dept;
-                let color = stars_color(d.stars_x10, self.dark);
-                let ratio = (f32::from(d.stars_x10) / 50.0).clamp(0.0, 1.0);
-                let spec_uid = d.specialist_uid;
-                let card_idx = row_idx * COLS + col_idx;
-
-                row = row.child(
-                    div()
-                        .id(("asst-tier-dept-card", card_idx))
-                        .flex_1()
-                        .min_w(px(210.))
-                        .p_3()
-                        .rounded(cx.theme().radius)
-                        .bg(if selected {
-                            color.opacity(if self.dark { 0.14 } else { 0.09 })
-                        } else {
-                            cx.theme().sidebar
-                        })
-                        .border_1()
-                        .border_color(if selected {
-                            cx.theme().primary
-                        } else if d.weak {
-                            color.opacity(0.45)
-                        } else {
-                            cx.theme().border
-                        })
-                        .cursor_pointer()
-                        .hover(|s| s.border_color(cx.theme().primary.opacity(0.70)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.assistant.staff_dept = Some(dept);
-                            cx.notify();
-                        }))
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(cx.theme().foreground)
-                                        .child(if vi { dept.label_vi() } else { dept.label_en() }),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .whitespace_nowrap()
-                                        .text_xs()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(color)
-                                        .child(fmt_stars(d.stars_x10)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(5.))
-                                .rounded_full()
-                                .bg(cx.theme().muted)
-                                .overflow_hidden()
-                                .child(div().h_full().w(relative(ratio)).bg(color)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(cx.theme().foreground)
-                                        .child(d.specialist_name.clone().unwrap_or_else(|| {
-                                            self.t("No specialist", "Chưa có HLV").to_owned()
-                                        })),
-                                )
-                                .when_some(spec_uid, |r, uid| {
-                                    r.child(
-                                        Button::new(("asst-tier-dept-edit", card_idx))
-                                            .xsmall()
-                                            .ghost()
-                                            .label(self.t("Edit", "Sửa"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.live.open_staff(uid);
-                                                cx.notify();
-                                            })),
-                                    )
-                                }),
-                        )
-                        .when(!d.specialist_summary.is_empty(), |card| {
-                            card.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .truncate()
-                                    .child(d.specialist_summary.clone()),
-                            )
-                        }),
-                );
-            }
-            grid = grid.child(row);
-        }
-        grid
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -653,6 +525,7 @@ impl AppView {
                                     .text_color(cx.theme().muted_foreground)
                                     .child(format!("#{}", idx + 1)),
                             )
+                            .child(self.person_avatar(uid, &c.name, 26.0, cx))
                             .child(
                                 div()
                                     .flex_1()

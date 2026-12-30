@@ -51,11 +51,12 @@ pub(in crate::ui::live) enum StaffDeptId {
     GkShotStopping,
     GkHandling,
     Fitness,
-    Tactics,
-    BallControl,
-    Defending,
-    Attacking,
-    Shooting,
+    DefendingTactical,
+    DefendingTechnical,
+    PossessionTactical,
+    PossessionTechnical,
+    AttackingTactical,
+    AttackingTechnical,
     Physio,
     Scouting,
     YouthDev,
@@ -63,15 +64,16 @@ pub(in crate::ui::live) enum StaffDeptId {
 }
 
 impl StaffDeptId {
-    pub(super) const COACHING_ALL: [Self; 8] = [
+    pub(super) const COACHING_ALL: [Self; 9] = [
         Self::GkShotStopping,
         Self::GkHandling,
         Self::Fitness,
-        Self::Tactics,
-        Self::BallControl,
-        Self::Defending,
-        Self::Attacking,
-        Self::Shooting,
+        Self::DefendingTactical,
+        Self::DefendingTechnical,
+        Self::PossessionTactical,
+        Self::PossessionTechnical,
+        Self::AttackingTactical,
+        Self::AttackingTechnical,
     ];
 
     pub(super) const SUPPORT_ALL: [Self; 4] = [
@@ -90,14 +92,15 @@ impl StaffDeptId {
 
     pub(super) const fn label_en(self) -> &'static str {
         match self {
-            Self::GkShotStopping => "GK · Shot Stopping",
-            Self::GkHandling => "GK · Handling / Dist.",
-            Self::Fitness => "Fitness (Str & Quick)",
-            Self::Tactics => "Tactics",
-            Self::BallControl => "Ball Control",
-            Self::Defending => "Defending",
-            Self::Attacking => "Attacking",
-            Self::Shooting => "Shooting",
+            Self::GkShotStopping => "Shot Stopping",
+            Self::GkHandling => "Handling & Dist.",
+            Self::Fitness => "Strength & Quickness",
+            Self::DefendingTactical => "Defending · Tactical",
+            Self::DefendingTechnical => "Defending · Technical",
+            Self::PossessionTactical => "Possession · Tactical",
+            Self::PossessionTechnical => "Possession · Technical",
+            Self::AttackingTactical => "Attacking · Tactical",
+            Self::AttackingTechnical => "Attacking · Technical",
             Self::Physio => "Physio & Medical",
             Self::Scouting => "Scouting (JPA / JPP)",
             Self::YouthDev => "Youth Dev. (HoYD)",
@@ -107,14 +110,15 @@ impl StaffDeptId {
 
     pub(super) const fn label_vi(self) -> &'static str {
         match self {
-            Self::GkShotStopping => "Thủ môn · Phản xạ",
-            Self::GkHandling => "Thủ môn · Bắt & Chuyền",
-            Self::Fitness => "Thể lực & Tốc độ",
-            Self::Tactics => "Chiến thuật",
-            Self::BallControl => "Kiểm soát bóng",
-            Self::Defending => "Phòng ngự",
-            Self::Attacking => "Tấn công",
-            Self::Shooting => "Dứt điểm",
+            Self::GkShotStopping => "Chặn sút",
+            Self::GkHandling => "Xử lý bóng & Phân phối",
+            Self::Fitness => "Sức mạnh & Tốc độ",
+            Self::DefendingTactical => "Phòng ngự · Chiến thuật",
+            Self::DefendingTechnical => "Phòng ngự · Kỹ thuật",
+            Self::PossessionTactical => "Kiểm soát · Chiến thuật",
+            Self::PossessionTechnical => "Kiểm soát · Kỹ thuật",
+            Self::AttackingTactical => "Tấn công · Chiến thuật",
+            Self::AttackingTechnical => "Tấn công · Kỹ thuật",
             Self::Physio => "Y tế & Chấn thương",
             Self::Scouting => "Tuyển trạch (JPA/JPP)",
             Self::YouthDev => "Đào tạo trẻ (HoYD)",
@@ -130,16 +134,18 @@ impl StaffDeptId {
             (Self::GkHandling, false) => "Goalkeepers + Tactical + DDM",
             (Self::Fitness, true) => "Thể lực + DDM",
             (Self::Fitness, false) => "Fitness + DDM",
-            (Self::Tactics, true) => "Chiến thuật + Kiến thức CT + DDM",
-            (Self::Tactics, false) => "Tactical + Tactical Knowledge + DDM",
-            (Self::BallControl, true) => "Kỹ thuật + Tinh thần + DDM",
-            (Self::BallControl, false) => "Technical + Mental + DDM",
-            (Self::Defending, true) => "Phòng ngự + Chiến thuật + DDM",
-            (Self::Defending, false) => "Defending + Tactical + DDM",
-            (Self::Attacking, true) => "Tấn công + Chiến thuật + DDM",
-            (Self::Attacking, false) => "Attacking + Tactical + DDM",
-            (Self::Shooting, true) => "Kỹ thuật + Tấn công + DDM",
-            (Self::Shooting, false) => "Technical + Attacking + DDM",
+            (Self::DefendingTactical, true) => "Phòng ngự + Chiến thuật + DDM",
+            (Self::DefendingTactical, false) => "Defending + Tactical + DDM",
+            (Self::DefendingTechnical, true) => "Phòng ngự + Kỹ thuật + DDM",
+            (Self::DefendingTechnical, false) => "Defending + Technical + DDM",
+            (Self::PossessionTactical, true) => "Tinh thần + Chiến thuật + DDM",
+            (Self::PossessionTactical, false) => "Mental + Tactical + DDM",
+            (Self::PossessionTechnical, true) => "Kỹ thuật + Tinh thần + DDM",
+            (Self::PossessionTechnical, false) => "Technical + Mental + DDM",
+            (Self::AttackingTactical, true) => "Tấn công + Chiến thuật + DDM",
+            (Self::AttackingTactical, false) => "Attacking + Tactical + DDM",
+            (Self::AttackingTechnical, true) => "Tấn công + Kỹ thuật + DDM",
+            (Self::AttackingTechnical, false) => "Attacking + Technical + DDM",
             (Self::Physio, true) => "Vật lý trị liệu + Quyết tâm + Thể lực",
             (Self::Physio, false) => "Physiotherapy + Determination + Fitness",
             (Self::Scouting, true) => "Đánh giá năng lực (JPA) + Tiềm năng (JPP) + Thích nghi",
@@ -169,13 +175,24 @@ pub(super) fn department_score_and_stars(
             u16::from(r.goalkeepers) * 6 + u16::from(r.tactical) * 3 + ddm * 2
         }
         StaffDeptId::Fitness => u16::from(r.fitness) * 9 + ddm * 2,
-        StaffDeptId::Tactics => {
-            u16::from(r.tactical) * 6 + u16::from(r.tactical_knowledge) * 3 + ddm * 2
+        StaffDeptId::DefendingTactical => {
+            u16::from(r.defending) * 6 + u16::from(r.tactical) * 3 + ddm * 2
         }
-        StaffDeptId::BallControl => u16::from(r.technical) * 6 + u16::from(r.mental) * 3 + ddm * 2,
-        StaffDeptId::Defending => u16::from(r.defending) * 6 + u16::from(r.tactical) * 3 + ddm * 2,
-        StaffDeptId::Attacking => u16::from(r.attacking) * 6 + u16::from(r.tactical) * 3 + ddm * 2,
-        StaffDeptId::Shooting => u16::from(r.technical) * 6 + u16::from(r.attacking) * 3 + ddm * 2,
+        StaffDeptId::DefendingTechnical => {
+            u16::from(r.defending) * 6 + u16::from(r.technical) * 3 + ddm * 2
+        }
+        StaffDeptId::PossessionTactical => {
+            u16::from(r.mental) * 6 + u16::from(r.tactical) * 3 + ddm * 2
+        }
+        StaffDeptId::PossessionTechnical => {
+            u16::from(r.technical) * 6 + u16::from(r.mental) * 3 + ddm * 2
+        }
+        StaffDeptId::AttackingTactical => {
+            u16::from(r.attacking) * 6 + u16::from(r.tactical) * 3 + ddm * 2
+        }
+        StaffDeptId::AttackingTechnical => {
+            u16::from(r.attacking) * 6 + u16::from(r.technical) * 3 + ddm * 2
+        }
         StaffDeptId::Physio => {
             u16::from(r.physiotherapy) * 12 + u16::from(r.determination) * 2 + u16::from(r.fitness)
         }
@@ -227,11 +244,10 @@ fn meets_recruitment_gate(dept: StaffDeptId, r: StaffAbilityAndRatings) -> bool 
     match dept {
         StaffDeptId::GkShotStopping | StaffDeptId::GkHandling => r.goalkeepers >= 13,
         StaffDeptId::Fitness => r.fitness >= 14,
-        StaffDeptId::Tactics => r.tactical >= 14,
-        StaffDeptId::BallControl => r.technical >= 14 && r.mental >= 12,
-        StaffDeptId::Defending => r.defending >= 14,
-        StaffDeptId::Attacking => r.attacking >= 14,
-        StaffDeptId::Shooting => r.technical >= 13 && r.attacking >= 13,
+        StaffDeptId::DefendingTactical | StaffDeptId::DefendingTechnical => r.defending >= 14,
+        StaffDeptId::PossessionTactical => r.mental >= 13 && r.tactical >= 13,
+        StaffDeptId::PossessionTechnical => r.technical >= 14 && r.mental >= 12,
+        StaffDeptId::AttackingTactical | StaffDeptId::AttackingTechnical => r.attacking >= 14,
         StaffDeptId::Physio => r.physiotherapy >= 15,
         StaffDeptId::Scouting => r.judging_player_ability >= 14 && r.judging_player_potential >= 14,
         StaffDeptId::YouthDev => {
@@ -252,16 +268,24 @@ pub(super) fn key_stats_summary(
         StaffDeptId::GkShotStopping => format!("GK {} · DDM {ddm}", r.goalkeepers),
         StaffDeptId::GkHandling => format!("GK {} · TAC {} · DDM {ddm}", r.goalkeepers, r.tactical),
         StaffDeptId::Fitness => format!("FIT {} · DDM {ddm}", r.fitness),
-        StaffDeptId::Tactics => {
-            format!(
-                "TAC {} · TK {} · DDM {ddm}",
-                r.tactical, r.tactical_knowledge
-            )
+        StaffDeptId::DefendingTactical => {
+            format!("DEF {} · TAC {} · DDM {ddm}", r.defending, r.tactical)
         }
-        StaffDeptId::BallControl => format!("TEC {} · MEN {} · DDM {ddm}", r.technical, r.mental),
-        StaffDeptId::Defending => format!("DEF {} · TAC {} · DDM {ddm}", r.defending, r.tactical),
-        StaffDeptId::Attacking => format!("ATT {} · TAC {} · DDM {ddm}", r.attacking, r.tactical),
-        StaffDeptId::Shooting => format!("TEC {} · ATT {} · DDM {ddm}", r.technical, r.attacking),
+        StaffDeptId::DefendingTechnical => {
+            format!("DEF {} · TEC {} · DDM {ddm}", r.defending, r.technical)
+        }
+        StaffDeptId::PossessionTactical => {
+            format!("MEN {} · TAC {} · DDM {ddm}", r.mental, r.tactical)
+        }
+        StaffDeptId::PossessionTechnical => {
+            format!("TEC {} · MEN {} · DDM {ddm}", r.technical, r.mental)
+        }
+        StaffDeptId::AttackingTactical => {
+            format!("ATT {} · TAC {} · DDM {ddm}", r.attacking, r.tactical)
+        }
+        StaffDeptId::AttackingTechnical => {
+            format!("ATT {} · TEC {} · DDM {ddm}", r.attacking, r.technical)
+        }
         StaffDeptId::Physio => format!(
             "PHY {} · DET {} · FIT {}",
             r.physiotherapy, r.determination, r.fitness
@@ -308,7 +332,10 @@ pub(super) struct TierDeptAudit {
     pub stars_x10: u8,
     pub specialist_uid: Option<u32>,
     pub specialist_name: Option<String>,
-    pub specialist_summary: String,
+    pub specialist_ca: Option<i16>,
+    pub specialist_ratings: Option<StaffAbilityAndRatings>,
+    pub backup_name: Option<String>,
+    pub backup_stars_x10: u8,
     pub weak: bool,
 }
 
@@ -476,32 +503,44 @@ fn build_tier_audit(
     let departments: Vec<TierDeptAudit> = depts
         .iter()
         .map(|&dept| {
-            let best = members
+            let mut ranked: Vec<(&ClubTierStaffMember, u16, u8)> = members
                 .iter()
                 .filter(|m| !dept.is_coaching() || m.can_coach)
                 .map(|m| {
                     let (score, stars_x10) = department_score_and_stars(dept, m.ratings);
                     (m, score, stars_x10)
                 })
-                .max_by(|a, b| {
-                    a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1)).then_with(|| {
+                .collect();
+            ranked.sort_by(|a, b| {
+                b.2.cmp(&a.2)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| {
                         if show_wwy {
-                            a.0.ratings
+                            b.0.ratings
                                 .working_with_youngsters
-                                .cmp(&b.0.ratings.working_with_youngsters)
+                                .cmp(&a.0.ratings.working_with_youngsters)
                         } else {
                             std::cmp::Ordering::Equal
                         }
                     })
-                });
-            match best {
+                    .then_with(|| {
+                        b.0.ratings
+                            .current_ability
+                            .cmp(&a.0.ratings.current_ability)
+                    })
+            });
+            let backup = ranked.get(1).copied();
+            match ranked.first().copied() {
                 Some((m, score, stars_x10)) => TierDeptAudit {
                     dept,
                     score,
                     stars_x10,
                     specialist_uid: Some(m.uid),
                     specialist_name: Some(m.name.clone()),
-                    specialist_summary: key_stats_summary(dept, m.ratings, show_wwy),
+                    specialist_ca: Some(m.ratings.current_ability),
+                    specialist_ratings: Some(m.ratings),
+                    backup_name: backup.map(|(b, _, _)| b.name.clone()),
+                    backup_stars_x10: backup.map_or(0, |(_, _, st)| st),
                     weak: stars_x10 < 40,
                 },
                 None => TierDeptAudit {
@@ -510,7 +549,10 @@ fn build_tier_audit(
                     stars_x10: 0,
                     specialist_uid: None,
                     specialist_name: None,
-                    specialist_summary: String::new(),
+                    specialist_ca: None,
+                    specialist_ratings: None,
+                    backup_name: None,
+                    backup_stars_x10: 0,
                     weak: true,
                 },
             }
@@ -891,6 +933,59 @@ mod tests {
         };
         assert!(!staff_can_coach(physio, None, false, false));
         assert!(meets_recruitment_gate(StaffDeptId::Physio, physio));
-        assert!(!meets_recruitment_gate(StaffDeptId::Attacking, physio));
+        assert!(!meets_recruitment_gate(
+            StaffDeptId::AttackingTactical,
+            physio
+        ));
+    }
+
+    #[test]
+    fn build_tier_audit_ranks_best_specialist_and_backup_coach() {
+        let top = ClubTierStaffMember {
+            uid: 101,
+            name: "Elite Coach".into(),
+            is_human: false,
+            tier: SquadTier::FirstTeam,
+            ratings: StaffAbilityAndRatings {
+                attacking: 20,
+                tactical: 18,
+                ..mk_ratings(5, 10, 4, 12, 12, 14, 18)
+            },
+            can_coach: true,
+            best_dept: StaffDeptId::AttackingTactical,
+            best_stars_x10: 50,
+            best_score: 282,
+        };
+        let second = ClubTierStaffMember {
+            uid: 102,
+            name: "Backup Coach".into(),
+            is_human: false,
+            tier: SquadTier::FirstTeam,
+            ratings: StaffAbilityAndRatings {
+                attacking: 16,
+                tactical: 15,
+                ..mk_ratings(5, 10, 4, 12, 12, 14, 14)
+            },
+            can_coach: true,
+            best_dept: StaffDeptId::AttackingTactical,
+            best_stars_x10: 40,
+            best_score: 225,
+        };
+        let audit = build_tier_audit(
+            StaffAdvisorScope::FirstTeam,
+            "First Team".into(),
+            "Đội 1".into(),
+            &StaffDeptId::COACHING_ALL,
+            vec![second, top],
+        );
+        assert_eq!(audit.departments.len(), 9);
+        let att = audit
+            .departments
+            .iter()
+            .find(|d| d.dept == StaffDeptId::AttackingTactical)
+            .unwrap();
+        assert_eq!(att.specialist_name.as_deref(), Some("Elite Coach"));
+        assert_eq!(att.backup_name.as_deref(), Some("Backup Coach"));
+        assert!(att.stars_x10 > att.backup_stars_x10);
     }
 }

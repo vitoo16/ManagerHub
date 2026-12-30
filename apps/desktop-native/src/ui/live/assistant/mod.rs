@@ -9,8 +9,10 @@ mod analysis;
 mod render_briefing;
 mod render_depth;
 mod render_staff;
+mod render_staff_cards;
 mod render_targets;
 mod staff_advisor;
+mod staff_boost;
 
 use super::*;
 use analysis::{ClubAssistantReport, build_assistant_report};
