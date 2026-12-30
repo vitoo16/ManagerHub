@@ -75,23 +75,23 @@ impl AppView {
                     .gap_3()
                     .child(brand::brand_topbar_lockup(is_live_connected, cx))
                     .when_some(live_obs, |row, obs| {
+                        let switcher_label = format!(
+                            "{} · {} ▾",
+                            obs.edition().short_name(),
+                            obs.candidate_game_date()
+                        );
                         row.child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_sm()
-                                .bg(cx
-                                    .theme()
-                                    .primary
-                                    .opacity(if self.dark { 0.16 } else { 0.12 }))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(cx.theme().primary)
-                                .child(format!(
-                                    "{} · {}",
-                                    obs.edition().short_name(),
-                                    obs.candidate_game_date()
-                                )),
+                            Button::new("header-switch-game")
+                                .xsmall()
+                                .outline()
+                                .label(switcher_label)
+                                .tooltip(self.t(
+                                    "Switch between running FM2013 / FM2026 saves or disconnect",
+                                    "Chuyển đổi giữa các game/save FM2013 & FM2026 đang mở hoặc ngắt kết nối",
+                                ))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.open_game_switcher(cx);
+                                })),
                         )
                         .when_some(active_manager_pill, |r, badge| {
                             r.child(

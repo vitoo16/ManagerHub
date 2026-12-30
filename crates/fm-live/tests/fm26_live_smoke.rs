@@ -234,6 +234,34 @@ fn readonly_live_fm2013_alongside_fm26() {
 }
 
 #[test]
+#[ignore = "verifies fast list_running_games preview returns FM2013 & FM2026 save/date metadata"]
+fn readonly_list_running_games_dual_edition() {
+    let cancel = AtomicBool::new(false);
+    let started = std::time::Instant::now();
+    let games = managerhub_fm_live::list_running_games(ObservationMode::EditorPreview, &cancel)
+        .expect("list_running_games");
+    let elapsed_ms = started.elapsed().as_millis();
+    eprintln!(
+        "list_running_games found {} game(s) in {elapsed_ms} ms:",
+        games.len()
+    );
+    for g in &games {
+        eprintln!(
+            "  - {:?} PID {} loaded={} date={:?} career={:?}",
+            g.candidate.edition(),
+            g.candidate.pid(),
+            g.has_loaded_career,
+            g.game_date,
+            g.career_name
+        );
+    }
+    assert!(
+        !games.is_empty(),
+        "expected at least one running FM2013 or FM2026 process"
+    );
+}
+
+#[test]
 #[ignore = "opt-in reversible live CAS write + bit-exact undo on running FM26 (never saves game)"]
 fn opt_in_live_fm26_cas_write_and_undo_roundtrip() {
     let cancel = AtomicBool::new(false);

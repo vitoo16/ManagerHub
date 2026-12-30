@@ -545,17 +545,22 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::LiveAdmission(admission)) => {
-                let (ticket, has_human) = match &admission {
-                    managerhub_fm_live::Admission::Observed(observation) => {
-                        self.live.prune_missing_selection(observation.roster());
+                let (ticket, has_human, scan_previews) = match &admission {
+                    managerhub_fm_live::Admission::Observed(obs) => {
+                        self.live.prune_missing_selection(obs.roster());
                         (
-                            Some(observation.ticket().clone()),
-                            !observation.roster().human_managers().is_empty(),
+                            Some(obs.ticket().clone()),
+                            !obs.roster().human_managers().is_empty(),
+                            false,
                         )
                     }
-                    _ => (None, false),
+                    managerhub_fm_live::Admission::Choose(_) => (None, false, true),
+                    _ => (None, false, false),
                 };
                 self.live_admission = Some(admission);
+                if scan_previews {
+                    self.scan_running_games(cx);
+                }
                 if let Some(ticket) = ticket {
                     if has_human {
                         self.live.open_personal_on_connect();

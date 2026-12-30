@@ -162,6 +162,16 @@ impl AppView {
                             ));
                         }
                     }
+                    Err(managerhub_fm_live::writer::WriteError::SessionInvalid(live_err))
+                        if game_switcher::is_terminal_game_loss(live_err) =>
+                    {
+                        this.disconnect_on_game_lost(
+                            ticket,
+                            ObservationCheck::Rejected(live_err),
+                            cx,
+                        );
+                        return;
+                    }
                     Err(err) => {
                         this.live.review.unverified.insert(uid);
                         this.live.apply_notice = Some(format!(
@@ -244,6 +254,16 @@ impl AppView {
                             "UID {uid} · {}: {reason}",
                             this.t("Partial undo stopped", "Hoàn tác dừng giữa chừng"),
                         ));
+                    }
+                    Err(managerhub_fm_live::writer::WriteError::SessionInvalid(live_err))
+                        if game_switcher::is_terminal_game_loss(live_err) =>
+                    {
+                        this.disconnect_on_game_lost(
+                            ticket,
+                            ObservationCheck::Rejected(live_err),
+                            cx,
+                        );
+                        return;
                     }
                     Err(err) => {
                         this.live.apply_notice = Some(format!(
@@ -409,6 +429,12 @@ impl AppView {
                 {
                     return;
                 }
+                if let Err(live_err) = &result
+                    && game_switcher::is_terminal_game_loss(*live_err)
+                {
+                    this.disconnect_on_game_lost(ticket, ObservationCheck::Rejected(*live_err), cx);
+                    return;
+                }
                 let fresh = result.ok().and_then(|projection| {
                     let [row] = projection.rows() else {
                         return None;
@@ -532,7 +558,7 @@ impl AppView {
                 let tail = if ready {
                     this.t(
                         "Ready to confirm live apply.",
-                        "Sẵn sàng xác nhận ghi vào FM2013.",
+                        "Sẵn sàng xác nhận ghi vào game.",
                     )
                 } else {
                     this.t("No write performed.", "Chưa ghi vào game.")

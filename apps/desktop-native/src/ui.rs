@@ -419,6 +419,9 @@ impl Render for AppView {
                     .when_some(presets_overlay, |root, overlay| root.child(overlay))
                     .when_some(quick_overlay, |root, overlay| root.child(overlay))
                     .when_some(tab_menu_overlay, |root, overlay| root.child(overlay))
+                    .when_some(self.live_game_switcher_modal(cx), |root, overlay| {
+                        root.child(overlay)
+                    })
                     .when_some(self.about_modal_overlay(cx), |root, overlay| {
                         root.child(overlay)
                     }),
@@ -506,6 +509,7 @@ pub(crate) fn run() {
             view.update(cx, |this, cx| {
                 this.start(Request::ReadPreferences, cx);
                 this.refresh_recovery(cx);
+                this.scan_running_games(cx);
             });
             let weak = view.downgrade();
             window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| {
