@@ -34,6 +34,7 @@ mod person_meta_panel;
 mod personal;
 mod player_clone;
 mod player_detail;
+mod player_dev_tracker;
 mod player_view;
 mod ppm;
 mod preflight;

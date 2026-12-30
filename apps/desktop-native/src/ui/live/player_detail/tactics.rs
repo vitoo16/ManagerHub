@@ -531,6 +531,7 @@ impl AppView {
                     self.live_player_peak_ca_card(observation, player, cx),
                     |col, card| col.child(card),
                 )
+                .child(self.live_player_dev_tracker_card(observation, player, cx))
                 .child(self.live_player_development_tab(observation, player, cx)),
         };
 

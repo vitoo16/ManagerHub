@@ -572,6 +572,23 @@ impl AppView {
                             }));
                         if frozen { btn.primary() } else { btn.outline() }
                     })
+                    .child(
+                        Button::new("player-dev-snapshot")
+                            .disabled(roster.mode() != ObservationMode::EditorPreview)
+                            .xsmall()
+                            .outline()
+                            .label(self.t("📸 Snapshot", "📸 Chụp mốc"))
+                            .tooltip(self.t(
+                                "Save a dated CA / PA / 49-attribute milestone to Player Dev Tracker",
+                                "Lưu mốc CA / PA / 49 chỉ số theo ngày game vào Nhật ký Tăng trưởng",
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.capture_single_player_dev_snapshot(p_uid, cx);
+                                this.live.tab = LiveTab::Tactics;
+                                this.live.tactics_subtab = TacticsSubTab::Development;
+                                cx.notify();
+                            })),
+                    )
                     .child({
                         let sim_open = self.live.scout_table.similar_panel_uid == Some(p_uid);
                         let btn = Button::new("player-find-similar")

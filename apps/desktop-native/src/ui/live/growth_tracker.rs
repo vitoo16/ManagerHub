@@ -133,6 +133,7 @@ pub(super) struct GrowthTrackerState {
     pub baseline_index: usize,
     pub capturing: bool,
     pub notice: Option<String>,
+    pub player_dev: super::player_dev_tracker::PlayerDevState,
 }
 
 impl GrowthTrackerState {
@@ -378,8 +379,15 @@ impl AppView {
                         .read(&cancel)
                         .map_err(|e| format!("{e:?}"))?;
                     let roster = obs_clone.roster();
+                    let save_key = super::player_dev_tracker::observation_save_key(&obs_clone);
                     let mut players = Vec::with_capacity(proj.rows().len());
                     for row in proj.rows() {
+                        let _ = super::player_dev_tracker::record_player_milestone_disk(
+                            &save_key, &game_date, roster, row,
+                        );
+                        let _ = super::player_dev_tracker::record_player_milestone_disk(
+                            &save_key, &game_date, roster, row,
+                        );
                         let Some(ev) = row.editor_values() else {
                             continue;
                         };

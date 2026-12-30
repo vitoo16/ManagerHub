@@ -10,6 +10,7 @@ mod persistence;
 mod render;
 mod render_filters;
 mod row;
+pub(in crate::ui::live) mod smart_query;
 
 pub(in crate::ui::live) use index::best_role_for_position;
 
@@ -450,13 +451,8 @@ impl ScoutTableState {
             + usize::from(self.shortlist_only)
     }
 
-    pub(super) fn matches(&self, row: &ScoutRow, query_lower: &str) -> bool {
-        if !query_lower.is_empty()
-            && !row.name_lower.contains(query_lower)
-            && !row.club_lower.contains(query_lower)
-            && !row.best_role_label.to_lowercase().contains(query_lower)
-            && !row.best_role_duty.to_lowercase().contains(query_lower)
-        {
+    pub(super) fn matches(&self, row: &ScoutRow, parsed: &smart_query::ParsedPlayerQuery) -> bool {
+        if !parsed.matches(row) {
             return false;
         }
         if self.selected_pos_mask != 0 {
@@ -591,12 +587,13 @@ impl ScoutTableState {
         true
     }
 
-    pub(super) fn filtered_indices(&self, query_lower: &str) -> Vec<usize> {
+    pub(super) fn filtered_indices(&self, raw_query: &str) -> Vec<usize> {
+        let parsed = smart_query::parse_player_smart_query(raw_query);
         let mut indices: Vec<usize> = self
             .rows
             .iter()
             .enumerate()
-            .filter_map(|(i, row)| self.matches(row, query_lower).then_some(i))
+            .filter_map(|(i, row)| self.matches(row, &parsed).then_some(i))
             .collect();
         let rows = &self.rows;
         match self.sort {

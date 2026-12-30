@@ -14,9 +14,7 @@ impl AppView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let st = &self.live.scout_table;
-        let query = managerhub_domain::search_text::fold_search_text(
-            st.filter_input.read(cx).value().trim(),
-        );
+        let query = st.filter_input.read(cx).value().trim().to_owned();
         let filtered = st.filtered_indices(&query);
         let total_matches = filtered.len();
         let offset = st
@@ -64,6 +62,36 @@ impl AppView {
                                 this.live.scout_table.clear_filters();
                                 this.live.scout_table.sort = ScoutSort::MetaDesc;
                                 this.live.scout_table.sync_inputs_from_fields(window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("scout-preset-speed-st")
+                            .xsmall()
+                            .outline()
+                            .label(self.t("Speed Striker", "Tiền đạo tốc độ"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.live.scout_table.clear_filters();
+                                this.live.scout_table.sort = ScoutSort::MetaDesc;
+                                this.live.scout_table.inputs.clear_all(window, cx);
+                                this.live.scout_table.filter_input.update(cx, |inp, cx| {
+                                    inp.set_value("ST pace>=16 acc>=16 fin>=14", window, cx);
+                                });
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("scout-preset-aerial-cb")
+                            .xsmall()
+                            .outline()
+                            .label(self.t("Aerial CB", "Trung vệ không chiến"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.live.scout_table.clear_filters();
+                                this.live.scout_table.sort = ScoutSort::CaDesc;
+                                this.live.scout_table.inputs.clear_all(window, cx);
+                                this.live.scout_table.filter_input.update(cx, |inp, cx| {
+                                    inp.set_value("DC jump>=15 head>=15 mark>=14", window, cx);
+                                });
                                 cx.notify();
                             })),
                     )
