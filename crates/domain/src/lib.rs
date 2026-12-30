@@ -13,6 +13,7 @@ pub mod search_text;
 pub mod set_piece;
 pub mod squad;
 pub mod tactical;
+pub mod tactical_depth;
 
 pub mod club_planning;
 

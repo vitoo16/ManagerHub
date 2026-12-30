@@ -338,7 +338,21 @@ impl ScoutTableState {
         self.offset = 0;
     }
 
-    pub(super) fn sync_inputs_from_fields(&self, window: &mut Window, cx: &mut Context<AppView>) {
+    pub(in crate::ui::live) fn set_exact_position_code(&mut self, code: &str) {
+        self.pos_filter = ScoutPosFilter::from_native_code(code);
+        self.selected_pos_mask = filters::ALL_15_POSITIONS
+            .iter()
+            .find(|&&(c, _)| c == code)
+            .map_or(0, |&(_, bit)| bit);
+        self.pos_mode = PosMatchMode::Accomplished;
+        self.offset = 0;
+    }
+
+    pub(in crate::ui::live) fn sync_inputs_from_fields(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<AppView>,
+    ) {
         self.inputs.clear_all(window, cx);
         if let Some(v) = self.min_age {
             self.inputs

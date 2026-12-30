@@ -116,6 +116,18 @@ impl AppView {
                     })
                 })
                 .child(
+                    Button::new("personal-jump-tactical-map")
+                        .small()
+                        .outline()
+                        .label(self.t("Tactical Map", "Bản đồ chiến thuật"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.personal_tab = PersonalTab::MySquad;
+                            this.live.squad_map.view_mode =
+                                super::squad_map::SquadViewMode::TacticalMap;
+                            cx.notify();
+                        })),
+                )
+                .child(
                     Button::new("personal-jump-club-squad")
                         .small()
                         .outline()
