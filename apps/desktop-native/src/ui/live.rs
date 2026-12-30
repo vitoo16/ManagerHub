@@ -24,6 +24,7 @@ mod entity_edit;
 mod entity_panels;
 mod finder;
 mod freeze;
+mod game_switcher;
 mod graph;
 mod growth_tracker;
 mod mass_live;
@@ -51,7 +52,7 @@ mod watch;
 pub(super) use presets::StaffPresetRole;
 
 const LIVE_PAGE_SIZE: usize = 25;
-const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn contract_date_is_unset(date: NaiveDate) -> bool {
     // FM2013 uses dates in 1900 as placeholders, including for youth contract expiry.
@@ -267,6 +268,7 @@ pub(super) struct LiveControls {
     queries: queries::LiveQueries,
     recruitment: recruitment::RecruitmentControls,
     assistant: assistant::AssistantState,
+    pub(in crate::ui) game_switcher: game_switcher::GameSwitcherState,
 }
 
 impl LiveControls {
@@ -351,6 +353,7 @@ impl LiveControls {
             queries: queries::LiveQueries::default(),
             recruitment: recruitment::RecruitmentControls::default(),
             assistant: assistant::AssistantState::default(),
+            game_switcher: game_switcher::GameSwitcherState::default(),
         }
     }
     pub(super) fn localize_search(
@@ -482,6 +485,7 @@ impl LiveControls {
         self.quick_search.close();
         self.audit_log.close();
         self.custom_presets.close();
+        self.game_switcher.close();
         self.tab_context_menu = None;
     }
 
@@ -489,6 +493,7 @@ impl LiveControls {
         self.quick_search.open
             || self.audit_log.open
             || self.custom_presets.open
+            || self.game_switcher.open
             || self.tab_context_menu.is_some()
     }
 

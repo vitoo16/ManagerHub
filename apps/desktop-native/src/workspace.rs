@@ -181,10 +181,10 @@ impl Workspace {
                 Ok(self.accept_live(result, cancelled))
             }
             Request::ObserveLive(candidate) => {
-                let candidates = std::mem::take(&mut self.live_candidates);
-                if self.session.selected().is_some() || !candidates.contains(&candidate) {
-                    return Err(SessionError::StaleSelection);
+                if self.session.selected().is_some() {
+                    return Err(SessionError::InvalidQuery);
                 }
+                self.live_candidates.clear();
                 self.live_ticket = None;
                 let result = managerhub_fm_live::observe(candidate, cancelled);
                 Ok(self.accept_live(result, cancelled))

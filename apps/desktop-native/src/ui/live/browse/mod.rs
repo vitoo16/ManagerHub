@@ -399,8 +399,8 @@ impl AppView {
         });
         let status: String = if self.live_request {
             self.t(
-                "Checking running FM2013…",
-                "Đang kiểm tra FM2013 đang chạy…",
+                "Connecting to running Football Manager…",
+                "Đang kết nối Football Manager đang chạy…",
             )
             .into()
         } else if expired {
@@ -411,32 +411,32 @@ impl AppView {
             match &self.live_admission {
                 None => self
                     .t(
-                        "Start FM2013 and load a career in the game first.",
-                        "Khởi động FM2013 và tải career trong game trước.",
+                        "Open FM2013 or FM2026 and load a career, then pick a game below.",
+                        "Mở FM2013 hoặc FM2026 và tải save, sau đó chọn game bên dưới.",
                     )
                     .into(),
                 Some(Admission::NoProcess) => self
                     .t(
-                        "No running fm.exe found.",
-                        "Không tìm thấy fm.exe đang chạy.",
+                        "No running FM2013 or FM2026 process found.",
+                        "Không tìm thấy FM2013 hoặc FM2026 đang chạy.",
                     )
                     .into(),
                 Some(Admission::Choose(_)) => self
                     .t(
-                        "Multiple FM processes found. Choose an instance.",
-                        "Tìm thấy nhiều tiến trình FM. Hãy chọn phiên cần kiểm tra.",
+                        "Multiple Football Manager games detected — choose which save to open below.",
+                        "Phát hiện nhiều game Football Manager đang chạy — hãy chọn save cần mở bên dưới.",
                     )
                     .into(),
                 Some(Admission::Observed(obs)) if self.live.check_matched => {
                     if obs.roster().mode() == ObservationMode::EditorPreview {
-                        let fields = managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT;
+                        let ed = obs.edition().short_name();
                         if self.vi() {
                             format!(
-                                "Tiến trình, ngày và dấu hiệu save đều khớp. Đang bật Live Editor ({fields} trường · Ctrl+S)."
+                                "Đã kết nối {ed} · Tiến trình, ngày và save đều khớp. Sẵn sàng chỉnh sửa trực tiếp (Ctrl+S)."
                             )
                         } else {
                             format!(
-                                "Process, date and save marker matched. Live Editor active ({fields} verified fields · Ctrl+S)."
+                                "Connected to {ed} · Process, date and save matched. Live Editor active (Ctrl+S)."
                             )
                         }
                     } else {
@@ -447,12 +447,12 @@ impl AppView {
                         .into()
                     }
                 }
-                Some(Admission::Observed(_)) => self
-                    .t(
-                        "Connected to FM2013 — verifying live session heartbeat…",
-                        "Đã kết nối FM2013 — đang xác minh nhịp đồng bộ phiên…",
-                    )
-                    .into(),
+                Some(Admission::Observed(obs)) => format!(
+                    "{} {} — {}",
+                    self.t("Connected to", "Đã kết nối"),
+                    obs.edition().short_name(),
+                    self.t("verifying live session heartbeat…", "đang xác minh nhịp đồng bộ phiên…")
+                ),
                 Some(Admission::Rejected(error)) => self.live_error(*error).into(),
             }
         };

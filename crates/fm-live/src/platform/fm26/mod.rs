@@ -262,6 +262,7 @@ pub(crate) fn observe_bound(
     let expected = candidate.creation_ticks?;
     let profile = fm26_profile()?;
     let process = open(candidate.pid, true)?;
+    require_running(&process)?;
     if creation_ticks(&process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
@@ -351,6 +352,7 @@ pub(crate) fn check_bound_observation(
     cancel: &AtomicBool,
 ) -> Result<NaiveDate, LiveError> {
     check_cancel(cancel)?;
+    require_running(process)?;
     let expected = ticket.candidate.creation_ticks?;
     if creation_ticks(process)? != expected {
         return Err(LiveError::ProcessChanged);
@@ -367,10 +369,41 @@ pub(crate) fn check_bound_observation(
     if &current_inc != expected_inc {
         return Err(LiveError::CareerChanged);
     }
+    require_running(process)?;
     if creation_ticks(process)? != expected {
         return Err(LiveError::ProcessChanged);
     }
     Ok(date)
+}
+
+/// Fast (< 1 ms) read-only career preview for the Multi-Game Switcher UI.
+/// Never skips full SHA-256 verification when the user actually selects/observes the process.
+pub(crate) fn preview_running_career(
+    candidate: Candidate,
+    cancel: &AtomicBool,
+) -> (Option<String>, Option<NaiveDate>, bool) {
+    let Ok(expected) = candidate.creation_ticks else {
+        return (None, None, false);
+    };
+    let Ok(profile) = fm26_profile() else {
+        return (None, None, false);
+    };
+    let Ok(process) = open(candidate.pid, true) else {
+        return (None, None, false);
+    };
+    if require_running(&process).is_err()
+        || creation_ticks(&process).ok() != Some(expected)
+        || !is_native_x64(&process).unwrap_or(false)
+    {
+        return (None, None, false);
+    }
+    let Ok((gp_base, _)) = find_game_plugin_module(&process, candidate.pid, profile, cancel) else {
+        return (None, None, false);
+    };
+    match read_fm26_incarnation(&process, gp_base, profile) {
+        Ok((inc, date)) => (Some(inc.career_name), Some(date), true),
+        Err(_) => (None, None, false),
+    }
 }
 
 pub(crate) fn project_players(

@@ -21,7 +21,7 @@
 [![Made by](https://img.shields.io/badge/Crafted%20by-OwerHappiness.-944418?style=flat-square)](https://www.owerhappiness.id.vn)
 
 <p>
-  <a href="https://github.com/vitoo16/ManagerHub/releases/latest"><strong>Download Multi-Edition Installer (v0.2.0)</strong></a> ·
+  <a href="https://github.com/vitoo16/ManagerHub/releases/latest"><strong>Download Multi-Edition Installer (v0.2.1)</strong></a> ·
   <a href="#the-story">The Story</a> ·
   <a href="#supported-editions--compatibility">Supported Editions</a> ·
   <a href="#key-features">Features</a> ·

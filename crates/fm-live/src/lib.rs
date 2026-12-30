@@ -739,10 +739,39 @@ pub(crate) fn verify_image_bounded(
     Ok(())
 }
 
+/// Lightweight read-only preview of a currently running Football Manager process,
+/// used by the Multi-Edition Game Switcher UI to distinguish simultaneous FM2013 / FM2026 saves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunningGamePreview {
+    pub candidate: Candidate,
+    pub career_name: Option<String>,
+    pub game_date: Option<NaiveDate>,
+    pub has_loaded_career: bool,
+}
+
 /// Explicit Load Game action. A single visible process can be observed automatically;
 /// multiple instances must be chosen, even if one of them cannot be queried.
 pub fn discover(cancel: &AtomicBool) -> Admission {
     discover_with_mode(ObservationMode::Public, cancel)
+}
+
+/// Enumerates all running FM2013 and FM2026 processes with fast save-name / in-game date previews
+/// without disturbing any currently active [`Observation`].
+pub fn list_running_games(
+    mode: ObservationMode,
+    cancel: &AtomicBool,
+) -> Result<Vec<RunningGamePreview>, LiveError> {
+    #[cfg(windows)]
+    {
+        platform::list_running_games(mode, cancel)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = mode;
+        Err(check_cancel(cancel)
+            .err()
+            .unwrap_or(LiveError::UnsupportedPlatform))
+    }
 }
 
 pub fn discover_with_mode(mode: ObservationMode, cancel: &AtomicBool) -> Admission {

@@ -127,15 +127,16 @@ impl AppView {
                         }
                         true
                     } else if Self::live_refresh_allowed(result) {
-                        // In-game date advanced (e.g. user pressed Continue in FM2013) or session aged out:
+                        // In-game date advanced (e.g. user pressed Continue in FM) or session aged out:
                         // auto-refresh seamlessly in the background instead of kicking the user out!
+                        let ed_name = current_ticket.edition().short_name();
                         if !this.live.has_unsaved_edits() && !this.busy {
                             if let ObservationCheck::DateChanged(new_date) = result {
                                 this.live.apply_notice = Some(format!(
-                                    "{} {new_date}…",
+                                    "{ed_name} {} {new_date}…",
                                     this.t(
-                                        "FM2013 advanced to — syncing live data:",
-                                        "FM2013 đã sang ngày — đang tự đồng bộ:"
+                                        "advanced to — syncing live data:",
+                                        "đã sang ngày — đang tự đồng bộ:"
                                     )
                                 ));
                             }
@@ -143,31 +144,28 @@ impl AppView {
                         } else {
                             this.live.apply_notice = Some(match result {
                                 ObservationCheck::DateChanged(new_date) => format!(
-                                    "{} {new_date}. {}",
-                                    this.t(
-                                        "FM2013 advanced to",
-                                        "FM2013 đã sang ngày"
-                                    ),
+                                    "{ed_name} {} {new_date}. {}",
+                                    this.t("advanced to", "đã sang ngày"),
                                     this.t(
                                         "Click Refresh in the top bar when ready (your unsaved drafts are kept).",
                                         "Bấm Làm mới ở thanh trên khi sẵn sàng (bản nháp chưa ghi vẫn được giữ)."
                                     )
                                 ),
-                                _ => this
-                                    .t(
-                                        "FM2013 session needs a quick refresh. Click Refresh in the top bar.",
-                                        "Phiên FM2013 cần đồng bộ lại. Hãy bấm Làm mới ở thanh trên.",
+                                _ => format!(
+                                    "{} {ed_name} {}",
+                                    this.t("Your", "Phiên"),
+                                    this.t(
+                                        "session needs a quick refresh. Click Refresh in the top bar.",
+                                        "cần đồng bộ lại. Hãy bấm Làm mới ở thanh trên.",
                                     )
-                                    .to_owned(),
+                                ),
                             });
                             cx.notify();
                         }
                         false
                     } else {
-                        this.live_admission = None; // process exited or career switched
-                        this.live.invalidate();
-                        this.live.stale = Some((current_ticket, result));
-                        cx.notify();
+                        // Process exited, save closed, or career switched -> hard-lock all editing immediately!
+                        this.disconnect_on_game_lost(current_ticket, result, cx);
                         false
                     }
                 });
@@ -230,36 +228,36 @@ impl AppView {
                 "Windows từ chối quyền đọc FM. Hãy dùng cùng tài khoản Windows.",
             ),
             LiveError::ProcessChanged => self.t(
-                "The FM process exited or changed. Check again.",
-                "Tiến trình FM đã thoát hoặc thay đổi. Hãy kiểm tra lại.",
+                "Football Manager exited or closed. Live editing is locked.",
+                "Game Football Manager đã tắt. Chức năng chỉnh sửa save đã bị khóa.",
             ),
             LiveError::UnsupportedBuild => self.t(
-                "Unsupported executable or architecture. This reader targets FM2013 13.3.3f359652 x86.",
-                "Không hỗ trợ executable hoặc kiến trúc này. Bộ đọc nhắm FM2013 13.3.3f359652 x86.",
+                "Unsupported FM build or architecture. Verified builds: FM2013 (13.3.3f359652) & FM2026 (26.3.2+2329565).",
+                "Phiên bản game chưa được hỗ trợ. Bản đã xác minh: FM2013 (13.3.3f359652) & FM2026 (26.3.2+2329565).",
             ),
             LiveError::ImageUnavailable => self.t(
-                "Could not verify the running FM2013 executable.",
-                "Không thể xác minh tệp chạy FM2013 đang mở.",
+                "Could not verify the running Football Manager executable.",
+                "Không thể xác minh tệp chạy Football Manager đang mở.",
             ),
             LiveError::MemoryUnavailable => self.t(
-                "FM2013 is still loading. Wait a moment and try again.",
-                "FM2013 đang tải dữ liệu. Hãy đợi vài giây rồi thử lại.",
+                "Football Manager is still loading. Wait a moment and try again.",
+                "Game đang tải dữ liệu. Hãy đợi vài giây rồi thử lại.",
             ),
             LiveError::NoStableCareer => self.t(
-                "No loaded career found. Load your save in FM2013 first.",
-                "Chưa thấy file save đang mở. Hãy tải sự nghiệp trong FM2013 trước.",
+                "No loaded career found. Load your save inside Football Manager first.",
+                "Chưa thấy file save đang mở. Hãy tải sự nghiệp trong Football Manager trước.",
             ),
             LiveError::CareerChanged => self.t(
-                "FM2013 switched to another save. Click Load Game to reconnect.",
-                "FM2013 đã chuyển sang save khác. Bấm Kết nối game để đồng bộ lại.",
+                "Football Manager switched to another save. Click Connect to reload.",
+                "Game đã chuyển sang save khác. Bấm Kết nối để đồng bộ lại.",
             ),
             LiveError::ChangingDate => self.t(
-                "Game date is advancing. Pause FM2013 for a moment and retry.",
-                "Ngày trong game đang chạy. Hãy tạm dừng FM2013 rồi thử lại.",
+                "Game date is advancing. Pause Football Manager for a moment and retry.",
+                "Ngày trong game đang chạy. Hãy tạm dừng game rồi thử lại.",
             ),
             LiveError::InvalidDate => self.t(
-                "No loaded career date found. Open your save in FM2013 and retry.",
-                "Chưa đọc được ngày trong game. Hãy mở file save trong FM2013 rồi thử lại.",
+                "No loaded career date found. Open your save in Football Manager and retry.",
+                "Chưa đọc được ngày trong game. Hãy mở file save trong game rồi thử lại.",
             ),
             LiveError::OsFailure => self.t(
                 "Windows could not complete the connection check. Please retry.",

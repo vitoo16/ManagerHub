@@ -78,7 +78,108 @@ impl AppView {
                             .p_6()
                             .flex()
                             .flex_col()
-                            .gap_5()
+                            .gap_4()
+                            // High-contrast Red Lock Alert Banner whenever the attached FM game exited or unloaded its save.
+                            .when_some(
+                                self.live.stale.as_ref().and_then(|(t, check)| {
+                                    let ed = t.edition().short_name();
+                                    match check {
+                                        ObservationCheck::Rejected(LiveError::ProcessChanged) => Some((
+                                            format!(
+                                                "{ed} {}",
+                                                self.t(
+                                                    "Closed — Live Editing Locked",
+                                                    "đã tắt — Đã khóa chỉnh sửa save"
+                                                )
+                                            ),
+                                            format!(
+                                                "{} {ed} {}",
+                                                self.t("The running", "Tiến trình"),
+                                                self.t(
+                                                    "process exited. All live editing is locked and unapplied drafts were cleared safely. Re-open your game or select another running game below.",
+                                                    "đã thoát. Toàn bộ chức năng chỉnh sửa đã bị khóa và bản nháp chưa ghi đã được hủy an toàn. Hãy mở lại game hoặc chọn game đang chạy khác bên dưới."
+                                                )
+                                            ),
+                                        )),
+                                        ObservationCheck::Rejected(LiveError::NoStableCareer) => Some((
+                                            format!(
+                                                "{ed} {}",
+                                                self.t(
+                                                    "Save Closed — Live Editing Locked",
+                                                    "đã đóng save — Đã khóa chỉnh sửa"
+                                                )
+                                            ),
+                                            self.t(
+                                                "No active career is loaded in the game. Load a save in Football Manager, then reconnect to edit.",
+                                                "Game hiện không mở file save nào (đang ở Menu chính). Hãy tải save trong game rồi kết nối lại để chỉnh sửa.",
+                                            )
+                                            .to_owned(),
+                                        )),
+                                        ObservationCheck::Rejected(LiveError::CareerChanged) => Some((
+                                            format!(
+                                                "{ed} {}",
+                                                self.t(
+                                                    "Switched Save — Live Editing Locked",
+                                                    "đã đổi save — Đã khóa chỉnh sửa"
+                                                )
+                                            ),
+                                            self.t(
+                                                "The game switched to a different career save. Previous data was cleared to protect your save — click Connect below to reload.",
+                                                "Game đã chuyển sang một file save khác. Dữ liệu cũ đã được xóa để bảo vệ save — hãy bấm Kết nối bên dưới để nạp lại.",
+                                            )
+                                            .to_owned(),
+                                        )),
+                                        _ => None,
+                                    }
+                                }),
+                                |card, (alert_title, alert_body)| {
+                                    let danger_border = Hsla::from(rgb(0xef4444)).opacity(0.65);
+                                    let danger_bg = Hsla::from(rgb(0xef4444))
+                                        .opacity(if self.dark { 0.16 } else { 0.10 });
+                                    let danger_text: Hsla = if self.dark {
+                                        rgb(0xfca5a5).into()
+                                    } else {
+                                        rgb(0xb91c1c).into()
+                                    };
+                                    card.child(
+                                        div()
+                                            .p_3()
+                                            .rounded(px(8.))
+                                            .bg(danger_bg)
+                                            .border_1()
+                                            .border_color(danger_border)
+                                            .flex()
+                                            .items_start()
+                                            .gap_3()
+                                            .child(
+                                                Icon::new(IconName::TriangleAlert)
+                                                    .size(px(18.))
+                                                    .text_color(danger_text),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(2.))
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(danger_text)
+                                                            .child(alert_title),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(cx.theme().foreground)
+                                                            .child(alert_body),
+                                                    ),
+                                            ),
+                                    )
+                                },
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -165,6 +266,16 @@ impl AppView {
                                         );
                                     })),
                             )
+                            .child(
+                                Button::new("hero-scan-games")
+                                    .outline()
+                                    .icon(IconName::RefreshCw)
+                                    .label(self.t("Scan Running Games", "Quét game đang mở"))
+                                    .disabled(self.busy || self.live.game_switcher.scanning)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scan_running_games(cx);
+                                    })),
+                            )
                             .when_some(refresh_ticket.cloned(), |bar, ticket| {
                                 bar.child(
                                     Button::new("refresh-live")
@@ -214,19 +325,20 @@ impl AppView {
                                 },
                             ),
                     )
-                    // Inline, non-blocking 3-step First-Run Onboarding Guide
+                    // Inline, non-blocking 3-step First-Run Onboarding Guide (fixed flex_none badges)
                     .when(!self.studio_settings.onboarding_dismissed, |card| {
                         let step = |num: &'static str, title: &'static str, cx: &App| {
                             div()
                                 .flex_1()
-                                .min_w(px(150.))
+                                .min_w(px(175.))
                                 .flex()
                                 .items_center()
                                 .gap_2()
                                 .child(
                                     div()
-                                        .w(px(18.))
-                                        .h(px(18.))
+                                        .flex_none()
+                                        .w(px(20.))
+                                        .h(px(20.))
                                         .rounded_full()
                                         .bg(cx.theme().primary.opacity(0.18))
                                         .flex()
@@ -240,6 +352,7 @@ impl AppView {
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .text_xs()
                                         .text_color(cx.theme().foreground)
                                         .child(title),
@@ -289,20 +402,21 @@ impl AppView {
                                     div()
                                         .flex()
                                         .flex_wrap()
+                                        .items_center()
                                         .gap_3()
                                         .child(step(
                                             "1",
                                             self.t(
-                                                "Open FM2013 or FM2026 & load a career",
-                                                "Mở FM2013 hoặc FM2026 & tải career",
+                                                "Open FM13 / FM26 save",
+                                                "Mở save FM13 / FM26",
                                             ),
                                             cx,
                                         ))
                                         .child(step(
                                             "2",
                                             self.t(
-                                                "Press Load Game above",
-                                                "Bấm Kết nối game ở trên",
+                                                "Click Load Game above",
+                                                "Bấm Kết nối game",
                                             ),
                                             cx,
                                         ))
@@ -310,58 +424,52 @@ impl AppView {
                                             "3",
                                             self.t(
                                                 "Edit, Ctrl+S, save in FM",
-                                                "Chỉnh, Ctrl+S, lưu trong FM",
+                                                "Chỉnh, Ctrl+S, lưu FM",
                                             ),
                                             cx,
                                         )),
                                 ),
                         )
                     })
-                    .when(!candidates.is_empty(), |card| {
-                        card.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child(self.t(
-                                            "Multiple Football Manager instances detected — choose one to connect:",
-                                            "Phát hiện nhiều phiên bản Football Manager đang chạy — chọn bản cần kết nối:",
-                                        )),
-                                )
-                                .child(
-                                    div().flex().flex_wrap().gap_2().children(
-                                        candidates.iter().copied().map(|candidate| {
-                                            let ed = candidate.edition();
-                                            let mut label = format!(
-                                                "{} · PID {}",
-                                                ed.short_name(),
-                                                candidate.pid()
-                                            );
-                                            if let Some(error) = candidate.error() {
-                                                label = format!("{label} · {}", self.live_error(error));
-                                            }
-                                            let btn = Button::new(("fm-process", candidate.pid() as usize))
-                                                .small()
-                                                .label(label)
-                                                .disabled(self.busy || candidate.error().is_some())
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.start(Request::ObserveLive(candidate), cx)
-                                                }));
-                                            if ed == managerhub_fm_live::GameEdition::Fm2026 {
-                                                btn.primary()
-                                            } else {
-                                                btn.outline()
-                                            }
-                                        }),
-                                    ),
-                                ),
-                        )
-                    })
+                    .when(
+                        !candidates.is_empty()
+                            || !self.live.game_switcher.games.is_empty()
+                            || self.live.game_switcher.scanning,
+                        |card| {
+                            card.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(cx.theme().primary)
+                                                    .child(self.t(
+                                                        "RUNNING FOOTBALL MANAGER SAVES (FM2013 & FM2026)",
+                                                        "GAME / SAVE FOOTBALL MANAGER ĐANG CHẠY (FM2013 & FM2026)",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(cx.theme().muted_foreground)
+                                                    .child(self.t(
+                                                        "Pick any running game to connect",
+                                                        "Chọn game muốn kết nối",
+                                                    )),
+                                            ),
+                                    )
+                                    .child(self.running_games_list_cards(candidates, None, cx)),
+                            )
+                        },
+                    )
                     .child(
                         div()
                             .flex()

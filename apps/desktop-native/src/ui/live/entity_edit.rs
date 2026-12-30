@@ -262,14 +262,13 @@ impl AppView {
             }
         };
         let obs_clone = obs.clone();
+        let ticket = obs.ticket().clone();
+        let ed_name = obs.edition().short_name();
         self.live.entity_editor.busy = true;
-        self.live.entity_editor.notice = Some(
-            self.t(
-                "Applying changes to FM2013…",
-                "Đang ghi thay đổi vào FM2013…",
-            )
-            .into(),
-        );
+        self.live.entity_editor.notice = Some(format!(
+            "{} {ed_name}…",
+            self.t("Applying changes to", "Đang ghi thay đổi vào"),
+        ));
         cx.notify();
 
         let task = cx.background_spawn(async move {
@@ -294,16 +293,24 @@ impl AppView {
                             );
                             this.live.entity_editor.last_receipt = Some(report.receipt);
                             let msg = format!(
-                                "✓ {} · {} ({n}). {}",
+                                "✓ {} · {} {ed_name} ({n}). {} {ed_name} {}",
                                 target_name,
-                                this.t("Applied live to FM2013", "Đã ghi trực tiếp vào FM2013"),
-                                this.t(
-                                    "Use Save Game in FM2013 to keep on disk.",
-                                    "Dùng Save Game trong FM2013 để lưu xuống đĩa.",
-                                ),
+                                this.t("Applied live to", "Đã ghi trực tiếp vào"),
+                                this.t("Use Save Game in", "Dùng Save Game trong"),
+                                this.t("to keep on disk.", "để lưu xuống đĩa."),
                             );
                             this.live.entity_editor.notice = Some(msg.clone());
                             this.live.apply_notice = Some(msg);
+                        }
+                        Err(EntityWriteError::SessionInvalid(live_err))
+                            if game_switcher::is_terminal_game_loss(live_err) =>
+                        {
+                            this.disconnect_on_game_lost(
+                                ticket,
+                                ObservationCheck::Rejected(live_err),
+                                cx,
+                            );
+                            return;
                         }
                         Err(err) => {
                             let msg = this.entity_error_text(&err);
@@ -329,14 +336,16 @@ impl AppView {
             return;
         };
         let obs_clone = obs.clone();
+        let ticket = obs.ticket().clone();
+        let ed_name = obs.edition().short_name();
         self.live.entity_editor.busy = true;
-        self.live.entity_editor.notice = Some(
+        self.live.entity_editor.notice = Some(format!(
+            "{} {ed_name}…",
             self.t(
-                "Restoring previous bytes in FM2013…",
-                "Đang hoàn tác byte gốc trong FM2013…",
-            )
-            .into(),
-        );
+                "Restoring previous bytes in",
+                "Đang hoàn tác byte gốc trong"
+            ),
+        ));
         cx.notify();
 
         let task = cx.background_spawn(async move {
@@ -354,15 +363,25 @@ impl AppView {
                             this.live.staff_meta_cache = None;
                             this.live.club_meta_cache = None;
                             let msg = format!(
-                                "✓ {} ({}).",
+                                "✓ {} {ed_name} ({}).",
                                 this.t(
-                                    "Restored original values in FM2013",
-                                    "Đã khôi phục nguyên trạng giá trị gốc trong FM2013",
+                                    "Restored original values in",
+                                    "Đã khôi phục nguyên trạng giá trị gốc trong",
                                 ),
                                 report.fields_applied,
                             );
                             this.live.entity_editor.notice = Some(msg.clone());
                             this.live.apply_notice = Some(msg);
+                        }
+                        Err(EntityWriteError::SessionInvalid(live_err))
+                            if game_switcher::is_terminal_game_loss(live_err) =>
+                        {
+                            this.disconnect_on_game_lost(
+                                ticket,
+                                ObservationCheck::Rejected(live_err),
+                                cx,
+                            );
+                            return;
                         }
                         Err(err) => {
                             let msg = this.entity_error_text(&err);

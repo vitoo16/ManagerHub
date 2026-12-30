@@ -227,6 +227,65 @@ pub(super) fn candidates(
     Ok(result)
 }
 
+fn preview_fm2013_career(
+    candidate: Candidate,
+    cancel: &AtomicBool,
+) -> (Option<String>, Option<NaiveDate>, bool) {
+    let Ok(expected) = candidate.creation_ticks else {
+        return (None, None, false);
+    };
+    let Ok(profile) = profile() else {
+        return (None, None, false);
+    };
+    let Ok(process) = open(candidate.pid, true) else {
+        return (None, None, false);
+    };
+    if require_running(&process).is_err()
+        || creation_ticks(&process).ok() != Some(expected)
+        || fm26::is_native_x64(&process).unwrap_or(true)
+    {
+        return (None, None, false);
+    }
+    let Ok(host_path) = image_path(&process).and_then(|p| canonical_image(&p)) else {
+        return (None, None, false);
+    };
+    let Ok(base) = image_base(&process, candidate, &host_path, profile, cancel) else {
+        return (None, None, false);
+    };
+    if read_root_incarnation(&process, base).is_err() {
+        return (None, None, false);
+    }
+    let has_career = read_career_marker(&process, base, profile).is_ok();
+    let date = read_simulation_date(&process, base).ok();
+    (None, date, has_career && date.is_some())
+}
+
+pub(super) fn list_running_games(
+    mode: ObservationMode,
+    cancel: &AtomicBool,
+) -> Result<Vec<crate::RunningGamePreview>, LiveError> {
+    let list = candidates(mode, cancel)?;
+    let mut previews = Vec::with_capacity(list.len());
+    for candidate in list {
+        check_cancel(cancel)?;
+        let (career_name, game_date, has_loaded_career) = if candidate.error().is_some() {
+            (None, None, false)
+        } else {
+            match candidate.edition() {
+                GameEdition::Fm2026 => fm26::preview_running_career(candidate, cancel),
+                GameEdition::Fm2013 => preview_fm2013_career(candidate, cancel),
+            }
+        };
+        previews.push(crate::RunningGamePreview {
+            candidate,
+            career_name,
+            game_date,
+            has_loaded_career,
+        });
+    }
+    Ok(previews)
+}
+
 /// Do not follow a remote executable/UNC path or hash network/removable drives
 /// in the local-only game connection. Canonical form must also be on a fixed disk.
 #[allow(unsafe_code)]
