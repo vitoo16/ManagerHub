@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://github.com/vitoo16/ManagerHub/releases/latest">
-  <img src="docs/assets/managerhub-owerhappiness-banner.jpg" alt="ManagerHub — Multi-Edition Football Manager Tactical Studio (OwerHappiness Stickman Release)" width="100%" />
+  <img src="docs/assets/managerhub-owerhappiness-banner.jpg" alt="ManagerHub — Multi-Edition Football Manager Tactical Studio" width="100%" />
 </a>
 
 <br />
