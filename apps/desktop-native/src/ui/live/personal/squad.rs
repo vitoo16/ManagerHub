@@ -203,6 +203,37 @@ impl AppView {
                 .iter()
                 .all(|u| self.live.personal_squad_selected.contains(u));
 
+        let map_mode = self.live.squad_map.view_mode == squad_map::SquadViewMode::TacticalMap;
+        let view_toggle = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .p(px(2.))
+            .rounded(px(7.))
+            .bg(cx.theme().muted)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                Button::new("unified-squad-mode-list")
+                    .xsmall()
+                    .label(self.t("Squad List", "Danh sách"))
+                    .map(|b| if !map_mode { b.primary() } else { b.ghost() })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live.squad_map.view_mode = squad_map::SquadViewMode::List;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("unified-squad-mode-map")
+                    .xsmall()
+                    .label(self.t("Tactical Map", "Bản đồ chiến thuật"))
+                    .map(|b| if map_mode { b.primary() } else { b.ghost() })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.live.squad_map.view_mode = squad_map::SquadViewMode::TacticalMap;
+                        cx.notify();
+                    })),
+            );
+
         let mut panel = div()
             .p_3()
             .rounded(cx.theme().radius)
@@ -222,24 +253,34 @@ impl AppView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(
                                 format!(
                                     "{} — {}",
                                     club.club().name(),
-                                    self.t("Squad Players", "Danh sách cầu thủ đội bóng")
+                                    if map_mode {
+                                        self.t(
+                                            "Tactical Depth Map",
+                                            "Bản đồ chiến thuật & chiều sâu",
+                                        )
+                                    } else {
+                                        self.t("Squad Players", "Danh sách cầu thủ đội bóng")
+                                    }
                                 ),
                             ))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{}–{end} / {total}",
-                                        if total == 0 { 0 } else { offset + 1 },
-                                    )),
-                            )
+                            .when(!map_mode, |row| {
+                                row.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(format!(
+                                            "{}–{end} / {total}",
+                                            if total == 0 { 0 } else { offset + 1 },
+                                        )),
+                                )
+                            })
                             .when(self.live.squad_cache_loading && !cache_matches_club, |r| {
                                 r.child(
                                     div()
@@ -255,7 +296,8 @@ impl AppView {
                             .flex_wrap()
                             .items_center()
                             .gap_1()
-                            .when(is_editor && !page_uids.is_empty(), |bar| {
+                            .child(view_toggle)
+                            .when(!map_mode && is_editor && !page_uids.is_empty(), |bar| {
                                 let uids_toggle = page_uids.clone();
                                 bar.child(
                                     Button::new("unified-squad-select-page")
@@ -280,7 +322,7 @@ impl AppView {
                                         })),
                                 )
                             })
-                            .when(total > LIVE_PAGE_SIZE, |bar| {
+                            .when(!map_mode && total > LIVE_PAGE_SIZE, |bar| {
                                 bar.child(
                                     Button::new("unified-squad-prev")
                                         .xsmall()
@@ -315,6 +357,10 @@ impl AppView {
                             }),
                     ),
             );
+
+        if map_mode {
+            return panel.child(self.live_squad_tactical_map_panel(observation, club, cx));
+        }
 
         // Bulk Operations Strip when >= 1 squad player is selected
         if is_editor && selected_count > 0 {

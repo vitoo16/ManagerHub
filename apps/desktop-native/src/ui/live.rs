@@ -43,6 +43,7 @@ mod quick_search;
 mod radar;
 mod recruitment;
 mod scout_table;
+mod squad_map;
 mod squad_ops;
 mod staff;
 mod staff_bulk_ops;
@@ -226,6 +227,7 @@ pub(super) struct LiveControls {
     personal_squad_selected: std::collections::BTreeSet<u32>,
     club_staff_selected: std::collections::BTreeSet<u32>,
     squad_sort: personal::SquadSort,
+    squad_map: squad_map::SquadMapState,
     pub(in crate::ui) list_collapsed: bool,
     pub(in crate::ui) matchday_hud: bool,
     compact_detail: bool,
@@ -311,6 +313,7 @@ impl LiveControls {
             personal_squad_selected: std::collections::BTreeSet::new(),
             club_staff_selected: std::collections::BTreeSet::new(),
             squad_sort: personal::SquadSort::PosAsc,
+            squad_map: squad_map::SquadMapState::default(),
             list_collapsed: false,
             matchday_hud: false,
             compact_detail: false,
@@ -664,6 +667,7 @@ impl LiveControls {
         self.personal_squad_selected.clear();
         self.club_staff_selected.clear();
         self.squad_sort = personal::SquadSort::PosAsc;
+        self.squad_map.reset_for_new_session();
         self.list_collapsed = false;
         self.object = LiveObject::Player;
         self.compact_detail = false;
