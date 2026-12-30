@@ -4,7 +4,8 @@
 use super::super::*;
 use super::columns::SCOUT_TOGGLE_COLS;
 use super::filters::ContractHorizon;
-use super::{PlayerViewMode, SCOUT_PAGE_SIZE, ScoutSort};
+use super::row::ScoutColVisibility;
+use super::{SCOUT_PAGE_SIZE, ScoutSort};
 
 impl AppView {
     pub(in crate::ui::live) fn live_scout_table_view(
@@ -25,20 +26,7 @@ impl AppView {
         let is_editor = observation.roster().mode() == ObservationMode::EditorPreview;
         let shortlist_count = st.shortlist_uids.len();
 
-        let fmt_money = |gbp: Option<i32>| -> String {
-            let Some(v) = gbp else {
-                return "—".to_owned();
-            };
-            if v >= 1_000_000 {
-                format!("£{:.1}M", f64::from(v) / 1_000_000.0)
-            } else if v >= 1_000 {
-                format!("£{}K", v / 1_000)
-            } else {
-                format!("£{v}")
-            }
-        };
-
-        // 1. Preset Strip (Wonderkids, Hidden Bargains, Elite, Expiring, Top Scorers, Shortlist ★, Export CSV)
+        // 1. Preset Strip (Wonderkids, Meta Monsters, Hidden Bargains, Elite, Expiring, Shortlist ★, Export CSV)
         let export_indices = filtered.clone();
         let preset_bar = div()
             .flex()
@@ -63,6 +51,18 @@ impl AppView {
                                 this.live.scout_table.max_age = Some(21);
                                 this.live.scout_table.min_pa = Some(155);
                                 this.live.scout_table.sort = ScoutSort::PaDesc;
+                                this.live.scout_table.sync_inputs_from_fields(window, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("scout-preset-meta")
+                            .xsmall()
+                            .outline()
+                            .label(self.t("Meta Monsters", "Quái vật Meta"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.live.scout_table.clear_filters();
+                                this.live.scout_table.sort = ScoutSort::MetaDesc;
                                 this.live.scout_table.sync_inputs_from_fields(window, cx);
                                 cx.notify();
                             })),
@@ -364,16 +364,19 @@ impl AppView {
             el
         };
 
-        let show_role = self.is_table_col_visible("scout.role");
-        let show_fit = self.is_table_col_visible("scout.fit");
-        let show_gem = self.is_table_col_visible("scout.gem");
-        let show_age = self.is_table_col_visible("scout.age");
-        let show_club = self.is_table_col_visible("scout.club");
-        let show_ca = self.is_table_col_visible("scout.ca");
-        let show_pa = self.is_table_col_visible("scout.pa");
-        let show_val = self.is_table_col_visible("scout.val");
-        let show_ga = self.is_table_col_visible("scout.ga");
-        let show_avg = self.is_table_col_visible("scout.avg");
+        let col_vis = ScoutColVisibility {
+            role: self.is_table_col_visible("scout.role"),
+            fit: self.is_table_col_visible("scout.fit"),
+            meta: self.is_table_col_visible("scout.meta"),
+            gem: self.is_table_col_visible("scout.gem"),
+            age: self.is_table_col_visible("scout.age"),
+            club: self.is_table_col_visible("scout.club"),
+            ca: self.is_table_col_visible("scout.ca"),
+            pa: self.is_table_col_visible("scout.pa"),
+            val: self.is_table_col_visible("scout.val"),
+            ga: self.is_table_col_visible("scout.ga"),
+            avg: self.is_table_col_visible("scout.avg"),
+        };
 
         let header = div()
             .px_3()
@@ -405,7 +408,7 @@ impl AppView {
                 };
                 div()
                     .id("sort-pos")
-                    .w(px(46.))
+                    .w(px(44.))
                     .flex_none()
                     .cursor_pointer()
                     .text_xs()
@@ -432,10 +435,10 @@ impl AppView {
                     }))
                     .child(lbl)
             })
-            .when(show_role, |r| {
+            .when(col_vis.role, |r| {
                 r.child(
                     div()
-                        .w(px(128.))
+                        .w(px(124.))
                         .flex_none()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -443,40 +446,50 @@ impl AppView {
                         .child(self.t("Best Role", "Vai trò tốt nhất")),
                 )
             })
-            .when(show_fit, |r| {
+            .when(col_vis.fit, |r| {
                 r.child(sort_btn(
                     "sort-fit",
                     "Fit",
                     ScoutSort::FitDesc,
-                    Some(px(44.)),
+                    Some(px(42.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_gem, |r| {
+            .when(col_vis.meta, |r| {
                 r.child(sort_btn(
-                    "sort-bargain",
-                    self.t("Gem", "Hời"),
-                    ScoutSort::BargainDesc,
+                    "sort-meta",
+                    "Meta",
+                    ScoutSort::MetaDesc,
                     Some(px(46.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_age, |r| {
+            .when(col_vis.gem, |r| {
                 r.child(sort_btn(
-                    "sort-age",
-                    self.t("Age", "Tuổi"),
-                    ScoutSort::AgeAsc,
-                    Some(px(38.)),
+                    "sort-bargain",
+                    self.t("Gem", "Hời"),
+                    ScoutSort::BargainDesc,
+                    Some(px(44.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_club, |r| {
+            .when(col_vis.age, |r| {
+                r.child(sort_btn(
+                    "sort-age",
+                    self.t("Age", "Tuổi"),
+                    ScoutSort::AgeAsc,
+                    Some(px(36.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(col_vis.club, |r| {
                 r.child(
                     div()
-                        .w(px(116.))
+                        .w(px(112.))
                         .flex_none()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -484,52 +497,52 @@ impl AppView {
                         .child(self.t("Club", "CLB")),
                 )
             })
-            .when(show_ca, |r| {
+            .when(col_vis.ca, |r| {
                 r.child(sort_btn(
                     "sort-ca",
                     "CA",
                     ScoutSort::CaDesc,
-                    Some(px(40.)),
+                    Some(px(38.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_pa, |r| {
+            .when(col_vis.pa, |r| {
                 r.child(sort_btn(
                     "sort-pa",
                     "PA",
                     ScoutSort::PaDesc,
-                    Some(px(44.)),
+                    Some(px(42.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_val, |r| {
+            .when(col_vis.val, |r| {
                 r.child(sort_btn(
                     "sort-val",
                     self.t("Value", "Giá"),
                     ScoutSort::ValueDesc,
-                    Some(px(62.)),
+                    Some(px(60.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_ga, |r| {
+            .when(col_vis.ga, |r| {
                 r.child(sort_btn(
                     "sort-goals",
                     self.t("G/A", "B/KT"),
                     ScoutSort::GoalsDesc,
-                    Some(px(50.)),
+                    Some(px(48.)),
                     true,
                     cx,
                 ))
             })
-            .when(show_avg, |r| {
+            .when(col_vis.avg, |r| {
                 r.child(sort_btn(
                     "sort-avg",
                     self.t("Avg", "ĐTB"),
                     ScoutSort::AvgDesc,
-                    Some(px(44.)),
+                    Some(px(42.)),
                     true,
                     cx,
                 ))
@@ -567,8 +580,8 @@ impl AppView {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Scanning live FM2013 player database (CA, PA, Best Role Fit, Bargain Score, Stats)… takes ~1–2 seconds once per session.",
-                        "Đang quét cơ sở dữ liệu FM2013 (CA, PA, Role Fit, Điểm món hời, Thống kê)… chỉ mất ~1–2 giây một lần duy nhất.",
+                        "Scanning live player database (CA, PA, Best Role Fit, Meta Score, Stats)… takes ~1–2 seconds once per session.",
+                        "Đang quét cơ sở dữ liệu cầu thủ (CA, PA, Role Fit, Meta Score, Thống kê)… chỉ mất ~1–2 giây một lần duy nhất.",
                     )),
             );
         } else if filtered.is_empty() {
@@ -584,315 +597,13 @@ impl AppView {
             );
         } else {
             for (vis_idx, &row_idx) in filtered[offset..end].iter().enumerate() {
-                let row = &st.rows[row_idx];
-                let uid = row.uid;
-                let checked = st.selected_uids.contains(&uid);
-                let starred = st.is_shortlisted(uid);
-                let row_bg = if checked {
-                    cx.theme()
-                        .primary
-                        .opacity(if self.dark { 0.12 } else { 0.08 })
-                } else if vis_idx % 2 == 1 {
-                    cx.theme().muted.opacity(0.32)
-                } else {
-                    Hsla::transparent_black()
-                };
-                let pa_highlight = row.pa.is_some_and(|p| p >= 160);
-                let gem_highlight = row.bargain_score >= 75;
-                body = body.child(
-                    div()
-                        .id(("scout-row", uid as usize))
-                        .px_3()
-                        .py(px(5.))
-                        .bg(row_bg)
-                        .border_b_1()
-                        .border_color(cx.theme().border.opacity(0.4))
-                        .hover(|s| s.bg(cx.theme().accent))
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            gpui::MouseButton::Right,
-                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.open_entity_context_menu(
-                                    super::super::context_menu::ContextMenuTarget::Player(uid),
-                                    ev,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.open_player(uid);
-                            this.live.player_view_mode = PlayerViewMode::Profile;
-                            cx.notify();
-                        }))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .when(is_editor, |r| {
-                            r.child(
-                                div().w(px(24.)).flex_none().child(
-                                    Button::new(("scout-chk", uid as usize))
-                                        .xsmall()
-                                        .ghost()
-                                        .label(if checked { "☑" } else { "☐" })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if !this.live.scout_table.selected_uids.remove(&uid)
-                                                && this.live.scout_table.selected_uids.len()
-                                                    < super::super::mass_live::MAX_MASS_EDIT_PLAYERS
-                                            {
-                                                this.live.scout_table.selected_uids.insert(uid);
-                                            }
-                                            cx.stop_propagation();
-                                            cx.notify();
-                                        })),
-                                ),
-                            )
-                        })
-                        .child(
-                            div().w(px(22.)).flex_none().child(
-                                Button::new(("scout-star", uid as usize))
-                                    .xsmall()
-                                    .ghost()
-                                    .label(if starred { "★" } else { "☆" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.scout_table.toggle_shortlist(uid);
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(150.))
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .min_w_0()
-                                .child(self.person_avatar(uid, &row.name, 24.0, cx))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(1.))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap_1()
-                                                .min_w_0()
-                                                .child(
-                                                    div()
-                                                        .truncate()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .child(row.name.clone()),
-                                                )
-                                                .child(self.copy_name_button(
-                                                    ("scout-copy-nm", uid as usize),
-                                                    row.name.clone(),
-                                                    cx,
-                                                ))
-                                                .when(row.pro_mentality, |r| {
-                                                    r.child(
-                                                        div()
-                                                            .px_1()
-                                                            .rounded_sm()
-                                                            .bg(cx.theme().primary.opacity(0.16))
-                                                            .text_color(cx.theme().primary)
-                                                            .font_weight(FontWeight::BOLD)
-                                                            .child("PRO"),
-                                                    )
-                                                }),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(10.))
-                                                .text_color(cx.theme().muted_foreground)
-                                                .truncate()
-                                                .child(match row.cond_pct {
-                                                    Some(c) => format!("#{uid} · {c}%"),
-                                                    None => format!("#{uid}"),
-                                                }),
-                                        ),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(46.))
-                                .flex_none()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(cx.theme().primary)
-                                .child(row.best_pos.clone()),
-                        )
-                        .when(show_role, |r| {
-                            r.child(
-                                div()
-                                    .w(px(128.))
-                                    .flex_none()
-                                    .truncate()
-                                    .text_color(cx.theme().foreground.opacity(0.85))
-                                    .child(if row.best_role_duty.is_empty() {
-                                        "—".to_owned()
-                                    } else {
-                                        row.best_role_duty.clone()
-                                    }),
-                            )
-                        })
-                        .when(show_fit, |r| {
-                            r.child(
-                                div()
-                                    .w(px(44.))
-                                    .flex_none()
-                                    .text_right()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if row.best_fit.is_some_and(|f| f >= 72) {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().foreground
-                                    })
-                                    .child(
-                                        row.best_fit
-                                            .map_or_else(|| "—".to_owned(), |f| f.to_string()),
-                                    ),
-                            )
-                        })
-                        .when(show_gem, |r| {
-                            r.child(
-                                div()
-                                    .w(px(46.))
-                                    .flex_none()
-                                    .text_right()
-                                    .font_weight(if gem_highlight {
-                                        FontWeight::BOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if gem_highlight {
-                                        rgb(0xf59e0b).into()
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .child(row.bargain_score.to_string()),
-                            )
-                        })
-                        .when(show_age, |r| {
-                            r.child(
-                                div()
-                                    .w(px(38.))
-                                    .flex_none()
-                                    .text_right()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(
-                                        row.age.map_or_else(|| "—".to_owned(), |a| a.to_string()),
-                                    ),
-                            )
-                        })
-                        .when(show_club, |r| {
-                            r.child(
-                                div()
-                                    .w(px(116.))
-                                    .flex_none()
-                                    .truncate()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(if row.club.is_empty() {
-                                        self.t("Free Agent", "Tự do").to_owned()
-                                    } else {
-                                        row.club.clone()
-                                    }),
-                            )
-                        })
-                        .when(show_ca, |r| {
-                            r.child(
-                                div()
-                                    .w(px(40.))
-                                    .flex_none()
-                                    .text_right()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(
-                                        row.ca.map_or_else(|| "—".to_owned(), |c| c.to_string()),
-                                    ),
-                            )
-                        })
-                        .when(show_pa, |r| {
-                            r.child(
-                                div()
-                                    .w(px(44.))
-                                    .flex_none()
-                                    .text_right()
-                                    .font_weight(if pa_highlight {
-                                        FontWeight::BOLD
-                                    } else {
-                                        FontWeight::SEMIBOLD
-                                    })
-                                    .text_color(if pa_highlight {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().foreground
-                                    })
-                                    .child(
-                                        row.pa.map_or_else(|| "—".to_owned(), |p| p.to_string()),
-                                    ),
-                            )
-                        })
-                        .when(show_val, |r| {
-                            r.child(
-                                div()
-                                    .w(px(62.))
-                                    .flex_none()
-                                    .text_right()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(fmt_money(row.value_gbp)),
-                            )
-                        })
-                        .when(show_ga, |r| {
-                            r.child(
-                                div()
-                                    .w(px(50.))
-                                    .flex_none()
-                                    .text_right()
-                                    .text_color(if row.goals > 0 || row.assists > 0 {
-                                        cx.theme().primary
-                                    } else {
-                                        cx.theme().muted_foreground
-                                    })
-                                    .child(format!("{}/{}", row.goals, row.assists)),
-                            )
-                        })
-                        .when(show_avg, |r| {
-                            r.child(
-                                div()
-                                    .w(px(44.))
-                                    .flex_none()
-                                    .text_right()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(row.avg_x100.map_or_else(
-                                        || "—".to_owned(),
-                                        |v| format!("{:.2}", f64::from(v) / 100.0),
-                                    )),
-                            )
-                        })
-                        .child(
-                            div().w(px(28.)).flex_none().child(
-                                Button::new(("scout-cmp", uid as usize))
-                                    .xsmall()
-                                    .ghost()
-                                    .label("⇄")
-                                    .tooltip(
-                                        self.t(
-                                            "Quick Compare side-by-side",
-                                            "So sánh nhanh song song",
-                                        ),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.quick_compare_player(uid, cx);
-                                    })),
-                            ),
-                        ),
-                );
+                body = body.child(self.render_scout_table_row(
+                    vis_idx,
+                    &st.rows[row_idx],
+                    &col_vis,
+                    is_editor,
+                    cx,
+                ));
             }
         }
 

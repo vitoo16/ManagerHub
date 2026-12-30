@@ -147,6 +147,12 @@ fn build_scout_row(
     let value_gbp = dyn_info.map(|d| d.market_value_gbp);
     let bargain_score =
         compute_bargain_score(age, ca, pa, value_gbp, expiring_within_12m, pro_mentality);
+    let meta_report =
+        managerhub_domain::meta_score::compute_meta_score(best_pos == "GK", ca, |k| {
+            attr_index_by_key(k).and_then(|i| (attrs_arr[i] > 0).then_some(attrs_arr[i]))
+        });
+    let meta_score = meta_report.map(|m| m.score);
+    let meta_tier = meta_report.map(|m| m.tier);
     let comp = p.season_stats().and_then(|s| s.competitive);
     let avg_x100 = comp
         .and_then(|c| c.average_rating())
@@ -167,6 +173,8 @@ fn build_scout_row(
         best_role_label,
         best_role_duty,
         best_fit,
+        meta_score,
+        meta_tier,
         bargain_score,
         pro_mentality,
         foot,
@@ -194,7 +202,8 @@ impl AppView {
     pub(in crate::ui) fn ensure_scout_index(&mut self, cx: &mut Context<Self>) {
         let needed = (self.live.object == LiveObject::Player
             && self.live.player_view_mode == PlayerViewMode::ScoutTable)
-            || self.live.object == LiveObject::Assistant;
+            || self.live.object == LiveObject::Assistant
+            || self.live.scout_table.similar_panel_uid.is_some();
         if !needed || self.live.scout_table.scanning {
             return;
         }
