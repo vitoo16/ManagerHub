@@ -90,10 +90,7 @@ impl AppView {
         let ed_name = obs.edition().short_name();
         self.live.apply_notice = Some(format!(
             "{} {ed_name}…",
-            self.t(
-                "Applying verified changes to running",
-                "Đang ghi các thay đổi đã xác minh vào",
-            )
+            self.t("Applying changes to", "Đang lưu thay đổi vào")
         ));
         cx.notify();
         cx.spawn(async move |view, cx| {
@@ -145,7 +142,7 @@ impl AppView {
                             this.live.apply_notice = Some(format!(
                                 "✓ UID {uid} · {} {applied_count} {} {ed_name} · {} {ed_name} {}",
                                 this.t("Applied", "Đã ghi"),
-                                this.t("fields to", "trường vào bộ nhớ"),
+                                this.t("field(s) to", "chỉ số vào"),
                                 this.t("Use", "Hãy lưu game trong"),
                                 this.t("Save Game to persist.", "để giữ vĩnh viễn."),
                             ));
@@ -176,7 +173,7 @@ impl AppView {
                         this.live.review.unverified.insert(uid);
                         this.live.apply_notice = Some(format!(
                             "UID {uid} · {}: {err}",
-                            this.t("Live write blocked before mutation", "Đã chặn trước khi ghi"),
+                            this.t("Could not apply", "Không thể lưu thay đổi"),
                         ));
                     }
                 }
@@ -205,10 +202,7 @@ impl AppView {
         let ed_name = obs.edition().short_name();
         self.live.apply_notice = Some(format!(
             "{} {ed_name}…",
-            self.t(
-                "Restoring previous memory values in",
-                "Đang hoàn tác các giá trị bộ nhớ trước đó trong",
-            )
+            self.t("Undoing changes in", "Đang hoàn tác thay đổi trong")
         ));
         cx.notify();
         cx.spawn(async move |view, cx| {
@@ -243,7 +237,7 @@ impl AppView {
                             "✓ UID {uid} · {} {} {} {ed_name}.",
                             this.t("Restored", "Đã hoàn tác"),
                             report.applied().len(),
-                            this.t("fields in", "trường trong bộ nhớ"),
+                            this.t("field(s) in", "chỉ số trong"),
                         ));
                     }
                     Ok(report) => {
@@ -311,8 +305,8 @@ impl AppView {
         {
             self.live.apply_notice = Some(
                 self.t(
-                    "Open the original player in a valid Editor Preview session (FM2013 / FM2026). No write performed.",
-                    "Mở đúng cầu thủ trong phiên Xem trước Editor (FM2013 / FM2026) còn hiệu lực. Chưa ghi vào game.",
+                    "Open this player in an active Editor session (FM2013 / FM2026) to apply changes.",
+                    "Hãy mở cầu thủ này trong phiên Editor đang kết nối (FM2013 / FM2026) để lưu thay đổi.",
                 )
                 .into(),
             );
@@ -358,8 +352,8 @@ impl AppView {
         .filter(|_| !self.live.draft_text_edits.keys().any(|(id, _)| *id == uid)) else {
             self.live.apply_notice = Some(
                 self.t(
-                    "Review the selected player's verified fields with matching originals. Other drafts are kept locally.",
-                    "Chỉ kiểm tra các trường đã xác minh của cầu thủ đang mở khi dữ liệu gốc khớp. Các bản nháp khác vẫn được giữ.",
+                    "Only editable fields matching the current game state can be applied. Other drafts are kept.",
+                    "Chỉ áp dụng được các trường khớp dữ liệu game hiện tại. Các bản nháp khác vẫn được giữ.",
                 )
                 .into(),
             );
@@ -469,8 +463,8 @@ impl AppView {
                     this.live.review.complete(uid, Vec::new(), false);
                     this.live.apply_notice = Some(
                         this.t(
-                            "Could not verify current data. Drafts retained.",
-                            "Không xác minh được dữ liệu hiện tại. Đã giữ bản nháp.",
+                            "Could not read current game data. Draft kept.",
+                            "Không đọc được dữ liệu game hiện tại. Bản nháp vẫn được giữ.",
                         )
                         .into(),
                     );
@@ -504,7 +498,7 @@ impl AppView {
                         "Cần kiểm tra lại CA và PA.",
                     )
                 } else {
-                    this.t("Observed inputs still match.", "Dữ liệu gốc vẫn khớp.")
+                    this.t("Ready to apply.", "Sẵn sàng lưu vào FM.")
                 };
                 if unchanged
                     && valid_ability

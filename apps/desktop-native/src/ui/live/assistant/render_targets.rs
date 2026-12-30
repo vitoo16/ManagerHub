@@ -325,6 +325,7 @@ impl AppView {
                     max_value_gbp: budget_cap,
                     u23_only: self.live.assistant.u23_only,
                     expiring_only: self.live.assistant.expiring_only,
+                    active_world: st.active_world,
                     limit: 30,
                 },
             );

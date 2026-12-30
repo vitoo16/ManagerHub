@@ -511,8 +511,8 @@ impl AppView {
         let mut panel = div().flex().flex_col().gap_2();
         if observation.roster().mode() != ObservationMode::EditorPreview {
             return viewport.child(self.t(
-                "Verified ratings for recruitment require Editor Preview.",
-                "Cần chế độ Xem trước Editor để dùng chỉ số xác minh cho tuyển trạch.",
+                "Switch to Editor mode to use scouting recruitment.",
+                "Chuyển sang chế độ Editor để dùng tìm kiếm tuyển trạch.",
             ));
         }
         let controls = &self.live.recruitment;

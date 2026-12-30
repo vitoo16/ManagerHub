@@ -324,7 +324,7 @@ impl AppView {
                             entry.target_name,
                             entry.target_uid,
                             this.t("Reverted", "Đã hoàn tác"),
-                            this.t("fields in FM2013 memory", "trường trong bộ nhớ FM2013"),
+                            this.t("field(s) in FM", "chỉ số trong FM"),
                         ));
                     }
                     Err(reason) => {
@@ -583,8 +583,8 @@ impl AppView {
                                             .text_xs()
                                             .text_color(cx.theme().muted_foreground)
                                             .child(self.t(
-                                                "No live writes recorded in this session yet. Every confirmed Apply to FM2013 is logged here with 1-click bit-exact Undo.",
-                                                "Chưa có lần ghi trực tiếp nào trong phiên này. Mọi giao dịch đã ghi vào FM2013 sẽ hiển thị tại đây để hoàn tác từng bước.",
+                                                "No changes applied yet. Every edit applied to FM appears here with 1-click Undo.",
+                                                "Chưa có thay đổi nào được lưu trong phiên này. Mọi chỉnh sửa đã lưu vào FM sẽ hiển thị tại đây để hoàn tác 1 chạm.",
                                             )),
                                     )
                                 })

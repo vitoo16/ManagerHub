@@ -118,8 +118,8 @@ impl AppView {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Club, staff & stadium match tables are not yet decoded from FM2013 live memory — preview shows configured columns only.",
-                        "Bảng thống kê trận theo mùa cho CLB, Nhân sự & Sân vận động chưa được giải mã từ bộ nhớ FM2013 — chỉ xem trước tiêu đề cột.",
+                        "Club, staff & stadium season stats are not yet available — preview shows your selected columns.",
+                        "Thống kê mùa cho CLB, Nhân sự & Sân VĐ chưa khả dụng — đang xem trước các cột đã chọn.",
                     )),
             )
     }
@@ -146,8 +146,8 @@ impl AppView {
                         }
                     }))))
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(self.t(
-                "Club, staff, and stadium season tables are not yet decoded from FM2013 live memory (zero estimated numbers). Player season statistics (Apps, Goals, Assists, Avg Rating) are live inside each player's Season Stats tab. Customize your preferred columns below.",
-                "Bảng thống kê mùa giải cho CLB, Nhân sự và Sân vận động chưa được giải mã từ bộ nhớ FM2013 (không ước lượng số liệu). Thống kê mùa của cầu thủ (Số trận, Bàn thắng, Kiến tạo, Điểm TB) đã hoạt động trực tiếp trong tab Thống kê mùa của từng cầu thủ. Bạn có thể cấu hình sẵn cột hiển thị bên dưới.")));
+                "Player season stats (Apps, Goals, Assists, Avg Rating) are available inside each player's Season Stats tab. Customize your preferred columns below.",
+                "Thống kê mùa của cầu thủ (Số trận, Bàn thắng, Kiến tạo, Điểm TB) có sẵn trong tab Thống kê mùa của từng cầu thủ. Bạn có thể tùy chỉnh cột hiển thị bên dưới.")));
         if state.stored.is_none() {
             panel = panel.child(
                 div()
@@ -202,8 +202,8 @@ impl AppView {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "Fixtures & match history are not decoded in this FM2013 live reader.",
-                        "Lịch thi đấu & lịch sử trận chưa được giải mã ở bản đọc FM2013 này.",
+                        "Fixtures & match history are not available yet.",
+                        "Lịch thi đấu & lịch sử trận hiện chưa khả dụng.",
                     )),
             );
         }

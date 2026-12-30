@@ -326,14 +326,14 @@ impl AppView {
                 "✓ {} {}",
                 self.live.batch_receipts.len(),
                 self.t(
-                    "player(s) updated live in FM2013 — Save Game in FM2013 to keep on disk, or Undo below.",
-                    "cầu thủ đã cập nhật trực tiếp trong FM2013 — bấm Save Game trong FM2013 để lưu tệp, hoặc Hoàn tác bên dưới."
+                    "player(s) updated in FM — use Save Game in FM to keep, or Undo.",
+                    "cầu thủ đã cập nhật trong FM — bấm Save Game trong FM để lưu, hoặc Hoàn tác."
                 )
             )
         } else {
             self.t(
-                "✓ Last live write verified in FM2013 — 1-click Undo available.",
-                "✓ Lần ghi FM2013 gần nhất đã xác minh — có thể hoàn tác 1 chạm.",
+                "✓ Saved to FM — 1-click Undo available.",
+                "✓ Đã lưu vào FM — có thể hoàn tác 1 chạm.",
             )
             .to_owned()
         };

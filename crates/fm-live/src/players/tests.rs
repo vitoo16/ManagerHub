@@ -227,6 +227,7 @@ fn roster_search_is_bounded_and_does_not_publish_editor_values_in_public_mode() 
                 kind: CandidateKind::Player,
                 club: None,
                 team: None,
+                world: crate::FootballWorld::Men,
                 season_stats: None,
                 editor: None,
             })
@@ -364,6 +365,7 @@ fn club_index_excludes_conflicts_and_pages_linked_cohort() {
             relation,
         }),
         team: None,
+        world: crate::FootballWorld::Men,
         season_stats: None,
         editor: None,
     })
@@ -459,6 +461,7 @@ fn staff_facet_is_dual_only_bounded_and_mode_gated() {
                 },
                 club: None,
                 team: None,
+                world: crate::FootballWorld::Men,
                 season_stats: None,
                 editor: Some(Box::new(editor.clone())),
             })
@@ -792,6 +795,7 @@ fn cross_class_duplicate_attribution_and_remaining_potential_semantics() {
         kind,
         club: None,
         team: None,
+        world: crate::FootballWorld::Men,
         season_stats: None,
         editor: None,
     };
@@ -892,6 +896,7 @@ fn unicode_search_and_pagination_match_reference_semantics() {
                 kind: CandidateKind::Player,
                 club: None,
                 team: None,
+                world: crate::FootballWorld::Men,
                 season_stats: None,
                 editor: None,
             },
@@ -901,6 +906,7 @@ fn unicode_search_and_pagination_match_reference_semantics() {
                 kind: CandidateKind::PlayerStaff,
                 club: None,
                 team: None,
+                world: crate::FootballWorld::Men,
                 season_stats: None,
                 editor: None,
             },
@@ -912,6 +918,8 @@ fn unicode_search_and_pagination_match_reference_semantics() {
             name: "Đặng Văn Lâm".into(),
             club: None,
             team: None,
+            world: crate::FootballWorld::Men,
+            board_role: crate::StaffBoardRole::FootballStaff,
             editor: None,
         }],
         stadiums: vec![

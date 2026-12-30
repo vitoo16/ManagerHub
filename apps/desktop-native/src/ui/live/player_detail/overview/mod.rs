@@ -681,13 +681,13 @@ impl AppView {
                                             .text_color(cx.theme().muted_foreground)
                                             .child(if already_cleared {
                                                 self.t(
-                                                    "0 days remaining — clears safely on next game day.",
-                                                    "Còn 0 ngày — tự khỏi an toàn vào ngày game tới.",
+                                                    "0 days remaining — recovers on next game day.",
+                                                    "Còn 0 ngày — tự hồi phục vào ngày game tới.",
                                                 )
                                             } else {
                                                 self.t(
-                                                    "Safe in-place CAS heal (no vector mutation).",
-                                                    "Chữa chấn thương CAS tại chỗ an toàn (không sửa vector).",
+                                                    "Clears active injury days immediately.",
+                                                    "Xóa ngay số ngày chấn thương hiện tại.",
                                                 )
                                             }),
                                     )

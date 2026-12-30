@@ -31,8 +31,8 @@ impl AppView {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.t(
-                        "No active Human Manager record was found in this observation.",
-                        "Không tìm thấy bản ghi HLV người chơi trong phiên quan sát này.",
+                        "No human manager profile found in the active save.",
+                        "Chưa tìm thấy hồ sơ HLV của bạn trong bản save hiện tại.",
                     )),
             );
         };

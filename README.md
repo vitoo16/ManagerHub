@@ -20,7 +20,7 @@
 [![Languages](https://img.shields.io/badge/Languages-English%20%7C%20Ti%E1%BA%BFng%20Vi%E1%BB%87t-6366f1?style=flat-square)](#key-features)
 
 <p>
-  <a href="https://github.com/vitoo16/ManagerHub/releases/latest"><strong>Download Multi-Edition Installer (v0.2.5)</strong></a> ·
+  <a href="https://github.com/vitoo16/ManagerHub/releases/latest"><strong>Download Multi-Edition Installer (v0.2.6)</strong></a> ·
   <a href="#the-story">The Story</a> ·
   <a href="#supported-editions--compatibility">Supported Editions</a> ·
   <a href="#key-features">Features</a> ·

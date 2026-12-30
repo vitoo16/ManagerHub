@@ -121,6 +121,7 @@ pub(super) struct TargetFilter<'a> {
     pub(super) max_value_gbp: Option<i32>,
     pub(super) u23_only: bool,
     pub(super) expiring_only: bool,
+    pub(super) active_world: managerhub_fm_live::FootballWorld,
     pub(super) limit: usize,
 }
 
@@ -207,6 +208,7 @@ pub(super) fn rank_slot_upgrade_targets<'a>(
     let mask = slot_position_mask(filter.slot_pos);
     let mut ranked: Vec<RankedUpgradeTarget<'a>> = rows
         .iter()
+        .filter(|r| r.world.available_in(filter.active_world))
         .filter(|r| mask == 0 || (r.pos_mask & mask) != 0)
         .filter(|r| {
             filter
@@ -662,6 +664,7 @@ mod tests {
             contract_months_left: if uid == 3 { Some(8) } else { Some(36) },
             is_free_agent: false,
             squad_status: Some(2),
+            world: managerhub_fm_live::FootballWorld::Men,
             attrs: [14; 49],
             ppm_mask: 0,
         };
@@ -681,6 +684,7 @@ mod tests {
                 max_value_gbp: Some(4_000_000),
                 u23_only: true,
                 expiring_only: false,
+                active_world: managerhub_fm_live::FootballWorld::Men,
                 limit: 10,
             },
         );

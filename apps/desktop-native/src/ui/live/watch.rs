@@ -192,21 +192,21 @@ impl AppView {
                 "{}: {date}. {}",
                 self.t("Game date changed", "Ngày trong game đã thay đổi"),
                 self.t(
-                    "Refresh to observe the selected process again.",
-                    "Hãy làm mới để quan sát lại tiến trình đã chọn."
+                    "Click Refresh to reload the latest game state.",
+                    "Bấm Làm mới để tải lại dữ liệu mới nhất."
                 )
             ),
             ObservationCheck::Expired => self
                 .t(
-                    "Observation expired. The old object data is no longer displayed.",
-                    "Quan sát đã hết hạn. Dữ liệu đối tượng cũ không còn được hiển thị.",
+                    "Session expired. Click Load Game to reconnect.",
+                    "Phiên kết nối đã hết hạn. Bấm Tải Game để kết nối lại.",
                 )
                 .into(),
             ObservationCheck::Rejected(error) => self.live_error(error).into(),
             ObservationCheck::Matched => self
                 .t(
-                    "Process, date and save marker matched.",
-                    "Tiến trình, ngày và dấu hiệu nhận diện save đều khớp.",
+                    "Connected and synced with Football Manager.",
+                    "Đã kết nối và đồng bộ với Football Manager.",
                 )
                 .into(),
         }
@@ -214,7 +214,9 @@ impl AppView {
 
     pub(super) fn live_error(&self, error: LiveError) -> &'static str {
         match error {
-            LiveError::Cancelled => self.t("Connection check cancelled.", "Đã hủy kiểm tra kết nối."),
+            LiveError::Cancelled => {
+                self.t("Connection check cancelled.", "Đã hủy kiểm tra kết nối.")
+            }
             LiveError::UnsupportedPlatform => self.t(
                 "Live connection requires Windows x64.",
                 "Kết nối trực tiếp cần Windows x64.",
@@ -232,8 +234,8 @@ impl AppView {
                 "Game Football Manager đã tắt. Chức năng chỉnh sửa save đã bị khóa.",
             ),
             LiveError::UnsupportedBuild => self.t(
-                "Unsupported FM build or architecture. Verified builds: FM2013 (13.3.3f359652) & FM2026 (26.3.2+2329565).",
-                "Phiên bản game chưa được hỗ trợ. Bản đã xác minh: FM2013 (13.3.3f359652) & FM2026 (26.3.2+2329565).",
+                "Unsupported FM version. Supported: FM2013 (13.3.3) & FM2026 (26.3.2).",
+                "Phiên bản game chưa được hỗ trợ. Hiện hỗ trợ: FM2013 (13.3.3) & FM2026 (26.3.2).",
             ),
             LiveError::ImageUnavailable => self.t(
                 "Could not verify the running Football Manager executable.",

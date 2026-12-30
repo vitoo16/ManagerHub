@@ -204,6 +204,41 @@ impl RosterObservation {
         &self.human_managers
     }
 
+    /// Detects whether the active save's managed club belongs to the Men's or Women's football world.
+    pub fn active_world(&self) -> crate::FootballWorld {
+        if let Some(club_uid) = self
+            .human_managers
+            .first()
+            .and_then(|h| h.club())
+            .map(|c| c.club().uid())
+        {
+            let mut men = 0usize;
+            let mut women = 0usize;
+            for p in self.players.iter() {
+                if p.club().is_some_and(|c| c.club().uid() == club_uid) {
+                    if p.world().is_women_only() {
+                        women += 1;
+                    } else {
+                        men += 1;
+                    }
+                }
+            }
+            if women > men {
+                return crate::FootballWorld::Women;
+            }
+        }
+        crate::FootballWorld::Men
+    }
+
+    /// True when the loaded save contains Women's world players or staff (FM2026+).
+    pub fn has_womens_world(&self) -> bool {
+        self.players.iter().any(|p| p.world().is_women_only())
+            || self
+                .standalone_staff
+                .iter()
+                .any(|s| s.world().is_women_only())
+    }
+
     pub fn staff(&self, uid: u32) -> Option<StaffFacet<'_>> {
         if let Some(player) = self.player(uid)
             && let Some(facet) = StaffFacet::from_player(player, self.mode)
@@ -724,6 +759,7 @@ impl RosterObservation {
                         relation,
                     }),
                     team: None,
+                    world: crate::FootballWorld::Men,
                     season_stats: f.season_stats.map(Box::new),
                     editor,
                 }

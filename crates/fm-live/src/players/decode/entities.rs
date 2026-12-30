@@ -267,6 +267,8 @@ fn non_player_person(
         name: format!("{} {}", before.first, before.last),
         club,
         team,
+        world: crate::FootballWorld::Men,
+        board_role: crate::StaffBoardRole::FootballStaff,
         editor,
     })
 }

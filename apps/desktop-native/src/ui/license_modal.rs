@@ -400,9 +400,9 @@ impl AppView {
                             {
                                 let n = managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT;
                                 if self.vi() {
-                                    format!("Chỉnh trực tiếp {n} trường CAS & Hoàn tác đa bước")
+                                    format!("Chỉnh trực tiếp {n} chỉ số & Hoàn tác đa bước")
                                 } else {
-                                    format!("{n}-Field CAS Live Editor & Multi-Step Undo")
+                                    format!("{n}-Field Live Editor & Multi-Step Undo")
                                 }
                             },
                             self.t(

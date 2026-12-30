@@ -236,6 +236,24 @@ impl<'a> StaffFacet<'a> {
         }
     }
 
+    pub fn world(self) -> crate::FootballWorld {
+        match self.source {
+            StaffSource::Dual(p) => p.world(),
+            StaffSource::Standalone(s) => s.world(),
+        }
+    }
+
+    pub fn board_role(self) -> crate::StaffBoardRole {
+        match self.source {
+            StaffSource::Dual(_) => crate::StaffBoardRole::FootballStaff,
+            StaffSource::Standalone(s) => s.board_role(),
+        }
+    }
+
+    pub fn is_board_executive(self) -> bool {
+        self.board_role().is_board_executive()
+    }
+
     pub fn birth_date(self) -> Option<NaiveDate> {
         if self.mode != ObservationMode::EditorPreview {
             return None;

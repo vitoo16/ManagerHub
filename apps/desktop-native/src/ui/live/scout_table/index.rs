@@ -183,6 +183,7 @@ fn build_scout_row(
         contract_months_left,
         is_free_agent,
         squad_status,
+        world: p.world(),
         attrs: attrs_arr,
         ppm_mask,
     }
@@ -225,6 +226,8 @@ impl AppView {
         self.live.scout_table.error = None;
 
         let obs_clone = (**obs).clone();
+        let active_world = obs_clone.roster().active_world();
+        let has_womens_world = obs_clone.roster().has_womens_world();
         let game_date = obs_clone.candidate_game_date();
         let cutoff = game_date
             .checked_add_months(chrono::Months::new(12))
@@ -295,6 +298,8 @@ impl AppView {
                 match result {
                     Ok(rows) => {
                         this.live.scout_table.rows = rows;
+                        this.live.scout_table.active_world = active_world;
+                        this.live.scout_table.has_womens_world = has_womens_world;
                         this.live.scout_table.scanned_generation = Some(generation);
                         this.live.scout_table.offset = 0;
                     }

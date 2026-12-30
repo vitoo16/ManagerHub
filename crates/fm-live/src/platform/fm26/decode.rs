@@ -5,11 +5,11 @@
 
 use super::{
     memory::{
-        DUAL_NON_PLAYER_OFFSET, DUAL_PERSON_OFFSET, FIN_BALANCE_OFF, FM26_HIDDEN_OFFSETS,
-        Fm26Anchors, Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor, Fm26StaffAnchor,
-        HUMAN_PERSON_OFFSET, PLAYER_PERSON_OFFSET, PageCache, STAFF_PERSON_OFFSET,
-        decode_fm26_date, read_db_table_ptrs, read_name_obj, read_si_string, read_u64_direct,
-        record_team_squad_members, scale5_display, valid_ptr64,
+        BOARD_CONTRACT_VTABLE_RVA, DUAL_NON_PLAYER_OFFSET, DUAL_PERSON_OFFSET, FIN_BALANCE_OFF,
+        FM26_HIDDEN_OFFSETS, Fm26Anchors, Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor,
+        Fm26StaffAnchor, HUMAN_PERSON_OFFSET, PLAYER_PERSON_OFFSET, PageCache, STAFF_PERSON_OFFSET,
+        decode_fm26_date, decode_fm26_staff_world_and_board, read_db_table_ptrs, read_name_obj,
+        read_si_string, read_u64_direct, record_team_squad_members, scale5_display, valid_ptr64,
     },
     profile::Fm26Profile,
 };
@@ -381,6 +381,7 @@ pub(crate) fn scan_fm26_tables(
     let vt_comp = game_plugin_base.wrapping_add(u64::from(profile.vtables.comp_rva));
     let vt_team = game_plugin_base.wrapping_add(u64::from(profile.vtables.team_rva));
     let vt_contract = game_plugin_base.wrapping_add(u64::from(profile.vtables.full_contract_rva));
+    let vt_board_contract = game_plugin_base.wrapping_add(u64::from(BOARD_CONTRACT_VTABLE_RVA));
     let vt_player_person =
         game_plugin_base.wrapping_add(u64::from(profile.vtables.actual_player_person_rva));
     let vt_dual_person = game_plugin_base.wrapping_add(u64::from(profile.vtables.dual_person_rva));
@@ -811,6 +812,7 @@ pub(crate) fn scan_fm26_tables(
                     kind: anchor.kind,
                     club,
                     team: team_by_player_base.get(&base).copied(),
+                    world: crate::FootballWorld::from_person_flag(pbuf[0x19]),
                     season_stats: None,
                     editor,
                 },
@@ -896,11 +898,27 @@ pub(crate) fn scan_fm26_tables(
                     person_vt: vt,
                 },
             );
+            let (world, board_role) = if is_human {
+                (
+                    crate::FootballWorld::Men,
+                    crate::StaffBoardRole::FootballStaff,
+                )
+            } else {
+                decode_fm26_staff_world_and_board(
+                    &mut |a, b| cache.read(a, b),
+                    staff_base,
+                    pbuf[0x19],
+                    cptr,
+                    vt_board_contract,
+                )
+            };
             let record = ObservedStaff {
                 uid,
                 name,
                 club,
                 team,
+                world,
+                board_role,
                 editor,
             };
             if is_human {

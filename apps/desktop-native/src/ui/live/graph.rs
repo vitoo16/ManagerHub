@@ -551,8 +551,8 @@ impl AppView {
                         .flex_1()
                         .min_w_0()
                         .child(self.t(
-                            "Select an observed competition to inspect.",
-                            "Chọn một giải đấu quan sát được để xem hồ sơ.",
+                            "Select a competition to view details.",
+                            "Chọn một giải đấu để xem chi tiết.",
                         ))
                         .into_any_element()
                 },

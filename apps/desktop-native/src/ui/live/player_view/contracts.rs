@@ -619,8 +619,8 @@ impl AppView {
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(self.t(
-                                        "Safe Transfer & Free-Agent Helper (Engine-Native)",
-                                        "Hỗ trợ Chuyển nhượng & Tự do an toàn (Chuẩn Engine FM)",
+                                        "Transfer & Release",
+                                        "Chuyển nhượng & Giải phóng HĐ",
                                     )),
                             )
                             .child(
@@ -628,8 +628,8 @@ impl AppView {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(self.t(
-                                        "Uses verified scalar fields (no unsafe raw pointer swaps): FM2013 cleanly releases the player tomorrow with zero Save/Reload corruption.",
-                                        "Chỉ dùng các trường giá trị đã xác minh (không tráo con trỏ bộ nhớ nguy hiểm): FM2013 tự thanh lý cầu thủ an toàn vào ngày mai, bảo toàn tuyệt đối Save/Reload.",
+                                        "Sets contract expiry to tomorrow so the club releases the player cleanly on the next game day.",
+                                        "Đặt hết hạn hợp đồng vào ngày mai để CLB tự giải phóng cầu thủ vào ngày game kế tiếp.",
                                     )),
                             ),
                     )
@@ -690,8 +690,8 @@ impl AppView {
                                                     "Đã nạp nháp Tự do ngày mai (Hết HĐ + Giá bán £0 + Không cần dùng)"
                                                 ),
                                                 this.t(
-                                                    "Press Ctrl+S to verify & apply.",
-                                                    "Nhấn Ctrl+S để kiểm tra & ghi vào FM2013."
+                                                    "Press Ctrl+S to apply.",
+                                                    "Nhấn Ctrl+S để lưu vào FM.",
                                                 )
                                             ));
                                             cx.notify();

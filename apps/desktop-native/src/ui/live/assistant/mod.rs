@@ -228,8 +228,8 @@ impl AppView {
                 .min_h_0()
                 .p_4()
                 .child(self.t(
-                    "Assistant Manager analysis requires Editor Preview ratings.",
-                    "Trợ lý HLV cần chế độ Xem trước Editor để phân tích chỉ số đầy đủ.",
+                    "Switch to Editor mode to use Assistant Manager analysis.",
+                    "Chuyển sang chế độ Editor để dùng phân tích Trợ lý HLV.",
                 ));
         }
         let Some(club) = club else {
@@ -239,8 +239,8 @@ impl AppView {
                 .min_h_0()
                 .p_4()
                 .child(self.t(
-                    "No active club found in this live FM2013 session.",
-                    "Chưa nhận diện được CLB đang dẫn dắt trong phiên FM2013 hiện tại.",
+                    "No managed club found in the active save.",
+                    "Chưa nhận diện được CLB đang dẫn dắt trong bản save hiện tại.",
                 ));
         };
 

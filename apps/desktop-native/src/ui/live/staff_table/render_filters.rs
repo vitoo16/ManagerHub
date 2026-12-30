@@ -5,7 +5,7 @@ use super::super::*;
 use super::filters::{
     STAFF_ATTR_CATALOG, StaffAttrRule, StaffJobCategoryFilter, StaffSpecialtyFilter,
 };
-use crate::ui::live::scout_table::filters::{ContractHorizon, parse_opt_u8};
+use crate::ui::live::scout_table::filters::{ContractHorizon, WorldFilter, parse_opt_u8};
 
 impl AppView {
     pub(super) fn render_staff_filter_panel(&self, cx: &mut Context<Self>) -> Div {
@@ -205,7 +205,70 @@ impl AppView {
                                         cx.notify();
                                     }));
                                 if active { btn.primary() } else { btn.outline() }
-                            }),
+                            })
+                            .child({
+                                let active = st.include_board;
+                                let btn = Button::new("staff-board-flt")
+                                    .xsmall()
+                                    .label(self.t("Board / Execs", "Ban lãnh đạo"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.staff_table.include_board =
+                                            !this.live.staff_table.include_board;
+                                        this.live.staff_table.page = 0;
+                                        cx.notify();
+                                    }));
+                                if active { btn.primary() } else { btn.outline() }
+                            })
+                            .when(
+                                matches!(
+                                    &self.live_admission,
+                                    Some(Admission::Observed(o)) if o.roster().has_womens_world()
+                                ),
+                                |row| {
+                                    let active_w = match &self.live_admission {
+                                        Some(Admission::Observed(o)) => o.roster().active_world(),
+                                        _ => managerhub_fm_live::FootballWorld::Men,
+                                    };
+                                    let wf = st.world_filter;
+                                    row.child(div().w(px(6.))).children(
+                                        [
+                                            (
+                                                WorldFilter::Men,
+                                                self.t("Men", "Nam"),
+                                                wf.resolved_is_men(active_w),
+                                            ),
+                                            (
+                                                WorldFilter::Women,
+                                                self.t("Women", "Nữ"),
+                                                wf.resolved_is_women(active_w),
+                                            ),
+                                            (
+                                                WorldFilter::All,
+                                                self.t("Both", "Cả hai"),
+                                                wf == WorldFilter::All,
+                                            ),
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(
+                                            |(i, (target, lbl, on))| {
+                                                let btn = Button::new(("staff-world-f", i))
+                                                    .xsmall()
+                                                    .label(lbl)
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            this.live.staff_table.world_filter =
+                                                                target;
+                                                            this.live.staff_table.page = 0;
+                                                            cx.notify();
+                                                        },
+                                                    ));
+                                                if on { btn.primary() } else { btn.ghost() }
+                                            },
+                                        ),
+                                    )
+                                },
+                            ),
                     ),
             )
             // Row 3: Unlimited Custom Staff Attribute Rule Builder (26 attributes)

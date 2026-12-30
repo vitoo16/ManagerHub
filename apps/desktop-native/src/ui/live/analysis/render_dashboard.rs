@@ -178,7 +178,7 @@ impl AppView {
                                             format!(
                                                 "Live Editor ({} {} · Ctrl+S)",
                                                 managerhub_fm_live::writer::VERIFIED_LIVE_FIELD_COUNT,
-                                                self.t("verified fields", "trường đã xác minh")
+                                                self.t("editable fields", "chỉ số chỉnh sửa")
                                             )
                                         } else {
                                             self.t(
@@ -232,8 +232,8 @@ impl AppView {
                                         )
                                         .into(),
                                         self.t(
-                                            "Live Read & Write (Clubs, Staff, Stadiums, Nations & Comps + CAS Undo)",
-                                            "Đọc & Ghi Live (CLB, Nhân sự, SVĐ, Quốc gia & Giải đấu + Hoàn tác CAS)",
+                                            "Clubs, Staff, Stadiums, Nations & Comps + 1-Click Undo",
+                                            "CLB, Nhân sự, SVĐ, Quốc gia & Giải đấu + Hoàn tác 1 chạm",
                                         )
                                         .into(),
                                         cx,

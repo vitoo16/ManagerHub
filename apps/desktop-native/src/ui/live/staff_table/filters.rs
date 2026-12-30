@@ -4,7 +4,7 @@
 
 use crate::ui::AppView;
 use crate::ui::live::scout_table::filters::{
-    ContractHorizon, parse_opt_i16, parse_opt_i32, parse_opt_u8,
+    ContractHorizon, WorldFilter, parse_opt_i16, parse_opt_i32, parse_opt_u8,
 };
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
@@ -474,6 +474,8 @@ pub(in crate::ui::live) struct StaffTableState {
     pub job_category: StaffJobCategoryFilter,
     pub specialty: StaffSpecialtyFilter,
     pub contract_horizon: ContractHorizon,
+    pub world_filter: WorldFilter,
+    pub include_board: bool,
     pub dual_only: bool,
     pub min_spec_score: Option<u8>,
     pub attr_rules: Vec<StaffAttrRule>,
@@ -493,6 +495,8 @@ impl StaffTableState {
             job_category: StaffJobCategoryFilter::Any,
             specialty: StaffSpecialtyFilter::Any,
             contract_horizon: ContractHorizon::Any,
+            world_filter: WorldFilter::ActiveWorld,
+            include_board: false,
             dual_only: false,
             min_spec_score: None,
             attr_rules: Vec::new(),
@@ -514,6 +518,8 @@ impl StaffTableState {
         self.job_category = StaffJobCategoryFilter::Any;
         self.specialty = StaffSpecialtyFilter::Any;
         self.contract_horizon = ContractHorizon::Any;
+        self.world_filter = WorldFilter::ActiveWorld;
+        self.include_board = false;
         self.dual_only = false;
         self.min_spec_score = None;
         self.attr_rules.clear();

@@ -120,8 +120,8 @@ impl AppView {
                                         .disabled(!can_match_rca || self.busy)
                                         .label(label)
                                         .tooltip(self.t(
-                                            "Stage CA = Recommended CA so FM2013 keeps your edited attributes balanced (PA stays unchanged). Press Ctrl+S to apply.",
-                                            "Nạp bản nháp CA = RCA để FM2013 không tự kéo tụt chỉ số vừa sửa (PA giữ nguyên). Nhấn Ctrl+S để ghi.",
+                                            "Match CA to RCA so FM keeps your edited attributes balanced (PA unchanged). Press Ctrl+S to apply.",
+                                            "Đặt CA bằng RCA để FM không tự hạ chỉ số vừa sửa (PA giữ nguyên). Nhấn Ctrl+S để lưu.",
                                         ))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.live.set_draft_value(
@@ -147,8 +147,8 @@ impl AppView {
                                                     "UID {p_uid} · {} CA {cur_ca}→{target_ca} (RCA) — {}",
                                                     this.t("Staged", "Đã nạp nháp"),
                                                     this.t(
-                                                        "press Ctrl+S to apply to FM2013.",
-                                                        "nhấn Ctrl+S để ghi vào FM2013."
+                                                        "press Ctrl+S to apply.",
+                                                        "nhấn Ctrl+S để lưu vào FM."
                                                     )
                                                 )
                                             });
