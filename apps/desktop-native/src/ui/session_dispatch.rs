@@ -123,6 +123,7 @@ impl AppView {
             }
         });
         let studio_settings = crate::studio_settings::load_studio_settings();
+        let assets_pack = assets_pack::AssetsPackState::from_settings(&studio_settings, window, cx);
         let studio = about_modal::StudioCenterState::new(window, cx);
         Self {
             workspace: Arc::new(Mutex::new(Workspace::default())),
@@ -136,6 +137,7 @@ impl AppView {
             language: Language::English,
             dark: studio_settings.theme_preset.is_dark(),
             studio_settings,
+            assets_pack,
             about_open: false,
             studio,
             preferences: None,

@@ -5,6 +5,7 @@
 
 mod manager;
 mod squad;
+mod squad_row;
 
 pub(in crate::ui::live) use squad::SquadSort;
 
@@ -171,103 +172,131 @@ impl AppView {
             );
         }
 
-        let hero = div()
-            .p_4()
-            .rounded(px(10.))
-            .bg(cx.theme().sidebar)
-            .border_1()
-            .border_color(cx.theme().border.opacity(0.75))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(div().text_xl().font_weight(FontWeight::BOLD).child(
-                                        human.map_or_else(
-                                            || {
-                                                self.t("Active Career", "Sự nghiệp hiện tại")
-                                                    .to_owned()
-                                            },
-                                            |h| h.name().to_owned(),
+        let hero =
+            div()
+                .p_4()
+                .rounded(px(10.))
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border.opacity(0.75))
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .when_some(human, |row, h| {
+                                    row.child(self.person_avatar(h.uid(), h.name(), 46.0, cx))
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .text_xl()
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .child(human.map_or_else(
+                                                            || {
+                                                                self.t(
+                                                                    "Active Career",
+                                                                    "Sự nghiệp hiện tại",
+                                                                )
+                                                                .to_owned()
+                                                            },
+                                                            |h| h.name().to_owned(),
+                                                        )),
+                                                )
+                                                .when_some(human, |row, h| {
+                                                    row.child(self.copy_name_button(
+                                                        ("personal-copy-mgr", h.uid() as usize),
+                                                        h.name().to_owned(),
+                                                        cx,
+                                                    ))
+                                                })
+                                                .child(
+                                                    div()
+                                                        .px_2()
+                                                        .py(px(1.))
+                                                        .rounded_sm()
+                                                        .bg(cx.theme().primary.opacity(
+                                                            if self.dark { 0.16 } else { 0.11 },
+                                                        ))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1()
+                                                        .when_some(active_club, |pill, c| {
+                                                            pill.child(self.club_logo(
+                                                                c.club().uid(),
+                                                                c.club().name(),
+                                                                16.0,
+                                                                cx,
+                                                            ))
+                                                        })
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(cx.theme().primary)
+                                                                .child(club_name_display),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(cx.theme().muted_foreground)
+                                                .child(format!(
+                                                    "{age_dob_label} · {nation_label} · {} {}",
+                                                    self.t("In-game", "Ngày game"),
+                                                    observation.candidate_game_date()
+                                                )),
                                         ),
-                                    ))
-                                    .when_some(human, |row, h| {
-                                        row.child(self.copy_name_button(
-                                            ("personal-copy-mgr", h.uid() as usize),
-                                            h.name().to_owned(),
-                                            cx,
-                                        ))
-                                    })
-                                    .child(
-                                        div()
-                                            .px_2()
-                                            .py(px(1.))
-                                            .rounded_sm()
-                                            .bg(cx.theme().primary.opacity(if self.dark {
-                                                0.16
-                                            } else {
-                                                0.11
-                                            }))
-                                            .text_xs()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(cx.theme().primary)
-                                            .child(club_name_display),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "{age_dob_label} · {nation_label} · {} {}",
-                                        self.t("In-game", "Ngày game"),
-                                        observation.candidate_game_date()
-                                    )),
-                            ),
-                    )
-                    .when(humans.len() > 1, |bar| {
-                        bar.child(div().flex().flex_wrap().gap_1().children(
-                            humans.iter().enumerate().map(|(i, h)| {
-                                let btn = Button::new(("personal-human-switch", i))
-                                    .xsmall()
-                                    .label(h.name().to_owned())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.live.personal_manager_index = i;
-                                        this.live.personal_club_override = None;
-                                        this.live.personal_squad_offset = 0;
-                                        this.live.personal_squad_selected.clear();
-                                        this.live.squad_cache_key = None;
-                                        cx.notify();
-                                    }));
-                                if i == active_idx {
-                                    btn.primary()
-                                } else {
-                                    btn.outline()
-                                }
-                            }),
-                        ))
-                    }),
-            )
-            .child(quick_bar)
-            .when_some(self.live_freeze_status_strip(cx), |hdr, strip| {
-                hdr.child(strip)
-            });
+                                ),
+                        )
+                        .when(humans.len() > 1, |bar| {
+                            bar.child(div().flex().flex_wrap().gap_1().children(
+                                humans.iter().enumerate().map(|(i, h)| {
+                                    let btn = Button::new(("personal-human-switch", i))
+                                        .xsmall()
+                                        .label(h.name().to_owned())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.personal_manager_index = i;
+                                            this.live.personal_club_override = None;
+                                            this.live.personal_squad_offset = 0;
+                                            this.live.personal_squad_selected.clear();
+                                            this.live.squad_cache_key = None;
+                                            cx.notify();
+                                        }));
+                                    if i == active_idx {
+                                        btn.primary()
+                                    } else {
+                                        btn.outline()
+                                    }
+                                }),
+                            ))
+                        }),
+                )
+                .child(quick_bar)
+                .when_some(self.live_freeze_status_strip(cx), |hdr, strip| {
+                    hdr.child(strip)
+                });
 
         let sub_tabs = [
             (

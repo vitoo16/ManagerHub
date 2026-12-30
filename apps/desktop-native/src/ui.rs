@@ -28,6 +28,7 @@ use std::sync::{
 mod about_modal;
 mod appearance_backup;
 mod artifact_archive;
+mod assets_pack;
 mod brand;
 mod club_planning;
 mod development;
@@ -202,6 +203,7 @@ struct AppView {
     language: Language,
     dark: bool,
     studio_settings: crate::studio_settings::StudioSettings,
+    assets_pack: assets_pack::AssetsPackState,
     about_open: bool,
     studio: about_modal::StudioCenterState,
     preferences: Option<Option<Preferences>>,
@@ -512,6 +514,7 @@ pub(crate) fn run() {
                 this.start(Request::ReadPreferences, cx);
                 this.refresh_recovery(cx);
                 this.scan_running_games(cx);
+                this.scan_graphics_packs_async(cx);
             });
             let weak = view.downgrade();
             window.on_window_should_close(cx, move |_, cx| weak.update(cx, |this, cx| {

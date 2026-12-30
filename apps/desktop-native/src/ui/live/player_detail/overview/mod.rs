@@ -797,7 +797,7 @@ impl AppView {
             );
         }
 
-        let col3 = self.live_player_overview_col3(roster, player, values, sw, cx);
+        let col3 = self.live_player_overview_col3(player, values, sw, cx);
         let meta_cards = self.live_person_meta_cards(
             roster,
             values.spoken_languages(),

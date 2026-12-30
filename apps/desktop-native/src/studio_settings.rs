@@ -60,6 +60,10 @@ pub(crate) struct StudioSettings {
     pub(crate) license_key: Option<String>,
     #[serde(default)]
     pub(crate) last_backup_folder: Option<String>,
+    #[serde(default)]
+    pub(crate) custom_graphics_dir: Option<String>,
+    #[serde(default)]
+    pub(crate) hidden_scout_cols: Vec<String>,
 }
 
 fn default_settings_path() -> Option<PathBuf> {
@@ -120,6 +124,8 @@ mod tests {
             onboarding_dismissed: true,
             license_key: Some("MHPRO-test.sig".into()),
             last_backup_folder: Some(r"C:\Games\FM2013".into()),
+            custom_graphics_dir: Some(r"C:\FM\graphics".into()),
+            hidden_scout_cols: vec!["scout.gem".into()],
         };
         save_studio_settings_to(&path, &custom).unwrap();
         assert_eq!(load_studio_settings_from(&path), custom);

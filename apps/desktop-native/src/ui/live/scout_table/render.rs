@@ -2,6 +2,7 @@
 //! Bargain Score, Starred Shortlist ★, CSV Export, and Mass Edit multi-select).
 
 use super::super::*;
+use super::columns::SCOUT_TOGGLE_COLS;
 use super::filters::ContractHorizon;
 use super::{PlayerViewMode, SCOUT_PAGE_SIZE, ScoutSort};
 
@@ -163,6 +164,19 @@ impl AppView {
                                 )
                             }),
                     )
+                    .child({
+                        let (vis, tot) = self.visible_col_counts(SCOUT_TOGGLE_COLS);
+                        let open = st.col_picker_open;
+                        let btn = Button::new("scout-toggle-cols")
+                            .xsmall()
+                            .label(format!("{} ({vis}/{tot})", self.t("Columns", "Cột")))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.scout_table.col_picker_open =
+                                    !this.live.scout_table.col_picker_open;
+                                cx.notify();
+                            }));
+                        if open { btn.primary() } else { btn.outline() }
+                    })
                     .when(!filtered.is_empty(), |bar| {
                         bar.child(
                             Button::new("scout-export-csv")
@@ -350,6 +364,17 @@ impl AppView {
             el
         };
 
+        let show_role = self.is_table_col_visible("scout.role");
+        let show_fit = self.is_table_col_visible("scout.fit");
+        let show_gem = self.is_table_col_visible("scout.gem");
+        let show_age = self.is_table_col_visible("scout.age");
+        let show_club = self.is_table_col_visible("scout.club");
+        let show_ca = self.is_table_col_visible("scout.ca");
+        let show_pa = self.is_table_col_visible("scout.pa");
+        let show_val = self.is_table_col_visible("scout.val");
+        let show_ga = self.is_table_col_visible("scout.ga");
+        let show_avg = self.is_table_col_visible("scout.avg");
+
         let header = div()
             .px_3()
             .py(px(6.))
@@ -407,88 +432,108 @@ impl AppView {
                     }))
                     .child(lbl)
             })
-            .child(
-                div()
-                    .w(px(128.))
-                    .flex_none()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t("Best Role", "Vai trò tốt nhất")),
-            )
-            .child(sort_btn(
-                "sort-fit",
-                "Fit",
-                ScoutSort::FitDesc,
-                Some(px(44.)),
-                true,
-                cx,
-            ))
-            .child(sort_btn(
-                "sort-bargain",
-                self.t("Gem", "Hời"),
-                ScoutSort::BargainDesc,
-                Some(px(46.)),
-                true,
-                cx,
-            ))
-            .child(sort_btn(
-                "sort-age",
-                self.t("Age", "Tuổi"),
-                ScoutSort::AgeAsc,
-                Some(px(38.)),
-                true,
-                cx,
-            ))
-            .child(
-                div()
-                    .w(px(116.))
-                    .flex_none()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.t("Club", "CLB")),
-            )
-            .child(sort_btn(
-                "sort-ca",
-                "CA",
-                ScoutSort::CaDesc,
-                Some(px(40.)),
-                true,
-                cx,
-            ))
-            .child(sort_btn(
-                "sort-pa",
-                "PA",
-                ScoutSort::PaDesc,
-                Some(px(44.)),
-                true,
-                cx,
-            ))
-            .child(sort_btn(
-                "sort-val",
-                self.t("Value", "Giá"),
-                ScoutSort::ValueDesc,
-                Some(px(62.)),
-                true,
-                cx,
-            ))
-            .child(sort_btn(
-                "sort-goals",
-                self.t("G/A", "B/KT"),
-                ScoutSort::GoalsDesc,
-                Some(px(50.)),
-                true,
-                cx,
-            ))
-            .child(sort_btn(
-                "sort-avg",
-                self.t("Avg", "ĐTB"),
-                ScoutSort::AvgDesc,
-                Some(px(44.)),
-                true,
-                cx,
-            ))
+            .when(show_role, |r| {
+                r.child(
+                    div()
+                        .w(px(128.))
+                        .flex_none()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t("Best Role", "Vai trò tốt nhất")),
+                )
+            })
+            .when(show_fit, |r| {
+                r.child(sort_btn(
+                    "sort-fit",
+                    "Fit",
+                    ScoutSort::FitDesc,
+                    Some(px(44.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_gem, |r| {
+                r.child(sort_btn(
+                    "sort-bargain",
+                    self.t("Gem", "Hời"),
+                    ScoutSort::BargainDesc,
+                    Some(px(46.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_age, |r| {
+                r.child(sort_btn(
+                    "sort-age",
+                    self.t("Age", "Tuổi"),
+                    ScoutSort::AgeAsc,
+                    Some(px(38.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_club, |r| {
+                r.child(
+                    div()
+                        .w(px(116.))
+                        .flex_none()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(cx.theme().muted_foreground)
+                        .child(self.t("Club", "CLB")),
+                )
+            })
+            .when(show_ca, |r| {
+                r.child(sort_btn(
+                    "sort-ca",
+                    "CA",
+                    ScoutSort::CaDesc,
+                    Some(px(40.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_pa, |r| {
+                r.child(sort_btn(
+                    "sort-pa",
+                    "PA",
+                    ScoutSort::PaDesc,
+                    Some(px(44.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_val, |r| {
+                r.child(sort_btn(
+                    "sort-val",
+                    self.t("Value", "Giá"),
+                    ScoutSort::ValueDesc,
+                    Some(px(62.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_ga, |r| {
+                r.child(sort_btn(
+                    "sort-goals",
+                    self.t("G/A", "B/KT"),
+                    ScoutSort::GoalsDesc,
+                    Some(px(50.)),
+                    true,
+                    cx,
+                ))
+            })
+            .when(show_avg, |r| {
+                r.child(sort_btn(
+                    "sort-avg",
+                    self.t("Avg", "ĐTB"),
+                    ScoutSort::AvgDesc,
+                    Some(px(44.)),
+                    true,
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .w(px(28.))
@@ -620,33 +665,59 @@ impl AppView {
                         .child(
                             div()
                                 .flex_1()
-                                .min_w(px(140.))
+                                .min_w(px(150.))
                                 .flex()
                                 .items_center()
-                                .gap_1()
+                                .gap_2()
                                 .min_w_0()
+                                .child(self.person_avatar(uid, &row.name, 24.0, cx))
                                 .child(
                                     div()
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(row.name.clone()),
-                                )
-                                .child(self.copy_name_button(
-                                    ("scout-copy-nm", uid as usize),
-                                    row.name.clone(),
-                                    cx,
-                                ))
-                                .when(row.pro_mentality, |r| {
-                                    r.child(
-                                        div()
-                                            .px_1()
-                                            .rounded_sm()
-                                            .bg(cx.theme().primary.opacity(0.16))
-                                            .text_color(cx.theme().primary)
-                                            .font_weight(FontWeight::BOLD)
-                                            .child("PRO"),
-                                    )
-                                }),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .truncate()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .child(row.name.clone()),
+                                                )
+                                                .child(self.copy_name_button(
+                                                    ("scout-copy-nm", uid as usize),
+                                                    row.name.clone(),
+                                                    cx,
+                                                ))
+                                                .when(row.pro_mentality, |r| {
+                                                    r.child(
+                                                        div()
+                                                            .px_1()
+                                                            .rounded_sm()
+                                                            .bg(cx.theme().primary.opacity(0.16))
+                                                            .text_color(cx.theme().primary)
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .child("PRO"),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(10.))
+                                                .text_color(cx.theme().muted_foreground)
+                                                .truncate()
+                                                .child(match row.cond_pct {
+                                                    Some(c) => format!("#{uid} · {c}%"),
+                                                    None => format!("#{uid}"),
+                                                }),
+                                        ),
+                                ),
                         )
                         .child(
                             div()
@@ -656,127 +727,153 @@ impl AppView {
                                 .text_color(cx.theme().primary)
                                 .child(row.best_pos.clone()),
                         )
-                        .child(
-                            div()
-                                .w(px(128.))
-                                .flex_none()
-                                .truncate()
-                                .text_color(cx.theme().foreground.opacity(0.85))
-                                .child(if row.best_role_duty.is_empty() {
-                                    "—".to_owned()
-                                } else {
-                                    row.best_role_duty.clone()
-                                }),
-                        )
-                        .child(
-                            div()
-                                .w(px(44.))
-                                .flex_none()
-                                .text_right()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if row.best_fit.is_some_and(|f| f >= 72) {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().foreground
-                                })
-                                .child(
-                                    row.best_fit
-                                        .map_or_else(|| "—".to_owned(), |f| f.to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(46.))
-                                .flex_none()
-                                .text_right()
-                                .font_weight(if gem_highlight {
-                                    FontWeight::BOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(if gem_highlight {
-                                    rgb(0xf59e0b).into()
-                                } else {
-                                    cx.theme().muted_foreground
-                                })
-                                .child(row.bargain_score.to_string()),
-                        )
-                        .child(
-                            div()
-                                .w(px(38.))
-                                .flex_none()
-                                .text_right()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(row.age.map_or_else(|| "—".to_owned(), |a| a.to_string())),
-                        )
-                        .child(
-                            div()
-                                .w(px(116.))
-                                .flex_none()
-                                .truncate()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(if row.club.is_empty() {
-                                    self.t("Free Agent", "Tự do").to_owned()
-                                } else {
-                                    row.club.clone()
-                                }),
-                        )
-                        .child(
-                            div()
-                                .w(px(40.))
-                                .flex_none()
-                                .text_right()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(row.ca.map_or_else(|| "—".to_owned(), |c| c.to_string())),
-                        )
-                        .child(
-                            div()
-                                .w(px(44.))
-                                .flex_none()
-                                .text_right()
-                                .font_weight(if pa_highlight {
-                                    FontWeight::BOLD
-                                } else {
-                                    FontWeight::SEMIBOLD
-                                })
-                                .text_color(if pa_highlight {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().foreground
-                                })
-                                .child(row.pa.map_or_else(|| "—".to_owned(), |p| p.to_string())),
-                        )
-                        .child(
-                            div()
-                                .w(px(62.))
-                                .flex_none()
-                                .text_right()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(fmt_money(row.value_gbp)),
-                        )
-                        .child(
-                            div()
-                                .w(px(50.))
-                                .flex_none()
-                                .text_right()
-                                .text_color(if row.goals > 0 || row.assists > 0 {
-                                    cx.theme().primary
-                                } else {
-                                    cx.theme().muted_foreground
-                                })
-                                .child(format!("{}/{}", row.goals, row.assists)),
-                        )
-                        .child(
-                            div()
-                                .w(px(44.))
-                                .flex_none()
-                                .text_right()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(row.avg_x100.map_or_else(
-                                    || "—".to_owned(),
-                                    |v| format!("{:.2}", f64::from(v) / 100.0),
-                                )),
-                        )
+                        .when(show_role, |r| {
+                            r.child(
+                                div()
+                                    .w(px(128.))
+                                    .flex_none()
+                                    .truncate()
+                                    .text_color(cx.theme().foreground.opacity(0.85))
+                                    .child(if row.best_role_duty.is_empty() {
+                                        "—".to_owned()
+                                    } else {
+                                        row.best_role_duty.clone()
+                                    }),
+                            )
+                        })
+                        .when(show_fit, |r| {
+                            r.child(
+                                div()
+                                    .w(px(44.))
+                                    .flex_none()
+                                    .text_right()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if row.best_fit.is_some_and(|f| f >= 72) {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().foreground
+                                    })
+                                    .child(
+                                        row.best_fit
+                                            .map_or_else(|| "—".to_owned(), |f| f.to_string()),
+                                    ),
+                            )
+                        })
+                        .when(show_gem, |r| {
+                            r.child(
+                                div()
+                                    .w(px(46.))
+                                    .flex_none()
+                                    .text_right()
+                                    .font_weight(if gem_highlight {
+                                        FontWeight::BOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if gem_highlight {
+                                        rgb(0xf59e0b).into()
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .child(row.bargain_score.to_string()),
+                            )
+                        })
+                        .when(show_age, |r| {
+                            r.child(
+                                div()
+                                    .w(px(38.))
+                                    .flex_none()
+                                    .text_right()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(
+                                        row.age.map_or_else(|| "—".to_owned(), |a| a.to_string()),
+                                    ),
+                            )
+                        })
+                        .when(show_club, |r| {
+                            r.child(
+                                div()
+                                    .w(px(116.))
+                                    .flex_none()
+                                    .truncate()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(if row.club.is_empty() {
+                                        self.t("Free Agent", "Tự do").to_owned()
+                                    } else {
+                                        row.club.clone()
+                                    }),
+                            )
+                        })
+                        .when(show_ca, |r| {
+                            r.child(
+                                div()
+                                    .w(px(40.))
+                                    .flex_none()
+                                    .text_right()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(
+                                        row.ca.map_or_else(|| "—".to_owned(), |c| c.to_string()),
+                                    ),
+                            )
+                        })
+                        .when(show_pa, |r| {
+                            r.child(
+                                div()
+                                    .w(px(44.))
+                                    .flex_none()
+                                    .text_right()
+                                    .font_weight(if pa_highlight {
+                                        FontWeight::BOLD
+                                    } else {
+                                        FontWeight::SEMIBOLD
+                                    })
+                                    .text_color(if pa_highlight {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().foreground
+                                    })
+                                    .child(
+                                        row.pa.map_or_else(|| "—".to_owned(), |p| p.to_string()),
+                                    ),
+                            )
+                        })
+                        .when(show_val, |r| {
+                            r.child(
+                                div()
+                                    .w(px(62.))
+                                    .flex_none()
+                                    .text_right()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(fmt_money(row.value_gbp)),
+                            )
+                        })
+                        .when(show_ga, |r| {
+                            r.child(
+                                div()
+                                    .w(px(50.))
+                                    .flex_none()
+                                    .text_right()
+                                    .text_color(if row.goals > 0 || row.assists > 0 {
+                                        cx.theme().primary
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    })
+                                    .child(format!("{}/{}", row.goals, row.assists)),
+                            )
+                        })
+                        .when(show_avg, |r| {
+                            r.child(
+                                div()
+                                    .w(px(44.))
+                                    .flex_none()
+                                    .text_right()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(row.avg_x100.map_or_else(
+                                        || "—".to_owned(),
+                                        |v| format!("{:.2}", f64::from(v) / 100.0),
+                                    )),
+                            )
+                        })
                         .child(
                             div().w(px(28.)).flex_none().child(
                                 Button::new(("scout-cmp", uid as usize))
@@ -852,6 +949,13 @@ impl AppView {
             .flex_col()
             .gap_2()
             .child(preset_bar)
+            .when(st.col_picker_open, |root| {
+                root.child(self.render_column_picker_strip(
+                    "scout-col-toggle",
+                    SCOUT_TOGGLE_COLS,
+                    cx,
+                ))
+            })
             .child(self.render_saved_filters_bar(cx))
             .child(filter_bar)
             .when_some(mass_bar, |root, bar| root.child(bar))

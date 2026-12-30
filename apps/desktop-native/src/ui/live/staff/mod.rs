@@ -342,6 +342,7 @@ impl AppView {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
+                            .child(self.person_avatar(uid, staff.name(), 44.0, cx))
                             .child(
                                 div()
                                     .id(("staff-hdr-name", uid as usize))
