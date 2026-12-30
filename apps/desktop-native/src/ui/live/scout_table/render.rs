@@ -564,6 +564,17 @@ impl AppView {
                         .border_color(cx.theme().border.opacity(0.4))
                         .hover(|s| s.bg(cx.theme().accent))
                         .cursor_pointer()
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_entity_context_menu(
+                                    super::super::context_menu::ContextMenuTarget::Player(uid),
+                                    ev,
+                                    cx,
+                                );
+                            }),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.live.open_player(uid);
                             this.live.player_view_mode = PlayerViewMode::Profile;

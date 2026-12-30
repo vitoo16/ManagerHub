@@ -343,10 +343,42 @@ impl AppView {
                             .gap_2()
                             .child(
                                 div()
+                                    .id(("player-hdr-name", p_uid as usize))
+                                    .cursor_pointer()
                                     .text_2xl()
                                     .font_weight(FontWeight::BOLD)
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Right,
+                                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                            cx.stop_propagation();
+                                            this.open_entity_context_menu(
+                                                context_menu::ContextMenuTarget::Player(p_uid),
+                                                ev,
+                                                cx,
+                                            );
+                                        }),
+                                    )
                                     .child(player.name().to_owned()),
                             )
+                            .child({
+                                let copy_name = player.name().to_owned();
+                                Button::new(("player-hdr-copy-name", p_uid as usize))
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(IconName::Copy)
+                                    .tooltip(self.t(
+                                        "Copy player name (Right-click name for quick menu)",
+                                        "Sao chép tên cầu thủ (Chuột phải vào tên để mở menu nhanh)",
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.copy_text_with_notice(
+                                            copy_name.clone(),
+                                            "Copied name",
+                                            "Đã sao chép tên",
+                                            cx,
+                                        );
+                                    }))
+                            })
                             .children(best_positions.into_iter().map(|(code, val)| {
                                 div()
                                     .px_2()

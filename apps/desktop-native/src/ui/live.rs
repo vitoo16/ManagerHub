@@ -18,6 +18,7 @@ mod browse;
 mod chrome;
 mod club_meta_panel;
 mod club_modules;
+mod context_menu;
 mod custom_presets;
 mod direct_inputs;
 mod entity_edit;
@@ -252,6 +253,8 @@ pub(super) struct LiveControls {
     selected: Option<u32>,
     open_tabs: Vec<OpenTab>,
     pub(in crate::ui) tab_context_menu: Option<(OpenTab, f32, f32)>,
+    pub(in crate::ui::live) entity_context_menu:
+        Option<(context_menu::ContextMenuTarget, f32, f32)>,
     draft_edits: std::collections::BTreeMap<(u32, String), i32>,
     draft_text_edits: std::collections::BTreeMap<(u32, String), String>,
     review: preflight::Review,
@@ -338,6 +341,7 @@ impl LiveControls {
             selected: None,
             open_tabs: Vec::new(),
             tab_context_menu: None,
+            entity_context_menu: None,
             draft_edits: std::collections::BTreeMap::new(),
             draft_text_edits: std::collections::BTreeMap::new(),
             review: preflight::Review::default(),
@@ -492,6 +496,7 @@ impl LiveControls {
         self.custom_presets.close();
         self.game_switcher.close();
         self.tab_context_menu = None;
+        self.entity_context_menu = None;
     }
 
     pub(in crate::ui) fn has_open_overlay(&self) -> bool {
@@ -500,6 +505,7 @@ impl LiveControls {
             || self.custom_presets.open
             || self.game_switcher.open
             || self.tab_context_menu.is_some()
+            || self.entity_context_menu.is_some()
     }
 
     pub(in crate::ui) fn toggle_quick_search(
@@ -567,6 +573,7 @@ impl LiveControls {
         self.assistant.invalidate();
         self.quick_search.close();
         self.tab_context_menu = None;
+        self.entity_context_menu = None;
         self.review.cancel();
         self.batch_receipts.clear();
     }
@@ -632,6 +639,7 @@ impl LiveControls {
         self.matchday_hud = false;
         self.open_tabs.clear();
         self.tab_context_menu = None;
+        self.entity_context_menu = None;
         self.squad_cache.clear();
         self.squad_roles.clear();
         self.squad_cache_key = None;

@@ -136,6 +136,13 @@ impl AppView {
             cx,
         )
         .flex_none()
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_entity_context_menu(context_menu::ContextMenuTarget::Player(uid), ev, cx);
+            }),
+        )
         .on_click(cx.listener(move |this, _, _, cx| {
             if !this.busy {
                 this.live.open_player(uid);

@@ -63,6 +63,17 @@ impl AppView {
                                 self.live.stadium_selected == Some(uid),
                                 cx,
                             )
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.open_entity_context_menu(
+                                        super::super::context_menu::ContextMenuTarget::Stadium(uid),
+                                        ev,
+                                        cx,
+                                    );
+                                }),
+                            )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.live.open_stadium(uid);
