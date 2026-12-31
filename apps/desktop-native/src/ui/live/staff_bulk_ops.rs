@@ -313,6 +313,12 @@ impl AppView {
                 });
                 this.live.assistant.invalidate();
                 this.ensure_assistant_report(cx);
+                if applied > 0
+                    && let Some(Admission::Observed(obs)) = &this.live_admission
+                {
+                    let ticket = obs.ticket().clone();
+                    this.start(Request::RefreshLive(ticket), cx);
+                }
                 cx.notify();
             });
         })
