@@ -435,8 +435,8 @@ impl AppView {
                 .shadow_sm()
                 .child(
                     gpui_kit::gpui::img(face_path)
-                        .w(px(32.))
-                        .h(px(32.))
+                        .size_full()
+                        .rounded_full()
                         .object_fit(gpui_kit::gpui::ObjectFit::Cover),
                 )
         } else {

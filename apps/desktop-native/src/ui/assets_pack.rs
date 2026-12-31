@@ -438,8 +438,8 @@ impl AppView {
         if let Some(path) = self.assets_pack.index.faces.get(&uid) {
             base.bg(cx.theme().muted).child(
                 img(path.clone())
-                    .w(px(size))
-                    .h(px(size))
+                    .size_full()
+                    .rounded_full()
                     .object_fit(ObjectFit::Cover),
             )
         } else {
@@ -455,11 +455,12 @@ impl AppView {
 
     /// Club crest logo (`gpui::img` when found in local Logopack, crisp shield initials otherwise).
     pub(super) fn club_logo(&self, uid: u32, name: &str, size: f32, cx: &App) -> Div {
+        let radius = (size * 0.22).clamp(4.0, 10.0);
         let base = div()
             .w(px(size))
             .h(px(size))
             .flex_none()
-            .rounded(px((size * 0.22).clamp(4.0, 10.0)))
+            .rounded(px(radius))
             .overflow_hidden()
             .flex()
             .items_center()
@@ -470,8 +471,8 @@ impl AppView {
                 .border_color(cx.theme().border.opacity(0.45))
                 .child(
                     img(path.clone())
-                        .w(px(size))
-                        .h(px(size))
+                        .size_full()
+                        .rounded(px(radius))
                         .object_fit(ObjectFit::Contain),
                 )
         } else {
