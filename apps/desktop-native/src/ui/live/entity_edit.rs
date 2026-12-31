@@ -301,6 +301,7 @@ impl AppView {
                             );
                             this.live.entity_editor.notice = Some(msg.clone());
                             this.live.apply_notice = Some(msg);
+                            this.start(Request::RefreshLive(ticket), cx);
                         }
                         Err(EntityWriteError::SessionInvalid(live_err))
                             if game_switcher::is_terminal_game_loss(live_err) =>
@@ -366,6 +367,7 @@ impl AppView {
                             );
                             this.live.entity_editor.notice = Some(msg.clone());
                             this.live.apply_notice = Some(msg);
+                            this.start(Request::RefreshLive(ticket), cx);
                         }
                         Err(EntityWriteError::SessionInvalid(live_err))
                             if game_switcher::is_terminal_game_loss(live_err) =>

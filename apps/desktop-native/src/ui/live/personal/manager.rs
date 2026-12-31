@@ -38,6 +38,9 @@ impl AppView {
         };
         let uid = h.uid();
         let target = NonZeroU32::new(uid).map(EntityTarget::Staff);
+        if let Some(t) = target {
+            panel = panel.child(self.entity_action_bar("mgr-hdr-act", t, is_editor, cx));
+        }
 
         // Top 2-column grid: Manager Details & Contract (left) + Live Personality 1–20 (right)
         let mut info_card = div()
