@@ -587,7 +587,8 @@ impl AppView {
             );
 
         let mut body = div()
-            .id(("scout-table-body", offset))
+            .id("scout-table-body")
+            .track_scroll(&st.scroll_handle)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()

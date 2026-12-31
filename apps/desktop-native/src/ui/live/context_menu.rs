@@ -6,15 +6,10 @@
 //! Staff: Full 20 for Current Role, Peak CA=PA, Model Pro, Renew +3Y, All 18 → 20/20).
 
 use super::*;
-use crate::ui::live::squad_ops::{
-    build_staff_model_pro_patches, build_staff_peak_patches, compute_extended_expiry_i32,
-};
-use crate::ui::live::staff::presets_tab::{
-    infer_staff_preset_role, stage_staff_all_20, stage_staff_role_full_20,
-};
+use crate::ui::live::squad_ops::compute_extended_expiry_i32;
+use crate::ui::live::staff::presets_tab::infer_staff_preset_role;
+use crate::ui::live::staff_bulk_ops::StaffBulkOp;
 use gpui::{ClipboardItem, MouseButton, MouseDownEvent};
-use managerhub_fm_live::writer::entity_writer::{EntityField, EntityTarget, StaffField};
-use std::num::NonZeroU32;
 
 /// Target entity for the floating right-click context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -485,14 +480,10 @@ impl AppView {
                         cx,
                     ));
                 }
-                if is_editor
-                    && let Some(staff) = roster.staff(s_uid)
-                    && let Some(t) = NonZeroU32::new(s_uid).map(EntityTarget::Staff)
-                {
+                if is_editor && let Some(staff) = roster.staff(s_uid) {
                     let vi = self.vi();
                     let sa_opt = staff.ability_and_ratings();
                     let pers_opt = staff.personality();
-                    let roles_opt = staff.roles();
                     let first_expiry = staff.contracts().and_then(|c| {
                         let ContractObservation::Observed(rows) = c else {
                             return None;
@@ -512,16 +503,11 @@ impl AppView {
                                 format!("Full 20 ({role_lbl})"),
                                 !self.busy,
                                 true,
-                                Box::new(move |this, _| {
-                                    this.live.open_staff(s_uid);
-                                    this.live.staff_preset_role = role;
-                                    stage_staff_role_full_20(
-                                        &mut this.live.entity_editor,
-                                        t,
-                                        role,
-                                        &sa,
-                                        pers_opt.as_ref(),
-                                        roles_opt.as_ref(),
+                                Box::new(move |this, cx| {
+                                    this.apply_bulk_staff_live_op(
+                                        vec![s_uid],
+                                        StaffBulkOp::Full20ForRole,
+                                        cx,
                                     );
                                 }),
                                 cx,
@@ -529,78 +515,75 @@ impl AppView {
                             .child(item(
                                 "ctx-s-peak",
                                 IconName::Check,
-                                self.t("Stage Peak CA = PA", "Nạp Đạt đỉnh CA = PA")
+                                self.t("Peak CA = PA (Live)", "Đạt đỉnh CA = PA (Ghi ngay)")
                                     .to_owned(),
                                 !self.busy
                                     && sa.potential_ability > 0
                                     && sa.current_ability < sa.potential_ability,
                                 false,
-                                Box::new(move |this, _| {
-                                    this.live.open_staff(s_uid);
-                                    for p in build_staff_peak_patches(&sa) {
-                                        this.live.entity_editor.stage(
-                                            t,
-                                            p.field(),
-                                            p.expected_old(),
-                                            p.proposed_new(),
-                                        );
-                                    }
+                                Box::new(move |this, cx| {
+                                    this.apply_bulk_staff_live_op(
+                                        vec![s_uid],
+                                        StaffBulkOp::PeakCaToPa,
+                                        cx,
+                                    );
                                 }),
                                 cx,
                             ))
                             .child(item(
                                 "ctx-s-all20",
                                 IconName::Check,
-                                self.t("Stage All 18 → 20/20", "Nạp Tất cả 18 → 20/20")
+                                self.t("All 18 → 20/20 (Live)", "Tất cả 18 → 20/20 (Ghi ngay)")
                                     .to_owned(),
                                 !self.busy,
                                 false,
-                                Box::new(move |this, _| {
-                                    this.live.open_staff(s_uid);
-                                    stage_staff_all_20(&mut this.live.entity_editor, t, &sa);
+                                Box::new(move |this, cx| {
+                                    this.apply_bulk_staff_live_op(
+                                        vec![s_uid],
+                                        StaffBulkOp::All18To20,
+                                        cx,
+                                    );
                                 }),
                                 cx,
                             ));
                     }
-                    if let Some(pers) = pers_opt {
+                    if pers_opt.is_some() {
                         menu = menu.child(item(
                             "ctx-s-pro",
                             IconName::Check,
-                            self.t("Stage Model Professional", "Nạp Chuyên nghiệp mẫu mực")
-                                .to_owned(),
+                            self.t(
+                                "Model Professional (Live)",
+                                "Chuyên nghiệp mẫu mực (Ghi ngay)",
+                            )
+                            .to_owned(),
                             !self.busy,
                             false,
-                            Box::new(move |this, _| {
-                                this.live.open_staff(s_uid);
-                                for p in build_staff_model_pro_patches(&pers) {
-                                    this.live.entity_editor.stage(
-                                        t,
-                                        p.field(),
-                                        p.expected_old(),
-                                        p.proposed_new(),
-                                    );
-                                }
+                            Box::new(move |this, cx| {
+                                this.apply_bulk_staff_live_op(
+                                    vec![s_uid],
+                                    StaffBulkOp::ModelProfessional,
+                                    cx,
+                                );
                             }),
                             cx,
                         ));
                     }
-                    if let Some((old_v, new_v)) =
-                        first_expiry.and_then(|d| compute_extended_expiry_i32(d, 3))
+                    if first_expiry
+                        .and_then(|d| compute_extended_expiry_i32(d, 3))
+                        .is_some()
                     {
                         menu = menu.child(item(
                             "ctx-s-renew",
                             IconName::Check,
-                            self.t("Stage Renew +3Y", "Nạp Gia hạn HĐ +3 năm")
+                            self.t("Renew +3Y (Live)", "Gia hạn HĐ +3 năm (Ghi ngay)")
                                 .to_owned(),
                             !self.busy,
                             false,
-                            Box::new(move |this, _| {
-                                this.live.open_staff(s_uid);
-                                this.live.entity_editor.stage(
-                                    t,
-                                    EntityField::Staff(StaffField::ContractExpiryDate),
-                                    old_v,
-                                    new_v,
+                            Box::new(move |this, cx| {
+                                this.apply_bulk_staff_live_op(
+                                    vec![s_uid],
+                                    StaffBulkOp::Renew3Y,
+                                    cx,
                                 );
                             }),
                             cx,

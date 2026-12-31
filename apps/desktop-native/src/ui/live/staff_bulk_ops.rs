@@ -16,12 +16,14 @@ use std::num::NonZeroU32;
 
 const MAX_STAFF_BATCH: usize = 50;
 
-/// Supported bulk live operations for Staff (used in both Club → Staff and Global Staff Filter Table).
+/// Supported bulk & quick-action live operations for Staff.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::ui::live) enum StaffBulkOp {
     PeakCaToPa,
     ModelProfessional,
     Renew3Y,
+    Full20ForRole,
+    All18To20,
 }
 
 /// Computes realistic live Staff patches to raise `CA` to `PA` and proportionally boost
@@ -142,16 +144,24 @@ impl AppView {
         self.live.apply_notice = Some(
             match op {
                 StaffBulkOp::PeakCaToPa => self.t(
-                    "Applying Staff Peak CA = PA live to FM2013…",
-                    "Đang nâng CA = PA cho nhân sự trực tiếp vào FM2013…",
+                    "Applying Staff Peak CA = PA live to FM…",
+                    "Đang nâng CA = PA cho nhân sự trực tiếp vào FM…",
                 ),
                 StaffBulkOp::ModelProfessional => self.t(
                     "Applying Model Professional personality to Staff live…",
                     "Đang áp dụng tính cách Chuyên nghiệp mẫu mực cho nhân sự…",
                 ),
                 StaffBulkOp::Renew3Y => self.t(
-                    "Extending Staff contracts +3 years live in FM2013…",
-                    "Đang gia hạn hợp đồng nhân sự +3 năm trực tiếp trong FM2013…",
+                    "Extending Staff contracts +3 years live in FM…",
+                    "Đang gia hạn hợp đồng nhân sự +3 năm trực tiếp trong FM…",
+                ),
+                StaffBulkOp::Full20ForRole => self.t(
+                    "Applying Full 20 for Role to Staff live in FM…",
+                    "Đang áp dụng Full 20 theo vai trò trực tiếp vào FM…",
+                ),
+                StaffBulkOp::All18To20 => self.t(
+                    "Applying All 18 → 20/20 to Staff live in FM…",
+                    "Đang nâng tất cả 18 chỉ số → 20/20 trực tiếp vào FM…",
                 ),
             }
             .to_owned(),
@@ -189,6 +199,27 @@ impl AppView {
                                 .personality()
                                 .map(|p| build_staff_model_pro_patches(&p))
                                 .unwrap_or_default(),
+                            StaffBulkOp::Full20ForRole => facet
+                                .ability_and_ratings()
+                                .map(|sa| {
+                                    let role =
+                                        super::staff::presets_tab::infer_staff_preset_role(
+                                            facet, &sa,
+                                        );
+                                    super::staff::presets_tab::build_staff_role_full_20_patches(
+                                        role,
+                                        &sa,
+                                        facet.personality().as_ref(),
+                                        facet.roles().as_ref(),
+                                    )
+                                })
+                                .unwrap_or_default(),
+                            StaffBulkOp::All18To20 => facet
+                                .ability_and_ratings()
+                                .map(|sa| {
+                                    super::staff::presets_tab::build_staff_all_20_patches(&sa)
+                                })
+                                .unwrap_or_default(),
                             StaffBulkOp::Renew3Y => {
                                 let expiry = facet.contracts().and_then(|c| {
                                     let ContractObservation::Observed(rows) = c else {
@@ -222,6 +253,12 @@ impl AppView {
                                 format!("Model Professional ({} fields)", patches.len())
                             }
                             StaffBulkOp::Renew3Y => "Contract +3Y".to_owned(),
+                            StaffBulkOp::Full20ForRole => {
+                                format!("Full 20 Role ({} fields)", patches.len())
+                            }
+                            StaffBulkOp::All18To20 => {
+                                format!("All 18 → 20/20 ({} fields)", patches.len())
+                            }
                         };
                         let target = EntityTarget::Staff(nz_uid);
                         let name = facet.name().to_owned();

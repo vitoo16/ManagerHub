@@ -204,23 +204,27 @@ fn role_proficiency_field(
 
 /// Stage Full-20/20 attributes + CA/PA 200 + Professionalism/Ambition 20 + Role proficiency 20
 /// tailored to `role` into `EntityEditorState` (ready for CAS `Ctrl+S` + Undo).
-pub(in crate::ui::live) fn stage_staff_role_full_20(
-    editor: &mut super::super::entity_edit::EntityEditorState,
-    target: EntityTarget,
+/// Builds live CAS patches for "Full 20 for Role" (CA/PA 200, key attributes 20, personality 20, role 20).
+pub(in crate::ui::live) fn build_staff_role_full_20_patches(
     role: StaffPresetRole,
     sa: &StaffAbilityAndRatings,
     pers: Option<&PersonalityAttributes>,
     roles: Option<&StaffRoles>,
-) {
-    editor.stage(
-        target,
-        EntityField::Staff(StaffField::CurrentAbility),
+) -> Vec<managerhub_fm_live::writer::entity_writer::EntityFieldPatch> {
+    use managerhub_fm_live::writer::entity_writer::EntityFieldPatch;
+    let mut patches = Vec::new();
+    let mut push = |field: StaffField, old: i32, new: i32| {
+        if let Ok(p) = EntityFieldPatch::new(EntityField::Staff(field), old, new) {
+            patches.push(p);
+        }
+    };
+    push(
+        StaffField::CurrentAbility,
         i32::from(sa.current_ability),
         200,
     );
-    editor.stage(
-        target,
-        EntityField::Staff(StaffField::PotentialAbility),
+    push(
+        StaffField::PotentialAbility,
         i32::from(sa.potential_ability),
         200,
     );
@@ -228,7 +232,7 @@ pub(in crate::ui::live) fn stage_staff_role_full_20(
         if let Some(field) = StaffField::from_draft_key(k)
             && let Some(base) = staff_field_base_value(sa, field)
         {
-            editor.stage(target, EntityField::Staff(field), i32::from(base), 20);
+            push(field, i32::from(base), 20);
         }
     }
     if let Some(p) = pers {
@@ -237,23 +241,56 @@ pub(in crate::ui::live) fn stage_staff_role_full_20(
             (PersonalityField::Ambition, p.ambition),
             (PersonalityField::Pressure, p.pressure),
         ] {
-            editor.stage(
-                target,
-                EntityField::Staff(StaffField::Personality(pf)),
-                i32::from(base),
-                20,
-            );
+            push(StaffField::Personality(pf), i32::from(base), 20);
         }
     }
     if let Some(r) = roles
         && let Some((rf, base)) = role_proficiency_field(role, r)
     {
-        editor.stage(
-            target,
-            EntityField::Staff(StaffField::Role(rf)),
-            i32::from(base),
-            20,
-        );
+        push(StaffField::Role(rf), i32::from(base), 20);
+    }
+    patches
+}
+
+/// Builds live CAS patches for "All 18 → 20/20" + CA/PA 200.
+pub(in crate::ui::live) fn build_staff_all_20_patches(
+    sa: &StaffAbilityAndRatings,
+) -> Vec<managerhub_fm_live::writer::entity_writer::EntityFieldPatch> {
+    use managerhub_fm_live::writer::entity_writer::EntityFieldPatch;
+    let mut patches = Vec::new();
+    let mut push = |field: StaffField, old: i32, new: i32| {
+        if let Ok(p) = EntityFieldPatch::new(EntityField::Staff(field), old, new) {
+            patches.push(p);
+        }
+    };
+    push(
+        StaffField::CurrentAbility,
+        i32::from(sa.current_ability),
+        200,
+    );
+    push(
+        StaffField::PotentialAbility,
+        i32::from(sa.potential_ability),
+        200,
+    );
+    for field in ALL_STAFF_RATING_FIELDS {
+        if let Some(base) = staff_field_base_value(sa, field) {
+            push(field, i32::from(base), 20);
+        }
+    }
+    patches
+}
+
+pub(in crate::ui::live) fn stage_staff_role_full_20(
+    editor: &mut super::super::entity_edit::EntityEditorState,
+    target: EntityTarget,
+    role: StaffPresetRole,
+    sa: &StaffAbilityAndRatings,
+    pers: Option<&PersonalityAttributes>,
+    roles: Option<&StaffRoles>,
+) {
+    for p in build_staff_role_full_20_patches(role, sa, pers, roles) {
+        editor.stage(target, p.field(), p.expected_old(), p.proposed_new());
     }
 }
 
@@ -263,22 +300,8 @@ pub(in crate::ui::live) fn stage_staff_all_20(
     target: EntityTarget,
     sa: &StaffAbilityAndRatings,
 ) {
-    editor.stage(
-        target,
-        EntityField::Staff(StaffField::CurrentAbility),
-        i32::from(sa.current_ability),
-        200,
-    );
-    editor.stage(
-        target,
-        EntityField::Staff(StaffField::PotentialAbility),
-        i32::from(sa.potential_ability),
-        200,
-    );
-    for field in ALL_STAFF_RATING_FIELDS {
-        if let Some(base) = staff_field_base_value(sa, field) {
-            editor.stage(target, EntityField::Staff(field), i32::from(base), 20);
-        }
+    for p in build_staff_all_20_patches(sa) {
+        editor.stage(target, p.field(), p.expected_old(), p.proposed_new());
     }
 }
 
