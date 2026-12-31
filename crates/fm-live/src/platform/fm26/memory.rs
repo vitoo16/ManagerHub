@@ -36,7 +36,11 @@ pub(crate) const PERSON_PPM_OFF: u64 = 0xC0;
 pub(crate) const PERSON_INT_CAPS_OFF: u64 = 0x134;
 pub(crate) const PERSON_INT_GOALS_OFF: u64 = 0x136;
 
-// Verified FM26 writable ACTUAL_PLAYER dynamic / vitals / CA / PA offsets.
+// Verified FM26 writable ACTUAL_PLAYER dynamic / vitals / CA / PA & injury offsets.
+pub(crate) const PLAYER_INJURY_BOX_OFF: u64 = 0x0F8;
+pub(crate) const INJURY_TYPE_NAME_OFF: u64 = 0x18;
+pub(crate) const INJURY_DAYS_EXTRA_OFF: u64 = 0x28;
+pub(crate) const INJURY_DAYS_MIN_OFF: u64 = 0x2A;
 pub(crate) const PLAYER_HEIGHT_OFF: u64 = 0x22E;
 pub(crate) const PLAYER_ASKING_PRICE_OFF: u64 = 0x240;
 pub(crate) const PLAYER_MARKET_VALUE_OFF: u64 = 0x234;
@@ -449,6 +453,77 @@ pub(crate) fn record_team_squad_members(
                 .or_insert(membership);
         }
     }
+}
+
+pub(crate) fn decode_fm26_active_injuries(
+    read: &mut impl FnMut(u64, &mut [u8]) -> bool,
+    player_base: u64,
+) -> Vec<crate::ActiveInjury> {
+    let mut box_ptr_b = [0u8; 8];
+    if !read(
+        player_base.wrapping_add(PLAYER_INJURY_BOX_OFF),
+        &mut box_ptr_b,
+    ) {
+        return Vec::new();
+    }
+    let Some(inj_box) = valid_ptr64(u64::from_le_bytes(box_ptr_b)) else {
+        return Vec::new();
+    };
+    let mut bounds = [0u8; 16];
+    if !read(inj_box, &mut bounds) {
+        return Vec::new();
+    }
+    let (Some(beg), Some(end)) = (
+        valid_ptr64(u64::from_le_bytes(
+            bounds[0..8].try_into().unwrap_or([0; 8]),
+        )),
+        valid_ptr64(u64::from_le_bytes(
+            bounds[8..16].try_into().unwrap_or([0; 8]),
+        )),
+    ) else {
+        return Vec::new();
+    };
+    let Some(bytes) = end.checked_sub(beg) else {
+        return Vec::new();
+    };
+    if bytes == 0 || !bytes.is_multiple_of(8) || bytes > 8 * 8 {
+        return Vec::new();
+    }
+    let count = (bytes / 8) as usize;
+    let mut ptrs_raw = vec![0u8; count * 8];
+    if !read(beg, &mut ptrs_raw) {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(count);
+    for chunk in ptrs_raw.as_chunks::<8>().0 {
+        let Some(inj_ptr) = valid_ptr64(u64::from_le_bytes(*chunk)) else {
+            continue;
+        };
+        let mut ib = [0u8; 0x34];
+        if !read(inj_ptr, &mut ib) {
+            continue;
+        }
+        let type_ptr = u64::from_le_bytes(ib[0x08..0x10].try_into().unwrap_or([0; 8]));
+        let name = valid_ptr64(type_ptr)
+            .and_then(|tp| {
+                let mut np = [0u8; 8];
+                read(tp.wrapping_add(INJURY_TYPE_NAME_OFF), &mut np).then(|| u64::from_le_bytes(np))
+            })
+            .and_then(|sp| read_si_string(read, sp, 96))
+            .unwrap_or_else(|| "Injury".to_owned());
+        let extra_days = i16::from_le_bytes([ib[0x28], ib[0x29]]).max(0);
+        let minimum_days = i16::from_le_bytes([ib[0x2A], ib[0x2B]]).max(0);
+        let treatment = ib[0x30];
+        if minimum_days > 0 || extra_days > 0 || !name.is_empty() {
+            out.push(crate::ActiveInjury {
+                name,
+                minimum_days,
+                extra_days,
+                treatment,
+            });
+        }
+    }
+    out
 }
 
 pub(crate) fn decode_fm26_staff_world_and_board(

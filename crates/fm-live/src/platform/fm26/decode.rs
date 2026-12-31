@@ -8,8 +8,9 @@ use super::{
         BOARD_CONTRACT_VTABLE_RVA, DUAL_NON_PLAYER_OFFSET, DUAL_PERSON_OFFSET, FIN_BALANCE_OFF,
         FM26_HIDDEN_OFFSETS, Fm26Anchors, Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor,
         Fm26StaffAnchor, HUMAN_PERSON_OFFSET, PLAYER_PERSON_OFFSET, PageCache, STAFF_PERSON_OFFSET,
-        decode_fm26_date, decode_fm26_staff_world_and_board, read_db_table_ptrs, read_name_obj,
-        read_si_string, read_u64_direct, record_team_squad_members, scale5_display, valid_ptr64,
+        decode_fm26_active_injuries, decode_fm26_date, decode_fm26_staff_world_and_board,
+        read_db_table_ptrs, read_name_obj, read_si_string, read_u64_direct,
+        record_team_squad_members, scale5_display, valid_ptr64,
     },
     profile::Fm26Profile,
 };
@@ -306,6 +307,8 @@ pub(crate) fn decode_player_editor(
         base_buf[0x236],
         base_buf[0x237],
     ]);
+    let active_injuries = decode_fm26_active_injuries(read, anchor.base);
+    let injury_count = active_injuries.len().min(u8::MAX as usize) as u8;
     let dynamic = ((0..=10_000).contains(&condition)
         && (0..=10_000).contains(&sharpness)
         && (1..=20).contains(&morale))
@@ -316,7 +319,7 @@ pub(crate) fn decode_player_editor(
         morale,
         market_value_gbp: raw_value.max(0),
         asking_price_gbp: (raw_asking >= 0).then_some(raw_asking),
-        injury_count: 0,
+        injury_count,
         ban_count: 0,
     });
 
@@ -349,7 +352,7 @@ pub(crate) fn decode_player_editor(
         personality,
         vitals,
         dynamic,
-        active_injuries: Vec::new(),
+        active_injuries,
         active_bans: Vec::new(),
         spoken_languages: Vec::new(),
         relations: Vec::new(),

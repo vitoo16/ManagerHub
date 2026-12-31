@@ -13,10 +13,11 @@ use super::{
         CLUB_REP_OFF, CONTRACT_EXPIRY_DATE_OFF, CONTRACT_WAGE_OFF, FIN_ANNUAL_WAGE_OFF,
         FIN_BALANCE_OFF, FIN_REMAINING_TRANSFER_OFF, FIN_SEASON_TRANSFER_OFF, FIN_TRAINING_FAC_OFF,
         FIN_TRANSFER_REV_PCT_OFF, FIN_YOUTH_FAC_OFF, FIN_YOUTH_RECRUIT_OFF, FM26_HIDDEN_OFFSETS,
-        Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor, Fm26StaffAnchor, PERSON_CONTRACT_OFF,
-        PERSON_DOB_OFF, PERSON_INT_CAPS_OFF, PERSON_INT_GOALS_OFF, PERSON_PERSONALITY_OFF,
-        PERSON_PPM_OFF, PLAYER_ASKING_PRICE_OFF, PLAYER_CA_OFF, PLAYER_CONDITION_OFF,
-        PLAYER_CURR_REP_OFF, PLAYER_HEIGHT_OFF, PLAYER_HOME_REP_OFF, PLAYER_JADEDNESS_OFF,
+        Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor, Fm26StaffAnchor,
+        INJURY_DAYS_EXTRA_OFF, INJURY_DAYS_MIN_OFF, PERSON_CONTRACT_OFF, PERSON_DOB_OFF,
+        PERSON_INT_CAPS_OFF, PERSON_INT_GOALS_OFF, PERSON_PERSONALITY_OFF, PERSON_PPM_OFF,
+        PLAYER_ASKING_PRICE_OFF, PLAYER_CA_OFF, PLAYER_CONDITION_OFF, PLAYER_CURR_REP_OFF,
+        PLAYER_HEIGHT_OFF, PLAYER_HOME_REP_OFF, PLAYER_INJURY_BOX_OFF, PLAYER_JADEDNESS_OFF,
         PLAYER_MARKET_VALUE_OFF, PLAYER_MORALE_OFF, PLAYER_PA_OFF, PLAYER_SHARPNESS_OFF,
         PLAYER_WORLD_REP_OFF, STAD_CAPACITY_OFF, STAD_CONDITION_OFF, STAD_EXPANSION_OFF,
         STAD_SEATING_OFF, STAFF_CA_OFF, STAFF_CURR_REP_OFF, STAFF_HOME_REP_OFF, STAFF_PA_OFF,
@@ -162,6 +163,35 @@ fn resolve_player_field_64(
         LiveField::PreferredMovesLow => Ok(anchor.person + PERSON_PPM_OFF),
         LiveField::PreferredMovesHigh => Ok(anchor.person + PERSON_PPM_OFF + 4),
         LiveField::BirthDate => Ok(anchor.person + PERSON_DOB_OFF),
+        LiveField::PrimaryInjuryMinDays | LiveField::PrimaryInjuryExtraDays => {
+            let inj_box = read_u64_direct(process, anchor.base + PLAYER_INJURY_BOX_OFF)
+                .and_then(valid_ptr64)
+                .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone()))?;
+            let mut bounds = [0u8; 16];
+            if !read_remote_64(process, inj_box, &mut bounds) {
+                return Err(WriteError::MemoryRegionInvalid(field.clone()));
+            }
+            let beg = valid_ptr64(u64::from_le_bytes(
+                bounds[0..8].try_into().unwrap_or([0; 8]),
+            ))
+            .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone()))?;
+            let end = valid_ptr64(u64::from_le_bytes(
+                bounds[8..16].try_into().unwrap_or([0; 8]),
+            ))
+            .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone()))?;
+            if end <= beg || !(end - beg).is_multiple_of(8) || (end - beg) > 64 {
+                return Err(WriteError::MemoryRegionInvalid(field.clone()));
+            }
+            let inj_ptr = read_u64_direct(process, beg)
+                .and_then(valid_ptr64)
+                .ok_or_else(|| WriteError::MemoryRegionInvalid(field.clone()))?;
+            Ok(inj_ptr
+                + if matches!(field, LiveField::PrimaryInjuryMinDays) {
+                    INJURY_DAYS_MIN_OFF
+                } else {
+                    INJURY_DAYS_EXTRA_OFF
+                })
+        }
         other => Err(WriteError::UnsupportedField(other.to_string())),
     }
 }
@@ -196,7 +226,9 @@ fn read_decoded_player_field_64(
         | LiveField::HeightCm
         | LiveField::Condition
         | LiveField::MatchSharpness
-        | LiveField::Jadedness => {
+        | LiveField::Jadedness
+        | LiveField::PrimaryInjuryMinDays
+        | LiveField::PrimaryInjuryExtraDays => {
             let mut b = [0u8; 2];
             read_remote_64(process, addr, &mut b).then_some(())?;
             Some((i32::from(i16::from_le_bytes(b)), RawFieldBytes::U16(b)))
@@ -245,7 +277,9 @@ fn encode_player_field_64(field: &LiveField, val: i32) -> Result<RawFieldBytes, 
         | LiveField::HeightCm
         | LiveField::Condition
         | LiveField::MatchSharpness
-        | LiveField::Jadedness => {
+        | LiveField::Jadedness
+        | LiveField::PrimaryInjuryMinDays
+        | LiveField::PrimaryInjuryExtraDays => {
             let raw = i16::try_from(val).map_err(|_| invalid())?;
             Ok(RawFieldBytes::U16(raw.to_le_bytes()))
         }
