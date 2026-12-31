@@ -180,6 +180,7 @@ impl AppView {
                     )> = Vec::new();
                     let mut skipped = 0usize;
                     let mut failed = 0usize;
+                    let mut first_err: Option<String> = None;
 
                     for uid in staff_uids {
                         let Some(nz_uid) = NonZeroU32::new(uid) else {
@@ -266,16 +267,21 @@ impl AppView {
                             .and_then(|b| obs_clone.apply_entity_patches(&b, &cancel))
                         {
                             Ok(report) => applied_entries.push((name, summary, report.receipt)),
-                            Err(_) => failed += 1,
+                            Err(e) => {
+                                if first_err.is_none() {
+                                    first_err = Some(format!("{e:?}"));
+                                }
+                                failed += 1;
+                            }
                         }
                     }
-                    (applied_entries, skipped, failed)
+                    (applied_entries, skipped, failed, first_err)
                 })
                 .await;
 
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                let (entries, skipped, failed) = outcome;
+                let (entries, skipped, failed, first_err) = outcome;
                 let applied = entries.len();
                 for (name, summary, receipt) in entries {
                     this.live.audit_log.push_entity(name, summary, receipt);
@@ -294,8 +300,12 @@ impl AppView {
                         this.t("already optimal/skipped", "đã tối ưu/bỏ qua")
                     )
                 } else {
+                    let detail = first_err
+                        .as_deref()
+                        .map(|e| format!(" — {e}"))
+                        .unwrap_or_default();
                     format!(
-                        "{} {applied}, {} {failed}, {} {skipped}.",
+                        "{} {applied}, {} {failed}, {} {skipped}.{detail}",
                         this.t("Updated staff live:", "Đã ghi nhân sự:"),
                         this.t("failed:", "lỗi:"),
                         this.t("skipped:", "bỏ qua:")
