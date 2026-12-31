@@ -15,7 +15,7 @@ use std::{
 
 const MAX_SCAN_DEPTH: usize = 6;
 const MAX_CONFIG_FILES: usize = 512;
-const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_CONFIG_BYTES: u64 = 64 * 1024 * 1024;
 const IMAGE_EXTENSIONS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 
 #[derive(Clone, Debug, Default)]
@@ -65,7 +65,23 @@ pub(super) fn discover_graphics_roots(custom_dir: Option<&str>) -> Vec<PathBuf> 
             roots.push(p);
         }
     }
+    let mut doc_dirs = Vec::new();
     if let Some(docs) = dirs::document_dir() {
+        doc_dirs.push(docs);
+    }
+    if let Ok(od) = std::env::var("OneDrive") {
+        let p = PathBuf::from(od).join("Documents");
+        if !doc_dirs.iter().any(|d| d == &p) {
+            doc_dirs.push(p);
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        let p = home.join("OneDrive").join("Documents");
+        if !doc_dirs.iter().any(|d| d == &p) {
+            doc_dirs.push(p);
+        }
+    }
+    for docs in doc_dirs {
         let si = docs.join("Sports Interactive");
         for folder in [
             "Football Manager 2026",
@@ -144,12 +160,26 @@ fn collect_config_xmls(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 /// Extracts `from="..."` and `to="..."` pairs from FM `config.xml` `<record>` entries.
+/// Pre-indexes `base_dir` filenames once so 200k+ entry megapacks (e.g. DF11 18 MB `config.xml`)
+/// resolve in-memory with zero per-line filesystem syscalls.
 fn parse_config_xml_into(
     xml: &str,
     base_dir: &Path,
     faces: &mut HashMap<u32, PathBuf>,
     logos: &mut HashMap<u32, PathBuf>,
 ) {
+    let mut dir_files: HashMap<String, PathBuf> = HashMap::new();
+    if let Ok(entries) = fs::read_dir(base_dir) {
+        for entry in entries.flatten() {
+            if let Ok(ft) = entry.file_type()
+                && ft.is_file()
+                && let Some(name) = entry.file_name().to_str()
+            {
+                dir_files.insert(name.to_ascii_lowercase(), entry.path());
+            }
+        }
+    }
+
     for line in xml.lines() {
         if !line.contains("from=") || !line.contains("to=") {
             continue;
@@ -166,8 +196,18 @@ fn parse_config_xml_into(
             if map.contains_key(&uid) {
                 continue;
             }
-            if let Some(resolved) = resolve_pack_image(base_dir, from_val) {
-                map.insert(uid, resolved);
+            let resolved = if !from_val.contains('/') && !from_val.contains('\\') {
+                let lower = from_val.to_ascii_lowercase();
+                dir_files.get(&lower).cloned().or_else(|| {
+                    IMAGE_EXTENSIONS
+                        .iter()
+                        .find_map(|ext| dir_files.get(&format!("{lower}.{ext}")).cloned())
+                })
+            } else {
+                resolve_pack_image(base_dir, from_val)
+            };
+            if let Some(path) = resolved {
+                map.insert(uid, path);
             }
         }
     }

@@ -14,6 +14,9 @@ pub(super) struct SquadRowData<'a> {
     pub ca: i16,
     pub pa: i16,
     pub cond_x100: i16,
+    pub sharp_x100: i16,
+    pub morale: i16,
+    pub goals: i64,
     pub value_gbp: i32,
 }
 
@@ -294,7 +297,7 @@ impl AppView {
             .when(show_capa, |row| {
                 row.child(
                     div()
-                        .w(px(66.))
+                        .w(px(78.))
                         .flex_none()
                         .whitespace_nowrap()
                         .text_right()
