@@ -245,14 +245,9 @@ impl RosterObservation {
         {
             return Some(facet);
         }
-        if let Ok(i) = self
-            .human_managers
-            .binary_search_by_key(&uid, ObservedStaff::uid)
-        {
-            return Some(StaffFacet::from_standalone(
-                &self.human_managers[i],
-                self.mode,
-            ));
+        // `human_managers` prioritizes the active human manager at index 0 (not sorted by UID).
+        if let Some(human) = self.human_managers.iter().find(|h| h.uid() == uid) {
+            return Some(StaffFacet::from_standalone(human, self.mode));
         }
         self.standalone_staff
             .binary_search_by_key(&uid, ObservedStaff::uid)
