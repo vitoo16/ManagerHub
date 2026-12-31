@@ -172,35 +172,34 @@ fn find_game_plugin_module(
     found.ok_or(LiveError::UnsupportedBuild)
 }
 
+fn read_fm26_game_date_with<F>(
+    game_plugin_base: u64,
+    current_date_rva: u32,
+    mut read_4: F,
+) -> Result<NaiveDate, LiveError>
+where
+    F: FnMut(u64) -> Option<[u8; 4]>,
+{
+    let slot = game_plugin_base
+        .checked_add(u64::from(current_date_rva))
+        .ok_or(LiveError::NoStableCareer)?;
+    let d1 = read_4(slot).ok_or(LiveError::MemoryUnavailable)?;
+    let d2 = read_4(slot).ok_or(LiveError::MemoryUnavailable)?;
+    if d1 != d2 {
+        return Err(LiveError::ChangingDate);
+    }
+    decode_fm26_date(d1).ok_or(LiveError::NoStableCareer)
+}
+
 fn read_fm26_game_date(
     process: &OwnedHandle,
     game_plugin_base: u64,
     profile: &Fm26Profile,
-) -> Result<(u64, NaiveDate), LiveError> {
-    let read_once = || -> Result<(u64, [u8; 4]), LiveError> {
-        let mm_slot = game_plugin_base
-            .checked_add(u64::from(profile.roots.matchday_manager_rva))
-            .ok_or(LiveError::NoStableCareer)?;
-        let mm_ptr = read_u64_direct(process, mm_slot)
-            .and_then(valid_ptr64)
-            .ok_or(LiveError::NoStableCareer)?;
+) -> Result<NaiveDate, LiveError> {
+    read_fm26_game_date_with(game_plugin_base, profile.roots.current_date_rva, |addr| {
         let mut raw = [0u8; 4];
-        if !read_remote_64(
-            process,
-            mm_ptr.wrapping_add(u64::from(profile.roots.matchday_date_offset)),
-            &mut raw,
-        ) {
-            return Err(LiveError::MemoryUnavailable);
-        }
-        Ok((mm_ptr, raw))
-    };
-    let (p1, d1) = read_once()?;
-    let (p2, d2) = read_once()?;
-    if p1 != p2 || d1 != d2 {
-        return Err(LiveError::ChangingDate);
-    }
-    let date = decode_fm26_date(d1).ok_or(LiveError::NoStableCareer)?;
-    Ok((p1, date))
+        read_remote_64(process, addr, &mut raw).then_some(raw)
+    })
 }
 
 fn read_fm26_incarnation(
@@ -212,7 +211,13 @@ fn read_fm26_incarnation(
     if region.Type != MEM_IMAGE || region.AllocationBase as u64 != game_plugin_base {
         return Err(LiveError::ProcessChanged);
     }
-    let (mm_ptr, date) = read_fm26_game_date(process, game_plugin_base, profile)?;
+    let date = read_fm26_game_date(process, game_plugin_base, profile)?;
+    let mm_ptr = read_u64_direct(
+        process,
+        game_plugin_base.wrapping_add(u64::from(profile.roots.matchday_manager_rva)),
+    )
+    .and_then(valid_ptr64)
+    .ok_or(LiveError::NoStableCareer)?;
     let person_table_ptr = read_u64_direct(
         process,
         game_plugin_base.wrapping_add(u64::from(profile.roots.person_table_rva)),
@@ -444,4 +449,55 @@ pub(crate) fn project_players(
     }
     verify()?;
     Ok(rows.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_fm26_game_date_with;
+    use crate::LiveError;
+    use chrono::NaiveDate;
+
+    #[test]
+    fn fm26_current_date_decodes_loaded_career_with_time_flags() {
+        // Real FM26 26.3.2+2329565 static CURRENT_DATE bytes observed immediately after loading a
+        // save (while MATCHDAY_MANAGER + 0xBC still holds the 1900-01-01 sentinel):
+        // 0x07EA_1B6B -> year 2026, day_of_year = 0x1B6B & 0x01FF = 363 (2026-12-29).
+        let base = 0x0000_7FFE_891B_0000_u64;
+        let rva = 0x04DF_3C18_u32;
+        let date = read_fm26_game_date_with(base, rva, |addr| {
+            assert_eq!(addr, base + u64::from(rva));
+            Some([0x6B, 0x1B, 0xEA, 0x07])
+        })
+        .expect("freshly loaded FM26 career date must decode");
+        assert_eq!(date, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
+    }
+
+    #[test]
+    fn fm26_current_date_rejects_main_menu_sentinel() {
+        // Static on-disk / Main Menu sentinel: 0x076C_0001 (1900-01-01).
+        let err = read_fm26_game_date_with(0x0000_7FFE_891B_0000, 0x04DF_3C18, |_| {
+            Some([0x01, 0x00, 0x6C, 0x07])
+        })
+        .unwrap_err();
+        assert_eq!(err, LiveError::NoStableCareer);
+    }
+
+    #[test]
+    fn fm26_current_date_rejects_mid_tick_change_and_unreadable_memory() {
+        let mut calls = 0u8;
+        let err = read_fm26_game_date_with(0x0000_7FFE_891B_0000, 0x04DF_3C18, |_| {
+            calls += 1;
+            Some(if calls == 1 {
+                [0x6B, 0x1B, 0xEA, 0x07]
+            } else {
+                [0x6C, 0x03, 0xEA, 0x07]
+            })
+        })
+        .unwrap_err();
+        assert_eq!(err, LiveError::ChangingDate);
+
+        let err_unreadable =
+            read_fm26_game_date_with(0x0000_7FFE_891B_0000, 0x04DF_3C18, |_| None).unwrap_err();
+        assert_eq!(err_unreadable, LiveError::MemoryUnavailable);
+    }
 }
