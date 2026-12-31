@@ -318,7 +318,7 @@ impl LiveControls {
             personal_squad_offset: 0,
             personal_squad_selected: std::collections::BTreeSet::new(),
             club_staff_selected: std::collections::BTreeSet::new(),
-            squad_sort: personal::SquadSort::PosAsc,
+            squad_sort: personal::SquadSort::POS_ASC,
             squad_map: squad_map::SquadMapState::default(),
             list_collapsed: false,
             matchday_hud: false,
@@ -679,7 +679,7 @@ impl LiveControls {
         self.personal_squad_offset = 0;
         self.personal_squad_selected.clear();
         self.club_staff_selected.clear();
-        self.squad_sort = personal::SquadSort::PosAsc;
+        self.squad_sort = personal::SquadSort::POS_ASC;
         self.squad_map.reset_for_new_session();
         self.list_collapsed = false;
         self.object = LiveObject::Player;

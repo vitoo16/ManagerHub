@@ -354,15 +354,16 @@ impl AppView {
                         w: Option<Pixels>,
                         right: bool,
                         cx: &mut Context<Self>| {
-            let active = st.sort == sort;
+            let active = st.sort.same_column(sort);
             let text = if active {
-                format!("{label} ↓")
+                format!("{label} {}", if st.sort.is_desc() { "↓" } else { "↑" })
             } else {
                 label.to_owned()
             };
             let mut el = div()
                 .id(id)
                 .cursor_pointer()
+                .whitespace_nowrap()
                 .text_xs()
                 .font_weight(if active {
                     FontWeight::BOLD
@@ -376,7 +377,7 @@ impl AppView {
                 })
                 .hover(|s| s.text_color(cx.theme().foreground))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.live.scout_table.sort = sort;
+                    this.live.scout_table.sort = this.live.scout_table.sort.toggled(sort);
                     this.live.scout_table.offset = 0;
                     cx.notify();
                 }))

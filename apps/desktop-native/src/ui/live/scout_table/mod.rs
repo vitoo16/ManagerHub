@@ -87,17 +87,113 @@ pub(in crate::ui::live) enum FootFilter {
 pub(in crate::ui::live) enum ScoutSort {
     #[default]
     PaDesc,
+    PaAsc,
     CaDesc,
+    CaAsc,
     FitDesc,
+    FitAsc,
     MetaDesc,
+    MetaAsc,
     BargainDesc,
+    BargainAsc,
     PosAsc,
     PosDesc,
     AgeAsc,
+    AgeDesc,
     ValueDesc,
+    ValueAsc,
     GoalsDesc,
+    GoalsAsc,
     AvgDesc,
+    AvgAsc,
     NameAsc,
+    NameDesc,
+}
+
+impl ScoutSort {
+    pub(super) const fn is_desc(self) -> bool {
+        matches!(
+            self,
+            Self::PaDesc
+                | Self::CaDesc
+                | Self::FitDesc
+                | Self::MetaDesc
+                | Self::BargainDesc
+                | Self::PosDesc
+                | Self::AgeDesc
+                | Self::ValueDesc
+                | Self::GoalsDesc
+                | Self::AvgDesc
+                | Self::NameDesc
+        )
+    }
+
+    pub(super) const fn opposite(self) -> Self {
+        match self {
+            Self::PaDesc => Self::PaAsc,
+            Self::PaAsc => Self::PaDesc,
+            Self::CaDesc => Self::CaAsc,
+            Self::CaAsc => Self::CaDesc,
+            Self::FitDesc => Self::FitAsc,
+            Self::FitAsc => Self::FitDesc,
+            Self::MetaDesc => Self::MetaAsc,
+            Self::MetaAsc => Self::MetaDesc,
+            Self::BargainDesc => Self::BargainAsc,
+            Self::BargainAsc => Self::BargainDesc,
+            Self::PosAsc => Self::PosDesc,
+            Self::PosDesc => Self::PosAsc,
+            Self::AgeAsc => Self::AgeDesc,
+            Self::AgeDesc => Self::AgeAsc,
+            Self::ValueDesc => Self::ValueAsc,
+            Self::ValueAsc => Self::ValueDesc,
+            Self::GoalsDesc => Self::GoalsAsc,
+            Self::GoalsAsc => Self::GoalsDesc,
+            Self::AvgDesc => Self::AvgAsc,
+            Self::AvgAsc => Self::AvgDesc,
+            Self::NameAsc => Self::NameDesc,
+            Self::NameDesc => Self::NameAsc,
+        }
+    }
+
+    pub(super) const fn same_column(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::PaDesc | Self::PaAsc, Self::PaDesc | Self::PaAsc)
+                | (Self::CaDesc | Self::CaAsc, Self::CaDesc | Self::CaAsc)
+                | (Self::FitDesc | Self::FitAsc, Self::FitDesc | Self::FitAsc)
+                | (
+                    Self::MetaDesc | Self::MetaAsc,
+                    Self::MetaDesc | Self::MetaAsc
+                )
+                | (
+                    Self::BargainDesc | Self::BargainAsc,
+                    Self::BargainDesc | Self::BargainAsc
+                )
+                | (Self::PosAsc | Self::PosDesc, Self::PosAsc | Self::PosDesc)
+                | (Self::AgeAsc | Self::AgeDesc, Self::AgeAsc | Self::AgeDesc)
+                | (
+                    Self::ValueDesc | Self::ValueAsc,
+                    Self::ValueDesc | Self::ValueAsc
+                )
+                | (
+                    Self::GoalsDesc | Self::GoalsAsc,
+                    Self::GoalsDesc | Self::GoalsAsc
+                )
+                | (Self::AvgDesc | Self::AvgAsc, Self::AvgDesc | Self::AvgAsc)
+                | (
+                    Self::NameAsc | Self::NameDesc,
+                    Self::NameAsc | Self::NameDesc
+                )
+        )
+    }
+
+    pub(super) const fn toggled(self, default_for_col: Self) -> Self {
+        if self.same_column(default_for_col) {
+            self.opposite()
+        } else {
+            default_for_col
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -596,79 +692,85 @@ impl ScoutTableState {
             .filter_map(|(i, row)| self.matches(row, &parsed).then_some(i))
             .collect();
         let rows = &self.rows;
-        match self.sort {
-            ScoutSort::PaDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .pa
-                    .cmp(&rows[a].pa)
-                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
-            }),
-            ScoutSort::CaDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .ca
-                    .cmp(&rows[a].ca)
-                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
-            }),
-            ScoutSort::FitDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .best_fit
-                    .cmp(&rows[a].best_fit)
-                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
-            }),
-            ScoutSort::MetaDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .meta_score
-                    .cmp(&rows[a].meta_score)
-                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
-            }),
-            ScoutSort::BargainDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .bargain_score
-                    .cmp(&rows[a].bargain_score)
-                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
-            }),
-            ScoutSort::PosAsc => indices.sort_by(|&a, &b| {
-                rows[a]
-                    .best_pos_rank
-                    .cmp(&rows[b].best_pos_rank)
-                    .then_with(|| rows[b].best_fit.cmp(&rows[a].best_fit))
-                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
-            }),
-            ScoutSort::PosDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .best_pos_rank
-                    .cmp(&rows[a].best_pos_rank)
-                    .then_with(|| rows[b].best_fit.cmp(&rows[a].best_fit))
-                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
-            }),
-            ScoutSort::AgeAsc => indices.sort_by(|&a, &b| {
-                rows[a]
-                    .age
-                    .unwrap_or(99)
-                    .cmp(&rows[b].age.unwrap_or(99))
-                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
-            }),
-            ScoutSort::ValueDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .value_gbp
-                    .cmp(&rows[a].value_gbp)
-                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
-            }),
-            ScoutSort::GoalsDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .goals
-                    .cmp(&rows[a].goals)
-                    .then_with(|| rows[b].assists.cmp(&rows[a].assists))
-            }),
-            ScoutSort::AvgDesc => indices.sort_by(|&a, &b| {
-                rows[b]
-                    .avg_x100
-                    .cmp(&rows[a].avg_x100)
-                    .then_with(|| rows[b].goals.cmp(&rows[a].goals))
-            }),
-            ScoutSort::NameAsc => {
-                indices.sort_by(|&a, &b| rows[a].name_lower.cmp(&rows[b].name_lower))
+        let cmp_opt = |x: Option<i64>, y: Option<i64>, desc: bool| match (x, y) {
+            (Some(a), Some(b)) => {
+                if desc {
+                    b.cmp(&a)
+                } else {
+                    a.cmp(&b)
+                }
             }
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        let desc = self.sort.is_desc();
+        match self.sort {
+            ScoutSort::PaDesc | ScoutSort::PaAsc => indices.sort_by(|&a, &b| {
+                cmp_opt(rows[a].pa.map(i64::from), rows[b].pa.map(i64::from), desc)
+                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
+            }),
+            ScoutSort::CaDesc | ScoutSort::CaAsc => indices.sort_by(|&a, &b| {
+                cmp_opt(rows[a].ca.map(i64::from), rows[b].ca.map(i64::from), desc)
+                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::FitDesc | ScoutSort::FitAsc => indices.sort_by(|&a, &b| {
+                cmp_opt(
+                    rows[a].best_fit.map(i64::from),
+                    rows[b].best_fit.map(i64::from),
+                    desc,
+                )
+                .then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::MetaDesc | ScoutSort::MetaAsc => indices.sort_by(|&a, &b| {
+                cmp_opt(
+                    rows[a].meta_score.map(i64::from),
+                    rows[b].meta_score.map(i64::from),
+                    desc,
+                )
+                .then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::BargainDesc | ScoutSort::BargainAsc => indices.sort_by(|&a, &b| {
+                let ord = rows[a].bargain_score.cmp(&rows[b].bargain_score);
+                (if desc { ord.reverse() } else { ord }).then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::PosAsc | ScoutSort::PosDesc => indices.sort_by(|&a, &b| {
+                let ord = rows[a].best_pos_rank.cmp(&rows[b].best_pos_rank);
+                (if desc { ord.reverse() } else { ord })
+                    .then_with(|| rows[b].best_fit.cmp(&rows[a].best_fit))
+                    .then_with(|| rows[b].ca.cmp(&rows[a].ca))
+            }),
+            ScoutSort::AgeAsc | ScoutSort::AgeDesc => indices.sort_by(|&a, &b| {
+                cmp_opt(rows[a].age.map(i64::from), rows[b].age.map(i64::from), desc)
+                    .then_with(|| rows[b].pa.cmp(&rows[a].pa))
+            }),
+            ScoutSort::ValueDesc | ScoutSort::ValueAsc => indices.sort_by(|&a, &b| {
+                cmp_opt(
+                    rows[a].value_gbp.map(i64::from),
+                    rows[b].value_gbp.map(i64::from),
+                    desc,
+                )
+                .then_with(|| rows[b].ca.cmp(&rows[a].ca))
+            }),
+            ScoutSort::GoalsDesc | ScoutSort::GoalsAsc => indices.sort_by(|&a, &b| {
+                let ord = rows[a]
+                    .goals
+                    .cmp(&rows[b].goals)
+                    .then_with(|| rows[a].assists.cmp(&rows[b].assists));
+                if desc { ord.reverse() } else { ord }
+            }),
+            ScoutSort::AvgDesc | ScoutSort::AvgAsc => indices.sort_by(|&a, &b| {
+                cmp_opt(
+                    rows[a].avg_x100.map(i64::from),
+                    rows[b].avg_x100.map(i64::from),
+                    desc,
+                )
+                .then_with(|| rows[b].goals.cmp(&rows[a].goals))
+            }),
+            ScoutSort::NameAsc | ScoutSort::NameDesc => indices.sort_by(|&a, &b| {
+                let ord = rows[a].name_lower.cmp(&rows[b].name_lower);
+                if desc { ord.reverse() } else { ord }
+            }),
         }
         indices
     }

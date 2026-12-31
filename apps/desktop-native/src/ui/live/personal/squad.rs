@@ -11,16 +11,130 @@ use super::squad_row::SquadRowData;
 use crate::ui::live::scout_table::columns::SQUAD_TOGGLE_COLS;
 use crate::ui::live::scout_table::filters::position_pitch_order;
 
+/// Sortable Squad Table column.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub(in crate::ui::live) enum SquadSort {
+pub(in crate::ui::live) enum SquadSortKey {
     #[default]
-    PosAsc,
-    PosDesc,
-    CaDesc,
-    AgeAsc,
-    CondAsc,
-    ValueDesc,
-    NameAsc,
+    Pos,
+    Name,
+    Age,
+    Cond,
+    Sharp,
+    Morale,
+    Ca,
+    Pa,
+    Goals,
+    Value,
+}
+
+impl SquadSortKey {
+    /// Natural first-click direction: text/position/age ascend, ability/value metrics descend.
+    const fn default_desc(self) -> bool {
+        !matches!(self, Self::Pos | Self::Name | Self::Age)
+    }
+}
+
+/// Column + direction; clicking the active header toggles ascending/descending.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::ui::live) struct SquadSort {
+    pub key: SquadSortKey,
+    pub desc: bool,
+}
+
+impl SquadSort {
+    pub(in crate::ui::live) const POS_ASC: Self = Self {
+        key: SquadSortKey::Pos,
+        desc: false,
+    };
+
+    /// Same column toggles direction; a new column starts in its natural direction.
+    pub(in crate::ui::live) const fn clicked(self, key: SquadSortKey) -> Self {
+        if self.key as u8 == key as u8 {
+            Self {
+                key,
+                desc: !self.desc,
+            }
+        } else {
+            Self {
+                key,
+                desc: key.default_desc(),
+            }
+        }
+    }
+}
+
+impl Default for SquadSort {
+    fn default() -> Self {
+        Self::POS_ASC
+    }
+}
+
+fn cmp_opt_ord<T: Ord>(a: Option<T>, b: Option<T>, desc: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (Some(x), Some(y)) => {
+            if desc {
+                y.cmp(&x)
+            } else {
+                x.cmp(&y)
+            }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+fn compare_rows(a: &SquadRowData<'_>, b: &SquadRowData<'_>, sort: SquadSort) -> std::cmp::Ordering {
+    let primary = match sort.key {
+        SquadSortKey::Pos => {
+            let ord = a.pos_rank.cmp(&b.pos_rank);
+            if sort.desc { ord.reverse() } else { ord }
+        }
+        SquadSortKey::Name => {
+            let ord = a.base.name().cmp(b.base.name());
+            if sort.desc { ord.reverse() } else { ord }
+        }
+        SquadSortKey::Age => cmp_opt_ord(a.age, b.age, sort.desc),
+        SquadSortKey::Cond => cmp_opt_ord(
+            (a.cond_x100 >= 0).then_some(a.cond_x100),
+            (b.cond_x100 >= 0).then_some(b.cond_x100),
+            sort.desc,
+        ),
+        SquadSortKey::Sharp => cmp_opt_ord(
+            (a.sharp_x100 >= 0).then_some(a.sharp_x100),
+            (b.sharp_x100 >= 0).then_some(b.sharp_x100),
+            sort.desc,
+        ),
+        SquadSortKey::Morale => cmp_opt_ord(
+            (a.morale >= 0).then_some(a.morale),
+            (b.morale >= 0).then_some(b.morale),
+            sort.desc,
+        ),
+        SquadSortKey::Ca => cmp_opt_ord(
+            (a.ca >= 0).then_some((a.ca, a.pa)),
+            (b.ca >= 0).then_some((b.ca, b.pa)),
+            sort.desc,
+        ),
+        SquadSortKey::Pa => cmp_opt_ord(
+            (a.pa >= 0).then_some((a.pa, a.ca)),
+            (b.pa >= 0).then_some((b.pa, b.ca)),
+            sort.desc,
+        ),
+        SquadSortKey::Goals => cmp_opt_ord(
+            (a.goals >= 0).then_some(a.goals),
+            (b.goals >= 0).then_some(b.goals),
+            sort.desc,
+        ),
+        SquadSortKey::Value => cmp_opt_ord(
+            (a.value_gbp >= 0).then_some(a.value_gbp),
+            (b.value_gbp >= 0).then_some(b.value_gbp),
+            sort.desc,
+        ),
+    };
+    primary
+        .then_with(|| b.ca.cmp(&a.ca))
+        .then_with(|| a.base.name().cmp(b.base.name()))
 }
 
 impl AppView {
@@ -145,41 +259,20 @@ impl AppView {
                     age: ev.and_then(|e| e.calendar_age(game_date)),
                     ca: ab.map_or(-1, |a| a.current_ability),
                     pa: ab.map_or(-1, |a| a.potential_ability),
-                    cond_x100: dyn_info.map_or(i16::MAX, |d| d.condition_x100),
+                    cond_x100: dyn_info.map_or(-1, |d| d.condition_x100),
+                    sharp_x100: dyn_info.map_or(-1, |d| d.match_sharpness_x100),
+                    morale: dyn_info.map_or(-1, |d| i16::from(d.morale)),
+                    goals: rich
+                        .season_stats()
+                        .and_then(|s| s.competitive)
+                        .map_or(-1, |c| i64::from(c.goals)),
                     value_gbp: dyn_info.map_or(-1, |d| d.market_value_gbp),
                 }
             })
             .collect();
 
         let sort_mode = self.live.squad_sort;
-        items.sort_by(|a, b| match sort_mode {
-            SquadSort::PosAsc => a
-                .pos_rank
-                .cmp(&b.pos_rank)
-                .then_with(|| b.ca.cmp(&a.ca))
-                .then_with(|| a.base.name().cmp(b.base.name())),
-            SquadSort::PosDesc => b
-                .pos_rank
-                .cmp(&a.pos_rank)
-                .then_with(|| b.ca.cmp(&a.ca))
-                .then_with(|| a.base.name().cmp(b.base.name())),
-            SquadSort::CaDesc => {
-                b.ca.cmp(&a.ca)
-                    .then_with(|| b.pa.cmp(&a.pa))
-                    .then_with(|| a.base.name().cmp(b.base.name()))
-            }
-            SquadSort::AgeAsc => a
-                .age
-                .unwrap_or(u32::MAX)
-                .cmp(&b.age.unwrap_or(u32::MAX))
-                .then_with(|| b.ca.cmp(&a.ca)),
-            SquadSort::CondAsc => a
-                .cond_x100
-                .cmp(&b.cond_x100)
-                .then_with(|| a.pos_rank.cmp(&b.pos_rank)),
-            SquadSort::ValueDesc => b.value_gbp.cmp(&a.value_gbp).then_with(|| b.ca.cmp(&a.ca)),
-            SquadSort::NameAsc => a.base.name().cmp(b.base.name()),
-        });
+        items.sort_by(|a, b| compare_rows(a, b, sort_mode));
 
         let total = items.len();
         let raw_offset = if is_personal_view {
@@ -518,16 +611,16 @@ impl AppView {
         let show_ga = self.is_table_col_visible("squad.ga");
         let show_val = self.is_table_col_visible("squad.val");
 
-        let pos_hdr_label = match sort_mode {
-            SquadSort::PosAsc => self.t("Pos ↑", "VT ↑"),
-            SquadSort::PosDesc => self.t("Pos ↓", "VT ↓"),
-            _ => self.t("Pos", "VT"),
-        };
         let sort_hdr = |id: &'static str,
                         label: &'static str,
-                        target: SquadSort,
-                        active: bool,
+                        target: SquadSortKey,
                         cx: &mut Context<Self>| {
+            let active = sort_mode.key == target;
+            let text = if active {
+                format!("{label} {}", if sort_mode.desc { "↓" } else { "↑" })
+            } else {
+                label.to_owned()
+            };
             div()
                 .id(id)
                 .cursor_pointer()
@@ -542,12 +635,9 @@ impl AppView {
                     FontWeight::SEMIBOLD
                 })
                 .hover(|s| s.text_color(cx.theme().primary))
+                .whitespace_nowrap()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.live.squad_sort = match (this.live.squad_sort, target) {
-                        (SquadSort::PosAsc, SquadSort::PosAsc) => SquadSort::PosDesc,
-                        (SquadSort::PosDesc, SquadSort::PosAsc) => SquadSort::PosAsc,
-                        _ => target,
-                    };
+                    this.live.squad_sort = this.live.squad_sort.clicked(target);
                     if is_personal_view {
                         this.live.personal_squad_offset = 0;
                     } else {
@@ -555,7 +645,7 @@ impl AppView {
                     }
                     cx.notify();
                 }))
-                .child(label)
+                .child(text)
         };
 
         let table_header = div()
@@ -574,15 +664,13 @@ impl AppView {
             .child(div().flex_1().min_w(px(150.)).child(sort_hdr(
                 "sq-sort-name",
                 self.t("Player", "Cầu thủ"),
-                SquadSort::NameAsc,
-                sort_mode == SquadSort::NameAsc,
+                SquadSortKey::Name,
                 cx,
             )))
             .child(div().w(px(46.)).flex_none().child(sort_hdr(
                 "sq-sort-pos",
-                pos_hdr_label,
-                SquadSort::PosAsc,
-                matches!(sort_mode, SquadSort::PosAsc | SquadSort::PosDesc),
+                self.t("Pos", "VT"),
+                SquadSortKey::Pos,
                 cx,
             )))
             .when(show_role, |r| {
@@ -604,8 +692,7 @@ impl AppView {
                         .child(sort_hdr(
                             "sq-sort-age",
                             self.t("Age", "Tuổi"),
-                            SquadSort::AgeAsc,
-                            sort_mode == SquadSort::AgeAsc,
+                            SquadSortKey::Age,
                             cx,
                         )),
                 )
@@ -614,53 +701,53 @@ impl AppView {
                 r.child(div().w(px(54.)).flex_none().text_right().child(sort_hdr(
                     "sq-sort-cond",
                     self.t("Cond", "Thể lực"),
-                    SquadSort::CondAsc,
-                    sort_mode == SquadSort::CondAsc,
+                    SquadSortKey::Cond,
                     cx,
                 )))
             })
             .when(show_sharp, |r| {
-                r.child(
-                    div()
-                        .w(px(48.))
-                        .flex_none()
-                        .text_right()
-                        .child(self.t("Sharp", "CGB")),
-                )
-            })
-            .when(show_mor, |r| {
-                r.child(
-                    div()
-                        .w(px(46.))
-                        .flex_none()
-                        .text_right()
-                        .child(self.t("Mor", "TT")),
-                )
-            })
-            .when(show_capa, |r| {
-                r.child(div().w(px(66.)).flex_none().text_right().child(sort_hdr(
-                    "sq-sort-ca",
-                    "CA / PA",
-                    SquadSort::CaDesc,
-                    sort_mode == SquadSort::CaDesc,
+                r.child(div().w(px(48.)).flex_none().text_right().child(sort_hdr(
+                    "sq-sort-sharp",
+                    self.t("Sharp", "CGB"),
+                    SquadSortKey::Sharp,
                     cx,
                 )))
             })
-            .when(show_ga, |r| {
+            .when(show_mor, |r| {
+                r.child(div().w(px(46.)).flex_none().text_right().child(sort_hdr(
+                    "sq-sort-mor",
+                    self.t("Mor", "TT"),
+                    SquadSortKey::Morale,
+                    cx,
+                )))
+            })
+            .when(show_capa, |r| {
+                // Split header: CA and PA are independently sortable halves.
                 r.child(
                     div()
-                        .w(px(46.))
+                        .w(px(78.))
                         .flex_none()
-                        .text_right()
-                        .child(self.t("G / A", "B / KT")),
+                        .flex()
+                        .justify_end()
+                        .gap(px(3.))
+                        .child(sort_hdr("sq-sort-ca", "CA", SquadSortKey::Ca, cx))
+                        .child("/")
+                        .child(sort_hdr("sq-sort-pa", "PA", SquadSortKey::Pa, cx)),
                 )
+            })
+            .when(show_ga, |r| {
+                r.child(div().w(px(46.)).flex_none().text_right().child(sort_hdr(
+                    "sq-sort-ga",
+                    self.t("G / A", "B / KT"),
+                    SquadSortKey::Goals,
+                    cx,
+                )))
             })
             .when(show_val, |r| {
                 r.child(div().w(px(58.)).flex_none().text_right().child(sort_hdr(
                     "sq-sort-val",
                     self.t("Value", "Giá trị"),
-                    SquadSort::ValueDesc,
-                    sort_mode == SquadSort::ValueDesc,
+                    SquadSortKey::Value,
                     cx,
                 )))
             })
