@@ -9,8 +9,8 @@ pub(crate) const SUPPORTED_FM26_BUILD: &str = "26.3.2+2329565";
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Fm26Roots {
+    pub current_date_rva: u32,
     pub matchday_manager_rva: u32,
-    pub matchday_date_offset: u32,
     pub active_human_rva: u32,
     pub person_table_rva: u32,
     pub club_table_rva: u32,
@@ -81,6 +81,7 @@ fn load_fm26_profile() -> Result<Fm26Profile, LiveError> {
 
     let img = profile.game_plugin_image_size;
     let rvas = [
+        profile.roots.current_date_rva,
         profile.roots.matchday_manager_rva,
         profile.roots.active_human_rva,
         profile.roots.person_table_rva,
@@ -133,6 +134,7 @@ mod tests {
         assert_eq!(p.build, SUPPORTED_FM26_BUILD);
         assert_eq!(p.attributes.len(), 49);
         assert_eq!(p.positions.len(), 15);
+        assert_eq!(p.roots.current_date_rva, 0x04DF_3C18);
         assert_eq!(p.roots.matchday_manager_rva, 0x04E3_5E18);
         assert_eq!(p.roots.person_table_rva, 0x04E4_95E0);
         assert_eq!(p.vtables.actual_player_person_rva, 0x0450_9D68);

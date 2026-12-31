@@ -7,8 +7,8 @@
   "gamePluginSha256": "eb6c86fab56e051fe41482c7b93d8cb0af716a1cc2c6197ce1babbff68372bb8",
   "gamePluginImageSize": 515117056,
   "roots": {
+    "currentDateRva": 81738776,
     "matchdayManagerRva": 82009624,
-    "matchdayDateOffset": 188,
     "activeHumanRva": 82017448,
     "personTableRva": 82089440,
     "clubTableRva": 82089352,
