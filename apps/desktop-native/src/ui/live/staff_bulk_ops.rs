@@ -14,7 +14,7 @@ use managerhub_fm_live::{
 };
 use std::num::NonZeroU32;
 
-const MAX_STAFF_BATCH: usize = 50;
+const MAX_STAFF_BATCH: usize = 200;
 
 /// Supported bulk & quick-action live operations for Staff.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,14 +121,13 @@ impl AppView {
     /// to up to 50 selected Staff records and pushes each receipt into the session `History` stack.
     pub(in crate::ui::live) fn apply_bulk_staff_live_op(
         &mut self,
-        mut staff_uids: Vec<u32>,
+        staff_uids: Vec<u32>,
         op: StaffBulkOp,
         cx: &mut Context<Self>,
     ) {
         if !self.require_live_write_license(cx) {
             return;
         }
-        staff_uids.truncate(MAX_STAFF_BATCH);
         if self.busy || self.live.entity_editor.busy || staff_uids.is_empty() {
             return;
         }
@@ -183,6 +182,9 @@ impl AppView {
                     let mut first_err: Option<String> = None;
 
                     for uid in staff_uids {
+                        if applied_entries.len() >= MAX_STAFF_BATCH {
+                            break;
+                        }
                         let Some(nz_uid) = NonZeroU32::new(uid) else {
                             skipped += 1;
                             continue;
@@ -203,10 +205,9 @@ impl AppView {
                             StaffBulkOp::Full20ForRole => facet
                                 .ability_and_ratings()
                                 .map(|sa| {
-                                    let role =
-                                        super::staff::presets_tab::infer_staff_preset_role(
-                                            facet, &sa,
-                                        );
+                                    let role = super::staff::presets_tab::infer_staff_preset_role(
+                                        facet, &sa,
+                                    );
                                     super::staff::presets_tab::build_staff_role_full_20_patches(
                                         role,
                                         &sa,
@@ -289,13 +290,10 @@ impl AppView {
                 this.live.apply_notice = Some(if failed == 0 {
                     format!(
                         "✓ {} {applied} {} ({skipped} {}).",
+                        this.t("Live in FM · Updated", "Đã ghi thẳng vào FM · Cập nhật"),
                         this.t(
-                            "Live in FM2013 · Updated",
-                            "Đã ghi thẳng vào FM2013 · Cập nhật"
-                        ),
-                        this.t(
-                            "staff (Undo ready in History · Save Game in FM2013 to keep on disk)",
-                            "nhân sự (Hoàn tác trong Lịch sử · Bấm Save Game trong FM2013 để lưu tệp)"
+                            "staff (Undo ready in History · Save Game in FM to keep on disk)",
+                            "nhân sự (Hoàn tác trong Lịch sử · Bấm Save Game trong FM để lưu tệp)"
                         ),
                         this.t("already optimal/skipped", "đã tối ưu/bỏ qua")
                     )
