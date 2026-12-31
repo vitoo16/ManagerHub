@@ -429,6 +429,7 @@ impl AppView {
 
         let mut rows_col = div()
             .id("staff-filter-rows")
+            .track_scroll(&st.scroll_handle)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()

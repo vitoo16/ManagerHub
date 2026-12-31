@@ -287,6 +287,7 @@ pub(in crate::ui::live) struct ScoutTableState {
     pub(in crate::ui::live) similar_max_age: Option<u8>,
     pub(in crate::ui::live) similar_min_pa: Option<i16>,
     pub(in crate::ui::live) similar_expiring_only: bool,
+    pub(super) scroll_handle: gpui_kit::gpui::ScrollHandle,
 }
 
 impl ScoutTableState {
@@ -395,6 +396,7 @@ impl ScoutTableState {
             similar_max_age: Some(25),
             similar_min_pa: None,
             similar_expiring_only: false,
+            scroll_handle: gpui_kit::gpui::ScrollHandle::new(),
         }
     }
 

@@ -363,6 +363,7 @@ impl AppView {
 
         div()
             .id("live-personal-scroll")
+            .track_scroll(&self.live.personal_scroll)
             .flex_1()
             .min_w_0()
             .min_h_0()

@@ -486,6 +486,7 @@ pub(in crate::ui::live) struct StaffTableState {
     pub sort: StaffSort,
     pub page: usize,
     pub selected: BTreeSet<u32>,
+    pub scroll_handle: gpui_kit::gpui::ScrollHandle,
 }
 
 impl StaffTableState {
@@ -507,6 +508,7 @@ impl StaffTableState {
             sort: StaffSort::CaDesc,
             page: 0,
             selected: BTreeSet::new(),
+            scroll_handle: gpui_kit::gpui::ScrollHandle::new(),
         }
     }
 
