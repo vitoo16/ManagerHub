@@ -687,15 +687,19 @@ fn read_decoded_entity_field_64(
             ClubField::TrainingFacilities
             | ClubField::YouthFacilities
             | ClubField::YouthRecruitment,
-        )
-        | EntityField::Staff(
+        ) => {
+            let mut b = [0u8; 1];
+            read_remote_64(process, addr, &mut b).then_some(())?;
+            Some((i32::from(b[0]), RawFieldBytes::U8(b[0])))
+        }
+        EntityField::Staff(
             StaffField::LevelOfDiscipline
             | StaffField::WorkingWithYoungsters
             | StaffField::Personality(_),
         ) => {
             let mut b = [0u8; 1];
             read_remote_64(process, addr, &mut b).then_some(())?;
-            Some((i32::from(b[0]), RawFieldBytes::U8(b[0])))
+            Some((i32::from(b[0].max(1)), RawFieldBytes::U8(b[0])))
         }
         EntityField::Staff(StaffField::ContractExpiryDate) => {
             let mut b = [0u8; 4];
