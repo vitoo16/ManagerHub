@@ -18,9 +18,13 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 const MAX_GUARD_PLAYERS: usize = 60;
+#[cfg(test)]
 const GUARD_COND_THRESHOLD: i16 = 9_500;
+#[cfg(test)]
 const GUARD_SHARP_THRESHOLD: i16 = 9_500;
+#[cfg(test)]
 const GUARD_JADE_THRESHOLD: i16 = 50;
+#[cfg(test)]
 const GUARD_MORALE_THRESHOLD: u8 = 18;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +164,7 @@ pub(super) fn plan_attribute_freeze_patches(
 
 /// Pure planner computing Fitness & Morale patches only when below the Matchday Guard threshold
 /// (or non-peak when `strict` is true for explicit per-player Freeze Fitness).
+#[cfg(test)]
 pub(super) fn plan_fitness_patches(
     cond_x100: i16,
     sharp_x100: i16,
@@ -313,7 +318,17 @@ impl AppView {
         }
 
         let entries: Vec<FreezeEntry> = self.live.freeze.entries.values().cloned().collect();
-        let mut target_uids: Vec<u32> = entries.iter().map(|e| e.uid).collect();
+        let attr_uids: Vec<u32> = entries
+            .iter()
+            .filter(|e| e.freeze_attributes)
+            .map(|e| e.uid)
+            .collect();
+        let strict_fitness_uids: Vec<u32> = entries
+            .iter()
+            .filter(|e| e.freeze_fitness)
+            .map(|e| e.uid)
+            .collect();
+        let mut vital_uids: Vec<u32> = strict_fitness_uids.clone();
         let guard_club = self
             .live
             .freeze
@@ -329,12 +344,12 @@ impl AppView {
                 .filter(|p| p.club().is_some_and(|c| c.club().uid() == c_uid))
                 .take(MAX_GUARD_PLAYERS)
             {
-                if !target_uids.contains(&p.uid()) {
-                    target_uids.push(p.uid());
+                if !vital_uids.contains(&p.uid()) {
+                    vital_uids.push(p.uid());
                 }
             }
         }
-        if target_uids.is_empty() {
+        if vital_uids.is_empty() && attr_uids.is_empty() {
             return;
         }
 
@@ -350,23 +365,39 @@ impl AppView {
                 .background_spawn(async move {
                     let _guard = worker.lock().ok()?;
                     let cancel = AtomicBool::new(false);
-                    let proj = obs_clone
-                        .prepare_players(&target_uids, PlayerFields::ALL)?
-                        .read(&cancel)
-                        .ok()?;
                     let mut players_restored = 0usize;
                     let mut fields_restored = 0usize;
-                    for row in proj.rows() {
-                        let uid = row.uid();
-                        let Some(nz_uid) = NonZeroU32::new(uid) else {
-                            continue;
-                        };
-                        let mut patches: Vec<FieldPatch> = Vec::new();
-                        let entry = entry_map.get(&uid);
-                        if let Some(e) = entry
-                            && e.freeze_attributes
-                        {
+
+                    // 1. Vacation-safe Matchday Guard & Fitness Freeze (works across day ticks).
+                    if !vital_uids.is_empty()
+                        && let Ok(report) = obs_clone.enforce_matchday_guard(
+                            &vital_uids,
+                            &strict_fitness_uids,
+                            &cancel,
+                        )
+                    {
+                        players_restored += report.players_restored;
+                        fields_restored += report.fields_restored;
+                    }
+
+                    // 2. Attribute / CA / PA Freeze (same-date CAS path; skips calmly mid-tick).
+                    if !attr_uids.is_empty()
+                        && let Some(job) = obs_clone.prepare_players(&attr_uids, PlayerFields::ALL)
+                        && let Ok(proj) = job.read(&cancel)
+                    {
+                        for row in proj.rows() {
+                            let uid = row.uid();
+                            let Some(nz_uid) = NonZeroU32::new(uid) else {
+                                continue;
+                            };
+                            let Some(e) = entry_map.get(&uid) else {
+                                continue;
+                            };
+                            if !e.freeze_attributes {
+                                continue;
+                            }
                             let cur_map = live_player_attr_map(obs_clone.roster(), row);
+                            let mut patches: Vec<FieldPatch> = Vec::new();
                             for (key, old_v, target_v) in
                                 plan_attribute_freeze_patches(&e.locked_fields, &cur_map)
                             {
@@ -376,38 +407,21 @@ impl AppView {
                                     patches.push(patch);
                                 }
                             }
-                        }
-                        let want_fitness = entry.is_some_and(|e| e.freeze_fitness);
-                        let want_guard = guard_club.is_some()
-                            && row.club().is_some_and(|c| Some(c.club().uid()) == guard_club);
-                        if (want_fitness || want_guard)
-                            && let Some(dyn_s) = row.editor_values().and_then(|e| e.dynamic())
-                        {
-                            for (lf, old_v, target_v) in plan_fitness_patches(
-                                dyn_s.condition_x100,
-                                dyn_s.match_sharpness_x100,
-                                dyn_s.jadedness,
-                                dyn_s.morale,
-                                want_fitness,
-                            ) {
-                                if let Ok(patch) = FieldPatch::new(lf, old_v, target_v) {
-                                    patches.push(patch);
-                                }
+                            if patches.is_empty() {
+                                continue;
+                            }
+                            if let Ok(draft) = DraftPatchSet::new(nz_uid, patches)
+                                && let Ok(reviewed) = draft.review_against(&obs_clone)
+                                && let Ok(confirmed) = reviewed.confirm(true)
+                                && let Ok(report) = obs_clone.apply_patches(&confirmed, &cancel)
+                                && !report.applied().is_empty()
+                            {
+                                players_restored += 1;
+                                fields_restored += report.applied().len();
                             }
                         }
-                        if patches.is_empty() {
-                            continue;
-                        }
-                        if let Ok(draft) = DraftPatchSet::new(nz_uid, patches)
-                            && let Ok(reviewed) = draft.review_against(&obs_clone)
-                            && let Ok(confirmed) = reviewed.confirm(true)
-                            && let Ok(report) = obs_clone.apply_patches(&confirmed, &cancel)
-                            && !report.applied().is_empty()
-                        {
-                            players_restored += 1;
-                            fields_restored += report.applied().len();
-                        }
                     }
+
                     Some((players_restored, fields_restored))
                 })
                 .await;

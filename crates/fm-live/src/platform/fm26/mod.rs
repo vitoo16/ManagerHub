@@ -1,6 +1,7 @@
 //! Exact-build FM2026 (`26.3.2+2329565`) process admission, heartbeat validation, and projections.
 
 pub(crate) mod decode;
+pub(crate) mod guard;
 pub(crate) mod memory;
 pub(crate) mod profile;
 pub(crate) mod write;

@@ -131,15 +131,19 @@ impl AppView {
                         }
                         true
                     } else if result == ObservationCheck::Rejected(LiveError::ChangingDate) {
-                        // FM is mid-tick (e.g. Go on Vacation / Continue). Wait calmly instead of refreshing or disconnecting.
+                        // FM is mid-tick (e.g. Go on Vacation / Continue). Keep Matchday Guard
+                        // active across day ticks and wait calmly instead of disconnecting.
                         pending_date = None;
                         transient_failures = 0;
+                        if this.live.freeze.has_active_rules() {
+                            this.enforce_live_freezes(cx);
+                        }
                         let ed_name = current_ticket.edition().short_name();
                         this.live.apply_notice = Some(format!(
                             "{ed_name} {}",
                             this.t(
-                                "is advancing dates (Vacation/Continue) — will auto-sync once settled…",
-                                "đang chạy ngày (Nghỉ phép/Continue) — sẽ tự đồng bộ khi game dừng…"
+                                "is advancing dates (Vacation/Continue) — Matchday Guard active, will auto-sync once settled…",
+                                "đang chạy ngày (Nghỉ phép/Continue) — Matchday Guard vẫn đang giữ 100%, sẽ tự đồng bộ khi game dừng…"
                             )
                         ));
                         cx.notify();
@@ -153,12 +157,15 @@ impl AppView {
                             && pending_date != Some(new_date)
                         {
                             pending_date = Some(new_date);
+                            if this.live.freeze.has_active_rules() {
+                                this.enforce_live_freezes(cx);
+                            }
                             this.live.apply_notice = Some(format!(
                                 "{ed_name} {} {new_date} — {}",
                                 this.t("advancing to", "đang chạy tới"),
                                 this.t(
-                                    "waiting for game to settle before syncing…",
-                                    "chờ game dừng để tự đồng bộ…"
+                                    "Matchday Guard active; waiting for game to settle before syncing…",
+                                    "Matchday Guard đang chạy; chờ game dừng để tự đồng bộ…"
                                 )
                             ));
                             cx.notify();
@@ -205,13 +212,31 @@ impl AppView {
                                 | LiveError::NoStableCareer
                                 | LiveError::OsFailure
                         )
-                    ) && transient_failures < 2
-                    {
-                        // Ignore brief 1-2 tick blips during Vacation / Auto-Save before disconnecting.
-                        transient_failures += 1;
+                    ) {
+                        // Process is still alive (not ProcessChanged). During Vacation / Auto-Save /
+                        // match simulation FM can briefly fail memory/career checks; silently auto-reconnect
+                        // instead of kicking to the red "FM Closed" screen and wiping Matchday Guard.
+                        transient_failures = transient_failures.saturating_add(1);
+                        if transient_failures < 2 {
+                            return true;
+                        }
+                        let ed_name = current_ticket.edition().short_name();
+                        this.live.apply_notice = Some(format!(
+                            "{ed_name} {}",
+                            this.t(
+                                "is busy (Vacation/Auto-Save) — auto-reconnecting without clearing Matchday Guard…",
+                                "đang bận (Nghỉ phép/Auto-Save) — tự kết nối lại và giữ nguyên Matchday Guard…"
+                            )
+                        ));
+                        cx.notify();
+                        if !this.busy {
+                            transient_failures = 0;
+                            this.start(Request::RefreshLive(current_ticket), cx);
+                            return false;
+                        }
                         true
                     } else {
-                        // Process exited, save closed, or career switched -> hard-lock all editing immediately!
+                        // Process exited (ProcessChanged) or career switched -> hard-lock all editing!
                         this.disconnect_on_game_lost(current_ticket, result, cx);
                         false
                     }

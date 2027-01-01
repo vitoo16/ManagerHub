@@ -53,7 +53,7 @@ use windows_sys::Win32::System::{
     },
 };
 
-const WRITE_RIGHTS: u32 = SYNCHRONIZE
+pub(super) const WRITE_RIGHTS: u32 = SYNCHRONIZE
     | PROCESS_QUERY_INFORMATION
     | PROCESS_VM_READ
     | PROCESS_VM_WRITE
@@ -63,7 +63,7 @@ const WRITABLE_MASK: u32 =
     PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
 
 #[allow(unsafe_code)]
-fn write_remote_64_checked(
+pub(super) fn write_remote_64_checked(
     process: &OwnedHandle,
     address: u64,
     bytes: &[u8],
@@ -100,7 +100,7 @@ fn write_remote_64_checked(
     Ok(written)
 }
 
-fn verify_player_anchor_64(process: &OwnedHandle, anchor: &Fm26PlayerAnchor) -> bool {
+pub(super) fn verify_player_anchor_64(process: &OwnedHandle, anchor: &Fm26PlayerAnchor) -> bool {
     let mut hdr = [0u8; 16];
     read_remote_64(process, anchor.person, &mut hdr)
         && u64::from_le_bytes([
@@ -109,7 +109,7 @@ fn verify_player_anchor_64(process: &OwnedHandle, anchor: &Fm26PlayerAnchor) -> 
         && u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]) == anchor.uid
 }
 
-fn resolve_player_field_64(
+pub(super) fn resolve_player_field_64(
     process: &OwnedHandle,
     anchor: &Fm26PlayerAnchor,
     gp_base: u64,
@@ -196,7 +196,7 @@ fn resolve_player_field_64(
     }
 }
 
-fn read_decoded_player_field_64(
+pub(super) fn read_decoded_player_field_64(
     process: &OwnedHandle,
     field: &LiveField,
     addr: u64,
@@ -252,7 +252,10 @@ fn read_decoded_player_field_64(
     }
 }
 
-fn encode_player_field_64(field: &LiveField, val: i32) -> Result<RawFieldBytes, WriteError> {
+pub(super) fn encode_player_field_64(
+    field: &LiveField,
+    val: i32,
+) -> Result<RawFieldBytes, WriteError> {
     let invalid = || WriteError::OutOfRange {
         field: field.clone(),
         value: val,

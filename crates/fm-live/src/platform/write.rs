@@ -186,6 +186,125 @@ pub(crate) fn apply_patches(
     )
 }
 
+pub(crate) fn enforce_matchday_guard(
+    observation: &Observation,
+    uids: &[u32],
+    strict_uids: &[u32],
+    cancel: &AtomicBool,
+) -> Result<crate::MatchdayGuardReport, WriteError> {
+    if observation.edition() == crate::GameEdition::Fm2026 {
+        return super::fm26::guard::enforce_matchday_guard(observation, uids, strict_uids, cancel);
+    }
+    if uids.is_empty() {
+        return Ok(crate::MatchdayGuardReport::default());
+    }
+    if observation.build() != SUPPORTED_LIVE_WRITE_BUILD {
+        return Err(WriteError::UnsupportedBuild);
+    }
+    if observation.roster().mode() != ObservationMode::EditorPreview {
+        return Err(WriteError::ReadOnlyMode);
+    }
+    if observation.ticket().expired() {
+        return Err(WriteError::SessionInvalid(LiveError::ChangingDate));
+    }
+    let process =
+        open_with_rights(observation.pid(), WRITE_RIGHTS).map_err(WriteError::SessionInvalid)?;
+    let _live_date = check_bound_observation(&process, observation.ticket(), cancel).map_err(
+        |err| match err {
+            LiveError::Cancelled => WriteError::Cancelled,
+            other => WriteError::SessionInvalid(other),
+        },
+    )?;
+
+    let mut report = crate::MatchdayGuardReport::default();
+    for &uid in uids {
+        if cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(WriteError::Cancelled);
+        }
+        let Some(anchor) = observation.player_anchor(uid) else {
+            continue;
+        };
+        let mut read = |addr, buf: &mut [u8]| read_remote(&process, addr, buf);
+        if !verify_object_anchor(&mut read, &anchor) {
+            continue;
+        }
+        let (Some(cond_addr), Some(sharp_addr), Some(jade_addr), Some(morale_addr)) = (
+            anchor.base.checked_add(324),
+            anchor.base.checked_add(326),
+            anchor.base.checked_add(328),
+            anchor.base.checked_add(348),
+        ) else {
+            continue;
+        };
+        let mut c_buf = [0u8; 2];
+        let mut s_buf = [0u8; 2];
+        let mut j_buf = [0u8; 2];
+        let mut m_buf = [0u8; 1];
+        if !read_remote(&process, cond_addr, &mut c_buf)
+            || !read_remote(&process, sharp_addr, &mut s_buf)
+            || !read_remote(&process, jade_addr, &mut j_buf)
+            || !read_remote(&process, morale_addr, &mut m_buf)
+        {
+            continue;
+        }
+        let cond = i16::from_le_bytes(c_buf);
+        let sharp = i16::from_le_bytes(s_buf);
+        let jade = i16::from_le_bytes(j_buf);
+        let morale = m_buf[0];
+        let strict = strict_uids.contains(&uid);
+        if !(strict || cond < 9_500 || sharp < 9_500 || jade > 50 || morale < 18) {
+            continue;
+        }
+        let mut changed = false;
+        if cond != 10_000
+            && write_remote_checked(
+                &process,
+                &LiveField::Condition,
+                cond_addr,
+                &10_000i16.to_le_bytes(),
+            )
+            .is_ok()
+        {
+            report.fields_restored += 1;
+            changed = true;
+        }
+        if sharp != 10_000
+            && write_remote_checked(
+                &process,
+                &LiveField::MatchSharpness,
+                sharp_addr,
+                &10_000i16.to_le_bytes(),
+            )
+            .is_ok()
+        {
+            report.fields_restored += 1;
+            changed = true;
+        }
+        if jade != 0
+            && write_remote_checked(
+                &process,
+                &LiveField::Jadedness,
+                jade_addr,
+                &0i16.to_le_bytes(),
+            )
+            .is_ok()
+        {
+            report.fields_restored += 1;
+            changed = true;
+        }
+        if morale != 20
+            && write_remote_checked(&process, &LiveField::Morale, morale_addr, &[20u8]).is_ok()
+        {
+            report.fields_restored += 1;
+            changed = true;
+        }
+        if changed {
+            report.players_restored += 1;
+        }
+    }
+    Ok(report)
+}
+
 pub(crate) fn compensate_patches(
     observation: &Observation,
     receipt: &CompensationReceipt,
