@@ -29,6 +29,7 @@ mod freeze;
 mod game_switcher;
 mod graph;
 mod growth_tracker;
+mod list_selection;
 mod mass_live;
 mod matchday_hud;
 mod person_meta_panel;
@@ -231,6 +232,7 @@ pub(super) struct LiveControls {
     personal_squad_offset: usize,
     personal_squad_selected: std::collections::BTreeSet<u32>,
     club_staff_selected: std::collections::BTreeSet<u32>,
+    active_list_target: std::cell::RefCell<list_selection::ActiveListTarget>,
     squad_sort: personal::SquadSort,
     personal_scroll: gpui_kit::gpui::ScrollHandle,
     squad_map: squad_map::SquadMapState,
@@ -320,6 +322,7 @@ impl LiveControls {
             personal_squad_offset: 0,
             personal_squad_selected: std::collections::BTreeSet::new(),
             club_staff_selected: std::collections::BTreeSet::new(),
+            active_list_target: std::cell::RefCell::new(list_selection::ActiveListTarget::default()),
             squad_sort: personal::SquadSort::POS_ASC,
             personal_scroll: gpui_kit::gpui::ScrollHandle::new(),
             squad_map: squad_map::SquadMapState::default(),

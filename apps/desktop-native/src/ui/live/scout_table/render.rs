@@ -273,7 +273,19 @@ impl AppView {
             .take(super::super::mass_live::MAX_MASS_EDIT_PLAYERS)
             .map(|&i| st.rows[i].uid)
             .collect();
+        if is_editor {
+            self.live.set_active_list_target(
+                list_selection::ActiveListKind::ScoutPlayers,
+                filtered_top_uids.clone(),
+            );
+        }
         let sel_count = st.selected_uids.len();
+        let all_page_selected =
+            !page_uids.is_empty() && page_uids.iter().all(|u| st.selected_uids.contains(u));
+        let all_top_selected = !filtered_top_uids.is_empty()
+            && filtered_top_uids
+                .iter()
+                .all(|u| st.selected_uids.contains(u));
         let mass_bar = is_editor.then(|| {
             let page_toggle = page_uids.clone();
             let top_sel = filtered_top_uids.clone();
@@ -291,35 +303,57 @@ impl AppView {
                         .items_center()
                         .gap_1()
                         .child(
-                            Button::new("scout-select-page")
+                            Button::new("scout-select-all")
                                 .xsmall()
                                 .outline()
-                                .disabled(page_uids.is_empty())
-                                .label(self.t("Select Page", "Chọn trang này"))
+                                .disabled(filtered_top_uids.is_empty())
+                                .label(if all_top_selected {
+                                    self.t("Unselect All", "Bỏ chọn hết").to_owned()
+                                } else {
+                                    format!(
+                                        "{} ({})",
+                                        self.t("Select All", "Chọn tất cả"),
+                                        filtered_top_uids.len()
+                                    )
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    for &u in &page_toggle {
-                                        if this.live.scout_table.selected_uids.len()
-                                            < super::super::mass_live::MAX_MASS_EDIT_PLAYERS
-                                        {
-                                            this.live.scout_table.selected_uids.insert(u);
-                                        }
+                                    let now = list_selection::toggle_uid_selection(
+                                        &mut this.live.scout_table.selected_uids,
+                                        &top_sel,
+                                    );
+                                    if !now && this.live.scout_table.selected_uids.is_empty() {
+                                        this.live.scout_table.mass_panel_open = false;
                                     }
                                     cx.notify();
                                 })),
                         )
                         .child(
-                            Button::new("scout-select-top100")
+                            Button::new("scout-select-page")
                                 .xsmall()
                                 .outline()
-                                .disabled(filtered_top_uids.is_empty())
-                                .label(format!(
-                                    "{} ({})",
-                                    self.t("Select Filtered", "Chọn kết quả lọc"),
-                                    filtered_top_uids.len()
-                                ))
+                                .disabled(page_uids.is_empty())
+                                .label(if all_page_selected {
+                                    self.t("Unselect Page", "Bỏ chọn trang")
+                                } else {
+                                    self.t("Select Page", "Chọn trang này")
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.live.scout_table.selected_uids =
-                                        top_sel.iter().copied().collect();
+                                    if all_page_selected {
+                                        for u in &page_toggle {
+                                            this.live.scout_table.selected_uids.remove(u);
+                                        }
+                                        if this.live.scout_table.selected_uids.is_empty() {
+                                            this.live.scout_table.mass_panel_open = false;
+                                        }
+                                    } else {
+                                        for &u in &page_toggle {
+                                            if this.live.scout_table.selected_uids.len()
+                                                < super::super::mass_live::MAX_MASS_EDIT_PLAYERS
+                                            {
+                                                this.live.scout_table.selected_uids.insert(u);
+                                            }
+                                        }
+                                    }
                                     cx.notify();
                                 })),
                         )
@@ -431,7 +465,25 @@ impl AppView {
             .flex()
             .items_center()
             .gap_2()
-            .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
+            .when(is_editor, |r| {
+                let top_hdr = filtered_top_uids.clone();
+                r.child(self.list_header_select_all_box(
+                    "scout-hdr-select-all",
+                    all_top_selected,
+                    !filtered_top_uids.is_empty(),
+                    move |this, _, _, cx| {
+                        let now = list_selection::toggle_uid_selection(
+                            &mut this.live.scout_table.selected_uids,
+                            &top_hdr,
+                        );
+                        if !now && this.live.scout_table.selected_uids.is_empty() {
+                            this.live.scout_table.mass_panel_open = false;
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            })
             .child(div().w(px(22.)).flex_none().text_xs().child("★"))
             .child(sort_btn(
                 "sort-name",

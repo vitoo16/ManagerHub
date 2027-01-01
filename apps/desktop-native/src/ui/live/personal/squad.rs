@@ -288,14 +288,20 @@ impl AppView {
         } else {
             &[]
         };
-        let page_uids: Vec<u32> = visible_slice.iter().map(|i| i.base.uid()).collect();
+        let all_uids: Vec<u32> = items.iter().map(|i| i.base.uid()).collect();
         let selected_count = self.live.personal_squad_selected.len();
-        let all_page_selected = !page_uids.is_empty()
-            && page_uids
+        let all_selected = !all_uids.is_empty()
+            && all_uids
                 .iter()
                 .all(|u| self.live.personal_squad_selected.contains(u));
 
         let map_mode = self.live.squad_map.view_mode == squad_map::SquadViewMode::TacticalMap;
+        if !map_mode && is_editor {
+            self.live.set_active_list_target(
+                list_selection::ActiveListKind::SquadPlayers,
+                all_uids.clone(),
+            );
+        }
         let view_toggle = div()
             .flex()
             .items_center()
@@ -402,27 +408,26 @@ impl AppView {
                                     }));
                                 bar.child(if open { btn.primary() } else { btn.outline() })
                             })
-                            .when(!map_mode && is_editor && !page_uids.is_empty(), |bar| {
-                                let uids_toggle = page_uids.clone();
+                            .when(!map_mode && is_editor && !all_uids.is_empty(), |bar| {
+                                let uids_toggle = all_uids.clone();
                                 bar.child(
-                                    Button::new("unified-squad-select-page")
+                                    Button::new("unified-squad-select-all")
                                         .xsmall()
                                         .outline()
-                                        .label(if all_page_selected {
-                                            self.t("Unselect Page", "Bỏ chọn trang")
+                                        .label(if all_selected {
+                                            self.t("Unselect All", "Bỏ chọn hết").to_owned()
                                         } else {
-                                            self.t("Select Page", "Chọn cả trang")
+                                            format!(
+                                                "{} ({})",
+                                                self.t("Select All", "Chọn tất cả"),
+                                                all_uids.len()
+                                            )
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            if all_page_selected {
-                                                for u in &uids_toggle {
-                                                    this.live.personal_squad_selected.remove(u);
-                                                }
-                                            } else {
-                                                for &u in &uids_toggle {
-                                                    this.live.personal_squad_selected.insert(u);
-                                                }
-                                            }
+                                            list_selection::toggle_uid_selection(
+                                                &mut this.live.personal_squad_selected,
+                                                &uids_toggle,
+                                            );
                                             cx.notify();
                                         })),
                                 )
@@ -677,7 +682,22 @@ impl AppView {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
-            .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
+            .when(is_editor, |r| {
+                let uids_hdr = all_uids.clone();
+                r.child(self.list_header_select_all_box(
+                    "unified-squad-hdr-select-all",
+                    all_selected,
+                    !all_uids.is_empty(),
+                    move |this, _, _, cx| {
+                        list_selection::toggle_uid_selection(
+                            &mut this.live.personal_squad_selected,
+                            &uids_hdr,
+                        );
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            })
             .child(div().w(px(28.)).flex_none().whitespace_nowrap().child("#"))
             .child(div().flex_1().min_w(px(150.)).child(sort_hdr(
                 "sq-sort-name",
