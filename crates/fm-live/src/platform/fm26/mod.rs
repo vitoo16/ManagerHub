@@ -18,8 +18,8 @@ use crate::{
 use chrono::NaiveDate;
 use decode::{decode_player_editor, scan_fm26_tables};
 use memory::{
-    decode_fm26_date, query_region_64, read_db_table_ptrs, read_remote_64, read_si_string,
-    read_u64_direct, valid_ptr64,
+    decode_fm26_date, decode_player_season_stats, query_region_64, read_db_table_ptrs,
+    read_remote_64, read_si_string, read_u64_direct, valid_ptr64,
 };
 use profile::{Fm26Profile, fm26_profile};
 use std::{
@@ -437,6 +437,12 @@ pub(crate) fn project_players(
                 decode_player_editor(&mut read, anchor, profile, gp_base, job.fields, None, None)
                     .ok_or(LiveError::MemoryUnavailable)?;
             player.editor = Some(Box::new(editor));
+            if job.fields.contains(crate::PlayerFields::SEASON)
+                || job.fields.contains(crate::PlayerFields::COMPETITIVE)
+            {
+                player.season_stats =
+                    decode_player_season_stats(&mut read, anchor.base).map(Box::new);
+            }
         }
         rows.push(player);
     }

@@ -9,8 +9,8 @@ use super::{
         FM26_HIDDEN_OFFSETS, Fm26Anchors, Fm26ClubAnchor, Fm26PlayerAnchor, Fm26StadiumAnchor,
         Fm26StaffAnchor, HUMAN_PERSON_OFFSET, PLAYER_PERSON_OFFSET, PageCache, STAFF_PERSON_OFFSET,
         decode_fm26_active_injuries, decode_fm26_date, decode_fm26_staff_world_and_board,
-        read_db_table_ptrs, read_name_obj, read_si_string, read_u64_direct,
-        record_team_squad_members, scale5_display, valid_ptr64,
+        decode_player_season_stats, read_db_table_ptrs, read_name_obj, read_si_string,
+        read_u64_direct, record_team_squad_members, scale5_display, valid_ptr64,
     },
     profile::Fm26Profile,
 };
@@ -808,6 +808,8 @@ pub(crate) fn scan_fm26_tables(
                     .map(Box::new)
                 })
                 .flatten();
+            let season_stats =
+                decode_player_season_stats(&mut |a, b| cache.read(a, b), base).map(Box::new);
             player_rows.push((
                 CandidatePlayer {
                     uid,
@@ -816,7 +818,7 @@ pub(crate) fn scan_fm26_tables(
                     club,
                     team: team_by_player_base.get(&base).copied(),
                     world: crate::FootballWorld::from_person_flag(pbuf[0x19]),
-                    season_stats: None,
+                    season_stats,
                     editor,
                 },
                 anchor,
