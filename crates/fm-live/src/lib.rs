@@ -47,13 +47,13 @@ pub use players::SyntheticPlayerFixture;
 pub use players::{
     AbilitySummary, AttributeCategory, AttributeDefinition, CandidateKind, CandidatePlayer,
     ClubLink, ClubRelation, CompetitionPage, ContractClause, ContractObservation, EditorValues,
-    FamilyCoverage, FamilyDiagnostics, FootballWorld, GraphDiagnostics, HiddenAttributes,
-    LinkedObject, NationPage, ObjectFamily, ObservedCompetition, ObservedContract, ObservedNation,
-    ObservedStadium, ObservedStaff, ObservedTeam, PersonalityAttributes, PlayerFields, PlayerOrder,
-    PlayerPage, PlayerSearch, PlayerSearchResult, PlayerSeasonStats, PlayerTeamMembership,
-    PlayerUidLookup, PlayerVitals, PositionDefinition, RosterObservation, ScanStop, SeasonStatLine,
-    SquadTier, StadiumPage, StaffBoardRole, StaffEditorValues, StaffFacet, StaffKind, StaffPage,
-    TeamPage,
+    ExtendedSeasonStats, FamilyCoverage, FamilyDiagnostics, FootballWorld, GraphDiagnostics,
+    HiddenAttributes, LinkedObject, NationPage, ObjectFamily, ObservedCompetition,
+    ObservedContract, ObservedNation, ObservedStadium, ObservedStaff, ObservedTeam,
+    PersonalityAttributes, PlayerFields, PlayerOrder, PlayerPage, PlayerSearch, PlayerSearchResult,
+    PlayerSeasonStats, PlayerTeamMembership, PlayerUidLookup, PlayerVitals, PositionDefinition,
+    RosterObservation, ScanStop, SeasonStatLine, SquadTier, StadiumPage, StaffBoardRole,
+    StaffEditorValues, StaffFacet, StaffKind, StaffPage, TeamPage,
 };
 #[cfg(any(windows, test))]
 pub(crate) use projection::fold_bounded_player_batches;

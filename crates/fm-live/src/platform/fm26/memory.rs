@@ -86,16 +86,17 @@ pub(crate) const STAD_SEATING_OFF: u64 = 0x80;
 pub(crate) const STAD_EXPANSION_OFF: u64 = 0x8C;
 pub(crate) const STAD_CONDITION_OFF: u64 = 0xA8;
 
-/// Decodes FM26 current-season competitive summary stats from `ACTUAL_PLAYER + 0x108`.
+/// Decodes FM26 current-season stats from `ACTUAL_PLAYER + 0x108`.
 ///
-/// Layout (verified on live FM26 `26.3.2+2329565` across Bruno Fernandes, Rashford, Mainoo,
-/// Cunha, Mbeumo, van de Ven):
-/// `*(base + 0x108)` -> box `[beg, end]` of 8-byte summary records:
-/// - `[0..2]` `u16`: `rating_sum_x10`
-/// - `[3]` `u8`: `appearances`
-/// - `[4]` `u8`: `goals`
-/// - `[5]` `u8`: `assists`
-/// - `[6]` `u8`: `rated_appearances`
+/// Layout (`box_ptr = *(base + 0x108)`, `0x50+` bytes):
+/// - `box + 0x00`: `[beg, end]` of 8-byte summary records (fallback if wrappers are unset)
+/// - `box + 0x28`: League `wrap` ptr (`0x20` bytes)
+/// - `box + 0x30`: Cup `wrap` ptr (`0x20` bytes)
+/// - `box + 0x38`: Continental `wrap` ptr (`0x20` bytes)
+/// - `box + 0x48`: Competitive all-comps `wrap` ptr (`0x20` bytes)
+///
+/// Each `wrap` (`0x20` bytes) stores core counts (`+0x08..+0x17`, `0xFF` = unset) and a `*wrap`
+/// pointer (`+0x00`) to a `0x78`-byte (`60 × u16`) extended stats payload.
 pub(crate) fn decode_player_season_stats(
     read: &mut impl FnMut(u64, &mut [u8]) -> bool,
     base: u64,
@@ -108,12 +109,132 @@ pub(crate) fn decode_player_season_stats(
         return None;
     }
     let box_ptr = valid_ptr64(u64::from_le_bytes(ptr_buf))?;
-    let mut bounds = [0u8; 16];
-    if !read(box_ptr, &mut bounds) {
+    let mut box_buf = [0u8; 0x50];
+    if !read(box_ptr, &mut box_buf) {
         return None;
     }
-    let beg = valid_ptr64(u64::from_le_bytes(bounds[0..8].try_into().ok()?))?;
-    let end = valid_ptr64(u64::from_le_bytes(bounds[8..16].try_into().ok()?))?;
+    let u64_at = |off: usize| -> u64 {
+        u64::from_le_bytes(box_buf[off..off + 8].try_into().unwrap_or([0; 8]))
+    };
+
+    let league = decode_fm26_stat_wrapper(read, u64_at(0x28));
+    let cup = decode_fm26_stat_wrapper(read, u64_at(0x30));
+    let continental = decode_fm26_stat_wrapper(read, u64_at(0x38));
+    let mut competitive = decode_fm26_stat_wrapper(read, u64_at(0x48));
+
+    if competitive.is_none() {
+        competitive = decode_fm26_summary_vector(read, u64_at(0x00), u64_at(0x08));
+    }
+
+    if competitive.is_none() && league.is_none() && cup.is_none() && continental.is_none() {
+        return None;
+    }
+    Some(crate::PlayerSeasonStats {
+        competitive,
+        league,
+        cup,
+        continental,
+        ..crate::PlayerSeasonStats::default()
+    })
+}
+
+fn decode_fm26_stat_wrapper(
+    read: &mut impl FnMut(u64, &mut [u8]) -> bool,
+    raw_ptr: u64,
+) -> Option<crate::SeasonStatLine> {
+    let wrap_ptr = valid_ptr64(raw_ptr)?;
+    let mut wrap = [0u8; 0x20];
+    if !read(wrap_ptr, &mut wrap) {
+        return None;
+    }
+    let opt_u8 = |b: u8| if b == 0xFF { 0 } else { u16::from(b) };
+    let rating_sum_x10 = u16::from_le_bytes([wrap[8], wrap[9]]);
+    let minutes = u16::from_le_bytes([wrap[10], wrap[11]]);
+    let starts = opt_u8(wrap[12]);
+    let subs = opt_u8(wrap[13]);
+    let rated_appearances = opt_u8(wrap[14]);
+    let goals = opt_u8(wrap[15]);
+    let assists = opt_u8(wrap[16]);
+    let goals_conceded = opt_u8(wrap[17]);
+    let penalties_taken = opt_u8(wrap[18]);
+    let penalties_scored = opt_u8(wrap[19]);
+    let player_of_match = opt_u8(wrap[20]);
+    let red_cards = opt_u8(wrap[21]);
+    let yellow_cards = opt_u8(wrap[22]);
+    let clean_sheets = opt_u8(wrap[23]);
+
+    if starts == 0 && subs == 0 && minutes == 0 && goals == 0 && assists == 0 {
+        return None;
+    }
+
+    let mut extended = crate::ExtendedSeasonStats::default();
+    let payload_ptr = valid_ptr64(u64::from_le_bytes(wrap[0..8].try_into().ok()?));
+    if let Some(p_ptr) = payload_ptr {
+        let mut raw = [0u8; 0x78];
+        if read(p_ptr, &mut raw) {
+            let w = |idx: usize| -> u16 { u16::from_le_bytes([raw[idx * 2], raw[idx * 2 + 1]]) };
+            let xg_faced = w(19);
+            let xg_prevented_raw = w(47) as i16;
+            let is_gk = xg_faced > 0 || xg_prevented_raw != 0;
+            extended = crate::ExtendedSeasonStats {
+                has_extended: true,
+                passes_attempted: w(4),
+                passes_completed: w(5),
+                tackles_attempted: w(6),
+                tackles_won: w(7),
+                headers_attempted: if is_gk { 0 } else { w(8) },
+                headers_won: if is_gk { 0 } else { w(9) },
+                dribbles: w(10),
+                fouls_made: w(11),
+                fouls_against: w(12),
+                shots: w(13),
+                shots_on_target: w(14),
+                distance_km_x10: w(23),
+                clearances: w(30),
+                xg_x100: w(36),
+                xa_x100: w(37),
+                xg_prevented_x100: xg_prevented_raw,
+                progressive_passes: w(51),
+                interceptions: w(52),
+                key_passes: w(53),
+                np_xg_x100: w(54),
+                crosses_attempted: w(56),
+                crosses_completed: w(57),
+                saves: if is_gk {
+                    w(8).saturating_add(w(9)).saturating_add(w(25))
+                } else {
+                    0
+                },
+            };
+        }
+    }
+
+    Some(crate::SeasonStatLine {
+        starts,
+        subs,
+        goals,
+        assists,
+        goals_conceded,
+        clean_sheets,
+        penalties_taken,
+        penalties_scored,
+        yellow_cards,
+        red_cards,
+        player_of_match,
+        minutes,
+        rating_sum_x10,
+        rated_appearances,
+        extended,
+    })
+}
+
+fn decode_fm26_summary_vector(
+    read: &mut impl FnMut(u64, &mut [u8]) -> bool,
+    beg_raw: u64,
+    end_raw: u64,
+) -> Option<crate::SeasonStatLine> {
+    let beg = valid_ptr64(beg_raw)?;
+    let end = valid_ptr64(end_raw)?;
     if end <= beg || !(end - beg).is_multiple_of(8) {
         return None;
     }
@@ -135,13 +256,7 @@ pub(crate) fn decode_player_season_stats(
         line.rating_sum_x10 = line.rating_sum_x10.saturating_add(rating_sum);
         line.rated_appearances = line.rated_appearances.saturating_add(rated);
     }
-    if line.appearances() == 0 && line.goals == 0 && line.assists == 0 {
-        return None;
-    }
-    Some(crate::PlayerSeasonStats {
-        competitive: Some(line),
-        ..crate::PlayerSeasonStats::default()
-    })
+    (line.appearances() > 0 || line.goals > 0 || line.assists > 0).then_some(line)
 }
 
 /// Private 64-bit native locators for FM26 entities (never exposed outside `fm-live`).
@@ -646,7 +761,7 @@ fn clamped_chunk_bounds(cursor: u64, rbase: u64, rend: u64) -> Option<(u64, usiz
 
 #[cfg(test)]
 mod tests {
-    use super::{clamped_chunk_bounds, classify_board_role_class};
+    use super::{clamped_chunk_bounds, classify_board_role_class, decode_player_season_stats};
     use crate::{FootballWorld, StaffBoardRole};
 
     #[test]
@@ -692,5 +807,112 @@ mod tests {
         assert!(
             clamped_chunk_bounds(0x0220_A22E_EF50, 0x0220_A22E_0000, 0x0220_A22E_C000).is_none()
         );
+    }
+
+    #[test]
+    fn decode_player_season_stats_reads_outfield_and_gk_extended_wrappers() {
+        let base_addr = 0x1000_0000u64;
+        let box_addr = 0x2000_0000u64;
+        let league_wrap = 0x3000_0000u64;
+        let comp_wrap = 0x3000_0100u64;
+        let comp_payload = 0x4000_0000u64;
+        let gk_payload = 0x4000_0100u64;
+
+        let mut base_mem = [0u8; 0x118];
+        base_mem[0x108..0x110].copy_from_slice(&box_addr.to_le_bytes());
+
+        let mut box_mem = [0u8; 0x50];
+        box_mem[0x28..0x30].copy_from_slice(&league_wrap.to_le_bytes());
+        box_mem[0x48..0x50].copy_from_slice(&comp_wrap.to_le_bytes());
+
+        let mut comp_w = [0u8; 0x20];
+        comp_w[0..8].copy_from_slice(&comp_payload.to_le_bytes());
+        comp_w[8..10].copy_from_slice(&4509u16.to_le_bytes());
+        comp_w[10..12].copy_from_slice(&5121u16.to_le_bytes());
+        comp_w[12] = 55; // starts
+        comp_w[13] = 4; // subs
+        comp_w[14] = 59; // rated
+        comp_w[15] = 45; // goals
+        comp_w[16] = 24; // assists
+        comp_w[17] = 0xFF; // sentinel -> 0
+        comp_w[23] = 0xFF; // sentinel -> 0
+
+        let mut comp_p = [0u8; 0x78];
+        let set_w = |buf: &mut [u8], idx: usize, val: u16| {
+            buf[idx * 2..idx * 2 + 2].copy_from_slice(&val.to_le_bytes());
+        };
+        set_w(&mut comp_p, 4, 2652);
+        set_w(&mut comp_p, 5, 2342);
+        set_w(&mut comp_p, 6, 48);
+        set_w(&mut comp_p, 7, 32);
+        set_w(&mut comp_p, 8, 95);
+        set_w(&mut comp_p, 9, 29);
+        set_w(&mut comp_p, 10, 73);
+        set_w(&mut comp_p, 13, 210);
+        set_w(&mut comp_p, 14, 119);
+        set_w(&mut comp_p, 30, 12);
+        set_w(&mut comp_p, 36, 3631);
+        set_w(&mut comp_p, 37, 2217);
+        set_w(&mut comp_p, 51, 267);
+        set_w(&mut comp_p, 52, 78);
+        set_w(&mut comp_p, 53, 164);
+        set_w(&mut comp_p, 54, 2787);
+        set_w(&mut comp_p, 56, 394);
+        set_w(&mut comp_p, 57, 113);
+
+        let mut gk_w = [0u8; 0x20];
+        gk_w[0..8].copy_from_slice(&gk_payload.to_le_bytes());
+        gk_w[10..12].copy_from_slice(&4220u16.to_le_bytes());
+        gk_w[12] = 47;
+        gk_w[13] = 0;
+        gk_w[17] = 39; // goals conceded
+        gk_w[23] = 22; // clean sheets
+
+        let mut gk_p = [0u8; 0x78];
+        set_w(&mut gk_p, 8, 18); // parried
+        set_w(&mut gk_p, 9, 59); // held
+        set_w(&mut gk_p, 19, 4111); // xg faced
+        set_w(&mut gk_p, 25, 15); // tipped
+        set_w(&mut gk_p, 47, 211); // xg prevented +2.11
+
+        let mut read = |addr: u64, dst: &mut [u8]| -> bool {
+            let src: &[u8] = match addr {
+                a if a == base_addr + 0x108 => &base_mem[0x108..0x110],
+                a if a == box_addr => &box_mem,
+                a if a == league_wrap => &gk_w,
+                a if a == comp_wrap => &comp_w,
+                a if a == comp_payload => &comp_p,
+                a if a == gk_payload => &gk_p,
+                _ => return false,
+            };
+            if dst.len() > src.len() {
+                return false;
+            }
+            dst.copy_from_slice(&src[..dst.len()]);
+            true
+        };
+
+        let stats = decode_player_season_stats(&mut read, base_addr).unwrap();
+        let comp = stats.competitive.unwrap();
+        assert_eq!(comp.minutes, 5121);
+        assert_eq!(comp.goals, 45);
+        assert_eq!(comp.assists, 24);
+        assert_eq!(comp.goals_conceded, 0);
+        assert_eq!(comp.extended.xg_x100, 3631);
+        assert_eq!(comp.extended.np_xg_x100, 2787);
+        assert_eq!(comp.extended.xa_x100, 2217);
+        assert_eq!(comp.extended.key_passes, 164);
+        assert_eq!(comp.extended.progressive_passes, 267);
+        assert_eq!(comp.extended.interceptions, 78);
+        assert_eq!(comp.extended.crosses_attempted, 394);
+        assert_eq!(comp.extended.crosses_completed, 113);
+        assert_eq!(comp.extended.saves, 0);
+
+        let gk = stats.league.unwrap();
+        assert_eq!(gk.clean_sheets, 22);
+        assert_eq!(gk.goals_conceded, 39);
+        assert_eq!(gk.extended.saves, 92);
+        assert_eq!(gk.extended.xg_prevented_x100, 211);
+        assert!((gk.save_pct().unwrap() - 70.229).abs() < 0.01);
     }
 }

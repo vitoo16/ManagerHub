@@ -554,6 +554,7 @@ fn decode_season_stat_line(
         rating_sum_x10: u16_at(0x40),
         clean_sheets: u16_at(0x42),
         rated_appearances: u16_at(0x54),
+        extended: Default::default(),
     })
 }
 
