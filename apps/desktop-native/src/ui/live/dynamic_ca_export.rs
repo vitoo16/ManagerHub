@@ -1,14 +1,23 @@
 //! Lightweight UTF-8 BOM CSV exporter for **Dynamic CA – Seasonal Performance Adjustment**.
 //!
-//! Exports only the user-selected players (or current squad / filtered scout list) with all
-//! seasonal evaluation columns:
-//! `UID, Player, Club, Position, BestRole, Age, CA, PA, Apps, Minutes, Goals, Assists, G_A,
-//!  AvgRating, League_Apps, League_Goals, League_Assists, League_AvgRating`.
+//! Exports only the user-selected players (or current squad / filtered scout list) with full
+//! seasonal performance columns across all positions (attacking, passing, defending, goalkeeping,
+//! and league breakdown).
 
 use super::*;
 use std::path::PathBuf;
 
-const CSV_HEADER: &str = "UID,Player,Club,Position,BestRole,Age,CA,PA,Apps,Minutes,Goals,Assists,G_A,AvgRating,League_Apps,League_Goals,League_Assists,League_AvgRating";
+const CSV_HEADER: &str = concat!(
+    "UID,Player,Club,Position,BestRole,Age,CA,PA,",
+    "Apps,Starts,Subs,Minutes,Goals,Assists,G_A,AvgRating,",
+    "xG,np_xG,xA,Shots,ShotsOnTarget,SoT_Pct,Dribbles,KeyPasses,ProgressivePasses,",
+    "PassesAtt,PassesCmp,Pass_Pct,CrossesAtt,CrossesCmp,Cross_Pct,",
+    "TacklesAtt,TacklesWon,Tackle_Pct,Interceptions,Clearances,HeadersAtt,HeadersWon,",
+    "FoulsMade,FoulsAgainst,Distance_km,",
+    "CleanSheets,GoalsConceded,Saves,Save_Pct,xG_Prevented,",
+    "PenTaken,PenScored,PoM,Yellow,Red,",
+    "League_Apps,League_Minutes,League_Goals,League_Assists,League_AvgRating"
+);
 
 fn escape_csv(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
@@ -16,6 +25,38 @@ fn escape_csv(value: &str) -> String {
     } else {
         value.to_owned()
     }
+}
+
+fn opt_pct(val: Option<f64>) -> String {
+    val.map_or_else(String::new, |p| format!("{p:.1}"))
+}
+
+fn opt_x100(has: bool, raw: u16) -> String {
+    if has {
+        format!("{:.2}", f64::from(raw) / 100.0)
+    } else {
+        String::new()
+    }
+}
+
+fn opt_i16_x100(has: bool, raw: i16) -> String {
+    if has {
+        format!("{:.2}", f64::from(raw) / 100.0)
+    } else {
+        String::new()
+    }
+}
+
+fn opt_x10(has: bool, raw: u16) -> String {
+    if has {
+        format!("{:.1}", f64::from(raw) / 10.0)
+    } else {
+        String::new()
+    }
+}
+
+fn opt_u16(has: bool, raw: u16) -> String {
+    if has { raw.to_string() } else { String::new() }
 }
 
 fn sanitize_filename_segment(raw: &str) -> String {
@@ -47,7 +88,7 @@ pub(in crate::ui::live) fn build_dynamic_ca_csv(
     let roster = observation.roster();
     let game_date = observation.ticket().date();
     // UTF-8 BOM ensures Excel opens Vietnamese / Unicode player names cleanly.
-    let mut csv = String::with_capacity(uids.len().saturating_mul(110) + 256);
+    let mut csv = String::with_capacity(uids.len().saturating_mul(240) + 512);
     csv.push('\u{FEFF}');
     csv.push_str(CSV_HEADER);
     csv.push('\n');
@@ -86,19 +127,32 @@ pub(in crate::ui::live) fn build_dynamic_ca_csv(
             .unwrap_or_default();
 
         let comp = player.season_stats().and_then(|s| s.competitive);
-        let apps = comp.map_or_else(|| "0".to_owned(), |c| c.appearances().to_string());
-        let minutes = comp
-            .filter(|c| c.minutes > 0)
-            .map_or_else(String::new, |c| c.minutes.to_string());
-        let goals = comp.map_or(0, |c| c.goals);
-        let assists = comp.map_or(0, |c| c.assists);
+        let has_comp = comp.is_some();
+        let c = comp.unwrap_or_default();
+        let ext = c.extended;
+        let has_ext = ext.has_extended;
+        let is_gk = best_pos == "GK" || ext.saves > 0 || ext.xg_prevented_x100 != 0;
+
+        let apps = c.appearances().to_string();
+        let starts = opt_u16(has_comp, c.starts);
+        let subs = opt_u16(has_comp, c.subs);
+        let minutes = if c.minutes > 0 {
+            c.minutes.to_string()
+        } else {
+            String::new()
+        };
+        let goals = c.goals;
+        let assists = c.assists;
         let g_a = format!("{goals}/{assists}");
-        let avg_rating = comp
-            .and_then(|c| c.average_rating())
+        let avg_rating = c
+            .average_rating()
             .map_or_else(String::new, |r| format!("{r:.2}"));
 
         let league = player.season_stats().and_then(|s| s.league);
         let l_apps = league.map_or_else(String::new, |l| l.appearances().to_string());
+        let l_minutes = league
+            .filter(|l| l.minutes > 0)
+            .map_or_else(String::new, |l| l.minutes.to_string());
         let l_goals = league.map_or_else(String::new, |l| l.goals.to_string());
         let l_assists = league.map_or_else(String::new, |l| l.assists.to_string());
         let l_avg = league
@@ -115,12 +169,53 @@ pub(in crate::ui::live) fn build_dynamic_ca_csv(
             ca,
             pa,
             apps,
+            starts,
+            subs,
             minutes,
             goals.to_string(),
             assists.to_string(),
             g_a,
             avg_rating,
+            opt_x100(has_ext, ext.xg_x100),
+            opt_x100(has_ext, ext.np_xg_x100),
+            opt_x100(has_ext, ext.xa_x100),
+            opt_u16(has_ext, ext.shots),
+            opt_u16(has_ext, ext.shots_on_target),
+            opt_pct(c.sot_pct()),
+            opt_u16(has_ext, ext.dribbles),
+            opt_u16(has_ext, ext.key_passes),
+            opt_u16(has_ext, ext.progressive_passes),
+            opt_u16(has_ext, ext.passes_attempted),
+            opt_u16(has_ext, ext.passes_completed),
+            opt_pct(c.pass_pct()),
+            opt_u16(has_ext, ext.crosses_attempted),
+            opt_u16(has_ext, ext.crosses_completed),
+            opt_pct(c.cross_pct()),
+            opt_u16(has_ext, ext.tackles_attempted),
+            opt_u16(has_ext, ext.tackles_won),
+            opt_pct(c.tackle_pct()),
+            opt_u16(has_ext, ext.interceptions),
+            opt_u16(has_ext, ext.clearances),
+            opt_u16(has_ext && !is_gk, ext.headers_attempted),
+            opt_u16(has_ext && !is_gk, ext.headers_won),
+            opt_u16(has_ext, ext.fouls_made),
+            opt_u16(has_ext, ext.fouls_against),
+            opt_x10(has_ext, ext.distance_km_x10),
+            opt_u16(has_comp && (is_gk || c.clean_sheets > 0), c.clean_sheets),
+            opt_u16(
+                has_comp && (is_gk || c.goals_conceded > 0),
+                c.goals_conceded,
+            ),
+            opt_u16(has_ext && is_gk, ext.saves),
+            opt_pct(c.save_pct()),
+            opt_i16_x100(has_ext && is_gk, ext.xg_prevented_x100),
+            opt_u16(has_comp, c.penalties_taken),
+            opt_u16(has_comp, c.penalties_scored),
+            opt_u16(has_comp, c.player_of_match),
+            opt_u16(has_comp, c.yellow_cards),
+            opt_u16(has_comp, c.red_cards),
             l_apps,
+            l_minutes,
             l_goals,
             l_assists,
             l_avg,
@@ -193,11 +288,28 @@ mod tests {
     use super::{CSV_HEADER, escape_csv, sanitize_filename_segment};
 
     #[test]
-    fn csv_header_has_all_18_dynamic_ca_columns() {
-        assert_eq!(CSV_HEADER.split(',').count(), 18);
-        assert!(CSV_HEADER.contains("G_A"));
-        assert!(CSV_HEADER.contains("AvgRating"));
-        assert!(CSV_HEADER.contains("League_Goals"));
+    fn csv_header_has_all_56_dynamic_ca_columns() {
+        assert_eq!(CSV_HEADER.split(',').count(), 56);
+        for col in [
+            "G_A",
+            "AvgRating",
+            "xG",
+            "np_xG",
+            "xA",
+            "KeyPasses",
+            "ProgressivePasses",
+            "TacklesWon",
+            "Interceptions",
+            "Clearances",
+            "CleanSheets",
+            "GoalsConceded",
+            "Saves",
+            "Save_Pct",
+            "xG_Prevented",
+            "League_Goals",
+        ] {
+            assert!(CSV_HEADER.contains(col), "missing column {col}");
+        }
     }
 
     #[test]

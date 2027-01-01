@@ -44,6 +44,34 @@ impl PlayerFields {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExtendedSeasonStats {
+    pub has_extended: bool,
+    pub xg_x100: u16,
+    pub np_xg_x100: u16,
+    pub xa_x100: u16,
+    pub shots: u16,
+    pub shots_on_target: u16,
+    pub dribbles: u16,
+    pub key_passes: u16,
+    pub progressive_passes: u16,
+    pub passes_attempted: u16,
+    pub passes_completed: u16,
+    pub crosses_attempted: u16,
+    pub crosses_completed: u16,
+    pub tackles_attempted: u16,
+    pub tackles_won: u16,
+    pub interceptions: u16,
+    pub clearances: u16,
+    pub headers_attempted: u16,
+    pub headers_won: u16,
+    pub fouls_made: u16,
+    pub fouls_against: u16,
+    pub distance_km_x10: u16,
+    pub saves: u16,
+    pub xg_prevented_x100: i16,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SeasonStatLine {
     pub starts: u16,
@@ -60,6 +88,7 @@ pub struct SeasonStatLine {
     pub minutes: u16,
     pub rating_sum_x10: u16,
     pub rated_appearances: u16,
+    pub extended: ExtendedSeasonStats,
 }
 
 impl SeasonStatLine {
@@ -71,6 +100,38 @@ impl SeasonStatLine {
         (self.rated_appearances > 0 && self.rating_sum_x10 > 0)
             .then(|| f64::from(self.rating_sum_x10) / (f64::from(self.rated_appearances) * 10.0))
     }
+
+    pub fn pass_pct(self) -> Option<f64> {
+        pct(
+            self.extended.passes_completed,
+            self.extended.passes_attempted,
+        )
+    }
+
+    pub fn cross_pct(self) -> Option<f64> {
+        pct(
+            self.extended.crosses_completed,
+            self.extended.crosses_attempted,
+        )
+    }
+
+    pub fn tackle_pct(self) -> Option<f64> {
+        pct(self.extended.tackles_won, self.extended.tackles_attempted)
+    }
+
+    pub fn sot_pct(self) -> Option<f64> {
+        pct(self.extended.shots_on_target, self.extended.shots)
+    }
+
+    pub fn save_pct(self) -> Option<f64> {
+        let faced = self.extended.saves.saturating_add(self.goals_conceded);
+        (self.extended.has_extended && faced > 0 && self.extended.saves > 0)
+            .then(|| f64::from(self.extended.saves) * 100.0 / f64::from(faced))
+    }
+}
+
+fn pct(part: u16, total: u16) -> Option<f64> {
+    (total > 0).then(|| f64::from(part) * 100.0 / f64::from(total))
 }
 
 /// Public current-season statistics from native `PLAYER_STATS_INFO` (not career totals).
