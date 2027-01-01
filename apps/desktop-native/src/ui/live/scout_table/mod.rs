@@ -853,6 +853,7 @@ pub(super) fn compute_bargain_score(
 }
 
 /// Neutralizes CSV formula injection (`=`, `+`, `-`, `@`, tab, CR) and quotes RFC-4180 cells safely.
+#[cfg(test)]
 pub(super) fn escape_csv_cell(raw: &str) -> String {
     let safe = if raw
         .chars()

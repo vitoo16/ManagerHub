@@ -487,6 +487,8 @@ impl AppView {
                 self.live.personal_squad_selected.iter().copied().collect();
             let heal_uids = selected_vec.clone();
             let freeze_uids = selected_vec.clone();
+            let export_uids = selected_vec.clone();
+            let export_club = club.club().name().to_owned();
             let renew_uids = selected_vec;
             panel = panel.child(
                 div()
@@ -520,6 +522,22 @@ impl AppView {
                             .flex_wrap()
                             .items_center()
                             .gap_1()
+                            .child(
+                                Button::new("squad-bulk-export-csv")
+                                    .xsmall()
+                                    .outline()
+                                    .label(format!(
+                                        "{} ({selected_count})",
+                                        self.t("Export CSV", "Xuất CSV")
+                                    ))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.export_dynamic_ca_csv(
+                                            export_uids.clone(),
+                                            export_club.clone(),
+                                            cx,
+                                        );
+                                    })),
+                            )
                             .child(
                                 Button::new("squad-bulk-heal")
                                     .xsmall()

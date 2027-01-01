@@ -21,6 +21,7 @@ mod club_modules;
 mod context_menu;
 mod custom_presets;
 mod direct_inputs;
+mod dynamic_ca_export;
 mod entity_edit;
 mod entity_panels;
 mod finder;
