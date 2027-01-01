@@ -32,9 +32,22 @@ impl AppView {
             &[]
         };
         let page_uids: Vec<u32> = slice.iter().map(|r| r.uid).collect();
+        let filtered_top_uids: Vec<u32> = matched
+            .iter()
+            .take(super::super::mass_live::MAX_MASS_EDIT_PLAYERS)
+            .map(|r| r.uid)
+            .collect();
+        if is_editor {
+            self.live.set_active_list_target(
+                list_selection::ActiveListKind::ScoutStaff,
+                filtered_top_uids.clone(),
+            );
+        }
         let selected_count = st.selected.len();
         let all_page_selected =
             !page_uids.is_empty() && page_uids.iter().all(|u| st.selected.contains(u));
+        let all_top_selected = !filtered_top_uids.is_empty()
+            && filtered_top_uids.iter().all(|u| st.selected.contains(u));
 
         // Top navigation & quick presets bar
         let top_bar = div()
@@ -208,6 +221,89 @@ impl AppView {
 
         let filter_panel = self.render_staff_filter_panel(cx);
 
+        // Unified Selection Bar (synced with Scout Players table)
+        let selection_bar = is_editor.then(|| {
+            let page_toggle = page_uids.clone();
+            let top_toggle = filtered_top_uids.clone();
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Button::new("staff-select-all")
+                                .xsmall()
+                                .outline()
+                                .disabled(filtered_top_uids.is_empty())
+                                .label(if all_top_selected {
+                                    self.t("Unselect All", "Bỏ chọn hết").to_owned()
+                                } else {
+                                    format!(
+                                        "{} ({})",
+                                        self.t("Select All", "Chọn tất cả"),
+                                        filtered_top_uids.len()
+                                    )
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    list_selection::toggle_uid_selection(
+                                        &mut this.live.staff_table.selected,
+                                        &top_toggle,
+                                    );
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("staff-select-page")
+                                .xsmall()
+                                .outline()
+                                .disabled(page_uids.is_empty())
+                                .label(if all_page_selected {
+                                    self.t("Unselect Page", "Bỏ chọn trang")
+                                } else {
+                                    self.t("Select Page", "Chọn trang này")
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if all_page_selected {
+                                        for u in &page_toggle {
+                                            this.live.staff_table.selected.remove(u);
+                                        }
+                                    } else {
+                                        for &u in &page_toggle {
+                                            if this.live.staff_table.selected.len()
+                                                < super::super::mass_live::MAX_MASS_EDIT_PLAYERS
+                                            {
+                                                this.live.staff_table.selected.insert(u);
+                                            }
+                                        }
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .when(selected_count > 0, |row| {
+                            row.child(
+                                Button::new("staff-clear-sel")
+                                    .xsmall()
+                                    .ghost()
+                                    .label(format!(
+                                        "{} ({selected_count})",
+                                        self.t("Clear", "Bỏ chọn")
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.staff_table.selected.clear();
+                                        cx.notify();
+                                    })),
+                            )
+                        }),
+                )
+        });
+
         // Bulk Live Staff Ops Strip when >= 1 staff selected
         let mut bulk_strip = div();
         if is_editor && selected_count > 0 {
@@ -338,7 +434,22 @@ impl AppView {
             .gap(px(6.))
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
+            .when(is_editor, |r| {
+                let top_hdr = filtered_top_uids.clone();
+                r.child(self.list_header_select_all_box(
+                    "staff-hdr-select-all",
+                    all_top_selected,
+                    !filtered_top_uids.is_empty(),
+                    move |this, _, _, cx| {
+                        list_selection::toggle_uid_selection(
+                            &mut this.live.staff_table.selected,
+                            &top_hdr,
+                        );
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            })
             .child(div().flex_1().min_w(px(130.)).child(sort_hdr(
                 "st-sort-name",
                 self.t("Staff Name", "Tên Nhân sự"),
@@ -663,43 +774,12 @@ impl AppView {
             .gap_2()
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(is_editor && !page_uids.is_empty(), |bar| {
-                        let uids_toggle = page_uids.clone();
-                        bar.child(
-                            Button::new("staff-flt-select-page")
-                                .xsmall()
-                                .outline()
-                                .label(if all_page_selected {
-                                    self.t("Unselect Page", "Bỏ chọn trang")
-                                } else {
-                                    self.t("Select Page", "Chọn cả trang")
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if all_page_selected {
-                                        for u in &uids_toggle {
-                                            this.live.staff_table.selected.remove(u);
-                                        }
-                                    } else {
-                                        for &u in &uids_toggle {
-                                            this.live.staff_table.selected.insert(u);
-                                        }
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!(
-                                "{}–{end} / {total}",
-                                if total == 0 { 0 } else { start + 1 }
-                            )),
-                    ),
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!(
+                        "{}–{end} / {total}",
+                        if total == 0 { 0 } else { start + 1 }
+                    )),
             )
             .child(
                 div()
@@ -753,6 +833,7 @@ impl AppView {
             .gap_2()
             .child(top_bar)
             .child(filter_panel)
+            .when_some(selection_bar, |col, bar| col.child(bar))
             .child(bulk_strip)
             .child(table_card)
     }

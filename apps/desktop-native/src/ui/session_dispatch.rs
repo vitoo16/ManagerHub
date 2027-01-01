@@ -33,6 +33,8 @@ impl AppView {
                     this.undo_live_draft(cx);
                 } else if is_live_check_shortcut(&event.keystroke) {
                     this.trigger_live_save(cx);
+                } else if is_live_select_all_shortcut(&event.keystroke) {
+                    let _ = this.trigger_live_select_all(cx);
                 } else {
                     let _ = this.handle_live_tab_keystroke(&event.keystroke, cx);
                 }

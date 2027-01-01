@@ -176,6 +176,12 @@ impl AppView {
 
         let total = entries.len();
         let all_uids: Vec<u32> = entries.iter().map(|e| e.uid).collect();
+        if is_editor {
+            self.live.set_active_list_target(
+                list_selection::ActiveListKind::ClubStaff,
+                all_uids.clone(),
+            );
+        }
         let selected_count = self.live.club_staff_selected.len();
         let all_selected = !all_uids.is_empty()
             && all_uids
@@ -230,18 +236,19 @@ impl AppView {
                                 .xsmall()
                                 .outline()
                                 .label(if all_selected {
-                                    self.t("Unselect All", "Bỏ chọn hết")
+                                    self.t("Unselect All", "Bỏ chọn hết").to_owned()
                                 } else {
-                                    self.t("Select All", "Chọn tất cả")
+                                    format!(
+                                        "{} ({})",
+                                        self.t("Select All", "Chọn tất cả"),
+                                        all_uids.len()
+                                    )
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    if all_selected {
-                                        this.live.club_staff_selected.clear();
-                                    } else {
-                                        for &u in &uids_toggle {
-                                            this.live.club_staff_selected.insert(u);
-                                        }
-                                    }
+                                    list_selection::toggle_uid_selection(
+                                        &mut this.live.club_staff_selected,
+                                        &uids_toggle,
+                                    );
                                     cx.notify();
                                 })),
                         )
@@ -365,7 +372,22 @@ impl AppView {
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
-            .when(is_editor, |r| r.child(div().w(px(24.)).flex_none()))
+            .when(is_editor, |r| {
+                let uids_hdr = all_uids.clone();
+                r.child(self.list_header_select_all_box(
+                    "club-staff-hdr-select-all",
+                    all_selected,
+                    !all_uids.is_empty(),
+                    move |this, _, _, cx| {
+                        list_selection::toggle_uid_selection(
+                            &mut this.live.club_staff_selected,
+                            &uids_hdr,
+                        );
+                        cx.notify();
+                    },
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex_1()

@@ -264,6 +264,10 @@ fn is_live_check_shortcut(key: &gpui::Keystroke) -> bool {
     key.modifiers == gpui::Modifiers::control() && key.key.eq_ignore_ascii_case("s")
 }
 
+fn is_live_select_all_shortcut(key: &gpui::Keystroke) -> bool {
+    key.modifiers == gpui::Modifiers::control() && key.key.eq_ignore_ascii_case("a")
+}
+
 fn workspace_tab_direction(keystroke: &gpui::Keystroke) -> Option<bool> {
     let modifiers = keystroke.modifiers;
     (keystroke.key == "tab"
@@ -547,6 +551,17 @@ mod layout_tests {
         };
         assert!(matches("ctrl-s"));
         for other in ["s", "ctrl-shift-s", "ctrl-alt-s", "ctrl-o"] {
+            assert!(!matches(other));
+        }
+    }
+
+    #[test]
+    fn live_select_all_requires_plain_ctrl_a() {
+        let matches = |key: &'static str| {
+            super::is_live_select_all_shortcut(&gpui::Keystroke::parse(key).unwrap())
+        };
+        assert!(matches("ctrl-a"));
+        for other in ["a", "ctrl-shift-a", "ctrl-alt-a", "ctrl-s", "ctrl-z"] {
             assert!(!matches(other));
         }
     }

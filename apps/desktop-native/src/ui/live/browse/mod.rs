@@ -233,6 +233,7 @@ impl AppView {
                 .when_some(self.live_apply_dock(cx), |col, dock| col.child(dock));
         }
         let roster = observation.roster();
+        self.live.clear_active_list_target();
         let workspace_body = div()
             .flex_1()
             .min_w_0()
