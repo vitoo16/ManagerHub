@@ -206,13 +206,29 @@ impl AppView {
                         if open { btn.primary() } else { btn.outline() }
                     })
                     .when(!filtered.is_empty(), |bar| {
+                        let sel_count = st.selected_uids.len();
+                        let selected_uids: Vec<u32> = st.selected_uids.iter().copied().collect();
+                        let filtered_uids: Vec<u32> = export_indices
+                            .iter()
+                            .filter_map(|&idx| st.rows.get(idx).map(|r| r.uid))
+                            .collect();
+                        let export_label = if sel_count > 0 {
+                            format!("{} ({sel_count})", self.t("Export CSV", "Xuất CSV"))
+                        } else {
+                            self.t("Export CSV", "Xuất CSV").to_owned()
+                        };
                         bar.child(
                             Button::new("scout-export-csv")
                                 .xsmall()
                                 .outline()
-                                .label(self.t("Export CSV", "Xuất CSV"))
+                                .label(export_label)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.export_scout_csv(export_indices.clone(), cx);
+                                    let uids = if !selected_uids.is_empty() {
+                                        selected_uids.clone()
+                                    } else {
+                                        filtered_uids.clone()
+                                    };
+                                    this.export_dynamic_ca_csv(uids, "Scout".to_owned(), cx);
                                 })),
                         )
                     })

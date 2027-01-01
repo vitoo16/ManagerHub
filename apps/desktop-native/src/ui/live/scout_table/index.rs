@@ -3,9 +3,7 @@
 
 use super::super::*;
 use super::filters::{attr_index_by_key, compact_role_duty, position_pitch_order};
-use super::{
-    FootFilter, PlayerViewMode, ScoutRow, compute_bargain_score, escape_csv_cell, pos_bit,
-};
+use super::{FootFilter, PlayerViewMode, ScoutRow, compute_bargain_score, pos_bit};
 use crate::live_review::model_key;
 use managerhub_domain::roles::{self, RoleTarget};
 use managerhub_fm_live::PlayerFields;
@@ -321,67 +319,5 @@ impl AppView {
             });
         })
         .detach();
-    }
-
-    /// Exports filtered Scout Table rows (or Shortlist) to a formula-safe CSV in `Downloads`.
-    pub(super) fn export_scout_csv(&mut self, row_indices: Vec<usize>, cx: &mut Context<Self>) {
-        if row_indices.is_empty() {
-            return;
-        }
-        let mut csv = String::from(
-            "UID,Name,Pos,BestRole,Fit,Bargain,Age,Club,CA,PA,ValueGBP,CondPct,Goals,Assists,AvgRating,Expiring12m,ProMentality\n",
-        );
-        for idx in row_indices.iter().take(2_500) {
-            if let Some(r) = self.live.scout_table.rows.get(*idx) {
-                let line = [
-                    r.uid.to_string(),
-                    escape_csv_cell(&r.name),
-                    escape_csv_cell(&r.best_pos),
-                    escape_csv_cell(&r.best_role_label),
-                    r.best_fit.map_or_else(String::new, |v| v.to_string()),
-                    r.bargain_score.to_string(),
-                    r.age.map_or_else(String::new, |v| v.to_string()),
-                    escape_csv_cell(&r.club),
-                    r.ca.map_or_else(String::new, |v| v.to_string()),
-                    r.pa.map_or_else(String::new, |v| v.to_string()),
-                    r.value_gbp.map_or_else(String::new, |v| v.to_string()),
-                    r.cond_pct.map_or_else(String::new, |v| v.to_string()),
-                    r.goals.to_string(),
-                    r.assists.to_string(),
-                    r.avg_x100
-                        .map_or_else(String::new, |v| format!("{:.2}", f64::from(v) / 100.0)),
-                    if r.expiring_within_12m { "Yes" } else { "No" }.to_owned(),
-                    if r.pro_mentality { "Yes" } else { "No" }.to_owned(),
-                ]
-                .join(",");
-                csv.push_str(&line);
-                csv.push('\n');
-            }
-        }
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        let base_dir = std::env::var_os("USERPROFILE")
-            .map(std::path::PathBuf::from)
-            .map(|p| p.join("Downloads"))
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
-        let path = base_dir.join(format!("ManagerHub-Scout-{stamp}.csv"));
-        match std::fs::write(&path, csv) {
-            Ok(()) => {
-                self.live.apply_notice = Some(format!(
-                    "{} {} ({} {})",
-                    self.t("Exported CSV to", "Đã xuất CSV tại"),
-                    path.display(),
-                    row_indices.len().min(2_500),
-                    self.t("players", "cầu thủ")
-                ));
-            }
-            Err(err) => {
-                self.live.apply_notice = Some(format!(
-                    "{}: {err}",
-                    self.t("CSV export failed", "Xuất CSV thất bại")
-                ));
-            }
-        }
-        cx.notify();
     }
 }

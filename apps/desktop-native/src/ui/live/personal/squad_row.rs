@@ -310,24 +310,44 @@ impl AppView {
                 )
             })
             .when(show_ga, |row| {
+                let comp = rich.season_stats().and_then(|s| s.competitive);
+                let ga_text = comp
+                    .map(|c| format!("{} / {}", c.goals, c.assists))
+                    .unwrap_or_else(|| "0 / 0".to_owned());
+                let sub_text = comp.and_then(|c| {
+                    let apps = c.appearances();
+                    match (apps > 0, c.average_rating()) {
+                        (true, Some(r)) => Some(format!("{apps}m · {r:.2}")),
+                        (true, None) => Some(format!("{apps}m")),
+                        _ => None,
+                    }
+                });
                 row.child(
                     div()
-                        .w(px(46.))
+                        .w(px(64.))
                         .flex_none()
-                        .text_right()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(
-                            rich.season_stats()
-                                .and_then(|s| s.competitive)
-                                .filter(|c| c.goals > 0 || c.assists > 0)
-                                .map_or(cx.theme().muted_foreground, |_| cx.theme().primary),
-                        )
+                        .flex()
+                        .flex_col()
+                        .items_end()
                         .child(
-                            rich.season_stats()
-                                .and_then(|s| s.competitive)
-                                .map(|c| format!("{} / {}", c.goals, c.assists))
-                                .unwrap_or_else(|| "0 / 0".to_owned()),
-                        ),
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(
+                                    comp.filter(|c| c.goals > 0 || c.assists > 0)
+                                        .map_or(cx.theme().muted_foreground, |_| {
+                                            cx.theme().primary
+                                        }),
+                                )
+                                .child(ga_text),
+                        )
+                        .when_some(sub_text, |col, txt| {
+                            col.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(txt),
+                            )
+                        }),
                 )
             })
             .when(show_val, |row| {
