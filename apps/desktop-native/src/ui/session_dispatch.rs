@@ -551,6 +551,9 @@ impl AppView {
                     admission,
                     managerhub_fm_live::Admission::Rejected(
                         managerhub_fm_live::LiveError::ChangingDate
+                            | managerhub_fm_live::LiveError::NoStableCareer
+                            | managerhub_fm_live::LiveError::MemoryUnavailable
+                            | managerhub_fm_live::LiveError::OsFailure
                     )
                 ) && let Some(managerhub_fm_live::Admission::Observed(existing)) =
                     &self.live_admission
@@ -558,8 +561,8 @@ impl AppView {
                     let ticket = existing.ticket().clone();
                     self.notice = Some(
                         self.t(
-                            "FM is still advancing dates — keeping session connected and waiting to sync…",
-                            "FM vẫn đang chạy ngày — giữ kết nối và chờ game dừng để đồng bộ…",
+                            "FM is still advancing dates (Vacation/Auto-Save) — keeping session & Matchday Guard connected…",
+                            "FM vẫn đang chạy ngày (Nghỉ phép/Auto-Save) — giữ kết nối & Matchday Guard và chờ tự đồng bộ…",
                         )
                         .to_owned(),
                     );

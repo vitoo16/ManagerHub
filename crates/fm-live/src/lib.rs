@@ -503,6 +503,29 @@ impl Observation {
         }
     }
 
+    /// Vacation-safe Matchday Guard enforcement for vital player fields ONLY
+    /// (`Condition`, `MatchSharpness`, `Jadedness`, `Morale`, and active injury days).
+    ///
+    /// Allows enforcement across in-game day advances (e.g. **Go on Vacation**) without
+    /// requiring `date == ticket.date()` or a full roster reload, while still verifying
+    /// process identity, career incarnation, per-player `vtable` + `UID`, and writable memory.
+    pub fn enforce_matchday_guard(
+        &self,
+        uids: &[u32],
+        strict_uids: &[u32],
+        cancel: &AtomicBool,
+    ) -> Result<MatchdayGuardReport, writer::WriteError> {
+        #[cfg(windows)]
+        {
+            platform::write::enforce_matchday_guard(self, uids, strict_uids, cancel)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (uids, strict_uids, cancel);
+            Err(writer::WriteError::UnsupportedPlatform)
+        }
+    }
+
     /// Executes a fresh, conflict-checked compensating undo restoring exact pre-write bytes.
     pub fn compensate_patches(
         &self,
@@ -738,6 +761,13 @@ pub(crate) fn verify_image_bounded(
         return Err(LiveError::UnsupportedBuild);
     }
     Ok(())
+}
+
+/// Result of a vacation-safe Matchday Guard enforcement pass.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MatchdayGuardReport {
+    pub players_restored: usize,
+    pub fields_restored: usize,
 }
 
 /// Lightweight read-only preview of a currently running Football Manager process,
