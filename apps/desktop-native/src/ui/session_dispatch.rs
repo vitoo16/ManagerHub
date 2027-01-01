@@ -547,6 +547,25 @@ impl AppView {
                 self.clear_preview();
             }
             Ok(Response::LiveAdmission(admission)) => {
+                if matches!(
+                    admission,
+                    managerhub_fm_live::Admission::Rejected(
+                        managerhub_fm_live::LiveError::ChangingDate
+                    )
+                ) && let Some(managerhub_fm_live::Admission::Observed(existing)) =
+                    &self.live_admission
+                {
+                    let ticket = existing.ticket().clone();
+                    self.notice = Some(
+                        self.t(
+                            "FM is still advancing dates — keeping session connected and waiting to sync…",
+                            "FM vẫn đang chạy ngày — giữ kết nối và chờ game dừng để đồng bộ…",
+                        )
+                        .to_owned(),
+                    );
+                    self.watch_live(ticket, cx);
+                    return;
+                }
                 let (ticket, has_human, scan_previews) = match &admission {
                     managerhub_fm_live::Admission::Observed(obs) => {
                         self.live.prune_missing_selection(obs.roster());

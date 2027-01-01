@@ -76,6 +76,7 @@ impl AppView {
         self.live.watch_cancel = Some(cancel.clone());
         let workspace = self.workspace.clone();
         cx.spawn(async move |view, cx| {
+            let mut pending_date: Option<chrono::NaiveDate> = None;
             loop {
                 cx.background_executor().timer(WATCH_INTERVAL).await;
                 if cancel.load(Ordering::Acquire) {
@@ -118,6 +119,7 @@ impl AppView {
                         return false;
                     }
                     if result == ObservationCheck::Matched {
+                        pending_date = None;
                         if !this.live.check_matched {
                             this.live.check_matched = true;
                             cx.notify();
@@ -126,10 +128,39 @@ impl AppView {
                             this.enforce_live_freezes(cx);
                         }
                         true
-                    } else if Self::live_refresh_allowed(result) {
-                        // In-game date advanced (e.g. user pressed Continue in FM) or session aged out:
-                        // auto-refresh seamlessly in the background instead of kicking the user out!
+                    } else if result == ObservationCheck::Rejected(LiveError::ChangingDate) {
+                        // FM is mid-tick (e.g. Go on Vacation / Continue). Wait calmly instead of refreshing or disconnecting.
+                        pending_date = None;
                         let ed_name = current_ticket.edition().short_name();
+                        this.live.apply_notice = Some(format!(
+                            "{ed_name} {}",
+                            this.t(
+                                "is advancing dates (Vacation/Continue) — will auto-sync once settled…",
+                                "đang chạy ngày (Nghỉ phép/Continue) — sẽ tự đồng bộ khi game dừng…"
+                            )
+                        ));
+                        cx.notify();
+                        true
+                    } else if Self::live_refresh_allowed(result) {
+                        // Debounce rapid date advances (e.g. Go on Vacation): wait until the same new date
+                        // stays unchanged for 1 full heartbeat interval before triggering a single RefreshLive.
+                        let ed_name = current_ticket.edition().short_name();
+                        if let ObservationCheck::DateChanged(new_date) = result
+                            && pending_date != Some(new_date)
+                        {
+                            pending_date = Some(new_date);
+                            this.live.apply_notice = Some(format!(
+                                "{ed_name} {} {new_date} — {}",
+                                this.t("advancing to", "đang chạy tới"),
+                                this.t(
+                                    "waiting for game to settle before syncing…",
+                                    "chờ game dừng để tự đồng bộ…"
+                                )
+                            ));
+                            cx.notify();
+                            return true;
+                        }
+                        pending_date = None;
                         if !this.live.has_unsaved_edits() && !this.busy {
                             if let ObservationCheck::DateChanged(new_date) = result {
                                 this.live.apply_notice = Some(format!(
