@@ -77,6 +77,7 @@ impl AppView {
         let workspace = self.workspace.clone();
         cx.spawn(async move |view, cx| {
             let mut pending_date: Option<chrono::NaiveDate> = None;
+            let mut transient_failures: u8 = 0;
             loop {
                 cx.background_executor().timer(WATCH_INTERVAL).await;
                 if cancel.load(Ordering::Acquire) {
@@ -120,6 +121,7 @@ impl AppView {
                     }
                     if result == ObservationCheck::Matched {
                         pending_date = None;
+                        transient_failures = 0;
                         if !this.live.check_matched {
                             this.live.check_matched = true;
                             cx.notify();
@@ -131,6 +133,7 @@ impl AppView {
                     } else if result == ObservationCheck::Rejected(LiveError::ChangingDate) {
                         // FM is mid-tick (e.g. Go on Vacation / Continue). Wait calmly instead of refreshing or disconnecting.
                         pending_date = None;
+                        transient_failures = 0;
                         let ed_name = current_ticket.edition().short_name();
                         this.live.apply_notice = Some(format!(
                             "{ed_name} {}",
@@ -142,6 +145,7 @@ impl AppView {
                         cx.notify();
                         true
                     } else if Self::live_refresh_allowed(result) {
+                        transient_failures = 0;
                         // Debounce rapid date advances (e.g. Go on Vacation): wait until the same new date
                         // stays unchanged for 1 full heartbeat interval before triggering a single RefreshLive.
                         let ed_name = current_ticket.edition().short_name();
@@ -194,6 +198,18 @@ impl AppView {
                             cx.notify();
                         }
                         false
+                    } else if matches!(
+                        result,
+                        ObservationCheck::Rejected(
+                            LiveError::MemoryUnavailable
+                                | LiveError::NoStableCareer
+                                | LiveError::OsFailure
+                        )
+                    ) && transient_failures < 2
+                    {
+                        // Ignore brief 1-2 tick blips during Vacation / Auto-Save before disconnecting.
+                        transient_failures += 1;
+                        true
                     } else {
                         // Process exited, save closed, or career switched -> hard-lock all editing immediately!
                         this.disconnect_on_game_lost(current_ticket, result, cx);

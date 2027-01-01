@@ -48,7 +48,6 @@ const MAX_MODULES: usize = 4_096;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fm26Incarnation {
     pub game_plugin_base: u64,
-    pub matchday_manager_ptr: u64,
     pub person_table_ptr: u64,
     pub club_table_ptr: u64,
     pub gdr_ptr: u64,
@@ -212,12 +211,6 @@ fn read_fm26_incarnation(
         return Err(LiveError::ProcessChanged);
     }
     let date = read_fm26_game_date(process, game_plugin_base, profile)?;
-    let mm_ptr = read_u64_direct(
-        process,
-        game_plugin_base.wrapping_add(u64::from(profile.roots.matchday_manager_rva)),
-    )
-    .and_then(valid_ptr64)
-    .ok_or(LiveError::NoStableCareer)?;
     let person_table_ptr = read_u64_direct(
         process,
         game_plugin_base.wrapping_add(u64::from(profile.roots.person_table_rva)),
@@ -247,7 +240,6 @@ fn read_fm26_incarnation(
     Ok((
         Fm26Incarnation {
             game_plugin_base,
-            matchday_manager_ptr: mm_ptr,
             person_table_ptr,
             club_table_ptr,
             gdr_ptr,
