@@ -38,6 +38,7 @@ pub(crate) const PERSON_INT_GOALS_OFF: u64 = 0x136;
 
 // Verified FM26 writable ACTUAL_PLAYER dynamic / vitals / CA / PA & injury offsets.
 pub(crate) const PLAYER_INJURY_BOX_OFF: u64 = 0x0F8;
+pub(crate) const PLAYER_SEASON_SUMMARY_BOX_OFF: u64 = 0x108;
 pub(crate) const INJURY_TYPE_NAME_OFF: u64 = 0x18;
 pub(crate) const INJURY_DAYS_EXTRA_OFF: u64 = 0x28;
 pub(crate) const INJURY_DAYS_MIN_OFF: u64 = 0x2A;
@@ -84,6 +85,64 @@ pub(crate) const STAD_CAPACITY_OFF: u64 = 0x7C;
 pub(crate) const STAD_SEATING_OFF: u64 = 0x80;
 pub(crate) const STAD_EXPANSION_OFF: u64 = 0x8C;
 pub(crate) const STAD_CONDITION_OFF: u64 = 0xA8;
+
+/// Decodes FM26 current-season competitive summary stats from `ACTUAL_PLAYER + 0x108`.
+///
+/// Layout (verified on live FM26 `26.3.2+2329565` across Bruno Fernandes, Rashford, Mainoo,
+/// Cunha, Mbeumo, van de Ven):
+/// `*(base + 0x108)` -> box `[beg, end]` of 8-byte summary records:
+/// - `[0..2]` `u16`: `rating_sum_x10`
+/// - `[3]` `u8`: `appearances`
+/// - `[4]` `u8`: `goals`
+/// - `[5]` `u8`: `assists`
+/// - `[6]` `u8`: `rated_appearances`
+pub(crate) fn decode_player_season_stats(
+    read: &mut impl FnMut(u64, &mut [u8]) -> bool,
+    base: u64,
+) -> Option<crate::PlayerSeasonStats> {
+    let mut ptr_buf = [0u8; 8];
+    if !read(
+        base.wrapping_add(PLAYER_SEASON_SUMMARY_BOX_OFF),
+        &mut ptr_buf,
+    ) {
+        return None;
+    }
+    let box_ptr = valid_ptr64(u64::from_le_bytes(ptr_buf))?;
+    let mut bounds = [0u8; 16];
+    if !read(box_ptr, &mut bounds) {
+        return None;
+    }
+    let beg = valid_ptr64(u64::from_le_bytes(bounds[0..8].try_into().ok()?))?;
+    let end = valid_ptr64(u64::from_le_bytes(bounds[8..16].try_into().ok()?))?;
+    if end <= beg || !(end - beg).is_multiple_of(8) {
+        return None;
+    }
+    let count = ((end - beg) / 8).min(16) as usize;
+    let mut raw = [0u8; 16 * 8];
+    if !read(beg, &mut raw[..count * 8]) {
+        return None;
+    }
+    let mut line = crate::SeasonStatLine::default();
+    for entry in raw[..count * 8].as_chunks::<8>().0 {
+        let rating_sum = u16::from_le_bytes([entry[0], entry[1]]);
+        let apps = u16::from(entry[3]);
+        let goals = u16::from(entry[4]);
+        let assists = u16::from(entry[5]);
+        let rated = u16::from(entry[6]);
+        line.starts = line.starts.saturating_add(apps);
+        line.goals = line.goals.saturating_add(goals);
+        line.assists = line.assists.saturating_add(assists);
+        line.rating_sum_x10 = line.rating_sum_x10.saturating_add(rating_sum);
+        line.rated_appearances = line.rated_appearances.saturating_add(rated);
+    }
+    if line.appearances() == 0 && line.goals == 0 && line.assists == 0 {
+        return None;
+    }
+    Some(crate::PlayerSeasonStats {
+        competitive: Some(line),
+        ..crate::PlayerSeasonStats::default()
+    })
+}
 
 /// Private 64-bit native locators for FM26 entities (never exposed outside `fm-live`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
