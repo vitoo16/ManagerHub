@@ -165,7 +165,7 @@ impl AppView {
         let stat_pill = |label: &'static str, value: String, color: Hsla, cx: &App| {
             div()
                 .px_3()
-                .py(px(6.))
+                .py_2()
                 .rounded(px(8.))
                 .bg(cx.theme().muted.opacity(0.55))
                 .border_1()
@@ -352,7 +352,7 @@ impl AppView {
                 };
                 div()
                     .px_3()
-                    .py(px(7.))
+                    .py_2()
                     .rounded(px(6.))
                     .bg(cx.theme().sidebar)
                     .border_1()
@@ -409,8 +409,8 @@ impl AppView {
                                     .unwrap_or_else(|| format!("INJ {days}d"));
                                 row.child(
                                     div()
-                                        .px(px(6.))
-                                        .py(px(1.))
+                                        .px_2()
+                                        .py_1()
                                         .rounded_sm()
                                         .bg(rose.opacity(0.18))
                                         .text_xs()
@@ -422,8 +422,8 @@ impl AppView {
                             .when(r.ban_count > 0, |row| {
                                 row.child(
                                     div()
-                                        .px(px(6.))
-                                        .py(px(1.))
+                                        .px_2()
+                                        .py_1()
                                         .rounded_sm()
                                         .bg(amber.opacity(0.18))
                                         .text_xs()

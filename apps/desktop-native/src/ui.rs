@@ -462,7 +462,7 @@ fn colored_property(
         .justify_between()
         .gap_3()
         .px_2()
-        .py(px(6.))
+        .py_2()
         .rounded_sm()
         .border_b_1()
         .border_color(cx.theme().border.opacity(0.65))

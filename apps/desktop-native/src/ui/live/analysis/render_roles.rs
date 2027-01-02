@@ -342,7 +342,7 @@ impl AppView {
                                                     .unwrap_or(cx.theme().foreground);
                                             div()
                                                 .px_2()
-                                                .py(px(3.))
+                                                .py_1()
                                                 .rounded_md()
                                                 .bg(tier_col.opacity(if self.dark {
                                                     0.16

@@ -436,8 +436,8 @@ impl AppView {
                                     div()
                                         .flex_none()
                                         .whitespace_nowrap()
-                                        .px(px(6.))
-                                        .py(px(2.))
+                                        .px_2()
+                                        .py_1()
                                         .rounded_sm()
                                         .bg(cx.theme().primary.opacity(0.14))
                                         .text_xs()
@@ -561,8 +561,8 @@ impl AppView {
                         _ => format!("{lbl}→20"),
                     };
                     div()
-                        .px(px(6.))
-                        .py(px(1.))
+                        .px_2()
+                        .py_1()
                         .rounded_sm()
                         .bg(col.opacity(if self.dark { 0.18 } else { 0.11 }))
                         .text_xs()

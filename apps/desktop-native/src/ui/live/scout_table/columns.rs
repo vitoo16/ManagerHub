@@ -3,6 +3,22 @@
 
 use super::super::*;
 
+pub(super) const COL_STAR: f32 = 24.0;
+pub(super) const COL_NAME_MIN: f32 = 152.0;
+pub(super) const COL_POS: f32 = 48.0;
+pub(super) const COL_ROLE: f32 = 124.0;
+pub(super) const COL_FIT: f32 = 44.0;
+pub(super) const COL_META: f32 = 48.0;
+pub(super) const COL_GEM: f32 = 44.0;
+pub(super) const COL_AGE: f32 = 36.0;
+pub(super) const COL_CLUB: f32 = 116.0;
+pub(super) const COL_CA: f32 = 40.0;
+pub(super) const COL_PA: f32 = 44.0;
+pub(super) const COL_VAL: f32 = 64.0;
+pub(super) const COL_GA: f32 = 52.0;
+pub(super) const COL_AVG: f32 = 44.0;
+pub(super) const COL_ACT: f32 = 28.0;
+
 #[derive(Clone, Copy)]
 pub(in crate::ui::live) struct TableColSpec {
     pub key: &'static str,

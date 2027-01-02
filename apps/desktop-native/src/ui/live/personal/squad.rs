@@ -11,6 +11,19 @@ use super::squad_row::SquadRowData;
 use crate::ui::live::scout_table::columns::SQUAD_TOGGLE_COLS;
 use crate::ui::live::scout_table::filters::position_pitch_order;
 
+pub(super) const COL_NUM: f32 = 28.0;
+pub(super) const COL_NAME_MIN: f32 = 156.0;
+pub(super) const COL_POS: f32 = 48.0;
+pub(super) const COL_ROLE: f32 = 124.0;
+pub(super) const COL_AGE: f32 = 36.0;
+pub(super) const COL_COND: f32 = 56.0;
+pub(super) const COL_SHARP: f32 = 52.0;
+pub(super) const COL_MOR: f32 = 48.0;
+pub(super) const COL_CAPA: f32 = 80.0;
+pub(super) const COL_GA: f32 = 64.0;
+pub(super) const COL_VAL: f32 = 64.0;
+pub(super) const COL_ACT: f32 = 120.0;
+
 /// Sortable Squad Table column.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub(in crate::ui::live) enum SquadSortKey {
@@ -672,13 +685,13 @@ impl AppView {
         };
 
         let table_header = div()
-            .px_2()
-            .py(px(6.))
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_2()
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
@@ -698,24 +711,43 @@ impl AppView {
                     cx,
                 ))
             })
-            .child(div().w(px(28.)).flex_none().whitespace_nowrap().child("#"))
-            .child(div().flex_1().min_w(px(150.)).child(sort_hdr(
-                "sq-sort-name",
-                self.t("Player", "Cầu thủ"),
-                SquadSortKey::Name,
-                cx,
-            )))
-            .child(div().w(px(46.)).flex_none().child(sort_hdr(
-                "sq-sort-pos",
-                self.t("Pos", "VT"),
-                SquadSortKey::Pos,
-                cx,
-            )))
+            .child(
+                div()
+                    .w(px(COL_NUM))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child("#"),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(COL_NAME_MIN))
+                    .truncate()
+                    .child(sort_hdr(
+                        "sq-sort-name",
+                        self.t("Player", "Cầu thủ"),
+                        SquadSortKey::Name,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_POS))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(sort_hdr(
+                        "sq-sort-pos",
+                        self.t("Pos", "VT"),
+                        SquadSortKey::Pos,
+                        cx,
+                    )),
+            )
             .when(show_role, |r| {
                 r.child(
                     div()
-                        .w(px(116.))
+                        .w(px(COL_ROLE))
                         .flex_none()
+                        .min_w_0()
                         .truncate()
                         .child(self.t("Best Role", "Vai trò tốt nhất")),
                 )
@@ -723,7 +755,7 @@ impl AppView {
             .when(show_age, |r| {
                 r.child(
                     div()
-                        .w(px(34.))
+                        .w(px(COL_AGE))
                         .flex_none()
                         .whitespace_nowrap()
                         .text_right()
@@ -736,63 +768,100 @@ impl AppView {
                 )
             })
             .when(show_cond, |r| {
-                r.child(div().w(px(54.)).flex_none().text_right().child(sort_hdr(
-                    "sq-sort-cond",
-                    self.t("Cond", "Thể lực"),
-                    SquadSortKey::Cond,
-                    cx,
-                )))
+                r.child(
+                    div()
+                        .w(px(COL_COND))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .child(sort_hdr(
+                            "sq-sort-cond",
+                            self.t("Cond", "Thể lực"),
+                            SquadSortKey::Cond,
+                            cx,
+                        )),
+                )
             })
             .when(show_sharp, |r| {
-                r.child(div().w(px(48.)).flex_none().text_right().child(sort_hdr(
-                    "sq-sort-sharp",
-                    self.t("Sharp", "CGB"),
-                    SquadSortKey::Sharp,
-                    cx,
-                )))
+                r.child(
+                    div()
+                        .w(px(COL_SHARP))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .child(sort_hdr(
+                            "sq-sort-sharp",
+                            self.t("Sharp", "CGB"),
+                            SquadSortKey::Sharp,
+                            cx,
+                        )),
+                )
             })
             .when(show_mor, |r| {
-                r.child(div().w(px(46.)).flex_none().text_right().child(sort_hdr(
-                    "sq-sort-mor",
-                    self.t("Mor", "TT"),
-                    SquadSortKey::Morale,
-                    cx,
-                )))
+                r.child(
+                    div()
+                        .w(px(COL_MOR))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .child(sort_hdr(
+                            "sq-sort-mor",
+                            self.t("Mor", "TT"),
+                            SquadSortKey::Morale,
+                            cx,
+                        )),
+                )
             })
             .when(show_capa, |r| {
                 // Split header: CA and PA are independently sortable halves.
                 r.child(
                     div()
-                        .w(px(78.))
+                        .w(px(COL_CAPA))
                         .flex_none()
+                        .whitespace_nowrap()
                         .flex()
                         .justify_end()
-                        .gap(px(3.))
+                        .gap_1()
                         .child(sort_hdr("sq-sort-ca", "CA", SquadSortKey::Ca, cx))
                         .child("/")
                         .child(sort_hdr("sq-sort-pa", "PA", SquadSortKey::Pa, cx)),
                 )
             })
             .when(show_ga, |r| {
-                r.child(div().w(px(46.)).flex_none().text_right().child(sort_hdr(
-                    "sq-sort-ga",
-                    self.t("G / A", "B / KT"),
-                    SquadSortKey::Goals,
-                    cx,
-                )))
+                r.child(
+                    div()
+                        .w(px(COL_GA))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .child(sort_hdr(
+                            "sq-sort-ga",
+                            self.t("G / A", "B / KT"),
+                            SquadSortKey::Goals,
+                            cx,
+                        )),
+                )
             })
             .when(show_val, |r| {
-                r.child(div().w(px(58.)).flex_none().text_right().child(sort_hdr(
-                    "sq-sort-val",
-                    self.t("Value", "Giá trị"),
-                    SquadSortKey::Value,
-                    cx,
-                )))
+                r.child(
+                    div()
+                        .w(px(COL_VAL))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_right()
+                        .child(sort_hdr(
+                            "sq-sort-val",
+                            self.t("Value", "Giá trị"),
+                            SquadSortKey::Value,
+                            cx,
+                        )),
+                )
             })
             .child(
                 div()
-                    .w(px(118.))
+                    .w(px(COL_ACT))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Actions", "Thao tác")),
             );

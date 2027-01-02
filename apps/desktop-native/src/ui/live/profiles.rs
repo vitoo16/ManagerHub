@@ -332,7 +332,7 @@ impl AppView {
         let mut bar = div()
             .w_full()
             .min_w_0()
-            .pb(px(6.))
+            .pb_2()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.75))
             .flex()
@@ -340,7 +340,7 @@ impl AppView {
             .justify_between()
             .gap_2();
 
-        let mut left_tabs = div().flex_1().min_w_0().flex().items_center().gap(px(6.));
+        let mut left_tabs = div().flex_1().min_w_0().flex().items_center().gap_2();
 
         if range.len() < tabs.len() {
             let prev = tabs[range.start.checked_sub(1).unwrap_or(tabs.len() - 1)];
@@ -453,7 +453,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(6.))
+                    .gap_2()
                     .on_mouse_down(
                         MouseButton::Middle,
                         cx.listener(move |this, _, _, cx| {
@@ -489,12 +489,12 @@ impl AppView {
                             .min_w_0()
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap_2()
                             .child(
                                 div()
                                     .flex_none()
-                                    .px(px(5.))
-                                    .py(px(2.))
+                                    .px_2()
+                                    .py_1()
                                     .rounded(px(4.))
                                     .bg(badge_color.opacity(if self.dark { 0.22 } else { 0.14 }))
                                     .text_xs()
@@ -624,7 +624,7 @@ impl AppView {
                 .id(id)
                 .w_full()
                 .px_2()
-                .py(px(6.))
+                .py_2()
                 .rounded(px(5.))
                 .flex()
                 .items_center()
@@ -652,7 +652,7 @@ impl AppView {
             .left(px(left))
             .top(px(top))
             .w(px(menu_w))
-            .p(px(6.))
+            .p_2()
             .rounded(px(10.))
             .bg(cx.theme().sidebar)
             .border_1()
@@ -660,14 +660,14 @@ impl AppView {
             .shadow_lg()
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap_1()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
                     .px_2()
-                    .py(px(4.))
-                    .mb(px(2.))
+                    .py_1()
+                    .mb_1()
                     .border_b_1()
                     .border_color(cx.theme().border.opacity(0.75))
                     .flex()

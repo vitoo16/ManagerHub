@@ -2,6 +2,10 @@
 //! Best Role Fit, Bargain Gem, CA/PA, Value, G/A, Avg, and column visibility gating).
 
 use super::super::*;
+use super::columns::{
+    COL_ACT, COL_AGE, COL_AVG, COL_CA, COL_CLUB, COL_FIT, COL_GA, COL_GEM, COL_META, COL_NAME_MIN,
+    COL_PA, COL_POS, COL_ROLE, COL_STAR, COL_VAL,
+};
 use super::{PlayerViewMode, ScoutRow};
 use managerhub_domain::meta_score::MetaTier;
 
@@ -66,7 +70,7 @@ impl AppView {
         div()
             .id(("scout-row", uid as usize))
             .px_3()
-            .py(px(5.))
+            .py_2()
             .bg(row_bg)
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.4))
@@ -113,22 +117,27 @@ impl AppView {
                 )
             })
             .child(
-                div().w(px(22.)).flex_none().child(
-                    Button::new(("scout-star", uid as usize))
-                        .xsmall()
-                        .ghost()
-                        .label(if starred { "★" } else { "☆" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.scout_table.toggle_shortlist(uid);
-                            cx.stop_propagation();
-                            cx.notify();
-                        })),
-                ),
+                div()
+                    .w(px(COL_STAR))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        Button::new(("scout-star", uid as usize))
+                            .xsmall()
+                            .ghost()
+                            .label(if starred { "★" } else { "☆" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.live.scout_table.toggle_shortlist(uid);
+                                cx.stop_propagation();
+                                cx.notify();
+                            })),
+                    ),
             )
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(150.))
+                    .min_w(px(COL_NAME_MIN))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -140,7 +149,7 @@ impl AppView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(1.))
+                            .gap_1()
                             .child(
                                 div()
                                     .flex()
@@ -184,8 +193,9 @@ impl AppView {
             )
             .child(
                 div()
-                    .w(px(44.))
+                    .w(px(COL_POS))
                     .flex_none()
+                    .whitespace_nowrap()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().primary)
                     .child(row.best_pos.clone()),
@@ -193,8 +203,9 @@ impl AppView {
             .when(vis.role, |r| {
                 r.child(
                     div()
-                        .w(px(124.))
+                        .w(px(COL_ROLE))
                         .flex_none()
+                        .min_w_0()
                         .truncate()
                         .text_color(cx.theme().foreground.opacity(0.85))
                         .child(if row.best_role_duty.is_empty() {
@@ -207,8 +218,9 @@ impl AppView {
             .when(vis.fit, |r| {
                 r.child(
                     div()
-                        .w(px(42.))
+                        .w(px(COL_FIT))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if row.best_fit.is_some_and(|f| f >= 72) {
@@ -225,8 +237,9 @@ impl AppView {
             .when(vis.meta, |r| {
                 r.child(
                     div()
-                        .w(px(46.))
+                        .w(px(COL_META))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .font_weight(
                             if matches!(
@@ -248,8 +261,9 @@ impl AppView {
             .when(vis.gem, |r| {
                 r.child(
                     div()
-                        .w(px(44.))
+                        .w(px(COL_GEM))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .font_weight(if gem_highlight {
                             FontWeight::BOLD
@@ -267,8 +281,9 @@ impl AppView {
             .when(vis.age, |r| {
                 r.child(
                     div()
-                        .w(px(36.))
+                        .w(px(COL_AGE))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .text_color(cx.theme().muted_foreground)
                         .child(row.age.map_or_else(|| "—".to_owned(), |a| a.to_string())),
@@ -277,8 +292,9 @@ impl AppView {
             .when(vis.club, |r| {
                 r.child(
                     div()
-                        .w(px(112.))
+                        .w(px(COL_CLUB))
                         .flex_none()
+                        .min_w_0()
                         .truncate()
                         .text_color(cx.theme().muted_foreground)
                         .child(if row.club.is_empty() {
@@ -291,8 +307,9 @@ impl AppView {
             .when(vis.ca, |r| {
                 r.child(
                     div()
-                        .w(px(38.))
+                        .w(px(COL_CA))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(row.ca.map_or_else(|| "—".to_owned(), |c| c.to_string())),
@@ -301,8 +318,9 @@ impl AppView {
             .when(vis.pa, |r| {
                 r.child(
                     div()
-                        .w(px(42.))
+                        .w(px(COL_PA))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .font_weight(if pa_highlight {
                             FontWeight::BOLD
@@ -320,8 +338,9 @@ impl AppView {
             .when(vis.val, |r| {
                 r.child(
                     div()
-                        .w(px(60.))
+                        .w(px(COL_VAL))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .text_color(cx.theme().muted_foreground)
                         .child(fmt_money(row.value_gbp)),
@@ -330,8 +349,9 @@ impl AppView {
             .when(vis.ga, |r| {
                 r.child(
                     div()
-                        .w(px(48.))
+                        .w(px(COL_GA))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .text_color(if row.goals > 0 || row.assists > 0 {
                             cx.theme().primary
@@ -344,8 +364,9 @@ impl AppView {
             .when(vis.avg, |r| {
                 r.child(
                     div()
-                        .w(px(42.))
+                        .w(px(COL_AVG))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .font_weight(FontWeight::MEDIUM)
                         .child(row.avg_x100.map_or_else(
@@ -355,17 +376,24 @@ impl AppView {
                 )
             })
             .child(
-                div().w(px(28.)).flex_none().child(
-                    Button::new(("scout-cmp", uid as usize))
-                        .xsmall()
-                        .ghost()
-                        .label("⇄")
-                        .tooltip(self.t("Quick Compare side-by-side", "So sánh nhanh song song"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.quick_compare_player(uid, cx);
-                        })),
-                ),
+                div()
+                    .w(px(COL_ACT))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        Button::new(("scout-cmp", uid as usize))
+                            .xsmall()
+                            .ghost()
+                            .label("⇄")
+                            .tooltip(
+                                self.t("Quick Compare side-by-side", "So sánh nhanh song song"),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.quick_compare_player(uid, cx);
+                            })),
+                    ),
             )
     }
 }

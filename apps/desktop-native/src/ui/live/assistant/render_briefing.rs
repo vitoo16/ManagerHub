@@ -201,7 +201,7 @@ impl AppView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(2.))
+                            .gap_1()
                             .child(
                                 div()
                                     .flex()
@@ -210,7 +210,7 @@ impl AppView {
                                     .child(
                                         div()
                                             .px_2()
-                                            .py(px(1.))
+                                            .py_1()
                                             .rounded_sm()
                                             .bg(badge_color.opacity(0.16))
                                             .text_xs()

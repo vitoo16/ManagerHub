@@ -151,7 +151,7 @@ impl AppView {
                 div().flex_1().min_w(px(160.)).child(
                     div()
                         .px_2()
-                        .py(px(1.))
+                        .py_1()
                         .rounded_sm()
                         .bg(rose.opacity(0.15))
                         .text_xs()
@@ -163,7 +163,7 @@ impl AppView {
 
             table = table.child(
                 div()
-                    .py(px(5.))
+                    .py_2()
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.55))
                     .flex()

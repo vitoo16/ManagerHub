@@ -583,7 +583,7 @@ impl AppView {
                 .id(("live-object", idx))
                 .w_full()
                 .px_2()
-                .py(px(6.))
+                .py_2()
                 .rounded(px(6.))
                 .cursor_pointer()
                 .bg(bg)
@@ -648,8 +648,8 @@ impl AppView {
                     row.child(
                         div()
                             .flex_none()
-                            .px(px(5.))
-                            .py(px(1.))
+                            .px_2()
+                            .py_1()
                             .rounded_sm()
                             .bg(if active {
                                 cx.theme().primary.opacity(0.18)
@@ -704,7 +704,7 @@ impl AppView {
                 .id("live-nav-my-club")
                 .w_full()
                 .px_2()
-                .py(px(6.))
+                .py_2()
                 .rounded(px(6.))
                 .cursor_pointer()
                 .bg(bg)
@@ -746,8 +746,8 @@ impl AppView {
                     row.child(
                         div()
                             .flex_none()
-                            .px(px(5.))
-                            .py(px(1.))
+                            .px_2()
+                            .py_1()
                             .rounded_sm()
                             .bg(if active {
                                 cx.theme().primary.opacity(0.18)

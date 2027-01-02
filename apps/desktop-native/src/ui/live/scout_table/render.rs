@@ -435,7 +435,10 @@ impl AppView {
             if let Some(width) = w {
                 el = el.w(width).flex_none();
             } else {
-                el = el.flex_1().min_w(px(140.));
+                el = el
+                    .flex_1()
+                    .min_w(px(super::columns::COL_NAME_MIN))
+                    .truncate();
             }
             if right {
                 el = el.text_right();
@@ -459,7 +462,7 @@ impl AppView {
 
         let header = div()
             .px_3()
-            .py(px(6.))
+            .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
             .flex()
@@ -484,7 +487,15 @@ impl AppView {
                     cx,
                 ))
             })
-            .child(div().w(px(22.)).flex_none().text_xs().child("★"))
+            .child(
+                div()
+                    .w(px(super::columns::COL_STAR))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_center()
+                    .text_xs()
+                    .child("★"),
+            )
             .child(sort_btn(
                 "sort-name",
                 self.t("Player", "Cầu thủ"),
@@ -505,8 +516,9 @@ impl AppView {
                 };
                 div()
                     .id("sort-pos")
-                    .w(px(44.))
+                    .w(px(super::columns::COL_POS))
                     .flex_none()
+                    .whitespace_nowrap()
                     .cursor_pointer()
                     .text_xs()
                     .font_weight(if pos_asc || pos_desc {
@@ -535,8 +547,10 @@ impl AppView {
             .when(col_vis.role, |r| {
                 r.child(
                     div()
-                        .w(px(124.))
+                        .w(px(super::columns::COL_ROLE))
                         .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(cx.theme().muted_foreground)
@@ -548,7 +562,7 @@ impl AppView {
                     "sort-fit",
                     "Fit",
                     ScoutSort::FitDesc,
-                    Some(px(42.)),
+                    Some(px(super::columns::COL_FIT)),
                     true,
                     cx,
                 ))
@@ -558,7 +572,7 @@ impl AppView {
                     "sort-meta",
                     "Meta",
                     ScoutSort::MetaDesc,
-                    Some(px(46.)),
+                    Some(px(super::columns::COL_META)),
                     true,
                     cx,
                 ))
@@ -568,7 +582,7 @@ impl AppView {
                     "sort-bargain",
                     self.t("Gem", "Hời"),
                     ScoutSort::BargainDesc,
-                    Some(px(44.)),
+                    Some(px(super::columns::COL_GEM)),
                     true,
                     cx,
                 ))
@@ -578,7 +592,7 @@ impl AppView {
                     "sort-age",
                     self.t("Age", "Tuổi"),
                     ScoutSort::AgeAsc,
-                    Some(px(36.)),
+                    Some(px(super::columns::COL_AGE)),
                     true,
                     cx,
                 ))
@@ -586,8 +600,10 @@ impl AppView {
             .when(col_vis.club, |r| {
                 r.child(
                     div()
-                        .w(px(112.))
+                        .w(px(super::columns::COL_CLUB))
                         .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(cx.theme().muted_foreground)
@@ -599,7 +615,7 @@ impl AppView {
                     "sort-ca",
                     "CA",
                     ScoutSort::CaDesc,
-                    Some(px(38.)),
+                    Some(px(super::columns::COL_CA)),
                     true,
                     cx,
                 ))
@@ -609,7 +625,7 @@ impl AppView {
                     "sort-pa",
                     "PA",
                     ScoutSort::PaDesc,
-                    Some(px(42.)),
+                    Some(px(super::columns::COL_PA)),
                     true,
                     cx,
                 ))
@@ -619,7 +635,7 @@ impl AppView {
                     "sort-val",
                     self.t("Value", "Giá"),
                     ScoutSort::ValueDesc,
-                    Some(px(60.)),
+                    Some(px(super::columns::COL_VAL)),
                     true,
                     cx,
                 ))
@@ -629,7 +645,7 @@ impl AppView {
                     "sort-goals",
                     self.t("G/A", "B/KT"),
                     ScoutSort::GoalsDesc,
-                    Some(px(48.)),
+                    Some(px(super::columns::COL_GA)),
                     true,
                     cx,
                 ))
@@ -639,15 +655,16 @@ impl AppView {
                     "sort-avg",
                     self.t("Avg", "ĐTB"),
                     ScoutSort::AvgDesc,
-                    Some(px(42.)),
+                    Some(px(super::columns::COL_AVG)),
                     true,
                     cx,
                 ))
             })
             .child(
                 div()
-                    .w(px(28.))
+                    .w(px(super::columns::COL_ACT))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_center()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
@@ -775,12 +792,14 @@ impl AppView {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .p_3()
                     .rounded(px(10.))
                     .bg(cx.theme().sidebar)
                     .border_1()
                     .border_color(cx.theme().border.opacity(0.75))
                     .flex()
                     .flex_col()
+                    .gap_1()
                     .child(header)
                     .child(body)
                     .when_some(pager, |card, p| card.child(p)),

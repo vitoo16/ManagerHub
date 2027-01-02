@@ -308,22 +308,28 @@ impl AppView {
             .items_center()
             .justify_between()
             .gap_2()
-            .py(px(3.))
+            .px_2()
+            .py_1()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.45))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(label),
             )
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(
                         div()
+                            .whitespace_nowrap()
                             .text_xs()
                             .font_weight(if modified {
                                 FontWeight::BOLD
@@ -506,16 +512,21 @@ impl AppView {
             .items_center()
             .justify_between()
             .gap_2()
-            .py(px(3.))
+            .px_2()
+            .py_1()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.45))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(label),
             );
         let val_el = div()
+            .whitespace_nowrap()
             .text_xs()
             .font_weight(if modified {
                 FontWeight::BOLD

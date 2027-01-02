@@ -7,6 +7,15 @@ use super::super::super::*;
 use managerhub_fm_live::{CandidateKind, StaffAbilityAndRatings, StaffJobCategory, StaffKind};
 use std::collections::BTreeSet;
 
+const COL_NAME_MIN: f32 = 148.0;
+const COL_ROLE: f32 = 136.0;
+const COL_SPEC: f32 = 132.0;
+const COL_AGE: f32 = 36.0;
+const COL_CAPA: f32 = 76.0;
+const COL_WAGE: f32 = 76.0;
+const COL_EXPIRY: f32 = 84.0;
+const COL_ACT: f32 = 64.0;
+
 /// Identifies the single highest coaching/scouting/medical department for a Staff member.
 pub(in crate::ui::live) fn staff_best_specialty(
     sa: &StaffAbilityAndRatings,
@@ -362,8 +371,8 @@ impl AppView {
         }
 
         let header = div()
-            .px_2()
-            .py(px(6.))
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
             .flex()
@@ -391,47 +400,63 @@ impl AppView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(140.))
+                    .min_w(px(COL_NAME_MIN))
+                    .truncate()
                     .child(self.t("Staff", "Nhân sự")),
             )
             .child(
                 div()
-                    .w(px(136.))
+                    .w(px(COL_ROLE))
                     .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .child(self.t("Role", "Vai trò")),
             )
             .child(
                 div()
-                    .w(px(130.))
+                    .w(px(COL_SPEC))
                     .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .child(self.t("Best Specialty", "Chuyên môn")),
             )
             .child(
                 div()
-                    .w(px(36.))
+                    .w(px(COL_AGE))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Age", "Tuổi")),
             )
-            .child(div().w(px(72.)).flex_none().text_right().child("CA / PA"))
             .child(
                 div()
-                    .w(px(74.))
+                    .w(px(COL_CAPA))
                     .flex_none()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .child("CA / PA"),
+            )
+            .child(
+                div()
+                    .w(px(COL_WAGE))
+                    .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Wage/wk", "Lương/tuần")),
             )
             .child(
                 div()
-                    .w(px(82.))
+                    .w(px(COL_EXPIRY))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Expiry", "Hết hạn")),
             )
             .child(
                 div()
-                    .w(px(64.))
+                    .w(px(COL_ACT))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Edit", "Chỉnh")),
             );
@@ -470,8 +495,8 @@ impl AppView {
             table = table.child(
                 div()
                     .id(("club-staff-row", s_uid as usize))
-                    .px_2()
-                    .py(px(5.))
+                    .px_3()
+                    .py_2()
                     .rounded(px(5.))
                     .bg(row_bg)
                     .border_b_1()
@@ -518,7 +543,7 @@ impl AppView {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(140.))
+                            .min_w(px(COL_NAME_MIN))
                             .flex()
                             .items_center()
                             .gap_1()
@@ -558,16 +583,18 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(136.))
+                            .w(px(COL_ROLE))
                             .flex_none()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .child(staff_job_badge(row.role_label, row.role_cat, self.dark)),
                     )
                     .child(
                         div()
-                            .w(px(130.))
+                            .w(px(COL_SPEC))
                             .flex_none()
+                            .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(spec_color)
@@ -583,16 +610,18 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(36.))
+                            .w(px(COL_AGE))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(row.age.map(|a| a.to_string()).unwrap_or_else(|| "—".into())),
                     )
                     .child(
                         div()
-                            .w(px(72.))
+                            .w(px(COL_CAPA))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(match (row.ca, row.pa) {
@@ -602,16 +631,18 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(74.))
+                            .w(px(COL_WAGE))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(wage_txt),
                     )
                     .child(
                         div()
-                            .w(px(82.))
+                            .w(px(COL_EXPIRY))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(
@@ -621,7 +652,7 @@ impl AppView {
                             ),
                     )
                     .child(
-                        div().w(px(64.)).flex_none().flex().justify_end().child(
+                        div().w(px(COL_ACT)).flex_none().flex().justify_end().child(
                             Button::new(("club-staff-edit", s_uid as usize))
                                 .xsmall()
                                 .outline()
