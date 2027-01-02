@@ -4328,3 +4328,37 @@ fn no_selection_or_cancelled_request_cannot_read_or_mutate() {
         Err(SessionError::Cancelled)
     ));
 }
+
+#[test]
+fn is_transient_live_error_classifies_vacation_vs_terminal_errors() {
+    use managerhub_fm_live::LiveError;
+
+    for transient in [
+        LiveError::ChangingDate,
+        LiveError::Cancelled,
+        LiveError::MemoryUnavailable,
+        LiveError::NoStableCareer,
+        LiveError::OsFailure,
+        LiveError::InvalidDate,
+    ] {
+        assert!(
+            is_transient_live_error(transient),
+            "expected {transient:?} to be transient"
+        );
+    }
+
+    for terminal in [
+        LiveError::ProcessChanged,
+        LiveError::CareerChanged,
+        LiveError::UnsupportedBuild,
+        LiveError::UnsupportedPlatform,
+        LiveError::AccessDenied,
+        LiveError::ImageUnavailable,
+        LiveError::TooManyProcesses,
+    ] {
+        assert!(
+            !is_transient_live_error(terminal),
+            "expected {terminal:?} to be non-transient"
+        );
+    }
+}

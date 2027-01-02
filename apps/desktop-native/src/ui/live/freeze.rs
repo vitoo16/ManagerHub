@@ -443,8 +443,10 @@ impl AppView {
                         this.t("players", "cầu thủ")
                     ));
                     this.live.squad_cache_key = None;
-                    this.live.queries.clear();
-                    this.sync_live_queries(cx);
+                    if this.live.check_matched {
+                        this.live.queries.clear();
+                        this.sync_live_queries(cx);
+                    }
                     cx.notify();
                 }
             });

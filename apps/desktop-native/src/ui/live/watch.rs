@@ -77,6 +77,7 @@ impl AppView {
         let workspace = self.workspace.clone();
         cx.spawn(async move |view, cx| {
             let mut pending_date: Option<chrono::NaiveDate> = None;
+            let mut settled_ticks: u8 = 0;
             let mut transient_failures: u8 = 0;
             loop {
                 cx.background_executor().timer(WATCH_INTERVAL).await;
@@ -121,6 +122,7 @@ impl AppView {
                     }
                     if result == ObservationCheck::Matched {
                         pending_date = None;
+                        settled_ticks = 0;
                         transient_failures = 0;
                         if !this.live.check_matched {
                             this.live.check_matched = true;
@@ -134,7 +136,9 @@ impl AppView {
                         // FM is mid-tick (e.g. Go on Vacation / Continue). Keep Matchday Guard
                         // active across day ticks and wait calmly instead of disconnecting.
                         pending_date = None;
+                        settled_ticks = 0;
                         transient_failures = 0;
+                        this.live.check_matched = false;
                         if this.live.freeze.has_active_rules() {
                             this.enforce_live_freezes(cx);
                         }
@@ -151,27 +155,44 @@ impl AppView {
                     } else if Self::live_refresh_allowed(result) {
                         transient_failures = 0;
                         // Debounce rapid date advances (e.g. Go on Vacation): wait until the same new date
-                        // stays unchanged for 1 full heartbeat interval before triggering a single RefreshLive.
+                        // stays unchanged for enough ticks before triggering a single RefreshLive.
                         let ed_name = current_ticket.edition().short_name();
-                        if let ObservationCheck::DateChanged(new_date) = result
-                            && pending_date != Some(new_date)
-                        {
-                            pending_date = Some(new_date);
+                        if let ObservationCheck::DateChanged(new_date) = result {
                             if this.live.freeze.has_active_rules() {
                                 this.enforce_live_freezes(cx);
                             }
-                            this.live.apply_notice = Some(format!(
-                                "{ed_name} {} {new_date} — {}",
-                                this.t("advancing to", "đang chạy tới"),
-                                this.t(
-                                    "Matchday Guard active; waiting for game to settle before syncing…",
-                                    "Matchday Guard đang chạy; chờ game dừng để tự đồng bộ…"
-                                )
-                            ));
-                            cx.notify();
-                            return true;
+                            this.live.check_matched = false;
+                            let settle_needed: u8 =
+                                if this.live.freeze.has_active_rules() { 4 } else { 2 };
+                            if pending_date != Some(new_date) {
+                                pending_date = Some(new_date);
+                                settled_ticks = 1;
+                                this.live.apply_notice = Some(format!(
+                                    "{ed_name} {} {new_date} — {}",
+                                    this.t("advancing to", "đang chạy tới"),
+                                    this.t(
+                                        "Matchday Guard active; waiting for game to settle before syncing…",
+                                        "Matchday Guard đang chạy; chờ game dừng để tự đồng bộ…"
+                                    )
+                                ));
+                                cx.notify();
+                                return true;
+                            } else if settled_ticks < settle_needed {
+                                settled_ticks += 1;
+                                this.live.apply_notice = Some(format!(
+                                    "{ed_name} {} {new_date} — {}",
+                                    this.t("advancing to", "đang chạy tới"),
+                                    this.t(
+                                        "Matchday Guard active; waiting for game to settle before syncing…",
+                                        "Matchday Guard đang chạy; chờ game dừng để tự đồng bộ…"
+                                    )
+                                ));
+                                cx.notify();
+                                return true;
+                            }
                         }
                         pending_date = None;
+                        settled_ticks = 0;
                         if !this.live.has_unsaved_edits() && !this.busy {
                             if let ObservationCheck::DateChanged(new_date) = result {
                                 this.live.apply_notice = Some(format!(
@@ -211,13 +232,14 @@ impl AppView {
                             LiveError::MemoryUnavailable
                                 | LiveError::NoStableCareer
                                 | LiveError::OsFailure
+                                | LiveError::InvalidDate
                         )
                     ) {
                         // Process is still alive (not ProcessChanged). During Vacation / Auto-Save /
                         // match simulation FM can briefly fail memory/career checks; silently auto-reconnect
                         // instead of kicking to the red "FM Closed" screen and wiping Matchday Guard.
                         transient_failures = transient_failures.saturating_add(1);
-                        if transient_failures < 2 {
+                        if transient_failures < 3 {
                             return true;
                         }
                         let ed_name = current_ticket.edition().short_name();

@@ -280,6 +280,131 @@ fn incarnation_check_rejects_replaced_roots_or_reallocated_sentinel_anchors() {
 }
 
 #[test]
+fn incarnation_tolerates_single_player_retirement_among_sixteen_anchors_but_rejects_reload() {
+    use std::collections::BTreeMap;
+
+    let mut memory = BTreeMap::new();
+    let mut put_word = |addr: u32, val: u32| {
+        for (i, byte) in val.to_le_bytes().iter().enumerate() {
+            memory.insert(addr + i as u32, *byte);
+        }
+    };
+
+    let anchors: Vec<ObjectAnchor> = (0..16u32)
+        .map(|i| {
+            let base = 0x20000 + i * 0x1000;
+            let anchor = ObjectAnchor {
+                person: base + 0x164,
+                base,
+                marker: 0x50000,
+                uid: 1000 + i,
+                sid: 10 + i,
+                attr: 0x40000 + i * 0x100,
+                first_name: 0x30000 + i * 0x10,
+                last_name: 0x31000 + i * 0x10,
+            };
+            put_word(anchor.person, anchor.marker);
+            put_word(anchor.person + 20, anchor.uid);
+            put_word(anchor.person + 24, anchor.sid);
+            put_word(anchor.person + 28, anchor.uid);
+            put_word(anchor.person + 92, anchor.first_name);
+            put_word(anchor.person + 96, anchor.last_name);
+            put_word(anchor.base + 228, anchor.attr);
+            anchor
+        })
+        .collect();
+
+    let roots = RootIncarnation {
+        game_vtable: 0x020B_7794,
+        database_ptr: 0x063A_21A8,
+        database_names_begin: 0x113D_5020,
+        database_names_end: 0x1146_CAF8,
+        database_summary_ptr: 0x0F90_FC60,
+        comp_manager_ptr: 0x424C_6010,
+        load_utility_ptr: 0x069C_2FF0,
+        save_utility_ptr: 0x06A5_9920,
+    };
+    let snapshot = IncarnationSnapshot {
+        roots,
+        anchors: anchors.clone(),
+    };
+
+    let read_from = |mem: &BTreeMap<u32, u8>, addr: u32, out: &mut [u8]| -> bool {
+        for (i, byte) in out.iter_mut().enumerate() {
+            let Some(value) = mem.get(&(addr + i as u32)) else {
+                return false;
+            };
+            *byte = *value;
+        }
+        true
+    };
+
+    // 16/16 match passes.
+    assert_eq!(
+        require_same_incarnation(&snapshot, &roots, &mut |a, o| read_from(&memory, a, o)),
+        Ok(())
+    );
+    assert_eq!(
+        require_refresh_continuity(&snapshot, &roots, &anchors, &mut |a, o| read_from(
+            &memory, a, o
+        )),
+        Ok(())
+    );
+
+    // 15/16 match (1 retired player reallocated / removed from fresh roster) -> Ok(()) with same roots.
+    let mut one_retired_mem = memory.clone();
+    one_retired_mem.insert(anchors[7].base + 228, 0xFF);
+    let mut fifteen_locations = anchors.clone();
+    fifteen_locations.remove(7);
+    assert_eq!(
+        require_same_incarnation(&snapshot, &roots, &mut |a, o| read_from(
+            &one_retired_mem,
+            a,
+            o
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        require_refresh_continuity(&snapshot, &roots, &fifteen_locations, &mut |a, o| {
+            read_from(&one_retired_mem, a, o)
+        }),
+        Ok(())
+    );
+
+    // 8/16 match -> Err(LiveError::CareerChanged).
+    let mut eight_lost_mem = memory.clone();
+    for anchor in &anchors[8..] {
+        eight_lost_mem.insert(anchor.base + 228, 0xFF);
+    }
+    assert_eq!(
+        require_same_incarnation(&snapshot, &roots, &mut |a, o| read_from(
+            &eight_lost_mem,
+            a,
+            o
+        )),
+        Err(LiveError::CareerChanged)
+    );
+    assert_eq!(
+        require_refresh_continuity(&snapshot, &roots, &anchors[..8], &mut |a, o| read_from(
+            &eight_lost_mem,
+            a,
+            o
+        )),
+        Err(LiveError::CareerChanged)
+    );
+
+    // Changed roots with all 16 anchors intact -> Err(LiveError::CareerChanged).
+    let mut changed_roots = roots;
+    changed_roots.database_ptr = 0x0700_0000;
+    assert_eq!(
+        require_same_incarnation(&snapshot, &changed_roots, &mut |a, o| read_from(
+            &memory, a, o
+        )),
+        Err(LiveError::CareerChanged)
+    );
+}
+
+#[test]
 fn root_incarnation_rejects_null_unreadable_wrong_vtable_busy_or_invalid_vectors() {
     use std::collections::BTreeMap;
 

@@ -352,21 +352,37 @@ pub(crate) fn verify_object_anchor(
 }
 
 #[cfg(any(windows, test))]
+fn sufficient_anchor_matches(matched: usize, total: usize) -> bool {
+    total > 0
+        && if total >= 4 {
+            matched * 4 >= total * 3
+        } else {
+            matched == total
+        }
+}
+
+#[cfg(any(windows, test))]
 pub(crate) fn require_refresh_continuity(
     prior: &IncarnationSnapshot,
     roots: &RootIncarnation,
     locations: &[ObjectAnchor],
     read: &mut impl FnMut(u32, &mut [u8]) -> bool,
 ) -> Result<(), LiveError> {
-    // A retired object can remain readable. Require its exact identity in the
-    // freshly indexed roster as well as at the original live location.
-    for anchor in &prior.anchors {
-        let index = locations
-            .binary_search_by_key(&anchor.uid, |entry| entry.uid)
-            .map_err(|_| LiveError::CareerChanged)?;
-        if locations[index] != *anchor {
-            return Err(LiveError::CareerChanged);
-        }
+    // A retired object can remain readable or be pruned across multi-month Vacation.
+    // Require exact identity match on at least 75% of sampled anchors (100% when < 4)
+    // while roots and career marker still require 100% exact match.
+    let matched = prior
+        .anchors
+        .iter()
+        .filter(|anchor| {
+            locations
+                .binary_search_by_key(&anchor.uid, |entry| entry.uid)
+                .ok()
+                .is_some_and(|index| locations[index] == **anchor)
+        })
+        .count();
+    if !sufficient_anchor_matches(matched, prior.anchors.len()) {
+        return Err(LiveError::CareerChanged);
     }
     require_same_incarnation(prior, roots, read)
 }
@@ -380,12 +396,12 @@ pub(crate) fn require_same_incarnation(
     if expected.roots != *actual_roots {
         return Err(LiveError::CareerChanged);
     }
-    if expected.anchors.is_empty()
-        || !expected
-            .anchors
-            .iter()
-            .all(|anchor| verify_object_anchor(read, anchor))
-    {
+    let matched = expected
+        .anchors
+        .iter()
+        .filter(|anchor| verify_object_anchor(read, anchor))
+        .count();
+    if !sufficient_anchor_matches(matched, expected.anchors.len()) {
         return Err(LiveError::CareerChanged);
     }
     Ok(())

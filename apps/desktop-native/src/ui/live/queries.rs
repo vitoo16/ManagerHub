@@ -530,11 +530,22 @@ impl AppView {
                             this.live.queries.projection = ProjectionState::done(available, expected);
                             this.live.queries.recruitment_result = Some(result);
                         }
-                        Err(PlayerBatchFailure { error: error @ (LiveError::ChangingDate | LiveError::CareerChanged
-                            | LiveError::ProcessChanged | LiveError::NoStableCareer), .. }) => {
-                            this.live_admission = None;
-                            this.live.invalidate();
-                            this.live.stale = Some((ticket, ObservationCheck::Rejected(error)));
+                        Err(PlayerBatchFailure {
+                            error: error @ (LiveError::ChangingDate | LiveError::NoStableCareer),
+                            coverage,
+                        }) => {
+                            this.live.queries.projection =
+                                ProjectionState::ReadFailed(error, Some(coverage));
+                        }
+                        Err(PlayerBatchFailure {
+                            error: error @ (LiveError::CareerChanged | LiveError::ProcessChanged),
+                            ..
+                        }) => {
+                            this.disconnect_on_game_lost(
+                                ticket,
+                                ObservationCheck::Rejected(error),
+                                cx,
+                            );
                         }
                         Err(failure) => {
                             this.live.queries.projection = ProjectionState::ReadFailed(failure.error, Some(failure.coverage));
@@ -600,15 +611,11 @@ impl AppView {
                             );
                         }
                     }
-                    Err(
-                        error @ (LiveError::ChangingDate
-                        | LiveError::CareerChanged
-                        | LiveError::ProcessChanged
-                        | LiveError::NoStableCareer),
-                    ) => {
-                        this.live_admission = None;
-                        this.live.invalidate();
-                        this.live.stale = Some((ticket, ObservationCheck::Rejected(error)));
+                    Err(error @ (LiveError::ChangingDate | LiveError::NoStableCareer)) => {
+                        this.live.queries.projection = ProjectionState::ReadFailed(error, None);
+                    }
+                    Err(error @ (LiveError::CareerChanged | LiveError::ProcessChanged)) => {
+                        this.disconnect_on_game_lost(ticket, ObservationCheck::Rejected(error), cx);
                     }
                     Err(error) => {
                         this.live.queries.projection = ProjectionState::ReadFailed(error, None)
