@@ -2,6 +2,10 @@
 //! semantic Condition/Sharpness progress bars, Morale badge pill, and column visibility).
 
 use super::super::*;
+use super::squad::{
+    COL_ACT, COL_AGE, COL_CAPA, COL_COND, COL_GA, COL_MOR, COL_NAME_MIN, COL_NUM, COL_POS,
+    COL_ROLE, COL_SHARP, COL_VAL,
+};
 use crate::ui::live::scout_table::columns::{metric_progress_cell, morale_badge_cell};
 
 pub(super) struct SquadRowData<'a> {
@@ -112,8 +116,8 @@ impl AppView {
 
         div()
             .id(("unified-squad-row", p_uid as usize))
-            .px_2()
-            .py(px(5.))
+            .px_3()
+            .py_2()
             .rounded(px(5.))
             .bg(row_bg)
             .border_b_1()
@@ -138,7 +142,7 @@ impl AppView {
             }))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_2()
             .text_xs()
             .when(is_editor, |row| {
                 row.child(
@@ -159,7 +163,7 @@ impl AppView {
             })
             .child(
                 div()
-                    .w(px(28.))
+                    .w(px(COL_NUM))
                     .flex_none()
                     .whitespace_nowrap()
                     .text_color(cx.theme().muted_foreground)
@@ -173,7 +177,7 @@ impl AppView {
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(150.))
+                    .min_w(px(COL_NAME_MIN))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -185,7 +189,7 @@ impl AppView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(1.))
+                            .gap_1()
                             .child(
                                 div()
                                     .flex()
@@ -254,8 +258,9 @@ impl AppView {
             )
             .child(
                 div()
-                    .w(px(46.))
+                    .w(px(COL_POS))
                     .flex_none()
+                    .whitespace_nowrap()
                     .font_weight(FontWeight::BOLD)
                     .text_color(pos_badge_color)
                     .child(item.best_pos.clone()),
@@ -263,8 +268,9 @@ impl AppView {
             .when(show_role, |row| {
                 row.child(
                     div()
-                        .w(px(116.))
+                        .w(px(COL_ROLE))
                         .flex_none()
+                        .min_w_0()
                         .truncate()
                         .text_color(cx.theme().muted_foreground)
                         .child(item.best_role.clone()),
@@ -273,7 +279,7 @@ impl AppView {
             .when(show_age, |row| {
                 row.child(
                     div()
-                        .w(px(34.))
+                        .w(px(COL_AGE))
                         .flex_none()
                         .whitespace_nowrap()
                         .text_right()
@@ -286,18 +292,26 @@ impl AppView {
                 )
             })
             .when(show_cond, |row| {
-                row.child(metric_progress_cell(cond_pct, cond_color, 54.0, cx))
+                row.child(metric_progress_cell(cond_pct, cond_color, COL_COND, cx))
             })
             .when(show_sharp, |row| {
-                row.child(metric_progress_cell(sharp_pct, sharp_color, 48.0, cx))
+                row.child(metric_progress_cell(sharp_pct, sharp_color, COL_SHARP, cx))
             })
             .when(show_mor, |row| {
-                row.child(morale_badge_cell(morale, self.dark, cx))
+                row.child(
+                    div()
+                        .w(px(COL_MOR))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .flex()
+                        .justify_end()
+                        .child(morale_badge_cell(morale, self.dark, cx)),
+                )
             })
             .when(show_capa, |row| {
                 row.child(
                     div()
-                        .w(px(78.))
+                        .w(px(COL_CAPA))
                         .flex_none()
                         .whitespace_nowrap()
                         .text_right()
@@ -324,8 +338,9 @@ impl AppView {
                 });
                 row.child(
                     div()
-                        .w(px(64.))
+                        .w(px(COL_GA))
                         .flex_none()
+                        .whitespace_nowrap()
                         .flex()
                         .flex_col()
                         .items_end()
@@ -353,8 +368,9 @@ impl AppView {
             .when(show_val, |row| {
                 row.child(
                     div()
-                        .w(px(58.))
+                        .w(px(COL_VAL))
                         .flex_none()
+                        .whitespace_nowrap()
                         .text_right()
                         .text_color(cx.theme().muted_foreground)
                         .child(
@@ -366,8 +382,9 @@ impl AppView {
             })
             .child(
                 div()
-                    .w(px(118.))
+                    .w(px(COL_ACT))
                     .flex_none()
+                    .whitespace_nowrap()
                     .flex()
                     .items_center()
                     .justify_end()

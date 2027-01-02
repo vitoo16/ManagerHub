@@ -36,13 +36,22 @@ impl AppView {
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .py(px(3.))
+                .px_2()
+                .py_1()
                 .border_b_1()
                 .border_color(cx.theme().border.opacity(0.45))
                 .text_xs()
-                .child(div().text_color(cx.theme().muted_foreground).child(label))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(cx.theme().foreground)
                         .child(value),
@@ -75,8 +84,8 @@ impl AppView {
                 .gap_1()
                 .child(
                     div()
-                        .pb_1()
-                        .mb(px(2.))
+                        .pb_2()
+                        .mb_1()
                         .border_b_1()
                         .border_color(cx.theme().border)
                         .text_xs()
@@ -90,7 +99,8 @@ impl AppView {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .py(px(3.))
+                        .px_2()
+                        .py_1()
                         .border_b_1()
                         .border_color(cx.theme().border.opacity(0.45))
                         .text_xs()
@@ -264,7 +274,7 @@ impl AppView {
                 div()
                     .flex_1()
                     .px_2()
-                    .py(px(6.))
+                    .py_2()
                     .rounded(px(6.))
                     .bg(if accent {
                         cx.theme()
@@ -326,7 +336,7 @@ impl AppView {
             let sky = crate::theme::sky_accent(self.dark);
             let amber = crate::theme::amber_accent(self.dark);
             let top_specs = ranked_staff_specialties(&sa);
-            let mut bars = div().pt_1().flex().flex_col().gap(px(6.));
+            let mut bars = div().pt_1().flex().flex_col().gap_2();
             for (en, vn, score) in top_specs.into_iter().take(5) {
                 let ratio = f32::from(score.min(20)) / 20.0;
                 let bar_col: Hsla = if score >= 16 {
@@ -340,7 +350,7 @@ impl AppView {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
+                        .gap_1()
                         .child(
                             div()
                                 .flex()

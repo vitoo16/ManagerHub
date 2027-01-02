@@ -240,8 +240,8 @@ impl AppView {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .p_3()
+            .gap_3()
+            .p_4()
             .when(compact, |panel| panel.gap_2().p_2())
             .when_some(self.live_projection_status(), |panel, status| {
                 panel.child(

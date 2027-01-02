@@ -9,6 +9,17 @@ use crate::ui::live::scout_table::filters::ContractHorizon;
 use crate::ui::live::squad_ops::StaffBulkOp;
 use crate::ui::live::staff::staff_job_badge;
 
+const COL_NAME_MIN: f32 = 148.0;
+const COL_ROLE: f32 = 136.0;
+const COL_CLUB: f32 = 120.0;
+const COL_SPEC: f32 = 128.0;
+const COL_AGE: f32 = 36.0;
+const COL_CA: f32 = 44.0;
+const COL_PA: f32 = 44.0;
+const COL_WAGE: f32 = 72.0;
+const COL_EXPIRY: f32 = 84.0;
+const COL_ACT: f32 = 60.0;
+
 impl AppView {
     pub(in crate::ui::live) fn live_staff_table_view(
         &self,
@@ -425,13 +436,13 @@ impl AppView {
             };
 
         let table_header = div()
-            .px_2()
-            .py(px(6.))
+            .px_3()
+            .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap_2()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
             .when(is_editor, |r| {
@@ -450,90 +461,141 @@ impl AppView {
                     cx,
                 ))
             })
-            .child(div().flex_1().min_w(px(130.)).child(sort_hdr(
-                "st-sort-name",
-                self.t("Staff Name", "Tên Nhân sự"),
-                StaffSort::NameAsc,
-                cx,
-            )))
-            .child(div().w(px(136.)).flex_none().child(sort_hdr(
-                "st-sort-role",
-                if sort_mode == StaffSort::RoleAsc {
-                    self.t("Role ↑", "Vai trò ↑")
-                } else {
-                    self.t("Role", "Vai trò")
-                },
-                StaffSort::RoleAsc,
-                cx,
-            )))
             .child(
                 div()
-                    .w(px(118.))
+                    .flex_1()
+                    .min_w(px(COL_NAME_MIN))
+                    .truncate()
+                    .child(sort_hdr(
+                        "st-sort-name",
+                        self.t("Staff Name", "Tên Nhân sự"),
+                        StaffSort::NameAsc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_ROLE))
                     .flex_none()
+                    .min_w_0()
+                    .truncate()
+                    .child(sort_hdr(
+                        "st-sort-role",
+                        if sort_mode == StaffSort::RoleAsc {
+                            self.t("Role ↑", "Vai trò ↑")
+                        } else {
+                            self.t("Role", "Vai trò")
+                        },
+                        StaffSort::RoleAsc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_CLUB))
+                    .flex_none()
+                    .min_w_0()
                     .truncate()
                     .child(self.t("Club", "CLB")),
             )
-            .child(div().w(px(124.)).flex_none().child(sort_hdr(
-                "st-sort-spec",
-                if sort_mode == StaffSort::SpecDesc {
-                    self.t("Specialty ↓", "Chuyên môn ↓")
-                } else {
-                    self.t("Specialty", "Chuyên môn")
-                },
-                StaffSort::SpecDesc,
-                cx,
-            )))
-            .child(div().w(px(36.)).flex_none().text_right().child(sort_hdr(
-                "st-sort-age",
-                if sort_mode == StaffSort::AgeAsc {
-                    self.t("Age ↑", "Tuổi ↑")
-                } else {
-                    self.t("Age", "Tuổi")
-                },
-                StaffSort::AgeAsc,
-                cx,
-            )))
-            .child(div().w(px(44.)).flex_none().text_right().child(sort_hdr(
-                "st-sort-ca",
-                if sort_mode == StaffSort::CaDesc {
-                    "CA ↓"
-                } else {
-                    "CA"
-                },
-                StaffSort::CaDesc,
-                cx,
-            )))
-            .child(div().w(px(44.)).flex_none().text_right().child(sort_hdr(
-                "st-sort-pa",
-                if sort_mode == StaffSort::PaDesc {
-                    "PA ↓"
-                } else {
-                    "PA"
-                },
-                StaffSort::PaDesc,
-                cx,
-            )))
-            .child(div().w(px(68.)).flex_none().text_right().child(sort_hdr(
-                "st-sort-wage",
-                if sort_mode == StaffSort::WageAsc {
-                    self.t("Wage ↑", "Lương ↑")
-                } else {
-                    self.t("Wage", "Lương")
-                },
-                StaffSort::WageAsc,
-                cx,
-            )))
             .child(
                 div()
-                    .w(px(78.))
+                    .w(px(COL_SPEC))
                     .flex_none()
+                    .min_w_0()
+                    .truncate()
+                    .child(sort_hdr(
+                        "st-sort-spec",
+                        if sort_mode == StaffSort::SpecDesc {
+                            self.t("Specialty ↓", "Chuyên môn ↓")
+                        } else {
+                            self.t("Specialty", "Chuyên môn")
+                        },
+                        StaffSort::SpecDesc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_AGE))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .child(sort_hdr(
+                        "st-sort-age",
+                        if sort_mode == StaffSort::AgeAsc {
+                            self.t("Age ↑", "Tuổi ↑")
+                        } else {
+                            self.t("Age", "Tuổi")
+                        },
+                        StaffSort::AgeAsc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_CA))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .child(sort_hdr(
+                        "st-sort-ca",
+                        if sort_mode == StaffSort::CaDesc {
+                            "CA ↓"
+                        } else {
+                            "CA"
+                        },
+                        StaffSort::CaDesc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_PA))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .child(sort_hdr(
+                        "st-sort-pa",
+                        if sort_mode == StaffSort::PaDesc {
+                            "PA ↓"
+                        } else {
+                            "PA"
+                        },
+                        StaffSort::PaDesc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_WAGE))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .text_right()
+                    .child(sort_hdr(
+                        "st-sort-wage",
+                        if sort_mode == StaffSort::WageAsc {
+                            self.t("Wage ↑", "Lương ↑")
+                        } else {
+                            self.t("Wage", "Lương")
+                        },
+                        StaffSort::WageAsc,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .w(px(COL_EXPIRY))
+                    .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Expiry", "Hết hạn")),
             )
             .child(
                 div()
-                    .w(px(58.))
+                    .w(px(COL_ACT))
                     .flex_none()
+                    .whitespace_nowrap()
                     .text_right()
                     .child(self.t("Edit", "Chỉnh")),
             );
@@ -588,8 +650,8 @@ impl AppView {
             rows_col = rows_col.child(
                 div()
                     .id(("staff-flt-row", s_uid as usize))
-                    .px_2()
-                    .py(px(5.))
+                    .px_3()
+                    .py_2()
                     .rounded(px(4.))
                     .bg(row_bg)
                     .border_b_1()
@@ -614,7 +676,7 @@ impl AppView {
                     }))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
+                    .gap_2()
                     .text_xs()
                     .when(is_editor, |r| {
                         r.child(
@@ -636,7 +698,7 @@ impl AppView {
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(130.))
+                            .min_w(px(COL_NAME_MIN))
                             .flex()
                             .items_center()
                             .gap_1()
@@ -673,13 +735,24 @@ impl AppView {
                                 )
                             }),
                     )
-                    .child(div().w(px(136.)).flex_none().flex().items_center().child(
-                        staff_job_badge(row.role_label.clone(), row.role_cat, self.dark),
-                    ))
                     .child(
                         div()
-                            .w(px(118.))
+                            .w(px(COL_ROLE))
                             .flex_none()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .child(staff_job_badge(
+                                row.role_label.clone(),
+                                row.role_cat,
+                                self.dark,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w(px(COL_CLUB))
+                            .flex_none()
+                            .min_w_0()
                             .truncate()
                             .text_color(if c_uid_opt.is_some() {
                                 cx.theme().muted_foreground
@@ -690,8 +763,9 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(124.))
+                            .w(px(COL_SPEC))
                             .flex_none()
+                            .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(spec_color)
@@ -707,24 +781,27 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(36.))
+                            .w(px(COL_AGE))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(row.age.map(|a| a.to_string()).unwrap_or_else(|| "—".into())),
                     )
                     .child(
                         div()
-                            .w(px(44.))
+                            .w(px(COL_CA))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(row.ca.map(|v| v.to_string()).unwrap_or_else(|| "—".into())),
                     )
                     .child(
                         div()
-                            .w(px(44.))
+                            .w(px(COL_PA))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(cx.theme().primary)
@@ -732,16 +809,18 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(68.))
+                            .w(px(COL_WAGE))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(wage_txt),
                     )
                     .child(
                         div()
-                            .w(px(78.))
+                            .w(px(COL_EXPIRY))
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_right()
                             .text_color(cx.theme().muted_foreground)
                             .child(
@@ -751,7 +830,7 @@ impl AppView {
                             ),
                     )
                     .child(
-                        div().w(px(58.)).flex_none().flex().justify_end().child(
+                        div().w(px(COL_ACT)).flex_none().flex().justify_end().child(
                             Button::new(("staff-flt-edit", s_uid as usize))
                                 .xsmall()
                                 .outline()

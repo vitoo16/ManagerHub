@@ -338,7 +338,7 @@ impl AppView {
                     .child(
                         div()
                             .px_2()
-                            .py(px(2.))
+                            .py_1()
                             .rounded_sm()
                             .bg(cx.theme().muted)
                             .text_xs()

@@ -487,7 +487,7 @@ impl AppView {
                 div()
                     .id(("asst-hire-row", uid as usize))
                     .px_2()
-                    .py(px(6.))
+                    .py_2()
                     .rounded(px(6.))
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.5))
@@ -693,7 +693,7 @@ impl AppView {
             table = table.child(
                 div()
                     .id(("asst-roster-row", uid as usize))
-                    .py(px(5.))
+                    .py_2()
                     .border_t_1()
                     .border_color(cx.theme().border.opacity(0.5))
                     .hover(|s| s.bg(cx.theme().accent.opacity(0.28)))

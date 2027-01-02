@@ -307,7 +307,7 @@ impl AppView {
                     .flex_1()
                     .min_w(px(148.))
                     .px_2()
-                    .py(px(5.))
+                    .py_1()
                     .rounded(px(6.))
                     .bg(cx
                         .theme()
@@ -340,8 +340,8 @@ impl AppView {
                     )
                     .child(
                         div()
-                            .w(px(26.))
-                            .py(px(1.))
+                            .w(px(28.))
+                            .py_1()
                             .rounded(px(4.))
                             .bg(pill_bg)
                             .text_center()
@@ -401,8 +401,8 @@ impl AppView {
             return div();
         };
         let rows = staff_role_rows(roles, vi);
-        let mut left = div().flex_1().min_w(px(240.)).flex().flex_col().gap(px(2.));
-        let mut right = div().flex_1().min_w(px(240.)).flex().flex_col().gap(px(2.));
+        let mut left = div().flex_1().min_w(px(240.)).flex().flex_col().gap_1();
+        let mut right = div().flex_1().min_w(px(240.)).flex().flex_col().gap_1();
         for (idx, (id, rf, label, val)) in rows.into_iter().enumerate() {
             let row = self.entity_stepper(
                 id,

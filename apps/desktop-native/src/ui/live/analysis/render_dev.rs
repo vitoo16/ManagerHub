@@ -181,8 +181,8 @@ impl AppView {
             div()
                 .flex_1()
                 .min_w(px(110.))
-                .px_2()
-                .py(px(6.))
+                .px_3()
+                .py_2()
                 .rounded(px(8.))
                 .bg(if accent {
                     cx.theme()
@@ -193,7 +193,7 @@ impl AppView {
                 })
                 .flex()
                 .flex_col()
-                .gap(px(1.))
+                .gap_1()
                 .child(
                     div()
                         .text_xs()
@@ -627,7 +627,7 @@ impl AppView {
 
             let mid = res.rows.len().div_ceil(2);
             let build_col = |range: std::ops::Range<usize>, cx: &mut Context<Self>| {
-                let mut col = div().flex_1().min_w(px(235.)).flex().flex_col().gap(px(2.));
+                let mut col = div().flex_1().min_w(px(235.)).flex().flex_col().gap_1();
                 for idx in range {
                     let row = &res.rows[idx];
                     let key = row.key;
@@ -644,7 +644,7 @@ impl AppView {
                             .justify_between()
                             .gap_2()
                             .px_2()
-                            .py(px(3.))
+                            .py_1()
                             .rounded(px(5.))
                             .border_b_1()
                             .border_color(cx.theme().border.opacity(0.45))
