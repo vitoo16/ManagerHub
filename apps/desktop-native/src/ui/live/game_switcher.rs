@@ -31,10 +31,7 @@ impl GameSwitcherState {
 
 /// Errors indicating the attached game exited or unloaded its career — live editing must lock immediately.
 pub(in crate::ui::live) const fn is_terminal_game_loss(error: LiveError) -> bool {
-    matches!(
-        error,
-        LiveError::ProcessChanged | LiveError::CareerChanged | LiveError::NoStableCareer
-    )
+    matches!(error, LiveError::ProcessChanged | LiveError::CareerChanged)
 }
 
 impl AppView {

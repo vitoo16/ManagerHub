@@ -55,6 +55,15 @@ pub(crate) struct Fm26Incarnation {
     pub career_name: String,
 }
 
+impl Fm26Incarnation {
+    pub(crate) fn same_career(&self, other: &Self) -> bool {
+        self.game_plugin_base == other.game_plugin_base
+            && self.person_table_ptr == other.person_table_ptr
+            && self.club_table_ptr == other.club_table_ptr
+            && self.gdr_ptr == other.gdr_ptr
+    }
+}
+
 fn is_game_plugin_name(name: &OsStr) -> bool {
     name.to_str()
         .is_some_and(|n| n.eq_ignore_ascii_case("game_plugin.dll"))
@@ -295,7 +304,10 @@ pub(crate) fn observe_bound(
     let observed_at = Instant::now();
     let (inc_before, date_before) = read_fm26_incarnation(&process, gp_base, profile)?;
     if let Some(ticket) = prior
-        && ticket.fm26_incarnation.as_ref() != Some(&inc_before)
+        && ticket
+            .fm26_incarnation
+            .as_ref()
+            .is_none_or(|expected_inc| !expected_inc.same_career(&inc_before))
     {
         return Err(LiveError::CareerChanged);
     }
@@ -309,7 +321,7 @@ pub(crate) fn observe_bound(
     if date_after != date_before {
         return Err(LiveError::ChangingDate);
     }
-    if inc_after != inc_before {
+    if !inc_before.same_career(&inc_after) {
         return Err(LiveError::CareerChanged);
     }
     if creation_ticks(&process)? != expected {
@@ -364,7 +376,7 @@ pub(crate) fn check_bound_observation(
     };
     let (current_inc, date) =
         read_fm26_incarnation(process, expected_inc.game_plugin_base, profile)?;
-    if &current_inc != expected_inc {
+    if !expected_inc.same_career(&current_inc) {
         return Err(LiveError::CareerChanged);
     }
     require_running(process)?;
@@ -452,9 +464,51 @@ pub(crate) fn project_players(
 
 #[cfg(test)]
 mod tests {
-    use super::read_fm26_game_date_with;
+    use super::{Fm26Incarnation, read_fm26_game_date_with};
     use crate::LiveError;
     use chrono::NaiveDate;
+
+    #[test]
+    fn fm26_incarnation_same_career_ignores_rolling_autosave_rename_but_rejects_pointer_change() {
+        let base = Fm26Incarnation {
+            game_plugin_base: 0x0000_7FFE_891B_0000,
+            person_table_ptr: 0x0000_0210_0000_1000,
+            club_table_ptr: 0x0000_0210_0000_2000,
+            gdr_ptr: 0x0000_0210_0000_3000,
+            career_name: "CUU MU".to_owned(),
+        };
+        let autosave_renamed = Fm26Incarnation {
+            career_name: "CUU MU (v02)".to_owned(),
+            ..base.clone()
+        };
+        let transient_fallback_name = Fm26Incarnation {
+            career_name: "FM26 Career".to_owned(),
+            ..base.clone()
+        };
+        assert!(base.same_career(&autosave_renamed));
+        assert!(base.same_career(&transient_fallback_name));
+
+        let changed_plugin = Fm26Incarnation {
+            game_plugin_base: base.game_plugin_base + 0x1000,
+            ..base.clone()
+        };
+        let changed_person = Fm26Incarnation {
+            person_table_ptr: base.person_table_ptr + 0x10,
+            ..base.clone()
+        };
+        let changed_club = Fm26Incarnation {
+            club_table_ptr: base.club_table_ptr + 0x10,
+            ..base.clone()
+        };
+        let changed_gdr = Fm26Incarnation {
+            gdr_ptr: base.gdr_ptr + 0x10,
+            ..base.clone()
+        };
+        assert!(!base.same_career(&changed_plugin));
+        assert!(!base.same_career(&changed_person));
+        assert!(!base.same_career(&changed_club));
+        assert!(!base.same_career(&changed_gdr));
+    }
 
     #[test]
     fn fm26_current_date_decodes_loaded_career_with_time_flags() {

@@ -68,6 +68,18 @@ pub(crate) fn default_squad_plans() -> [Plan; 2] {
     })
 }
 
+pub(crate) const fn is_transient_live_error(error: managerhub_fm_live::LiveError) -> bool {
+    matches!(
+        error,
+        managerhub_fm_live::LiveError::ChangingDate
+            | managerhub_fm_live::LiveError::Cancelled
+            | managerhub_fm_live::LiveError::MemoryUnavailable
+            | managerhub_fm_live::LiveError::NoStableCareer
+            | managerhub_fm_live::LiveError::OsFailure
+            | managerhub_fm_live::LiveError::InvalidDate
+    )
+}
+
 impl Workspace {
     fn artifact_root(&self) -> Result<PathBuf, SessionError> {
         #[cfg(test)]
@@ -129,11 +141,9 @@ impl Workspace {
             return ObservationCheck::Rejected(LiveError::ProcessChanged);
         }
         let result = managerhub_fm_live::check_observation(ticket, cancel);
-        // A changed date or age limit retains only the ticket for an explicit
-        // refresh. Other failures require the user to select a process again.
-        if matches!(result, ObservationCheck::Rejected(error)
-            if !matches!(error, LiveError::ChangingDate | LiveError::Cancelled))
-        {
+        // Transient vacation / auto-save / cancellation states keep the ticket
+        // so the watcher can retry or refresh. Terminal failures clear it.
+        if matches!(result, ObservationCheck::Rejected(error) if !is_transient_live_error(error)) {
             self.live_ticket = None;
         }
         result
@@ -193,9 +203,18 @@ impl Workspace {
                 if self.session.selected().is_some() || self.live_ticket.as_ref() != Some(&ticket) {
                     return Err(SessionError::StaleSelection);
                 }
-                self.live_ticket = None;
                 let result = managerhub_fm_live::refresh_observation(&ticket, cancelled);
-                Ok(self.accept_live(result, cancelled))
+                let restore_ticket = matches!(
+                    &result,
+                    managerhub_fm_live::Admission::Rejected(err)
+                        if is_transient_live_error(*err)
+                            && *err != managerhub_fm_live::LiveError::Cancelled
+                ) && !cancelled.load(Ordering::Acquire);
+                let response = self.accept_live(result, cancelled);
+                if restore_ticket {
+                    self.live_ticket = Some(ticket);
+                }
+                Ok(response)
             }
             Request::ForgetLive => {
                 self.live_candidates.clear();

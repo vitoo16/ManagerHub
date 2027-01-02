@@ -556,6 +556,7 @@ impl AppView {
                             | managerhub_fm_live::LiveError::NoStableCareer
                             | managerhub_fm_live::LiveError::MemoryUnavailable
                             | managerhub_fm_live::LiveError::OsFailure
+                            | managerhub_fm_live::LiveError::InvalidDate
                     )
                 ) && let Some(managerhub_fm_live::Admission::Observed(existing)) =
                     &self.live_admission
